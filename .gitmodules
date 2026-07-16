@@ -1,0 +1,510 @@
+[submodule "upstream/eu-digital-identity-wallet/.github"]
+	path = upstream/eu-digital-identity-wallet/.github
+	url = https://github.com/eu-digital-identity-wallet/.github.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/SwiftCopyableMacro"]
+	path = upstream/eu-digital-identity-wallet/SwiftCopyableMacro
+	url = https://github.com/eu-digital-identity-wallet/SwiftCopyableMacro.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/av-app-android-wallet-ui"]
+	path = upstream/eu-digital-identity-wallet/av-app-android-wallet-ui
+	url = https://github.com/eu-digital-identity-wallet/av-app-android-wallet-ui.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/av-app-ios-wallet-ui"]
+	path = upstream/eu-digital-identity-wallet/av-app-ios-wallet-ui
+	url = https://github.com/eu-digital-identity-wallet/av-app-ios-wallet-ui.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/av-banking-demo-credential-offer-app-android"]
+	path = upstream/eu-digital-identity-wallet/av-banking-demo-credential-offer-app-android
+	url = https://github.com/eu-digital-identity-wallet/av-banking-demo-credential-offer-app-android.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/av-dc-api-backend"]
+	path = upstream/eu-digital-identity-wallet/av-dc-api-backend
+	url = https://github.com/eu-digital-identity-wallet/av-dc-api-backend.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/av-doc-technical-specification"]
+	path = upstream/eu-digital-identity-wallet/av-doc-technical-specification
+	url = https://github.com/eu-digital-identity-wallet/av-doc-technical-specification.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/av-lib-android-zkp-age-icao"]
+	path = upstream/eu-digital-identity-wallet/av-lib-android-zkp-age-icao
+	url = https://github.com/eu-digital-identity-wallet/av-lib-android-zkp-age-icao.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/av-lib-ios-longfellow-zkp"]
+	path = upstream/eu-digital-identity-wallet/av-lib-ios-longfellow-zkp
+	url = https://github.com/eu-digital-identity-wallet/av-lib-ios-longfellow-zkp.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/av-lib-ios-w3c-dc-api"]
+	path = upstream/eu-digital-identity-wallet/av-lib-ios-w3c-dc-api
+	url = https://github.com/eu-digital-identity-wallet/av-lib-ios-w3c-dc-api.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/av-srv-trust-validator"]
+	path = upstream/eu-digital-identity-wallet/av-srv-trust-validator
+	url = https://github.com/eu-digital-identity-wallet/av-srv-trust-validator.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/av-srv-verifier-endpoint"]
+	path = upstream/eu-digital-identity-wallet/av-srv-verifier-endpoint
+	url = https://github.com/eu-digital-identity-wallet/av-srv-verifier-endpoint.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/av-srv-web-issuing-avw-py"]
+	path = upstream/eu-digital-identity-wallet/av-srv-web-issuing-avw-py
+	url = https://github.com/eu-digital-identity-wallet/av-srv-web-issuing-avw-py.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/av-srv-web-verifier-endpoint-23220-4-kt"]
+	path = upstream/eu-digital-identity-wallet/av-srv-web-verifier-endpoint-23220-4-kt
+	url = https://github.com/eu-digital-identity-wallet/av-srv-web-verifier-endpoint-23220-4-kt.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/av-verifier-frontend-cinema"]
+	path = upstream/eu-digital-identity-wallet/av-verifier-frontend-cinema
+	url = https://github.com/eu-digital-identity-wallet/av-verifier-frontend-cinema.git
+	branch = backup
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/av-web-verifier-ui"]
+	path = upstream/eu-digital-identity-wallet/av-web-verifier-ui
+	url = https://github.com/eu-digital-identity-wallet/av-web-verifier-ui.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eu-digital-identity-wallet"]
+	path = upstream/eu-digital-identity-wallet/eu-digital-identity-wallet
+	url = https://github.com/eu-digital-identity-wallet/eu-digital-identity-wallet.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eu-digital-identity-wallet.github.io"]
+	path = upstream/eu-digital-identity-wallet/eu-digital-identity-wallet.github.io
+	url = https://github.com/eu-digital-identity-wallet/eu-digital-identity-wallet.github.io.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-app-android-wallet-ui"]
+	path = upstream/eu-digital-identity-wallet/eudi-app-android-wallet-ui
+	url = https://github.com/eu-digital-identity-wallet/eudi-app-android-wallet-ui.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-app-ios-wallet-ui"]
+	path = upstream/eu-digital-identity-wallet/eudi-app-ios-wallet-ui
+	url = https://github.com/eu-digital-identity-wallet/eudi-app-ios-wallet-ui.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-app-multiplatform-verifier-ui"]
+	path = upstream/eu-digital-identity-wallet/eudi-app-multiplatform-verifier-ui
+	url = https://github.com/eu-digital-identity-wallet/eudi-app-multiplatform-verifier-ui.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-app-web-wallet-tester-py"]
+	path = upstream/eu-digital-identity-wallet/eudi-app-web-wallet-tester-py
+	url = https://github.com/eu-digital-identity-wallet/eudi-app-web-wallet-tester-py.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-app-web-walletdriven-tester-py"]
+	path = upstream/eu-digital-identity-wallet/eudi-app-web-walletdriven-tester-py
+	url = https://github.com/eu-digital-identity-wallet/eudi-app-web-walletdriven-tester-py.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework"]
+	path = upstream/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework
+	url = https://github.com/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog"]
+	path = upstream/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog
+	url = https://github.com/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-doc-functional-conformance-assessment"]
+	path = upstream/eu-digital-identity-wallet/eudi-doc-functional-conformance-assessment
+	url = https://github.com/eu-digital-identity-wallet/eudi-doc-functional-conformance-assessment.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications"]
+	path = upstream/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications
+	url = https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-doc-testing-application"]
+	path = upstream/eu-digital-identity-wallet/eudi-doc-testing-application
+	url = https://github.com/eu-digital-identity-wallet/eudi-doc-testing-application.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-doc-transfer-issues"]
+	path = upstream/eu-digital-identity-wallet/eudi-doc-transfer-issues
+	url = https://github.com/eu-digital-identity-wallet/eudi-doc-transfer-issues.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-docs-site"]
+	path = upstream/eu-digital-identity-wallet/eudi-docs-site
+	url = https://github.com/eu-digital-identity-wallet/eudi-docs-site.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-infra-ci"]
+	path = upstream/eu-digital-identity-wallet/eudi-infra-ci
+	url = https://github.com/eu-digital-identity-wallet/eudi-infra-ci.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-itb"]
+	path = upstream/eu-digital-identity-wallet/eudi-itb
+	url = https://github.com/eu-digital-identity-wallet/eudi-itb.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-android-iso18013-data-transfer"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-android-iso18013-data-transfer
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-android-iso18013-data-transfer.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-android-rqes-core"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-android-rqes-core
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-android-rqes-core.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-android-rqes-ui"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-android-rqes-ui
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-android-rqes-ui.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-android-verifier-core"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-android-verifier-core
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-android-verifier-core.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-android-wallet-core"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-android-wallet-core
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-android-wallet-core.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-android-wallet-document-manager"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-android-wallet-document-manager
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-android-wallet-document-manager.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-ios-iso18013-data-model"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-ios-iso18013-data-model
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-ios-iso18013-data-model.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-ios-iso18013-data-transfer"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-ios-iso18013-data-transfer
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-ios-iso18013-data-transfer.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-ios-iso18013-security"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-ios-iso18013-security
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-ios-iso18013-security.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-ios-openid4vci-swift"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-ios-openid4vci-swift
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-ios-openid4vci-swift.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-ios-openid4vp-swift"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-ios-openid4vp-swift
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-ios-openid4vp-swift.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-ios-presentation-exchange-swift"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-ios-presentation-exchange-swift
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-ios-presentation-exchange-swift.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-ios-rqes-csc-swift"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-ios-rqes-csc-swift
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-ios-rqes-csc-swift.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-ios-rqes-kit"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-ios-rqes-kit
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-ios-rqes-kit.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-ios-rqes-ui"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-ios-rqes-ui
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-ios-rqes-ui.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-ios-statium-swift"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-ios-statium-swift
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-ios-statium-swift.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-ios-wallet-kit"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-ios-wallet-kit
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-ios-wallet-kit.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-ios-wallet-storage"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-ios-wallet-storage
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-ios-wallet-storage.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-jvm-openid4vci-kt"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-jvm-openid4vci-kt
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-jvm-openid4vci-kt.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-jvm-openid4vp-kt"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-jvm-openid4vp-kt
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-jvm-openid4vp-kt.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-jvm-presentation-exchange-kt"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-jvm-presentation-exchange-kt
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-jvm-presentation-exchange-kt.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-jvm-rqes-csc-kt"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-jvm-rqes-csc-kt
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-jvm-rqes-csc-kt.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-jvm-sdjwt-kt"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-jvm-sdjwt-kt
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-jvm-sdjwt-kt.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-jvm-trust-manager-kt"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-jvm-trust-manager-kt
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-jvm-trust-manager-kt.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-kmp-etsi-1196x2"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-kmp-etsi-1196x2
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-kmp-etsi-1196x2.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-kmp-statium"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-kmp-statium
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-kmp-statium.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-podofo"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-podofo
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-podofo.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-lib-sdjwt-swift"]
+	path = upstream/eu-digital-identity-wallet/eudi-lib-sdjwt-swift
+	url = https://github.com/eu-digital-identity-wallet/eudi-lib-sdjwt-swift.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-issuer-oidc-py"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-issuer-oidc-py
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-issuer-oidc-py.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-pid-issuer"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-pid-issuer
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-pid-issuer.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-status-validator-py"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-status-validator-py
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-status-validator-py.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-statuslist-py"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-statuslist-py
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-statuslist-py.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-trust-validator"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-trust-validator
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-trust-validator.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-verifier-endpoint"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-verifier-endpoint
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-verifier-endpoint.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-wallet-provider"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-wallet-provider
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-wallet-provider.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-web-issuing-eudiw-py"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-web-issuing-eudiw-py
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-web-issuing-eudiw-py.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-web-issuing-frontend-eudiw-py"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-web-issuing-frontend-eudiw-py
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-web-issuing-frontend-eudiw-py.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-web-relyingparty-registration-py"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-web-relyingparty-registration-py
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-web-relyingparty-registration-py.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-web-rpcentric-signer-relyingparty-py"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-web-rpcentric-signer-relyingparty-py
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-web-rpcentric-signer-relyingparty-py.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-web-rpcentric-signer-sca-java"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-web-rpcentric-signer-sca-java
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-web-rpcentric-signer-sca-java.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-web-trustedlist-manager-py"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-web-trustedlist-manager-py
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-web-trustedlist-manager-py.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-web-trustprovider-signer-java"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-web-trustprovider-signer-java
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-web-trustprovider-signer-java.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-web-walletdriven-rpcentric-signer-qtsp-java"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-web-walletdriven-rpcentric-signer-qtsp-java
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-web-walletdriven-rpcentric-signer-qtsp-java.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-web-walletdriven-signer-external-sca-java"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-web-walletdriven-signer-external-sca-java
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-web-walletdriven-signer-external-sca-java.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-srv-web-walletdriven-signer-relyingparty-py"]
+	path = upstream/eu-digital-identity-wallet/eudi-srv-web-walletdriven-signer-relyingparty-py
+	url = https://github.com/eu-digital-identity-wallet/eudi-srv-web-walletdriven-signer-relyingparty-py.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-wallet-reference-implementation-roadmap"]
+	path = upstream/eu-digital-identity-wallet/eudi-wallet-reference-implementation-roadmap
+	url = https://github.com/eu-digital-identity-wallet/eudi-wallet-reference-implementation-roadmap.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-web-booking-service-demo"]
+	path = upstream/eu-digital-identity-wallet/eudi-web-booking-service-demo
+	url = https://github.com/eu-digital-identity-wallet/eudi-web-booking-service-demo.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-web-recruitment-service-demo"]
+	path = upstream/eu-digital-identity-wallet/eudi-web-recruitment-service-demo
+	url = https://github.com/eu-digital-identity-wallet/eudi-web-recruitment-service-demo.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/eudi-web-verifier"]
+	path = upstream/eu-digital-identity-wallet/eudi-web-verifier
+	url = https://github.com/eu-digital-identity-wallet/eudi-web-verifier.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/idpy-oidc"]
+	path = upstream/eu-digital-identity-wallet/idpy-oidc
+	url = https://github.com/eu-digital-identity-wallet/idpy-oidc.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/keycloak-client-attestation-auth-ext"]
+	path = upstream/eu-digital-identity-wallet/keycloak-client-attestation-auth-ext
+	url = https://github.com/eu-digital-identity-wallet/keycloak-client-attestation-auth-ext.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/openid4v"]
+	path = upstream/eu-digital-identity-wallet/openid4v
+	url = https://github.com/eu-digital-identity-wallet/openid4v.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/eu-digital-identity-wallet/pyMDOC-CBOR"]
+	path = upstream/eu-digital-identity-wallet/pyMDOC-CBOR
+	url = https://github.com/eu-digital-identity-wallet/pyMDOC-CBOR.git
+	branch = main
+	shallow = true
+	update = checkout

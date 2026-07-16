@@ -1,0 +1,61 @@
+# Български отворен EUDI Wallet
+
+Работно пространство за технически пилот на българска EUDI Wallet екосистема:
+мобилни портфейли, PID издаване, wallet lifecycle, RP регистрация, trust/status
+услуги, отдалечен КЕП и evidence pack.
+
+> [!IMPORTANT]
+> Проектът е технически пилот. Той не е сертифициран или нотифициран национален
+> портфейл и не представя временните институционални допускания като окончателни
+> решения.
+
+```mermaid
+flowchart LR
+    Citizen[Гражданин] --> Wallet[Android / iOS Wallet]
+    Wallet -->|OpenID4VCI| PID[PID Provider]
+    Wallet -->|OpenID4VP / ISO 18013-5| RP[Relying Party]
+    Wallet -->|CSC API / authorization evidence| QTSP[QTSP / rQES]
+    Wallet --> WP[Wallet Provider]
+    PID --> Sources[Автентични източници]
+    RP --> Registry[RP Registry]
+    Wallet --> Trust[Trust & Status]
+    PID --> Evidence[Transparency & Evidence]
+    WP --> Evidence
+    Registry --> Evidence
+```
+
+## Откъде да започна
+
+| Ако искате да… | Отворете |
+|---|---|
+| получите 10-минутен обзор | [Wiki начало](docs/README.md) |
+| видите системата и границите на доверие | [Архитектура](docs/architecture.md) |
+| проследите основните потребителски потоци | [Потоци и жизнени цикли](docs/user-journeys.md) |
+| разберете security/privacy модела | [Сигурност и поверителност](docs/security-and-privacy.md) |
+| видите roadmap, тестове и evidence gates | [Изпълнение и assurance](docs/delivery-and-assurance.md) |
+| решите блокиращите въпроси | [Решения](docs/decisions.md) |
+| прочетете пълната спецификация | [Спецификация v0.2](docs/reference/specification-v0.2.md) |
+| разгледате EUDI upstream кода | [Upstream repositories](docs/upstream-repositories.md) |
+
+## Upstream код
+
+Официалните публични repositories на
+[`eu-digital-identity-wallet`](https://github.com/eu-digital-identity-wallet)
+са свързани като плитки Git submodules под
+`upstream/eu-digital-identity-wallet/`. Главното repository записва само URL и
+пинован commit за всяко upstream repository, не неговите файлове.
+
+```bash
+# При първо клониране на това repository
+./scripts/upstreams init
+
+# Периодично локално обновяване до default branch на всеки upstream
+./scripts/upstreams update
+
+# Преглед на пиновете и локалното състояние
+./scripts/upstreams status
+```
+
+Обновяването премества локалните submodule checkouts. След преглед `git add`
+записва новите gitlink пинове; те се commit-ват само когато е желана нова
+споделена baseline версия.

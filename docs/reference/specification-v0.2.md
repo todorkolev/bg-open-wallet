@@ -1,5 +1,8 @@
 # Спецификация: Българска отворена eID екосистема (EUDI Wallet)
 
+> **Каноничен документ:** това е пълната работна спецификация. За визуална
+> навигация по теми започнете от [началната страница на документацията](../README.md).
+>
 > **Версия:** 0.2 — работна архитектурна база  
 > **Дата на проверка:** 16.07.2026 г.  
 > **Статус:** изпълнима пилотна спецификация с отделен регистър на решенията  
@@ -1405,7 +1408,8 @@ QEAA pilot, NFC signing и public-ledger anchoring не са MVP blockers.
 | Q-24 | P1 | Как се обработват смърт, настойничество, identity correction и legal incapacity? | manual institutional workflow; no automated assumption | revocation/legal lifecycle |
 | Q-25 | P1 | Къде се хоства production, какви sovereignty/DR constraints важат? | portable Kubernetes-compatible design; deployment unset | operations/TEE/DR |
 
-Подробният decision brief за всеки въпрос е в отделния файл `01_bg_open_eid_open_questions_v0.2.md`.
+Подробният decision brief за всеки въпрос е в
+[регистъра на отворените решения](open-questions-v0.2.md).
 
 ---
 

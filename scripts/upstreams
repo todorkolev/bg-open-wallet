@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+manifest="$repo_root/baseline/eu-digital-identity-wallet-repositories.json"
+org_path="upstream/eu-digital-identity-wallet"
+jobs="${UPSTREAM_JOBS:-8}"
+
+usage() {
+  cat <<'EOF'
+Usage: ./scripts/upstreams <command>
+
+Commands:
+  init       Initialize the submodules at the commits pinned by this repository.
+  update     Fetch each configured default branch and advance local checkouts.
+  status     Show submodule state and superproject gitlink changes.
+  verify     Validate manifest, .gitmodules, gitlinks, and clean worktrees.
+  add-all    Maintainer command: add every repository in the catalog as a submodule.
+
+Environment:
+  UPSTREAM_JOBS  Parallel jobs for init/update (default: 8).
+EOF
+}
+
+require_manifest() {
+  if [[ ! -f "$manifest" ]]; then
+    printf 'Missing manifest: %s\n' "$manifest" >&2
+    exit 1
+  fi
+}
+
+registered_path() {
+  local wanted="$1"
+  [[ -f "$repo_root/.gitmodules" ]] || return 1
+  git -C "$repo_root" config -f .gitmodules --get-regexp '^submodule\..*\.path$' 2>/dev/null \
+    | awk -v wanted="$wanted" '$2 == wanted { found=1 } END { exit !found }'
+}
+
+command_init() {
+  git -C "$repo_root" submodule sync --recursive
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" submodule update \
+    --init --recursive --depth 1 --jobs "$jobs"
+}
+
+command_update() {
+  git -C "$repo_root" submodule sync --recursive
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" submodule update \
+    --init --remote --recursive --depth 1 --jobs "$jobs"
+
+  printf '\nUpdated local checkouts. Review them before recording new gitlinks:\n'
+  git -C "$repo_root" status --short --ignore-submodules=dirty -- .gitmodules "$org_path"
+  git -C "$repo_root" diff --submodule=log -- .gitmodules "$org_path"
+  printf '\nTo record reviewed pins: git add %s\n' "$org_path"
+}
+
+command_status() {
+  git -C "$repo_root" submodule status --recursive
+
+  printf '\nSuperproject changes:\n'
+  git -C "$repo_root" status --short --ignore-submodules=dirty -- .gitmodules "$org_path"
+  git -C "$repo_root" diff --submodule=short -- .gitmodules "$org_path"
+  git -C "$repo_root" diff --cached --submodule=short -- .gitmodules "$org_path"
+}
+
+command_add_all() {
+  require_manifest
+  command -v jq >/dev/null 2>&1 || {
+    printf 'The add-all command requires jq.\n' >&2
+    exit 1
+  }
+
+  while IFS=$'\t' read -r path url branch; do
+    if registered_path "$path"; then
+      printf 'Already registered: %s\n' "$path"
+      continue
+    fi
+
+    if [[ -e "$repo_root/$path" ]]; then
+      printf 'Refusing to replace existing unregistered path: %s\n' "$path" >&2
+      exit 1
+    fi
+
+    printf 'Adding %s (%s)\n' "$path" "$branch"
+    GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" submodule add \
+      --depth 1 -b "$branch" "$url" "$path"
+
+    git -C "$repo_root" config -f .gitmodules "submodule.$path.branch" "$branch"
+    git -C "$repo_root" config -f .gitmodules "submodule.$path.shallow" true
+    git -C "$repo_root" config -f .gitmodules "submodule.$path.update" checkout
+  done < <(
+    jq -r '.repositories[] | [.path, .url, .default_branch] | @tsv' "$manifest"
+  )
+
+  git -C "$repo_root" add .gitmodules
+  printf '\nAll catalogued repositories are registered.\n'
+}
+
+command_verify() {
+  require_manifest
+  command -v jq >/dev/null 2>&1 || {
+    printf 'The verify command requires jq.\n' >&2
+    exit 1
+  }
+
+  local expected registered failures
+  expected="$(jq -r '.repository_count' "$manifest")"
+  registered="$(
+    git -C "$repo_root" config -f .gitmodules --get-regexp '^submodule\..*\.path$' \
+      | wc -l | tr -d ' '
+  )"
+  failures=0
+
+  if [[ "$expected" != "$registered" ]]; then
+    printf 'Count mismatch: manifest=%s .gitmodules=%s\n' "$expected" "$registered" >&2
+    failures=1
+  fi
+
+  while IFS=$'\t' read -r path expected_url expected_branch; do
+    if ! registered_path "$path"; then
+      printf 'Missing submodule registration: %s\n' "$path" >&2
+      failures=1
+      continue
+    fi
+
+    local actual_url actual_branch mode pinned head
+    actual_url="$(git -C "$repo_root" config -f .gitmodules --get "submodule.$path.url")"
+    actual_branch="$(git -C "$repo_root" config -f .gitmodules --get "submodule.$path.branch")"
+    mode="$(git -C "$repo_root" ls-files --stage -- "$path" | awk 'NR == 1 { print $1 }')"
+
+    [[ "$actual_url" == "$expected_url" ]] || {
+      printf 'URL mismatch: %s\n' "$path" >&2
+      failures=1
+    }
+    [[ "$actual_branch" == "$expected_branch" ]] || {
+      printf 'Branch mismatch: %s\n' "$path" >&2
+      failures=1
+    }
+    [[ "$mode" == "160000" ]] || {
+      printf 'Not a gitlink: %s (mode=%s)\n' "$path" "$mode" >&2
+      failures=1
+    }
+
+    if [[ -e "$repo_root/$path/.git" ]]; then
+      pinned="$(git -C "$repo_root" ls-files --stage -- "$path" | awk 'NR == 1 { print $2 }')"
+      head="$(git -C "$repo_root/$path" rev-parse HEAD)"
+      [[ "$pinned" == "$head" ]] || {
+        printf 'Checkout differs from gitlink: %s\n' "$path" >&2
+        failures=1
+      }
+      [[ -z "$(git -C "$repo_root/$path" status --porcelain)" ]] || {
+        printf 'Dirty submodule: %s\n' "$path" >&2
+        failures=1
+      }
+    else
+      printf 'Uninitialized submodule: %s\n' "$path" >&2
+      failures=1
+    fi
+  done < <(
+    jq -r '.repositories[] | [.path, .url, .default_branch] | @tsv' "$manifest"
+  )
+
+  git -C "$repo_root" diff --check
+  git -C "$repo_root" diff --cached --check
+
+  if [[ "$failures" -ne 0 ]]; then
+    exit 1
+  fi
+
+  printf 'Verified %s clean, initialized gitlinks.\n' "$expected"
+}
+
+case "${1:-}" in
+  init) command_init ;;
+  update) command_update ;;
+  status) command_status ;;
+  verify) command_verify ;;
+  add-all) command_add_all ;;
+  -h|--help|help|'') usage ;;
+  *)
+    printf 'Unknown command: %s\n\n' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
