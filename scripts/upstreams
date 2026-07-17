@@ -20,8 +20,15 @@ Commands:
   add-all    Maintainer command: add every repository in the catalog as a submodule.
 
 Environment:
-  UPSTREAM_JOBS  Parallel jobs for init/update (default: 8).
+  UPSTREAM_JOBS  Positive integer for parallel init/update jobs (default: 8).
 EOF
+}
+
+validate_jobs() {
+  if [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'UPSTREAM_JOBS must be a positive integer (received: %q).\n' "$jobs" >&2
+    exit 2
+  fi
 }
 
 require_manifest() {
@@ -39,21 +46,24 @@ registered_path() {
 }
 
 command_init() {
+  validate_jobs
   git -C "$repo_root" submodule sync --recursive
   GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" submodule update \
     --init --recursive --depth 1 --jobs "$jobs"
 }
 
 command_update() {
+  validate_jobs
   git -C "$repo_root" submodule sync --recursive
   GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" submodule update \
     --init --remote --depth 1 --jobs "$jobs"
 
-  # Materialize nested dependencies at the commits recorded by each updated
-  # top-level repository. Do not propagate --remote into third-party submodules.
+  # The top-level update can change a repository's nested .gitmodules. Refresh
+  # nested URLs after that update, then materialize exactly the recorded commits.
+  # Do not propagate --remote into third-party submodules.
   export BGOW_UPSTREAM_JOBS="$jobs"
   GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" submodule foreach --quiet \
-    'GIT_LFS_SKIP_SMUDGE=1 git submodule update --init --recursive --depth 1 --jobs "$BGOW_UPSTREAM_JOBS"'
+    'git submodule sync --recursive && GIT_LFS_SKIP_SMUDGE=1 git submodule update --init --recursive --checkout --depth 1 --jobs "$BGOW_UPSTREAM_JOBS"'
   unset BGOW_UPSTREAM_JOBS
 
   printf '\nUpdated local checkouts. Review them before recording new gitlinks:\n'

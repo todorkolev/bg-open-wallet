@@ -85,7 +85,7 @@ threat model и traceability.
 | [Q-15](reference/open-questions-v0.2.md#q-15--offline-freshness-и-risk-policy) | offline freshness by risk | 24h low-risk / 4h high-risk pilot |
 | [Q-16](reference/open-questions-v0.2.md#q-16--production-operator-slo-budget-и-incident-authority) | operator, SLO, budget, incident authority | pilot SLO; production unset |
 | [Q-17](reference/open-questions-v0.2.md#q-17--witnesses-и-measurement-governance) | witnesses и quorum | 2-of-3 across operator domains |
-| [Q-18](reference/open-questions-v0.2.md#q-18--договорен-пакет-към-qtsp) | mandatory QTSP contract clauses | SAD/SAM verification, project AER mapping, audit, incident, evidence export |
+| [Q-18](reference/open-questions-v0.2.md#q-18--договорен-пакет-към-qtsp) | mandatory QTSP contract clauses | contractually testable AER-to-SAM/SAD verification, audit, incident, evidence export; detached pilot AER alone is insufficient |
 | [Q-20](reference/open-questions-v0.2.md#q-20--стандартизиран-aersad-evidence-profile) | interoperable mapping на project AER към SAD/SCAL | AER не е SAD; detached project evidence mandatory, embedding off |
 | [Q-21](reference/open-questions-v0.2.md#q-21--b6-validation-service-и-цаис-еоп) | SVC-VAL scope и ЦАИС ЕОП | generic API + one sandbox adapter |
 | [Q-23](reference/open-questions-v0.2.md#q-23--ios-assurance-и-компенсаторни-мерки) | iOS compensating controls | source/dependency/provenance + binary transparency |

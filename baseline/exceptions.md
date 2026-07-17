@@ -28,6 +28,11 @@ owner: PENDING
 - Всеки operative exception изисква отделни `APPROVED` решения от Architecture,
   Security, Privacy/DPO, Legal и Certification. `N/A`, мълчаливо одобрение или
   общ project sign-off не заместват нито едно от петте решения.
+- `Evidence` следва immutable URI allowlist-а от
+  [`docs/evidence/README.md`](../docs/evidence/README.md#evidence-uri). При
+  свързване към traceability `Requirement/source` съдържа точния requirement
+  или source identifier, а `Scope` изброява всеки засегнат component/selector;
+  общо или несвързано изключение не е operative за реда.
 
 ## Approved exceptions
 

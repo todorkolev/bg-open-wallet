@@ -182,6 +182,10 @@ One-page Pilot Charter: cohort, use cases, data class, environments, support, en
 - minimum Android/iOS versions;
 - задължителен ли е StrongBox/Secure Enclave;
 - кои device/key attestation roots и verdicts се приемат;
+- кое evidence доказва приложимата LoA-High certification на поне един
+  WSCA/WSCD и как се пинова security level за всеки допълнителен keystore;
+- как се доказват per-keystore KA coverage, private-key protection/user control
+  и recovery authentication, независим от Wallet Unit/device;
 - policy за rooted/jailbroken/debug devices;
 - fallback за устройства без необходимия hardware profile;
 - supported device list или capability tiers.
@@ -200,7 +204,9 @@ Hardware-backed, StrongBox или Secure Enclave не са сами по себ�
 
 ### Необходими доказателства
 
-Device matrix, key-attestation samples, OS support lifetime, independent mobile assurance review.
+Device matrix, WSCA/WSCD certification mapping, per-keystore security-level and
+KA fixtures, independent-recovery negative tests, key-attestation samples, OS
+support lifetime and independent mobile assurance review.
 
 ---
 
@@ -221,7 +227,11 @@ Device matrix, key-attestation samples, OS support lifetime, independent mobile 
 
 ### Предложена стойност по подразбиране
 
-Един canonical PID record, изграден от authoritative adapters; ISO/IEC 18013-5 mdoc и SD-JWT VC по пинования ARF/PID Rulebook се генерират от същата versioned snapshot. SD-JWT-to-VCDM legal mapping остава недоказан до пинован профил и independent review. Ambiguous/partial match блокира issuance. Няма free-text manual override от оператор.
+Един canonical PID record, изграден от authoritative adapters; ISO/IEC 18013-5
+mdoc и SD-JWT VC по отделно пинованите ARF и PID Rulebook sources се генерират
+от същата versioned snapshot. SD-JWT-to-VCDM legal mapping остава недоказан до
+пинован профил и independent review. Ambiguous/partial match блокира issuance.
+Няма free-text manual override от оператор.
 
 ### Необходими доказателства
 
@@ -582,7 +592,11 @@ MoU/operating agreement, public keys, witness software reproducibility, equivoca
 
 ### Предложена стойност по подразбиране
 
-Без contractually testable AER verification и evidence export provider не влиза в production profile. Event commitments могат да са phased, но unauthorized-signature incident access не е опционален.
+Без contractually testable AER-to-SAM/SAD verification и evidence export provider
+не влиза в production profile. Detached AER от pilot/simulator flow е
+задължително project evidence, но сам по себе си не доказва, че QTSP е enforced
+authorization-а. Event commitments могат да са phased, но
+unauthorized-signature incident access не е опционален.
 
 ### Необходими доказателства
 
@@ -632,7 +646,11 @@ Certification report, card technical profile, QTSP statement, real-card mobile p
 
 ### Предложена стойност по подразбиране
 
-Detached, signed evidence package е задължително. Signature съдържа hash/reference само при договорен и interop-tested profile. Не се твърди, че нестандартен attribute е универсално съвместим.
+Detached, signed evidence package е задължително за всеки project flow.
+Signature съдържа hash/reference само при договорен и interop-tested profile.
+Production sole-control claim изисква отделно contractually testable
+AER-to-SAM/SAD mapping по Q-18; detached package сам не го доказва. Не се
+твърди, че нестандартен attribute е универсално съвместим.
 
 ### Необходими доказателства
 

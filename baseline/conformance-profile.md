@@ -68,6 +68,7 @@ synthetic-data prototyping.
 | Profile item | Candidate | Source class | Pilot enabled | Release enabled | Статус / blocker |
 |---|---|---|---|---|---|
 | Credential issuance | OpenID4VCI exact version/options | `OFFICIAL_GUIDANCE` | `PENDING` | no | Pin from the approved ARF/RI compatibility set |
+| PID data and encoding Rulebook | Observed PID Rulebook 1.6 at catalog commit `9b9bd9a…` | `OFFICIAL_GUIDANCE_CANDIDATE` | `PENDING` | no | Approve an immutable Rulebook release/commit and clause map; the ARF-repository pin does not pin the moved Rulebook |
 | Remote presentation | OpenID4VP exact version/options and DCQL | `OFFICIAL_GUIDANCE` | `PENDING` | no | Pin request/response, client identification and signed-request profiles |
 | High-assurance profile | OpenID4VC HAIP exact version | `OFFICIAL_GUIDANCE` | `PENDING` | no | Pin only after compatibility and source-of-norm review |
 | SD-JWT VC | Exact IETF revision/profile | `OFFICIAL_GUIDANCE` candidate | `PENDING` | no | Must document its relation to the W3C VCDM 1.1 format named by `LAW-EU-004` |
@@ -76,7 +77,7 @@ synthetic-data prototyping.
 | Wallet-to-wallet | Current EUDI TS plus ISO/IEC 18013-5 constraints | `OFFICIAL_GUIDANCE` candidate | `PENDING` | no | Pin accepted EUDI technical specification; do not infer from a moving `main` |
 | RP registration API/certificates | Regulation 2025/848 plus accepted EUDI TS | `EU_IMPLEMENTING_REGULATION` + `OFFICIAL_GUIDANCE_CANDIDATE` | `PENDING` | no | Separate access certificate and optional registration certificate profiles |
 | Status/trust | Exact EUDI/ETSI status and trust-list profiles | `PENDING` | `PENDING` | no | Exact sources, schemes, endpoints, privacy properties and freshness bounds are unresolved |
-| rQES | CSC 2.0 plus QTSP-specific profile | `STANDARD_INCORPORATED_BY_LAW` + `PENDING` QTSP contract profile | `PENDING` | no | QTSP, certificate, SAD/authorization and free-QES entitlement decisions pending |
+| rQES | CSC 2.0 plus QTSP-specific profile | `STANDARD_INCORPORATED_BY_LAW` + `PENDING` QTSP contract profile | `PENDING` | no | QTSP, certificate, SAD/authorization, contractually testable AER-to-SAM mapping and free-QES entitlement decisions pending; detached pilot AER alone is not production enforcement |
 
 ## Cryptographic profile
 
@@ -100,7 +101,7 @@ or release”, not that the underlying legal obligation disappears.
 
 | Capability | Pilot state | Release state | Blocker |
 |---|---|---|---|
-| PID issuance/activation/revocation | `PENDING` | disabled | PID rulebook, national provider, LoA-high evidence and lifecycle tests |
+| PID issuance/activation/revocation | `PENDING` | disabled | Approved PID Rulebook pin, national provider, LoA-high evidence, orthogonal activation/unit-state mapping and lifecycle tests |
 | Remote presentation | `PENDING` | disabled | Exact OpenID profile, RP authentication and transaction-log mapping |
 | Proximity/offline presentation | `PENDING` | disabled | ISO profiles, reader authentication and device matrix |
 | Wallet-to-wallet | `PENDING` | disabled | Accepted EUDI TS, reciprocal roles and log/dashboard behavior |
@@ -109,9 +110,9 @@ or release”, not that the underlying legal obligation disappears.
 | Dashboard, erasure and DPA report | `PENDING` | disabled | Complete Article 5a / Regulations 2024/2979 and 2024/2982 mapping |
 | RP registration and certificates | `PENDING` | disabled | National registrar/CA and Regulation 2025/848 profile |
 | RP-specific pseudonyms | `PENDING` | disabled | WebAuthn Level 2 conformance and privacy review |
-| QES for natural persons | `PENDING` | disabled | QTSP integration, entitlement/funding, certificate and evidence profile |
+| QES for natural persons | `PENDING` | disabled | QTSP integration, entitlement/funding, certificate, valid SAD and approved AER-to-SAM/authorization contract/evidence profile |
 | QEAA/public-source EAA | disabled | disabled | Explicit post-MVP scope decision and Regulation 2025/1569 mapping |
-| WUA/WIA and device attestation | `PENDING` | disabled | Reconcile current ARF structure, legal amendments and certification boundary; do not model WIA as a standalone production toggle by assumption |
+| WUA/WIA and device attestation | `PENDING` | disabled | Q-04 device matrix, LoA-High-certified WSCA/WSCD evidence, independent recovery authentication, per-keystore KA coverage, current ARF structure and certification boundary |
 | Zero-knowledge proofs | disabled | disabled | Accepted normative profile, privacy/security analysis and interoperability tests |
 | Transparency engine | research only | disabled | Project policy and privacy model; not a substitute for legal wallet logs or issuer status |
 

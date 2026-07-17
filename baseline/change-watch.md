@@ -40,6 +40,7 @@ analysis.
 | `CW-010` | `C1` | Regulation 2025/1567 and 2025/1566 | Remote-QSCD management and qualified identity-verification standards apply from 19.08.2027 | QTSP contract/profile selection or pre-application review | QES + Legal `PENDING` | 2026-07-17 | `PENDING` |
 | `CW-011` | `C1/C2` | `LAW-EU-031`–`LAW-EU-037` in [`legal-sources.md`](legal-sources.md) | Actor/scope mapping for QES certificates, validation, timestamps, preservation, QTSP and CAB duties | QTSP/validator architecture or contract decision | QES + Legal `PENDING` | 2026-07-17 | `PENDING` |
 | `CW-012` | `C2/C3` | Android/iOS/server RI release pages and dependency advisories | Compatible release set, security fixes and demo-to-production deltas | Dependency selection, upstream release or critical advisory | Platform owners `PENDING` | 2026-07-17 | `PENDING` |
+| `CW-013` | `C2` | [`GUIDE-EU-004`](legal-sources.md) — EUDI Attestation Rulebooks Catalog | PID Rulebook release/tag after observed 1.6, attribute/encoding/trust/revocation changes and compatibility with the selected ARF/standards profile | New Rulebook release/tag, changed PID clauses or approved profile selection | Credential + Interoperability `PENDING` | 2026-07-17 | `PENDING` |
 
 ## Review procedure
 

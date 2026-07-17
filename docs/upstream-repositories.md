@@ -47,8 +47,13 @@ snapshot на upstream metadata; думи като `compliant` в него не 
 
 ## Клониране и обновяване
 
-Локални prerequisites: Python 3.11+ за `./scripts/check-docs`, Git и `jq` за
-`./scripts/upstreams verify`/`add-all`.
+Локални prerequisites: Python 3.11+ и Ruby с `yaml` stdlib за
+`./scripts/check-docs`, Git и `jq` за `./scripts/upstreams verify`/`add-all`.
+`check-docs` работи и в shallow clone с неинициализирани submodules: current
+gitlinks, lock и catalog остават задължителни, а historical parent comparison
+се изпълнява само ако записаният commit object е наличен. Полето
+`candidate_commit_available_locally` описва baseline snapshot-а и не се
+преизчислява според случайния object cache на конкретен developer clone.
 
 ```bash
 # Възпроизвежда commit-ите, пиновани от главното repository

@@ -40,7 +40,7 @@ mindmap
 
 - Android и iOS wallet;
 - един PID issuer и един canonical PID attribute set;
-- ISO/IEC 18013-5 mdoc и SD-JWT VC по пинования ARF/PID Rulebook profile;
+- ISO/IEC 18013-5 mdoc и SD-JWT VC по отделно пинованите ARF и PID Rulebook sources;
   съответствието на втория profile с правната W3C VCDM 1.1 референция остава
   неустановено до пинован clause-level mapping и независим review;
 - remote presentation по OpenID4VP + пинован ISO/IEC 18013-7 profile и

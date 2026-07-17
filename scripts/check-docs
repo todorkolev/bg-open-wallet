@@ -12,7 +12,7 @@ import sys
 import tomllib
 import unicodedata
 from collections import Counter
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -25,6 +25,11 @@ COMPLIANCE_INDEX = ROOT / "docs/compliance/README.md"
 EXCEPTIONS = ROOT / "baseline/exceptions.md"
 UPSTREAM_INDEX = ROOT / "docs/upstream-repositories.md"
 BASELINE_INDEX = ROOT / "baseline/README.md"
+OPEN_QUESTIONS = ROOT / "docs/reference/open-questions-v0.2.md"
+DECISIONS_INDEX = ROOT / "docs/decisions.md"
+WORK_PACKAGES = ROOT / "docs/implementation-work-packages.md"
+ARCHITECTURE = ROOT / "docs/architecture.md"
+WORKFLOW_DIRECTORY = ROOT / ".github/workflows"
 
 EXPECTED_BASELINE = (
     "baseline/legal-sources.md",
@@ -103,6 +108,35 @@ EXCEPTION_FIELDS = (
 )
 
 SAFE_ARTIFACT_URI_SCHEMES = {"https", "urn", "oci"}
+IMPLEMENTATION_ARTIFACT_ROOTS = {
+    ".github",
+    "adapters",
+    "apps",
+    "infra",
+    "integration",
+    "packages",
+    "scripts",
+    "services",
+    "tools",
+}
+EVIDENCE_REGISTRY_FILES = {"README.md", "traceability.csv"}
+PLACEHOLDER_VALUES = {"", "—", "N/A", "PENDING", "TBC", "TBD", "TODO", "UNKNOWN"}
+COMPONENT_SELECTORS = {
+    "ALL-COMPONENTS",
+    "ALL-REPOS",
+    "ALL-SERVICES",
+    "ALL-WRITE-PATHS",
+    "CI",
+    "GOVERNANCE",
+    "KEY-BEARING-SERVICES",
+    "RELEASE",
+    "STATEFUL-SERVICES",
+}
+COORDINATOR_OWNED_PATHS = {
+    "docs/architecture/",
+    "docs/adr/",
+    "docs/decisions/",
+}
 
 PROVENANCE_CLASSES = {
     "EU": {"EU-LAW"},
@@ -155,10 +189,11 @@ def markdown_files() -> list[Path]:
 
 def authored_text_files() -> list[Path]:
     files = markdown_files()
+    files.extend(WORKFLOW_DIRECTORY.rglob("*.yml"))
+    files.extend(WORKFLOW_DIRECTORY.rglob("*.yaml"))
     files.extend(
         (
             ROOT / ".gitmodules",
-            ROOT / ".github/workflows/docs.yml",
             ROOT / "baseline/eu-digital-identity-wallet-repositories.json",
             ROOT / "baseline/versions.lock",
             ROOT / "docs/evidence/traceability.csv",
@@ -241,6 +276,211 @@ def validate_links(errors: list[str]) -> None:
                         f"{source.relative_to(ROOT)}: missing anchor #{expected} in "
                         f"{target.relative_to(ROOT)}"
                     )
+
+
+def validate_navigation(errors: list[str]) -> None:
+    """Require every authored Markdown page to be browsable from the root README."""
+
+    pages = set(markdown_files())
+    graph: dict[Path, set[Path]] = {page: set() for page in pages}
+    for source in pages:
+        text = strip_fenced_blocks(source.read_text(encoding="utf-8"))
+        for match in LINK_RE.finditer(text):
+            raw = (match.group(1) or match.group(2)).strip().strip("<>")
+            if raw.startswith(("http://", "https://", "mailto:", "tel:", "data:")):
+                continue
+            parsed = urlsplit(raw)
+            if not parsed.path:
+                continue
+            target = (source.parent / unquote(parsed.path)).resolve()
+            if target.is_dir():
+                target = target / "README.md"
+            if target in pages:
+                graph[source].add(target)
+
+    root = ROOT / "README.md"
+    reached = {root}
+    pending = [root]
+    while pending:
+        source = pending.pop()
+        for target in graph.get(source, set()) - reached:
+            reached.add(target)
+            pending.append(target)
+    for page in sorted(pages - reached):
+        errors.append(
+            f"{page.relative_to(ROOT)}: page is not reachable from README.md navigation"
+        )
+
+
+def catalog_component_ids(text: str, start_heading: str, end_heading: str) -> list[str]:
+    start = text.find(start_heading)
+    if start < 0:
+        return []
+    end = text.find(end_heading, start + len(start_heading))
+    section = text[start:] if end < 0 else text[start:end]
+    identifiers: list[str] = []
+    for line in section.splitlines():
+        cells = markdown_table_cells(line)
+        if not cells:
+            continue
+        identifiers.extend(
+            re.findall(r"\b(?:APP|SVC|ADP|PKG|OPS)-[A-Z0-9-]+\b", cells[0])
+        )
+    return identifiers
+
+
+def acceptance_ids_in_text(value: str) -> set[str]:
+    """Expand ACC-003–007 notation and collect individual acceptance IDs."""
+
+    result: set[str] = set()
+
+    def qualify_shorthand(match: re.Match[str]) -> str:
+        first, *rest = match.group(0).split("/")
+        return " ".join([first, *(f"ACC-{part}" for part in rest)])
+
+    value = re.sub(
+        r"ACC-\d{3}(?:[–-]\d{3})?(?:/\d{3}(?:[–-]\d{3})?)+",
+        qualify_shorthand,
+        value,
+    )
+
+    def expand(match: re.Match[str]) -> str:
+        first, last = (int(part) for part in match.groups())
+        if first <= last:
+            result.update(f"ACC-{number:03d}" for number in range(first, last + 1))
+        return " "
+
+    remainder = re.sub(r"ACC-(\d{3})\s*[–-]\s*(?:ACC-)?(\d{3})", expand, value)
+    result.update(re.findall(r"ACC-\d{3}", remainder))
+    return result
+
+
+def validate_document_model(errors: list[str]) -> None:
+    """Cross-check decision, component, workspace, and agent-work contracts."""
+
+    spec_text = SPEC.read_text(encoding="utf-8")
+    question_text = OPEN_QUESTIONS.read_text(encoding="utf-8")
+    decisions_text = DECISIONS_INDEX.read_text(encoding="utf-8")
+
+    question_ids = re.findall(r"^## (Q-\d{2})\b", question_text, re.MULTILINE)
+    spec_questions = re.findall(
+        r"^\|\s*(Q-\d{2})\s*\|\s*(P[0-2])\s*\|", spec_text, re.MULTILINE
+    )
+    decision_questions: list[tuple[str, str]] = []
+    priority = ""
+    for line in decisions_text.splitlines():
+        heading = re.match(r"^## (P[0-2])\b", line)
+        if heading:
+            priority = heading.group(1)
+            continue
+        row = re.match(r"^\|\s*\[(Q-\d{2})\]\(", line)
+        if row:
+            decision_questions.append((row.group(1), priority))
+
+    for label, identifiers in (
+        ("open question register", question_ids),
+        ("specification decision summary", [item[0] for item in spec_questions]),
+        ("decision index", [item[0] for item in decision_questions]),
+    ):
+        for identifier, count in sorted(Counter(identifiers).items()):
+            if count > 1:
+                errors.append(f"{label}: duplicate {identifier}")
+    expected_questions = {
+        f"Q-{number:02d}" for number in range(1, len(set(question_ids)) + 1)
+    }
+    if set(question_ids) != expected_questions:
+        errors.append("open question register: IDs must be contiguous from Q-01")
+    question_sets = {
+        "open question register": set(question_ids),
+        "specification decision summary": {item[0] for item in spec_questions},
+        "decision index": {item[0] for item in decision_questions},
+    }
+    canonical_questions = question_sets["open question register"]
+    for label, identifiers in question_sets.items():
+        if identifiers != canonical_questions:
+            missing = sorted(canonical_questions - identifiers)
+            extra = sorted(identifiers - canonical_questions)
+            errors.append(f"{label}: question coverage differs (missing={missing}, extra={extra})")
+    spec_priorities = dict(spec_questions)
+    decision_priorities = dict(decision_questions)
+    for identifier in sorted(canonical_questions):
+        if decision_priorities.get(identifier) != spec_priorities.get(identifier):
+            errors.append(
+                f"decision index: {identifier} priority differs from specification"
+            )
+
+    spec_components = catalog_component_ids(
+        spec_text, "### 6.1 Логически компоненти", "### 6.2 Репо/workspace структура"
+    )
+    architecture_text = ARCHITECTURE.read_text(encoding="utf-8")
+    architecture_components = catalog_component_ids(
+        architecture_text, "## Логически компоненти", "## Trust boundaries"
+    )
+    for label, identifiers in (
+        ("specification component catalog", spec_components),
+        ("architecture component catalog", architecture_components),
+    ):
+        duplicates = [item for item, count in Counter(identifiers).items() if count > 1]
+        if duplicates:
+            errors.append(f"{label}: duplicate IDs {sorted(duplicates)}")
+    if set(spec_components) != set(architecture_components):
+        errors.append("architecture component catalog differs from specification")
+
+    structure = re.search(
+        r"### 6\.2 Репо/workspace структура.*?```text\n(.*?)```",
+        spec_text,
+        re.DOTALL,
+    )
+    canonical_paths: set[str] = set()
+    if structure is None:
+        errors.append("specification: canonical workspace tree is missing")
+    else:
+        stack: dict[int, str] = {}
+        for line in structure.group(1).splitlines():
+            match = re.match(r"^((?:(?:│   |    ))*)(?:├──|└──) ([^\s]+/)$", line)
+            if not match:
+                continue
+            depth = len(match.group(1)) // 4
+            name = match.group(2)
+            path = name if depth == 0 else f"{stack.get(depth - 1, '')}{name}"
+            stack[depth] = path
+            canonical_paths.add(path)
+        leaf_paths = {
+            path
+            for path in canonical_paths
+            if not any(other != path and other.startswith(path) for other in canonical_paths)
+        }
+        package_text = WORK_PACKAGES.read_text(encoding="utf-8")
+        ownership: Counter[str] = Counter()
+        package_acceptance: set[str] = set()
+        for line in package_text.splitlines():
+            cells = markdown_table_cells(line)
+            if len(cells) != 4 or not re.fullmatch(r"`WP-\d{2}`", cells[0]):
+                continue
+            ownership.update(re.findall(r"`([^`]+/)`", cells[2]))
+            package_acceptance.update(acceptance_ids_in_text(cells[3]))
+        for path, count in sorted(ownership.items()):
+            if count > 1:
+                errors.append(f"work package catalog: {path} has {count} owners")
+        unknown_paths = set(ownership) - leaf_paths
+        if unknown_paths:
+            errors.append(
+                f"work package catalog: ownership paths absent from target tree {sorted(unknown_paths)}"
+            )
+        missing_paths = leaf_paths - set(ownership) - COORDINATOR_OWNED_PATHS
+        if missing_paths:
+            errors.append(
+                f"work package catalog: target leaves lack an owner {sorted(missing_paths)}"
+            )
+        if not COORDINATOR_OWNED_PATHS <= leaf_paths:
+            errors.append("coordinator-owned paths must be leaves in the target tree")
+        acceptance_ids = set(ACCEPTANCE_RE.findall(spec_text))
+        if package_acceptance != acceptance_ids:
+            errors.append(
+                "work package catalog: acceptance coverage differs from specification "
+                f"(missing={sorted(acceptance_ids - package_acceptance)}, "
+                f"extra={sorted(package_acceptance - acceptance_ids)})"
+            )
 
 
 def validate_fences(errors: list[str]) -> None:
@@ -356,6 +596,25 @@ def markdown_table_cells(line: str) -> list[str]:
     return [cell.strip() for cell in line.strip("|").split("|")]
 
 
+def parse_iso_date_or_datetime(value: str) -> date | None:
+    """Parse a complete ISO date or RFC 3339 timestamp without suffix tolerance."""
+
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            return None
+    if not re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})",
+        value,
+    ):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).date()
+    except ValueError:
+        return None
+
+
 def validate_controlled_document_source(
     value: str, number: int, errors: list[str]
 ) -> None:
@@ -387,45 +646,73 @@ def validate_controlled_document_source(
 def validate_artifact_uri(
     value: str,
     field: str,
-    number: int,
+    location: str,
     errors: list[str],
     *,
-    require_file: bool,
-) -> None:
+    repository_scope: str,
+) -> bool:
     """Validate a repository-relative or explicitly allowed artefact URI."""
 
-    if value == "PENDING" or any(char.isspace() for char in value):
-        errors.append(f"traceability.csv:{number}: invalid {field}")
-        return
+    if value in PLACEHOLDER_VALUES or any(char.isspace() for char in value):
+        errors.append(f"{location}: invalid {field}")
+        return False
 
     parsed = urlsplit(value)
     scheme = parsed.scheme.lower()
     if not scheme:
-        if parsed.netloc or not parsed.path:
-            errors.append(f"traceability.csv:{number}: invalid repository {field}")
-            return
-        artifact_path = (ROOT / unquote(parsed.path)).resolve()
+        decoded_path = unquote(parsed.path)
+        lexical = Path(decoded_path)
+        if (
+            parsed.netloc
+            or not decoded_path
+            or decoded_path in {".", "./"}
+            or lexical.is_absolute()
+            or any(part in {".", ".."} for part in lexical.parts)
+        ):
+            errors.append(f"{location}: invalid repository {field}")
+            return False
+        artifact_path = (ROOT / lexical).resolve()
         try:
-            artifact_path.relative_to(ROOT)
+            relative_artifact = artifact_path.relative_to(ROOT)
         except ValueError:
-            errors.append(f"traceability.csv:{number}: {field} escapes repository")
-            return
-        exists = artifact_path.is_file() if require_file else artifact_path.exists()
-        if not exists:
+            errors.append(f"{location}: {field} escapes repository")
+            return False
+        if artifact_path == ROOT or not artifact_path.is_file():
             errors.append(
-                f"traceability.csv:{number}: missing repository artefact {value!r}"
+                f"{location}: repository {field} must identify an existing file: "
+                f"{value!r}"
             )
-        return
+            return False
+        if repository_scope == "implementation":
+            if (
+                not relative_artifact.parts
+                or relative_artifact.parts[0] not in IMPLEMENTATION_ARTIFACT_ROOTS
+                or artifact_path.name == "README.md"
+            ):
+                errors.append(
+                    f"{location}: repository {field} is outside controlled "
+                    "implementation roots"
+                )
+                return False
+        elif repository_scope == "evidence":
+            if (
+                relative_artifact.parts[:2] != ("docs", "evidence")
+                or artifact_path.name in EVIDENCE_REGISTRY_FILES
+            ):
+                errors.append(
+                    f"{location}: repository {field} must identify a dedicated "
+                    "file below docs/evidence/"
+                )
+                return False
+        return True
 
     if scheme not in SAFE_ARTIFACT_URI_SCHEMES:
-        errors.append(
-            f"traceability.csv:{number}: unsafe {field} scheme {scheme!r}"
-        )
-        return
+        errors.append(f"{location}: unsafe {field} scheme {scheme!r}")
+        return False
     if scheme == "https":
         if not parsed.hostname or parsed.username or parsed.password:
-            errors.append(f"traceability.csv:{number}: malformed HTTPS {field}")
-            return
+            errors.append(f"{location}: malformed HTTPS {field}")
+            return False
         immutable_https = any(
             (
                 re.search(r"/commit/[0-9a-fA-F]{40}(?:/|$)", parsed.path),
@@ -438,14 +725,14 @@ def validate_artifact_uri(
         )
         if not immutable_https:
             errors.append(
-                f"traceability.csv:{number}: HTTPS {field} lacks an immutable "
+                f"{location}: HTTPS {field} lacks an immutable "
                 "commit, digest, run ID, or artifact ID"
             )
+            return False
     elif scheme == "urn":
         if not re.fullmatch(r"urn:sha256:[0-9a-fA-F]{64}", value):
-            errors.append(
-                f"traceability.csv:{number}: {field} URN must be urn:sha256:<digest>"
-            )
+            errors.append(f"{location}: {field} URN must be urn:sha256:<digest>")
+            return False
     elif scheme == "oci":
         if (
             not parsed.hostname
@@ -453,9 +740,9 @@ def validate_artifact_uri(
             or parsed.password
             or not re.search(r"@sha256:[0-9a-fA-F]{64}$", parsed.path)
         ):
-            errors.append(
-                f"traceability.csv:{number}: {field} OCI reference must be digest-pinned"
-            )
+            errors.append(f"{location}: {field} OCI reference must be digest-pinned")
+            return False
+    return True
 
 
 def validate_controlled_baseline(errors: list[str]) -> None:
@@ -468,7 +755,13 @@ def validate_controlled_baseline(errors: list[str]) -> None:
         return
 
     workspace = lock.get("workspace", {})
+    if not isinstance(workspace, dict):
+        errors.append("baseline/versions.lock: workspace must be a table")
+        return
     catalog_relative = workspace.get("catalog_path", "")
+    if not isinstance(catalog_relative, str) or not catalog_relative:
+        errors.append("baseline/versions.lock: workspace.catalog_path must be a path")
+        return
     catalog_path = (ROOT / catalog_relative).resolve()
     try:
         catalog_path.relative_to(ROOT)
@@ -479,6 +772,9 @@ def validate_controlled_baseline(errors: list[str]) -> None:
         catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         errors.append(f"{catalog_relative or 'catalog'}: cannot parse JSON: {exc}")
+        return
+    if not isinstance(catalog, dict):
+        errors.append(f"{catalog_relative}: catalog root must be a JSON object")
         return
 
     def digest(path: Path) -> str:
@@ -503,8 +799,12 @@ def validate_controlled_baseline(errors: list[str]) -> None:
             f"json={declared_count!r}, lock={locked_count!r}, actual={len(repositories)}"
         )
     discovered_at = catalog.get("discovered_at")
-    if not isinstance(discovered_at, str) or not discovered_at:
-        errors.append(f"{catalog_relative}: discovered_at is missing")
+    if (
+        not isinstance(discovered_at, str)
+        or "T" not in discovered_at
+        or parse_iso_date_or_datetime(discovered_at) is None
+    ):
+        errors.append(f"{catalog_relative}: discovered_at must be an RFC 3339 timestamp")
     if workspace.get("catalog_discovered_at") != discovered_at:
         errors.append(
             "baseline/versions.lock: catalog_discovered_at does not match catalog"
@@ -712,7 +1012,13 @@ def validate_controlled_baseline(errors: list[str]) -> None:
 
     upstream_ids: Counter[str] = Counter()
     upstream_paths: Counter[str] = Counter()
-    for index, upstream in enumerate(lock.get("upstream", []), 1):
+    upstream_entries = lock.get("upstream", [])
+    if not isinstance(upstream_entries, list) or not all(
+        isinstance(item, dict) for item in upstream_entries
+    ):
+        errors.append("baseline/versions.lock: upstream must be an array of tables")
+        upstream_entries = []
+    for index, upstream in enumerate(upstream_entries, 1):
         prefix = f"baseline/versions.lock upstream[{index}]"
         for field in (
             "id",
@@ -723,14 +1029,23 @@ def validate_controlled_baseline(errors: list[str]) -> None:
             "observed_commit_url",
             "usage",
         ):
-            if not upstream.get(field):
+            if (
+                not isinstance(upstream.get(field), str)
+                or not upstream[field].strip()
+            ):
                 errors.append(f"{prefix}: missing {field}")
-        upstream_ids[upstream.get("id", "")] += 1
-        upstream_paths[upstream.get("path", "")] += 1
-        path = upstream.get("path")
+        upstream_id_value = upstream.get("id", "")
+        upstream_id = upstream_id_value if isinstance(upstream_id_value, str) else ""
+        path_value = upstream.get("path", "")
+        path = path_value if isinstance(path_value, str) else ""
+        upstream_ids[upstream_id] += 1
+        upstream_paths[path] += 1
         if path not in catalog_paths:
             errors.append(f"{prefix}: path is not in the controlled catalog")
-        observed_commit = upstream.get("observed_commit", "")
+        observed_commit_value = upstream.get("observed_commit", "")
+        observed_commit = (
+            observed_commit_value if isinstance(observed_commit_value, str) else ""
+        )
         if not re.fullmatch(r"[0-9a-f]{40}", observed_commit):
             errors.append(f"{prefix}: observed_commit is not a full Git SHA")
         elif path in gitlinks and observed_commit != gitlinks[path]:
@@ -748,16 +1063,30 @@ def validate_controlled_baseline(errors: list[str]) -> None:
             errors.append(
                 f"{prefix}: observed_commit_url must be the exact repository commit URL"
             )
+        observed_commit_date = upstream.get("observed_commit_date", "")
+        if (
+            not isinstance(observed_commit_date, str)
+            or "T" not in observed_commit_date
+            or parse_iso_date_or_datetime(observed_commit_date) is None
+        ):
+            errors.append(f"{prefix}: observed_commit_date must be an RFC 3339 timestamp")
         candidate_commit = upstream.get("candidate_release_commit")
         if candidate_commit:
-            if not re.fullmatch(r"[0-9a-f]{40}", candidate_commit):
+            if not isinstance(candidate_commit, str) or not re.fullmatch(
+                r"[0-9a-f]{40}", candidate_commit
+            ):
                 errors.append(f"{prefix}: candidate_release_commit is not a full Git SHA")
-            candidate_url = upstream.get("candidate_release_commit_url", "")
-            expected_candidate_url = f"{repository_url}/commit/{candidate_commit}"
-            if candidate_url != expected_candidate_url:
+            else:
+                candidate_url = upstream.get("candidate_release_commit_url", "")
+                expected_candidate_url = f"{repository_url}/commit/{candidate_commit}"
+                if candidate_url != expected_candidate_url:
+                    errors.append(
+                        f"{prefix}: candidate_release_commit_url must be the exact "
+                        "repository commit URL"
+                    )
+            if not isinstance(upstream.get("candidate_commit_available_locally"), bool):
                 errors.append(
-                    f"{prefix}: candidate_release_commit_url must be the exact "
-                    "repository commit URL"
+                    f"{prefix}: candidate_commit_available_locally must be boolean"
                 )
         if upstream.get("candidate_commit_available_locally") is False:
             if upstream.get("candidate_verification") != "PENDING":
@@ -778,18 +1107,6 @@ def validate_controlled_baseline(errors: list[str]) -> None:
                 errors.append(f"{prefix}: observed commit is unavailable in local checkout")
             elif upstream.get("observed_commit_date") != date_output.stdout.strip():
                 errors.append(f"{prefix}: observed_commit_date is stale")
-        if candidate_commit and (worktree / ".git").exists():
-            candidate_exists = subprocess.run(
-                ["git", "-C", str(worktree), "cat-file", "-e", f"{candidate_commit}^{{commit}}"],
-                check=False,
-                capture_output=True,
-                text=True,
-            ).returncode == 0
-            declared_available = upstream.get("candidate_commit_available_locally")
-            if declared_available is not candidate_exists:
-                errors.append(
-                    f"{prefix}: candidate_commit_available_locally is stale"
-                )
     for upstream_id, count in sorted(upstream_ids.items()):
         if upstream_id and count > 1:
             errors.append(f"baseline/versions.lock: duplicate upstream id {upstream_id!r}")
@@ -797,14 +1114,26 @@ def validate_controlled_baseline(errors: list[str]) -> None:
         if path and count > 1:
             errors.append(f"baseline/versions.lock: duplicate selected path {path!r}")
 
-    standard_ids = [item.get("id", "") for item in lock.get("standard", [])]
+    standard_entries = lock.get("standard", [])
+    if not isinstance(standard_entries, list) or not all(
+        isinstance(item, dict) for item in standard_entries
+    ):
+        errors.append("baseline/versions.lock: standard must be an array of tables")
+        standard_entries = []
+    standard_ids = [
+        item.get("id", "") if isinstance(item.get("id", ""), str) else ""
+        for item in standard_entries
+    ]
     for standard_id, count in sorted(Counter(standard_ids).items()):
         if not standard_id:
             errors.append("baseline/versions.lock: standard is missing id")
         elif count > 1:
             errors.append(f"baseline/versions.lock: duplicate standard id {standard_id!r}")
 
-    observed_parent = workspace.get("observed_parent_commit", "")
+    observed_parent_value = workspace.get("observed_parent_commit", "")
+    observed_parent = (
+        observed_parent_value if isinstance(observed_parent_value, str) else ""
+    )
     if not re.fullmatch(r"[0-9a-f]{40}", observed_parent):
         errors.append("baseline/versions.lock: observed_parent_commit is not a full Git SHA")
     else:
@@ -814,9 +1143,7 @@ def validate_controlled_baseline(errors: list[str]) -> None:
             capture_output=True,
             text=True,
         )
-        if parent_exists.returncode:
-            errors.append("baseline/versions.lock: observed_parent_commit is unavailable")
-        else:
+        if not parent_exists.returncode:
             parent_tree = git_output(
                 ["ls-tree", "-r", observed_parent],
                 errors,
@@ -841,8 +1168,16 @@ def validate_controlled_baseline(errors: list[str]) -> None:
     ):
         errors.append("baseline/versions.lock: tooling must be an array of tables")
         tooling = []
-    tooling_ids = Counter(item.get("id", "") for item in tooling)
-    tooling_repositories = Counter(item.get("repository", "") for item in tooling)
+    tooling_ids = Counter(
+        item.get("id", "") if isinstance(item.get("id", ""), str) else ""
+        for item in tooling
+    )
+    tooling_repositories = Counter(
+        item.get("repository", "")
+        if isinstance(item.get("repository", ""), str)
+        else ""
+        for item in tooling
+    )
     for tooling_id, count in sorted(tooling_ids.items()):
         if not tooling_id:
             errors.append("baseline/versions.lock: tooling entry is missing id")
@@ -873,21 +1208,81 @@ def validate_controlled_baseline(errors: list[str]) -> None:
             errors.append(f"{prefix}: commit must be a full lowercase Git SHA")
         tooling_by_repository[action_name] = item
 
-    workflow_text = (ROOT / ".github/workflows/docs.yml").read_text(encoding="utf-8")
-    workflow_uses = re.findall(
-        r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", workflow_text, re.MULTILINE
+    workflow_paths = sorted(
+        set(WORKFLOW_DIRECTORY.rglob("*.yml"))
+        | set(WORKFLOW_DIRECTORY.rglob("*.yaml"))
     )
+    workflow_uses: list[tuple[Path, str]] = []
+    ruby_workflow_reader = (
+        "require 'yaml'; begin; content=File.read(ARGV.fetch(0)); begin; "
+        "root=YAML.safe_load(content, aliases: true); rescue ArgumentError; "
+        "root=YAML.safe_load(content, [], [], true); end; rescue Psych::SyntaxError => error; "
+        "warn(error.message); exit(2); end; "
+        "walk=nil; walk=lambda do |node|; case node; when Hash; "
+        "node.each { |key,value| puts(value) if key.to_s == 'uses'; walk.call(value) }; "
+        "when Array; node.each { |value| walk.call(value) }; end; end; walk.call(root)"
+    )
+    for workflow_path in workflow_paths:
+        try:
+            yaml_check = subprocess.run(
+                [
+                    "ruby",
+                    "-e",
+                    ruby_workflow_reader,
+                    str(workflow_path),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        except OSError as exc:
+            errors.append(f"workflow YAML parser is unavailable: {exc}")
+            break
+        if yaml_check.returncode:
+            detail_lines = (yaml_check.stderr or yaml_check.stdout).strip().splitlines()
+            detail = detail_lines[-1] if detail_lines else "unknown YAML parser error"
+            errors.append(
+                f"{workflow_path.relative_to(ROOT)}: invalid YAML: {detail}"
+            )
+            continue
+        workflow_uses.extend(
+            (workflow_path, token) for token in yaml_check.stdout.splitlines()
+        )
+
+    docs_workflow = ROOT / ".github/workflows/docs.yml"
+    docs_workflow_text = docs_workflow.read_text(encoding="utf-8")
+    workflow_filter_count = len(
+        re.findall(
+            r"^\s*-\s*[\"']?\.github/workflows/\*\*[\"']?\s*$",
+            docs_workflow_text,
+            re.MULTILINE,
+        )
+    )
+    if workflow_filter_count != 2:
+        errors.append(
+            ".github/workflows/docs.yml: push and pull_request must watch "
+            ".github/workflows/**"
+        )
     used_actions: Counter[str] = Counter()
-    for token in workflow_uses:
-        token = token.strip('"\'')
+    for workflow_path, token in workflow_uses:
+        location = str(workflow_path.relative_to(ROOT))
+        if token.startswith("./"):
+            if not (ROOT / token).exists():
+                errors.append(f"{location}: missing local action/workflow {token!r}")
+            continue
         match = re.fullmatch(r"([^@\s]+)@([^@\s]+)", token)
         if not match:
             errors.append(
-                ".github/workflows/docs.yml: every uses entry must be a registered "
+                f"{location}: every uses entry must be a local path or registered "
                 f"action pinned by full Git SHA: {token!r}"
             )
             continue
-        repository, commit = match.groups()
+        action_path, commit = match.groups()
+        path_parts = action_path.split("/")
+        if len(path_parts) < 2:
+            errors.append(f"{location}: malformed external action {action_path!r}")
+            continue
+        repository = "/".join(path_parts[:2])
         action = tooling_by_repository.get(repository)
         if action is None:
             errors.append(
@@ -897,21 +1292,21 @@ def validate_controlled_baseline(errors: list[str]) -> None:
         used_actions[repository] += 1
         if not re.fullmatch(r"[0-9a-f]{40}", commit):
             errors.append(
-                f".github/workflows/docs.yml: {repository!r} is not pinned by full SHA"
+                f"{location}: {repository!r} is not pinned by full SHA"
             )
         if commit != action.get("commit"):
             errors.append(
-                f".github/workflows/docs.yml: action pin for {repository!r} "
+                f"{location}: action pin for {repository!r} "
                 "does not match baseline/versions.lock"
             )
     for repository in sorted(set(tooling_by_repository) - set(used_actions)):
         errors.append(
-            f".github/workflows/docs.yml: controlled action {repository!r} is unused"
+            f".github/workflows: controlled action {repository!r} is unused"
         )
 
 
-def approved_exception_ids(errors: list[str]) -> set[str]:
-    operative: set[str] = set()
+def approved_exception_ids(errors: list[str]) -> dict[str, tuple[str, str]]:
+    operative: dict[str, tuple[str, str]] = {}
     lines = EXCEPTIONS.read_text(encoding="utf-8").splitlines()
     header_line = next(
         (
@@ -969,6 +1364,14 @@ def approved_exception_ids(errors: list[str]) -> set[str]:
                 "Architecture, Security, Privacy/DPO, Legal, and Certification approval"
             )
             continue
+        if not validate_artifact_uri(
+            cells[6],
+            "Evidence",
+            f"baseline/exceptions.md:{number}",
+            errors,
+            repository_scope="evidence",
+        ):
+            continue
         try:
             expiry = date.fromisoformat(expires)
         except ValueError:
@@ -979,7 +1382,7 @@ def approved_exception_ids(errors: list[str]) -> set[str]:
         if expiry < date.today():
             errors.append(f"baseline/exceptions.md:{number}: approved exception has expired")
             continue
-        operative.add(exception_id)
+        operative[exception_id] = (cells[1], cells[2])
     for exception_id, count in sorted(exception_counts.items()):
         if count > 1:
             errors.append(
@@ -1009,6 +1412,13 @@ def validate_traceability(errors: list[str]) -> None:
                 row[field] = ""
 
     spec_text = SPEC.read_text(encoding="utf-8")
+    component_ids = set(
+        catalog_component_ids(
+            spec_text,
+            "### 6.1 Логически компоненти",
+            "### 6.2 Репо/workspace структура",
+        )
+    )
     definition_pairs = SOURCE_LABEL_RE.findall(spec_text)
     definition_pairs.extend(INC_SOURCE_LABEL_RE.findall(spec_text))
     definition_counts = Counter(requirement_id for requirement_id, _ in definition_pairs)
@@ -1177,12 +1587,41 @@ def validate_traceability(errors: list[str]) -> None:
         if row["status"] not in STATUSES:
             errors.append(f"traceability.csv:{number}: invalid status {row['status']!r}")
         if row["status"] in OWNED_CONTROL_STATUSES:
-            for field in ("owner", "control_id"):
-                if row[field].strip() in {"", "PENDING"}:
+            for field in ("owner", "component_id", "control_id"):
+                if row[field].strip().upper() in PLACEHOLDER_VALUES:
                     errors.append(
                         f"traceability.csv:{number}: {row['status']} requires "
-                        f"non-PENDING {field}"
+                        f"resolved {field}"
                     )
+        if row["status"] in {"IMPLEMENTED", "VERIFIED", "COMPLIANT", "DEVIATION"}:
+            for field in (
+                "source_clause",
+                "applicability",
+                "interpretation",
+                "component_id",
+                "control_id",
+                "owner",
+            ):
+                if row[field].strip().upper() in PLACEHOLDER_VALUES:
+                    errors.append(
+                        f"traceability.csv:{number}: {row['status']} requires "
+                        f"resolved {field}"
+                    )
+        if row["status"] == "NOT_APPLICABLE":
+            for field in ("source_clause", "applicability", "interpretation"):
+                if row[field].strip().upper() in PLACEHOLDER_VALUES:
+                    errors.append(
+                        f"traceability.csv:{number}: NOT_APPLICABLE requires resolved {field}"
+                    )
+        component_tokens = {
+            token.strip() for token in row["component_id"].split(";") if token.strip()
+        }
+        unknown_components = component_tokens - component_ids - COMPONENT_SELECTORS
+        if unknown_components:
+            errors.append(
+                f"traceability.csv:{number}: unknown component/selector "
+                f"{sorted(unknown_components)}"
+            )
         if row["norm_class"] in {
             "EU-LAW",
             "BG-LAW",
@@ -1212,6 +1651,8 @@ def validate_traceability(errors: list[str]) -> None:
             controlled_source_class = "EUDI-TS"
         elif row["source_reference"] == "GUIDE-EU-003":
             controlled_source_class = "TEST-GUIDANCE"
+        elif row["source_reference"] == "GUIDE-EU-004":
+            controlled_source_class = "ARF"
         elif row["source_reference"].startswith("BG-DRAFT-"):
             controlled_source_class = "OPEN-ASSUMPTION"
         if controlled_source_class and row["norm_class"] != controlled_source_class:
@@ -1263,27 +1704,29 @@ def validate_traceability(errors: list[str]) -> None:
             validate_artifact_uri(
                 implementation_uri,
                 "implementation_uri",
-                number,
+                f"traceability.csv:{number}",
                 errors,
-                require_file=False,
+                repository_scope="implementation",
             )
         if row["status"] in {"COMPLIANT", "NOT_APPLICABLE"}:
-            if row["reviewer"].strip() in {"", "PENDING"} or not row["reviewed_at"]:
+            if (
+                row["reviewer"].strip().upper() in PLACEHOLDER_VALUES
+                or not row["reviewed_at"]
+            ):
                 errors.append(
                     f"traceability.csv:{number}: {row['status']} requires reviewer and reviewed_at"
                 )
             if row["reviewed_at"]:
-                try:
-                    reviewed_date = date.fromisoformat(row["reviewed_at"][:10])
-                except ValueError:
+                reviewed_date = parse_iso_date_or_datetime(row["reviewed_at"])
+                if reviewed_date is None:
                     errors.append(
-                        f"traceability.csv:{number}: reviewed_at must start with ISO date"
+                        f"traceability.csv:{number}: reviewed_at must be a complete ISO "
+                        "date or RFC 3339 timestamp"
                     )
-                else:
-                    if reviewed_date > date.today():
-                        errors.append(
-                            f"traceability.csv:{number}: reviewed_at cannot be in the future"
-                        )
+                elif reviewed_date > date.today():
+                    errors.append(
+                        f"traceability.csv:{number}: reviewed_at cannot be in the future"
+                    )
             if not (row["test_result_uri"] or row["manual_evidence_uri"]):
                 errors.append(
                     f"traceability.csv:{number}: {row['status']} requires evidence URI"
@@ -1303,7 +1746,11 @@ def validate_traceability(errors: list[str]) -> None:
             if not value:
                 continue
             validate_artifact_uri(
-                value, field, number, errors, require_file=True
+                value,
+                field,
+                f"traceability.csv:{number}",
+                errors,
+                repository_scope="evidence",
             )
         if row["norm_class"] == "OPEN-ASSUMPTION" and row["status"] == "COMPLIANT":
             errors.append(
@@ -1322,11 +1769,38 @@ def validate_traceability(errors: list[str]) -> None:
     for number, row in enumerate(rows, 2):
         if row["status"] != "DEVIATION":
             continue
-        if row["deviation_id"] not in operative_exceptions:
+        deviation_id = row["deviation_id"]
+        if deviation_id not in operative_exceptions:
             errors.append(
                 f"traceability.csv:{number}: deviation_id is not an approved, "
                 "non-expired exception"
             )
+        else:
+            requirement_source, scope = operative_exceptions[deviation_id]
+
+            def contains_identifier(value: str, identifier: str) -> bool:
+                return re.search(
+                    rf"(?<![A-Z0-9-]){re.escape(identifier)}(?![A-Z0-9-])", value
+                ) is not None
+
+            if not (
+                contains_identifier(requirement_source, row["requirement_id"])
+                or contains_identifier(requirement_source, row["source_reference"])
+            ):
+                errors.append(
+                    f"traceability.csv:{number}: exception {deviation_id} does not bind "
+                    "the requirement or source"
+                )
+            unbound_components = sorted(
+                token
+                for token in row["component_id"].split(";")
+                if token and not contains_identifier(scope, token)
+            )
+            if unbound_components:
+                errors.append(
+                    f"traceability.csv:{number}: exception {deviation_id} scope omits "
+                    f"{unbound_components}"
+                )
         if row["norm_class"] in {"EU-LAW", "BG-LAW"}:
             errors.append(
                 f"traceability.csv:{number}: a legal obligation cannot be waived by deviation"
@@ -1341,9 +1815,11 @@ def main() -> int:
 
     validate_controlled_baseline(errors)
     validate_links(errors)
+    validate_navigation(errors)
     validate_fences(errors)
     validate_mermaid(errors)
     validate_text_format(errors)
+    validate_document_model(errors)
     validate_traceability(errors)
 
     shell_check = subprocess.run(

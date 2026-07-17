@@ -22,8 +22,13 @@
 
 `implementation_uri` стои между `control_id` и `test_id`. Полето е празно при
 `NOT_ASSESSED`/`PLANNED`, но е задължително за `IMPLEMENTED`, `VERIFIED` и
-`COMPLIANT` и сочи точния versioned code, configuration или deployment
-artefact, който реализира control-а.
+`COMPLIANT` и сочи точния versioned **file** за code, configuration или
+deployment artefact, който реализира control-а. Repository root, директория,
+`.`/`..` path segment и URL без immutable locator не са implementation
+evidence. Локален `implementation_uri` е под `.github/`, `apps/`, `services/`,
+`adapters/`, `packages/`, `infra/`, `integration/`, `tools/` или `scripts/` и
+не може да е generic `README.md`; controlled baseline/specification input не се
+представя като имплементация.
 
 ## Клас на нормата
 
@@ -40,6 +45,11 @@ artefact, който реализира control-а.
 | `PROJECT-POLICY` | По-строго или допълнително проектно решение в съществуващ контролиран `docs/` или `baseline/` файл. |
 | `CONTRACT` | Изискване към външен доставчик или QTSP с контролиран identifier `CONTRACT-[A-Z0-9-]+`; `CONTRACT-PENDING` е допустим само при `NOT_ASSESSED`/`PLANNED`. |
 | `OPEN-ASSUMPTION` | Временна стойност от контролиран `docs/`/`baseline/` файл или регистриран `BG-DRAFT-*` source; не е нормативно твърдение. |
+
+Moved artefact не наследява repository pin мълчаливо. PID Rulebook се
+класифицира като `ARF`, защото самият документ е ARF Annex 3.01, но използва
+отделния `GUIDE-EU-004` source reference и catalog commit; `GUIDE-EU-001` покрива
+само пинования architecture-and-reference-framework repository artefact.
 
 Един проектен ред може да има повече от един източник. В такъв случай се
 добавят отделни traceability редове със същия `requirement_id` и различен
@@ -64,7 +74,7 @@ stateDiagram-v2
 | Статус | Минимално условие |
 |---|---|
 | `NOT_ASSESSED` | Изискването е регистрирано, но mapping-ът не е прегледан. |
-| `PLANNED` | Има owner, component/control и планиран test/evidence. |
+| `PLANNED` | Има owner, canonical component/selector, control и планиран test/evidence. |
 | `IMPLEMENTED` | Има проверим `implementation_uri`, но независимата проверка не е завършила. |
 | `VERIFIED` | Има `implementation_uri`, пинованият тест е успешен и evidence artefact-ът е проверим. |
 | `COMPLIANT` | Има `implementation_uri`; приложимостта и evidence са прегледани от посочен reviewer. Това не замества CAB certification. |
@@ -76,11 +86,15 @@ stateDiagram-v2
 1. Всеки нормативен ред сочи точна клауза, immutable версия и дата на
    приложимост; заглавие на акт без член/приложение не е достатъчно.
 2. `PLANNED`, `IMPLEMENTED`, `VERIFIED`, `COMPLIANT` и `DEVIATION` изискват
-   named owner и non-`PENDING` `control_id`. `IMPLEMENTED`, `VERIFIED` и
-   `COMPLIANT` изискват допълнително точен `implementation_uri`;
+   named owner, canonical non-placeholder `component_id` и non-`PENDING`
+   `control_id`. `IMPLEMENTED`, `VERIFIED`, `COMPLIANT` и `DEVIATION` не могат
+   да запазят placeholder в clause/applicability/interpretation полетата.
+   `IMPLEMENTED`, `VERIFIED` и `COMPLIANT` изискват допълнително точен
+   `implementation_uri`.
    component/control label сам по себе си не доказва имплементация.
-3. `COMPLIANT` и `NOT_APPLICABLE` изискват `reviewer`, ISO `reviewed_at` и поне
-   един immutable evidence URI. `COMPLIANT` изисква и `APPROVED` legal,
+3. `COMPLIANT` и `NOT_APPLICABLE` изискват `reviewer`, пълна ISO дата или RFC
+   3339 timestamp в `reviewed_at` и поне един immutable evidence URI.
+   `COMPLIANT` изисква и `APPROVED` legal,
    version и conformance baseline gates. AI agent може да подготви mapping, но
    не е reviewer.
 4. `VERIFIED` изисква тестов резултат или manual evidence с digest/provenance;
@@ -105,7 +119,8 @@ stateDiagram-v2
 ## Evidence URI
 
 До създаване на immutable evidence store се използват repo-relative URI към
-съществуващи versioned test fixtures и reports. Външни artefact URI се допускат
+dedicated versioned artefact под `docs/evidence/`; самите `README.md` и
+`traceability.csv` са регистри, не evidence. Външни artefact URI се допускат
 само с безопасен allowlist: credential-free `https://` permalink с 40-hex
 `/commit/`, content digest, числов `/runs/<id>` или `/artifacts/<id>`;
 `urn:sha256:<digest>`; или digest-pinned
@@ -114,3 +129,17 @@ stateDiagram-v2
 evidence трябва да включва digest, provenance, environment, build identifier и
 timestamp и не трябва да съдържа credential payload или identity-derived
 identifier.
+
+Същият URI allowlist важи за колоната `Evidence` на operative exception. Такъв
+exception е свързан с traceability ред само ако `Requirement/source` посочва
+точния requirement или source identifier и `Scope` съдържа всеки засегнат
+component/selector.
+
+## Component selectors
+
+`component_id` използва ID от [каноничния component
+catalog](../reference/specification-v0.2.md#61-логически-компоненти) или следния
+контролиран selector: `ALL-COMPONENTS`, `ALL-REPOS`, `ALL-SERVICES`,
+`ALL-WRITE-PATHS`, `KEY-BEARING-SERVICES`, `STATEFUL-SERVICES`, `CI`, `RELEASE`
+или `GOVERNANCE`. Множество стойности се разделят с `;`. Platform/operations
+компонентът е `OPS-PLATFORM`; краткото `OPS` не е отделен component ID.

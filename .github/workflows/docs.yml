@@ -10,7 +10,7 @@ on:
       - "scripts/check-docs"
       - "scripts/upstreams"
       - "upstream/**"
-      - ".github/workflows/docs.yml"
+      - ".github/workflows/**"
   push:
     branches:
       - main
@@ -22,7 +22,7 @@ on:
       - "scripts/check-docs"
       - "scripts/upstreams"
       - "upstream/**"
-      - ".github/workflows/docs.yml"
+      - ".github/workflows/**"
 
 permissions:
   contents: read
