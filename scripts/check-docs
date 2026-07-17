@@ -18,18 +18,42 @@ from urllib.parse import unquote, urlsplit
 
 
 ROOT = Path(__file__).resolve().parent.parent
-SPEC = ROOT / "docs/reference/specification-v0.2.md"
+REQUIREMENT_CATALOGS = (
+    ROOT / "docs/requirements/wallet.md",
+    ROOT / "docs/requirements/services.md",
+    ROOT / "docs/requirements/cross-cutting.md",
+    ROOT / "docs/requirements/incidents.md",
+)
+ACCEPTANCE_CRITERIA = ROOT / "docs/acceptance-criteria.md"
 TRACEABILITY = ROOT / "docs/evidence/traceability.csv"
 GAP_ASSESSMENT = ROOT / "docs/compliance/gap-assessment-2026-07-17.md"
 COMPLIANCE_INDEX = ROOT / "docs/compliance/README.md"
 EXCEPTIONS = ROOT / "baseline/exceptions.md"
 UPSTREAM_INDEX = ROOT / "docs/upstream-repositories.md"
 BASELINE_INDEX = ROOT / "baseline/README.md"
-OPEN_QUESTIONS = ROOT / "docs/reference/open-questions-v0.2.md"
 DECISIONS_INDEX = ROOT / "docs/decisions.md"
 WORK_PACKAGES = ROOT / "docs/implementation-work-packages.md"
 ARCHITECTURE = ROOT / "docs/architecture.md"
+INTERFACES = ROOT / "docs/interfaces-and-contracts.md"
+OVERVIEW = ROOT / "docs/overview.md"
+RISKS = ROOT / "docs/risks.md"
+JOURNEYS = ROOT / "docs/user-journeys.md"
 WORKFLOW_DIRECTORY = ROOT / ".github/workflows"
+
+EXPECTED_REQUIREMENT_IDS = (
+    {f"WAL-{number:03d}" for number in range(1, 28)}
+    | {f"SRV-{number:03d}" for number in range(1, 21)}
+    | {f"INC-{number:03d}" for number in range(1, 8)}
+    | {f"GOV-{number:03d}" for number in range(1, 4)}
+    | {"DAT-001", "SEC-001", "SUP-001", "OPS-001"}
+)
+EXPECTED_REQUIREMENT_COUNT = len(EXPECTED_REQUIREMENT_IDS)
+EXPECTED_ACCEPTANCE_COUNT = 44
+EXPECTED_QUESTION_COUNT = 27
+EXPECTED_CONTRACT_COUNT = 21
+EXPECTED_SUCCESS_COUNT = 12
+EXPECTED_RISK_COUNT = 20
+EXPECTED_JOURNEY_COUNT = 13
 
 EXPECTED_BASELINE = (
     "baseline/legal-sources.md",
@@ -154,22 +178,55 @@ LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(([^)]+)\)|!\[[^\]]*\]\(([^)]+)\)")
 HEADING_RE = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$", re.MULTILINE)
 REQUIREMENT_FAMILIES = "WAL|SRV|INC|GOV|DAT|SEC|SUP|OPS"
 REQUIREMENT_RE = re.compile(
-    rf"^\|\s*((?:{REQUIREMENT_FAMILIES})-\d{{3}})\s*\|", re.MULTILINE
+    rf'^\|\s*<a id="(?:wal|srv|inc|gov|dat|sec|sup|ops)-\d{{3}}"></a>\s*'
+    rf"((?:{REQUIREMENT_FAMILIES})-\d{{3}})\s*\|",
+    re.MULTILINE,
 )
 SOURCE_LABEL_RE = re.compile(
-    r"^\|\s*((?:(?:WAL|SRV|GOV|DAT|SEC|SUP|OPS)-\d{3}))\s*\|"
+    r'^\|\s*<a id="(?:wal|srv|gov|dat|sec|sup|ops)-\d{3}"></a>\s*'
+    r"((?:(?:WAL|SRV|GOV|DAT|SEC|SUP|OPS)-\d{3}))\s*\|"
     r"[^|\n]*\|\s*`([^`]+)`\s*\|",
     re.MULTILINE,
 )
 INC_SOURCE_LABEL_RE = re.compile(
-    r"^\|\s*(INC-\d{3})\s*\|\s*`([^`]+)`\s*\|", re.MULTILINE
+    r'^\|\s*<a id="inc-\d{3}"></a>\s*(INC-\d{3})\s*\|'
+    r"\s*`([^`]+)`\s*\|",
+    re.MULTILINE,
 )
-ACCEPTANCE_RE = re.compile(r"^\|\s*(ACC-\d{3})\s*\|", re.MULTILINE)
+ACCEPTANCE_RE = re.compile(
+    r'^\|\s*<a id="acc-\d{3}"></a>\s*(ACC-\d{3})\s*\|', re.MULTILINE
+)
+CONTROLLED_ROW_ANCHOR_RE = re.compile(
+    rf'^\|\s*<a id="([a-z]+-\d{{3}})"></a>\s*'
+    rf"((?:{REQUIREMENT_FAMILIES}|ACC)-\d{{3}})\s*\|",
+    re.MULTILINE,
+)
+NAMED_ROW_ANCHOR_RE = re.compile(
+    r'<a id="([a-z]+-\d{2,3})"></a>\s*`?'
+    r"((?:WAL|SRV|INC|GOV|DAT|SEC|SUP|OPS|ACC|CTR|SUC|J|R|WP|GAP)-\d{2,3})`?"
+)
+CONTRACT_RE = re.compile(
+    r'^\|\s*<a id="ctr-\d{3}"></a>\s*(CTR-\d{3})\s*\|', re.MULTILINE
+)
+SUCCESS_RE = re.compile(
+    r'^\|\s*<a id="suc-\d{3}"></a>\s*(SUC-\d{3})\s*\|', re.MULTILINE
+)
+RISK_RE = re.compile(
+    r'^\|\s*<a id="r-\d{2}"></a>\s*(R-\d{2})\s*\|', re.MULTILINE
+)
 SOURCE_RE = re.compile(
     r"^\|\s*`((?:LAW-EU|GUIDE-EU|BG-DRAFT)-\d{3})`\s*\|", re.MULTILINE
 )
 FENCE_RE = re.compile(r"^\s*(```+|~~~+)([^\n]*)$", re.MULTILINE)
-GAP_RE = re.compile(r"^\|\s*`(GAP-\d{2})`\s*\|", re.MULTILINE)
+GAP_RE = re.compile(
+    r'^\|\s*<a id="gap-\d{2}"></a>\s*`(GAP-\d{2})`\s*\|', re.MULTILINE
+)
+JOURNEY_RE = re.compile(
+    r'^\|\s*<a id="j-\d{2}"></a>\s*(J-\d{2})\s*\|', re.MULTILINE
+)
+WORK_PACKAGE_RE = re.compile(
+    r'^\|\s*<a id="wp-\d{2}"></a>\s*`(WP-\d{2})`\s*\|', re.MULTILINE
+)
 MERMAID_DIRECTIVES = {
     "flowchart",
     "gantt",
@@ -355,107 +412,300 @@ def acceptance_ids_in_text(value: str) -> set[str]:
     return result
 
 
+def required_text(path: Path, errors: list[str], label: str) -> str | None:
+    """Read a canonical documentation input without turning absence into a traceback."""
+
+    if not path.is_file():
+        message = f"missing canonical {label}: {path.relative_to(ROOT)}"
+        if message not in errors:
+            errors.append(message)
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as exc:
+        message = f"cannot read canonical {label} {path.relative_to(ROOT)}: {exc}"
+        if message not in errors:
+            errors.append(message)
+        return None
+
+
+def requirement_catalog_text(errors: list[str]) -> str | None:
+    """Combine the four non-overlapping requirement catalogs for validation."""
+
+    texts: list[str] = []
+    complete = True
+    for path in REQUIREMENT_CATALOGS:
+        text = required_text(path, errors, "requirement catalog")
+        if text is None:
+            complete = False
+        else:
+            texts.append(text)
+    return "\n".join(texts) if complete else None
+
+
+def catalog_workspace_paths(text: str, errors: list[str]) -> tuple[set[str], set[str]]:
+    """Extract the single canonical directory tree from the architecture page."""
+
+    tree_line = re.compile(r"^((?:(?:│   |    ))*)(?:├──|└──) ([^\s]+/)$")
+    candidates = [
+        block
+        for block in re.findall(r"```text[ \t]*\n(.*?)```", text, re.DOTALL)
+        if any(tree_line.match(line) for line in block.splitlines())
+    ]
+    if len(candidates) != 1:
+        errors.append(
+            "architecture: expected exactly one canonical target workspace tree "
+            f"in a text fence, found {len(candidates)}"
+        )
+        return set(), set()
+
+    stack: dict[int, str] = {}
+    canonical_paths: set[str] = set()
+    for line in candidates[0].splitlines():
+        match = tree_line.match(line)
+        if not match:
+            continue
+        depth = len(match.group(1)) // 4
+        name = match.group(2)
+        parent = stack.get(depth - 1, "") if depth else ""
+        path = f"{parent}{name}"
+        stack[depth] = path
+        canonical_paths.add(path)
+    leaf_paths = {
+        path
+        for path in canonical_paths
+        if not any(other != path and other.startswith(path) for other in canonical_paths)
+    }
+    return canonical_paths, leaf_paths
+
+
+def decision_questions(
+    text: str, errors: list[str]
+) -> list[tuple[str, str]]:
+    """Read each detailed Q brief and validate its lifecycle metadata."""
+
+    matches = list(re.finditer(r"^#{2,4}\s+(Q-\d{2})\b", text, re.MULTILINE))
+    questions: list[tuple[str, str]] = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        block = text[match.end() : end]
+        priorities = re.findall(
+            r"^-?\s*\*\*Приоритет:\*\*\s*(P[0-2])\s*$", block, re.MULTILINE
+        )
+        if len(priorities) != 1:
+            errors.append(
+                "decision register: "
+                f"{match.group(1)} must declare exactly one P0/P1/P2 priority"
+            )
+            continue
+        fields = {
+            "Blocker": re.findall(
+                r"^-?\s*\*\*Blocker:\*\*\s*(.+?)\s*$", block, re.MULTILINE
+            ),
+            "Статус": re.findall(
+                r"^-?\s*\*\*Статус:\*\*\s*(.+?)\s*$", block, re.MULTILINE
+            ),
+            "Отговорник": re.findall(
+                r"^-?\s*\*\*Отговорник:\*\*\s*(.+?)\s*$", block, re.MULTILINE
+            ),
+            "Decision record": re.findall(
+                r"^-?\s*\*\*Decision record:\*\*\s*(.+?)\s*$",
+                block,
+                re.MULTILINE,
+            ),
+            "Срок / следващ преглед": re.findall(
+                r"^-?\s*\*\*Срок / следващ преглед:\*\*\s*(.+?)\s*$",
+                block,
+                re.MULTILINE,
+            ),
+        }
+        for label, values in fields.items():
+            if len(values) != 1:
+                errors.append(
+                    f"decision register: {match.group(1)} must declare exactly one "
+                    f"{label} field"
+                )
+        statuses = fields["Статус"]
+        if statuses and statuses[0] not in {"OPEN", "READY", "DECIDED", "SUPERSEDED"}:
+            errors.append(
+                f"decision register: {match.group(1)} has unsupported status "
+                f"{statuses[0]!r}"
+            )
+        records = fields["Decision record"]
+        if statuses == ["DECIDED"] and records == ["—"]:
+            errors.append(
+                f"decision register: {match.group(1)} is DECIDED without a DEC record"
+            )
+        questions.append((match.group(1), priorities[0]))
+    return questions
+
+
 def validate_document_model(errors: list[str]) -> None:
     """Cross-check decision, component, workspace, and agent-work contracts."""
 
-    spec_text = SPEC.read_text(encoding="utf-8")
-    question_text = OPEN_QUESTIONS.read_text(encoding="utf-8")
-    decisions_text = DECISIONS_INDEX.read_text(encoding="utf-8")
-
-    question_ids = re.findall(r"^## (Q-\d{2})\b", question_text, re.MULTILINE)
-    spec_questions = re.findall(
-        r"^\|\s*(Q-\d{2})\s*\|\s*(P[0-2])\s*\|", spec_text, re.MULTILINE
+    decisions_text = required_text(DECISIONS_INDEX, errors, "decision register")
+    acceptance_text = required_text(
+        ACCEPTANCE_CRITERIA, errors, "acceptance-criteria catalog"
     )
-    decision_questions: list[tuple[str, str]] = []
-    priority = ""
-    for line in decisions_text.splitlines():
-        heading = re.match(r"^## (P[0-2])\b", line)
-        if heading:
-            priority = heading.group(1)
-            continue
-        row = re.match(r"^\|\s*\[(Q-\d{2})\]\(", line)
-        if row:
-            decision_questions.append((row.group(1), priority))
-
-    for label, identifiers in (
-        ("open question register", question_ids),
-        ("specification decision summary", [item[0] for item in spec_questions]),
-        ("decision index", [item[0] for item in decision_questions]),
+    architecture_text = required_text(ARCHITECTURE, errors, "architecture catalog")
+    interfaces_text = required_text(INTERFACES, errors, "contract register")
+    overview_text = required_text(OVERVIEW, errors, "readiness overview")
+    risks_text = required_text(RISKS, errors, "risk register")
+    journeys_text = required_text(JOURNEYS, errors, "journey catalog")
+    if (
+        decisions_text is None
+        or acceptance_text is None
+        or architecture_text is None
+        or interfaces_text is None
+        or overview_text is None
+        or risks_text is None
+        or journeys_text is None
     ):
-        for identifier, count in sorted(Counter(identifiers).items()):
-            if count > 1:
-                errors.append(f"{label}: duplicate {identifier}")
+        return
+
+    questions = decision_questions(decisions_text, errors)
+    question_ids = [item[0] for item in questions]
+    for identifier, count in sorted(Counter(question_ids).items()):
+        if count > 1:
+            errors.append(f"decision register: duplicate {identifier}")
     expected_questions = {
-        f"Q-{number:02d}" for number in range(1, len(set(question_ids)) + 1)
+        f"Q-{number:02d}" for number in range(1, EXPECTED_QUESTION_COUNT + 1)
     }
     if set(question_ids) != expected_questions:
-        errors.append("open question register: IDs must be contiguous from Q-01")
-    question_sets = {
-        "open question register": set(question_ids),
-        "specification decision summary": {item[0] for item in spec_questions},
-        "decision index": {item[0] for item in decision_questions},
-    }
-    canonical_questions = question_sets["open question register"]
-    for label, identifiers in question_sets.items():
-        if identifiers != canonical_questions:
-            missing = sorted(canonical_questions - identifiers)
-            extra = sorted(identifiers - canonical_questions)
-            errors.append(f"{label}: question coverage differs (missing={missing}, extra={extra})")
-    spec_priorities = dict(spec_questions)
-    decision_priorities = dict(decision_questions)
-    for identifier in sorted(canonical_questions):
-        if decision_priorities.get(identifier) != spec_priorities.get(identifier):
-            errors.append(
-                f"decision index: {identifier} priority differs from specification"
-            )
+        errors.append(
+            "decision register: question IDs must be unique and contiguous from "
+            f"Q-01 through Q-{EXPECTED_QUESTION_COUNT:02d}"
+        )
 
-    spec_components = catalog_component_ids(
-        spec_text, "### 6.1 Логически компоненти", "### 6.2 Репо/workspace структура"
-    )
-    architecture_text = ARCHITECTURE.read_text(encoding="utf-8")
     architecture_components = catalog_component_ids(
         architecture_text, "## Логически компоненти", "## Trust boundaries"
     )
-    for label, identifiers in (
-        ("specification component catalog", spec_components),
-        ("architecture component catalog", architecture_components),
-    ):
-        duplicates = [item for item, count in Counter(identifiers).items() if count > 1]
-        if duplicates:
-            errors.append(f"{label}: duplicate IDs {sorted(duplicates)}")
-    if set(spec_components) != set(architecture_components):
-        errors.append("architecture component catalog differs from specification")
+    duplicates = [
+        item for item, count in Counter(architecture_components).items() if count > 1
+    ]
+    if duplicates:
+        errors.append(f"architecture component catalog: duplicate IDs {sorted(duplicates)}")
+    if not architecture_components:
+        errors.append("architecture component catalog is missing or empty")
 
-    structure = re.search(
-        r"### 6\.2 Репо/workspace структура.*?```text\n(.*?)```",
-        spec_text,
-        re.DOTALL,
+    contract_ids = CONTRACT_RE.findall(interfaces_text)
+    expected_contracts = {
+        f"CTR-{number:03d}" for number in range(1, EXPECTED_CONTRACT_COUNT + 1)
+    }
+    if set(contract_ids) != expected_contracts or len(contract_ids) != len(
+        expected_contracts
+    ):
+        errors.append(
+            "contract register: IDs must be unique and contiguous from CTR-001 "
+            f"through CTR-{EXPECTED_CONTRACT_COUNT:03d}"
+        )
+    contract_section = interfaces_text.split("## Contract register", 1)[-1].split(
+        "## Вътрешни API правила", 1
+    )[0]
+    missing_contract_components = sorted(
+        component
+        for component in architecture_components
+        if component not in contract_section
     )
-    canonical_paths: set[str] = set()
-    if structure is None:
-        errors.append("specification: canonical workspace tree is missing")
-    else:
-        stack: dict[int, str] = {}
-        for line in structure.group(1).splitlines():
-            match = re.match(r"^((?:(?:│   |    ))*)(?:├──|└──) ([^\s]+/)$", line)
-            if not match:
-                continue
-            depth = len(match.group(1)) // 4
-            name = match.group(2)
-            path = name if depth == 0 else f"{stack.get(depth - 1, '')}{name}"
-            stack[depth] = path
-            canonical_paths.add(path)
-        leaf_paths = {
-            path
-            for path in canonical_paths
-            if not any(other != path and other.startswith(path) for other in canonical_paths)
-        }
-        package_text = WORK_PACKAGES.read_text(encoding="utf-8")
+    if missing_contract_components:
+        errors.append(
+            "contract register: architecture components are not represented: "
+            f"{missing_contract_components}"
+        )
+    if "contract_ids:" not in (WORK_PACKAGES.read_text(encoding="utf-8")):
+        errors.append("agent task contract must declare contract_ids")
+
+    success_ids = SUCCESS_RE.findall(overview_text)
+    expected_success = {
+        f"SUC-{number:03d}" for number in range(1, EXPECTED_SUCCESS_COUNT + 1)
+    }
+    if set(success_ids) != expected_success or len(success_ids) != len(expected_success):
+        errors.append(
+            "readiness overview: IDs must be unique and contiguous from SUC-001 "
+            f"through SUC-{EXPECTED_SUCCESS_COUNT:03d}"
+        )
+
+    risk_ids = RISK_RE.findall(risks_text)
+    expected_risks = {
+        f"R-{number:02d}" for number in range(1, EXPECTED_RISK_COUNT + 1)
+    }
+    if set(risk_ids) != expected_risks or len(risk_ids) != len(expected_risks):
+        errors.append(
+            "risk register: IDs must be unique and contiguous from R-01 "
+            f"through R-{EXPECTED_RISK_COUNT:02d}"
+        )
+    for line in risks_text.splitlines():
+        cells = markdown_table_cells(line)
+        if not cells or not re.search(r"\bR-\d{2}\b", cells[0]):
+            continue
+        if len(cells) != 7:
+            continue
+        status = cells[5].replace("`", "").split("·", 1)[0].strip()
+        if status not in {"OPEN", "MITIGATING", "ACCEPTED", "CLOSED"}:
+            errors.append(f"risk register: unsupported status {status!r}")
+        if not cells[4]:
+            errors.append("risk register: empty accountable owner field")
+
+    journey_ids = JOURNEY_RE.findall(journeys_text)
+    expected_journeys = {
+        f"J-{number:02d}" for number in range(1, EXPECTED_JOURNEY_COUNT + 1)
+    }
+    if set(journey_ids) != expected_journeys or len(journey_ids) != len(
+        expected_journeys
+    ):
+        errors.append(
+            "journey catalog: IDs must be unique and contiguous from J-01 "
+            f"through J-{EXPECTED_JOURNEY_COUNT:02d}"
+        )
+
+    acceptance_mentions = ACCEPTANCE_RE.findall(acceptance_text)
+    acceptance_counts = Counter(acceptance_mentions)
+    for acceptance_id, count in sorted(acceptance_counts.items()):
+        if count > 1:
+            errors.append(
+                f"acceptance criteria: {acceptance_id} is defined {count} times"
+            )
+    acceptance_ids = set(acceptance_counts)
+    expected_acceptance = {
+        f"ACC-{number:03d}" for number in range(1, EXPECTED_ACCEPTANCE_COUNT + 1)
+    }
+    if acceptance_ids != expected_acceptance:
+        errors.append(
+            "acceptance criteria: IDs must be unique and contiguous from ACC-001 "
+            f"through ACC-{EXPECTED_ACCEPTANCE_COUNT:03d}"
+        )
+
+    canonical_paths, leaf_paths = catalog_workspace_paths(architecture_text, errors)
+    if canonical_paths:
+        package_text = required_text(WORK_PACKAGES, errors, "work-package catalog")
+        if package_text is None:
+            return
         ownership: Counter[str] = Counter()
         package_acceptance: set[str] = set()
+        package_ids = WORK_PACKAGE_RE.findall(package_text)
+        expected_packages = {
+            "WP-00",
+            "WP-10",
+            "WP-20",
+            "WP-21",
+            "WP-30",
+            "WP-40",
+            "WP-50",
+            "WP-60",
+            "WP-70",
+            "WP-80",
+            "WP-90",
+            "WP-99",
+        }
+        if set(package_ids) != expected_packages or len(package_ids) != len(
+            expected_packages
+        ):
+            errors.append("work package catalog: missing, duplicate, or unknown WP ID")
         for line in package_text.splitlines():
             cells = markdown_table_cells(line)
-            if len(cells) != 4 or not re.fullmatch(r"`WP-\d{2}`", cells[0]):
+            if len(cells) != 4 or not re.fullmatch(
+                r'<a id="wp-\d{2}"></a>`WP-\d{2}`', cells[0]
+            ):
                 continue
             ownership.update(re.findall(r"`([^`]+/)`", cells[2]))
             package_acceptance.update(acceptance_ids_in_text(cells[3]))
@@ -474,10 +724,9 @@ def validate_document_model(errors: list[str]) -> None:
             )
         if not COORDINATOR_OWNED_PATHS <= leaf_paths:
             errors.append("coordinator-owned paths must be leaves in the target tree")
-        acceptance_ids = set(ACCEPTANCE_RE.findall(spec_text))
         if package_acceptance != acceptance_ids:
             errors.append(
-                "work package catalog: acceptance coverage differs from specification "
+                "work package catalog: acceptance coverage differs from canonical criteria "
                 f"(missing={sorted(acceptance_ids - package_acceptance)}, "
                 f"extra={sorted(package_acceptance - acceptance_ids)})"
             )
@@ -501,7 +750,7 @@ def validate_fences(errors: list[str]) -> None:
 
 
 def validate_mermaid(errors: list[str]) -> None:
-    """Catch empty or mistyped Mermaid blocks before GitHub has to render them."""
+    """Apply static fence/directive checks; GitHub remains the Mermaid renderer."""
 
     for path in markdown_files():
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -524,6 +773,88 @@ def validate_mermaid(errors: list[str]) -> None:
                 errors.append(
                     f"{path.relative_to(ROOT)}:{index + 2}: unsupported Mermaid "
                     f"directive {first_content!r}"
+                )
+
+
+def validate_controlled_row_anchors(errors: list[str]) -> None:
+    """Require stable, ID-matching anchors for named catalog rows."""
+
+    for path in (*REQUIREMENT_CATALOGS, ACCEPTANCE_CRITERIA):
+        if not path.is_file():
+            continue
+        content = path.read_text(encoding="utf-8")
+        for anchor, identifier in CONTROLLED_ROW_ANCHOR_RE.findall(content):
+            if anchor != identifier.lower():
+                errors.append(
+                    f"{path.relative_to(ROOT)}: anchor #{anchor} does not match "
+                    f"{identifier}"
+                )
+    for path in markdown_files():
+        content = path.read_text(encoding="utf-8")
+        for anchor, identifier in NAMED_ROW_ANCHOR_RE.findall(content):
+            if anchor != identifier.lower():
+                errors.append(
+                    f"{path.relative_to(ROOT)}: anchor #{anchor} does not match "
+                    f"{identifier}"
+                )
+
+
+def validate_markdown_tables(errors: list[str]) -> None:
+    """Reject Markdown table rows whose cell count differs from their header."""
+
+    delimiter = re.compile(r"^:?-{3,}:?$")
+    for path in markdown_files():
+        lines = path.read_text(encoding="utf-8").splitlines()
+        table_data_rows: set[int] = set()
+        in_fence = False
+        index = 0
+        while index + 1 < len(lines):
+            stripped = lines[index].lstrip()
+            if stripped.startswith(("```", "~~~")):
+                in_fence = not in_fence
+                index += 1
+                continue
+            if in_fence:
+                index += 1
+                continue
+            header = markdown_table_cells(lines[index])
+            separator = markdown_table_cells(lines[index + 1])
+            separator_candidate = bool(separator) and all(
+                re.fullmatch(r"[:\-\s]*", cell) for cell in separator
+            )
+            if not header or not separator_candidate:
+                index += 1
+                continue
+            expected = len(header)
+            if len(separator) != expected:
+                errors.append(
+                    f"{path.relative_to(ROOT)}:{index + 2}: Markdown table separator "
+                    f"has {len(separator)} cells; expected {expected}"
+                )
+            for cell_index, cell in enumerate(separator, 1):
+                if not delimiter.fullmatch(cell.replace(" ", "")):
+                    errors.append(
+                        f"{path.relative_to(ROOT)}:{index + 2}: Markdown table "
+                        f"separator cell {cell_index} is invalid"
+                    )
+            row_index = index + 2
+            while row_index < len(lines):
+                row = markdown_table_cells(lines[row_index])
+                if not row:
+                    break
+                table_data_rows.add(row_index)
+                if len(row) != expected:
+                    errors.append(
+                        f"{path.relative_to(ROOT)}:{row_index + 1}: Markdown table "
+                        f"has {len(row)} cells; expected {expected}"
+                    )
+                row_index += 1
+            index = row_index
+        for row_index, line in enumerate(lines):
+            if NAMED_ROW_ANCHOR_RE.search(line) and row_index not in table_data_rows:
+                errors.append(
+                    f"{path.relative_to(ROOT)}:{row_index + 1}: named catalog row "
+                    "is outside a recognized Markdown table"
                 )
 
 
@@ -591,9 +922,47 @@ def toml_top_level_value(path: Path, key: str) -> str:
 
 
 def markdown_table_cells(line: str) -> list[str]:
-    if not line.startswith("|") or not line.endswith("|"):
+    stripped = line.strip()
+    if not stripped.startswith("|") or not stripped.endswith("|"):
         return []
-    return [cell.strip() for cell in line.strip("|").split("|")]
+    body = stripped[1:-1]
+    cells: list[str] = []
+    current: list[str] = []
+    escaped = False
+    code_ticks = 0
+    index = 0
+    while index < len(body):
+        character = body[index]
+        if escaped:
+            current.append(character)
+            escaped = False
+            index += 1
+            continue
+        if character == "\\":
+            current.append(character)
+            escaped = True
+            index += 1
+            continue
+        if character == "`":
+            end = index
+            while end < len(body) and body[end] == "`":
+                end += 1
+            run = end - index
+            current.extend(body[index:end])
+            if code_ticks == 0:
+                code_ticks = run
+            elif code_ticks == run:
+                code_ticks = 0
+            index = end
+            continue
+        if character == "|" and code_ticks == 0:
+            cells.append("".join(current).strip())
+            current = []
+        else:
+            current.append(character)
+        index += 1
+    cells.append("".join(current).strip())
+    return cells
 
 
 def parse_iso_date_or_datetime(value: str) -> date | None:
@@ -1411,37 +1780,58 @@ def validate_traceability(errors: list[str]) -> None:
                 errors.append(f"traceability.csv:{number}: missing CSV field {field}")
                 row[field] = ""
 
-    spec_text = SPEC.read_text(encoding="utf-8")
+    requirements_text = requirement_catalog_text(errors)
+    acceptance_text = required_text(
+        ACCEPTANCE_CRITERIA, errors, "acceptance-criteria catalog"
+    )
+    architecture_text = required_text(ARCHITECTURE, errors, "architecture catalog")
+    if requirements_text is None or acceptance_text is None or architecture_text is None:
+        return
+
     component_ids = set(
         catalog_component_ids(
-            spec_text,
-            "### 6.1 Логически компоненти",
-            "### 6.2 Репо/workspace структура",
+            architecture_text,
+            "## Логически компоненти",
+            "## Trust boundaries",
         )
     )
-    definition_pairs = SOURCE_LABEL_RE.findall(spec_text)
-    definition_pairs.extend(INC_SOURCE_LABEL_RE.findall(spec_text))
+    definition_pairs = SOURCE_LABEL_RE.findall(requirements_text)
+    definition_pairs.extend(INC_SOURCE_LABEL_RE.findall(requirements_text))
     definition_counts = Counter(requirement_id for requirement_id, _ in definition_pairs)
     for requirement_id, count in sorted(definition_counts.items()):
         if count > 1:
             errors.append(
-                f"specification: requirement {requirement_id} is defined {count} times"
+                f"requirement catalogs: {requirement_id} is defined {count} times"
             )
-    spec_ids = set(definition_counts)
-    mentioned_ids = set(REQUIREMENT_RE.findall(spec_text))
-    for requirement_id in sorted(mentioned_ids - spec_ids):
+    requirement_ids = set(definition_counts)
+    mentioned_ids = set(REQUIREMENT_RE.findall(requirements_text))
+    for requirement_id in sorted(mentioned_ids - requirement_ids):
         errors.append(
-            f"specification: requirement {requirement_id} is referenced but not defined"
+            f"requirement catalogs: {requirement_id} is referenced but not defined"
+        )
+    if requirement_ids != EXPECTED_REQUIREMENT_IDS:
+        errors.append(
+            "requirement catalogs: IDs differ from the controlled family ranges "
+            f"(missing={sorted(EXPECTED_REQUIREMENT_IDS - requirement_ids)}, "
+            f"extra={sorted(requirement_ids - EXPECTED_REQUIREMENT_IDS)})"
         )
 
-    acceptance_mentions = ACCEPTANCE_RE.findall(spec_text)
+    acceptance_mentions = ACCEPTANCE_RE.findall(acceptance_text)
     acceptance_counts = Counter(acceptance_mentions)
     for acceptance_id, count in sorted(acceptance_counts.items()):
         if count > 1:
             errors.append(
-                f"specification: acceptance test {acceptance_id} is defined {count} times"
+                f"acceptance criteria: {acceptance_id} is defined {count} times"
             )
     acceptance_ids = set(acceptance_counts)
+    expected_acceptance_ids = {
+        f"ACC-{number:03d}" for number in range(1, EXPECTED_ACCEPTANCE_COUNT + 1)
+    }
+    if acceptance_ids != expected_acceptance_ids:
+        errors.append(
+            "acceptance criteria: IDs must be unique and contiguous from ACC-001 "
+            f"through ACC-{EXPECTED_ACCEPTANCE_COUNT:03d}"
+        )
 
     legal_source_text = (ROOT / "baseline/legal-sources.md").read_text(encoding="utf-8")
     source_mentions = SOURCE_RE.findall(legal_source_text)
@@ -1464,12 +1854,12 @@ def validate_traceability(errors: list[str]) -> None:
     }
     source_labels = dict(definition_pairs)
     traced_ids = {row["requirement_id"] for row in rows}
-    for requirement_id in sorted(spec_ids - traced_ids):
+    for requirement_id in sorted(requirement_ids - traced_ids):
         errors.append(f"traceability.csv: missing requirement {requirement_id}")
-    for requirement_id in sorted(traced_ids - spec_ids):
+    for requirement_id in sorted(traced_ids - requirement_ids):
         errors.append(f"traceability.csv: unknown requirement {requirement_id}")
-    for requirement_id in sorted(spec_ids - source_labels.keys()):
-        errors.append(f"specification: missing source label for {requirement_id}")
+    for requirement_id in sorted(requirement_ids - source_labels.keys()):
+        errors.append(f"requirement catalogs: missing source label for {requirement_id}")
 
     traced_classes: dict[str, set[str]] = {}
     for row in rows:
@@ -1479,7 +1869,7 @@ def validate_traceability(errors: list[str]) -> None:
             allowed = PROVENANCE_CLASSES.get(token)
             if allowed is None:
                 errors.append(
-                    f"specification: {requirement_id} has unknown source label {token!r}"
+                    f"requirement catalogs: {requirement_id} has unknown source label {token!r}"
                 )
             elif not (traced_classes.get(requirement_id, set()) & allowed):
                 errors.append(
@@ -1501,7 +1891,7 @@ def validate_traceability(errors: list[str]) -> None:
         for row, role in zip(rows, row_roles, strict=True)
         if role == "primary"
     )
-    for requirement_id in sorted(spec_ids):
+    for requirement_id in sorted(requirement_ids):
         if primary_counts[requirement_id] != 1:
             errors.append(
                 "traceability.csv: requirement "
@@ -1519,21 +1909,12 @@ def validate_traceability(errors: list[str]) -> None:
             )
 
     mapping_count = len(rows)
-    declared_requirement_match = re.search(r"Тези (\d+) ID са coarse", spec_text)
-    if not declared_requirement_match:
-        errors.append("specification: controlled requirement count statement is missing")
-    elif int(declared_requirement_match.group(1)) != len(spec_ids):
-        errors.append(
-            "specification: controlled requirement count statement is stale "
-            f"({declared_requirement_match.group(1)} != {len(spec_ids)})"
-        )
-
     gap_text = GAP_ASSESSMENT.read_text(encoding="utf-8")
     count_statements = (
-        f"Всички {len(spec_ids)} controlled requirement groups и {mapping_count} "
+        f"Всички {len(requirement_ids)} controlled requirement groups и {mapping_count} "
         "candidate source mappings",
-        f"{len(spec_ids)} controlled requirement groups / {mapping_count} source mappings",
-        f"{len(spec_ids)}-те primary реда и всички {mapping_count} source-mapping реда",
+        f"{len(requirement_ids)} controlled requirement groups / {mapping_count} source mappings",
+        f"{len(requirement_ids)}-те primary реда и всички {mapping_count} source-mapping реда",
     )
     for statement in count_statements:
         if statement not in gap_text:
@@ -1818,6 +2199,8 @@ def main() -> int:
     validate_navigation(errors)
     validate_fences(errors)
     validate_mermaid(errors)
+    validate_markdown_tables(errors)
+    validate_controlled_row_anchors(errors)
     validate_text_format(errors)
     validate_document_model(errors)
     validate_traceability(errors)
@@ -1852,6 +2235,8 @@ def main() -> int:
     if cached_diff_check.returncode:
         errors.extend(line for line in cached_diff_check.stdout.splitlines() if line)
 
+    validated_requirements = requirement_catalog_text(errors)
+
     if errors:
         for error in errors:
             print(f"ERROR: {error}", file=sys.stderr)
@@ -1863,9 +2248,13 @@ def main() -> int:
 
     print(
         f"Validated {len(markdown_files())} Markdown files, "
-        f"{len(set(REQUIREMENT_RE.findall(SPEC.read_text(encoding='utf-8'))))} requirements, "
-        f"{mapping_count} "
-        "source mappings, controlled baseline files, links, anchors, fences, and traceability."
+        f"{len(set(REQUIREMENT_RE.findall(validated_requirements or '')))} "
+        f"requirement groups, {EXPECTED_ACCEPTANCE_COUNT} acceptance scenarios, "
+        f"{EXPECTED_QUESTION_COUNT} decisions, {EXPECTED_CONTRACT_COUNT} contracts, "
+        f"{EXPECTED_JOURNEY_COUNT} journeys, {EXPECTED_SUCCESS_COUNT} readiness "
+        f"rollups, {EXPECTED_RISK_COUNT} risks, {mapping_count} source mappings, "
+        "controlled baseline files, navigation, links, anchors, tables, fences, "
+        "Mermaid directives, and traceability."
     )
     return 0
 

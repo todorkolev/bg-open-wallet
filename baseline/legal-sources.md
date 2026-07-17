@@ -65,7 +65,7 @@ owner: PENDING
 
 ## QES, validation, timestamp and preservation sources
 
-Тези актове са добавени, защото спецификацията включва rQES, validation report,
+Тези актове са добавени, защото project scope включва rQES, validation report,
 qualified timestamp и optional preservation. Actor mapping е `PENDING`: част от
 задълженията могат да принадлежат на външен QTSP, а не на wallet provider или
 project-operated validator.

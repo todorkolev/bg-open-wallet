@@ -23,10 +23,12 @@ flowchart LR
     SourceAdapter --> Sources[Автентични източници]
     RP --> Registry[RP Registry]
     Wallet --> Trust[Trust & Status]
-    PID --> Evidence[Transparency & Evidence]
-    WP --> Evidence
-    Registry --> Evidence
-    QESAdapter --> Evidence
+    PID --> TLog[Transparency Log]
+    WP --> TLog
+    QESAdapter --> TLog
+    Release[Release manifest + provenance] --> TLog
+    Registry --> Evidence[Private assurance evidence pack]
+    TLog --> Evidence
 ```
 
 ## Откъде да започна
@@ -42,7 +44,9 @@ flowchart LR
 | видите roadmap, тестове и evidence gates | [Изпълнение и assurance](docs/delivery-and-assurance.md) |
 | разделите работата между implementation agents | [Implementation work packages](docs/implementation-work-packages.md) |
 | решите блокиращите въпроси | [Решения](docs/decisions.md) |
-| прочетете пълната спецификация | [Спецификация v0.2](docs/reference/specification-v0.2.md) |
+| прегледате controlled requirement groups и decomposition gate-а | [Requirements index](docs/requirements/README.md) |
+| прегледате acceptance критериите и сценариите | [Acceptance criteria](docs/acceptance-criteria.md) |
+| проверите термин или съкращение | [Речник](docs/glossary.md) |
 | разгледате EUDI upstream кода | [Upstream repositories](docs/upstream-repositories.md) |
 
 ## Upstream код

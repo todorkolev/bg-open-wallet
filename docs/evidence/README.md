@@ -1,13 +1,13 @@
 # Traceability и evidence
 
-[← Compliance workspace](../compliance/README.md) · [Wiki начало](../README.md) · [Спецификация →](../reference/specification-v0.2.md)
+[← Compliance workspace](../compliance/README.md) · [Wiki начало](../README.md) · [Requirements →](../requirements/README.md)
 
 > **Статус:** контролирана структура; не е доказателство за сертификация или
 > правно съответствие
 
-Тази директория свързва контролираните requirement groups от спецификацията с източника на
+Тази директория свързва контролираните requirement groups с източника на
 нормата, конкретната имплементация, проверката и прегледаното доказателство.
-Тя е работният интерфейс между specification, implementation и assurance
+Тя е работният интерфейс между requirements, implementation и assurance
 агентите.
 
 ## Контролирани файлове
@@ -27,7 +27,7 @@ deployment artefact, който реализира control-а. Repository root, 
 `.`/`..` path segment и URL без immutable locator не са implementation
 evidence. Локален `implementation_uri` е под `.github/`, `apps/`, `services/`,
 `adapters/`, `packages/`, `infra/`, `integration/`, `tools/` или `scripts/` и
-не може да е generic `README.md`; controlled baseline/specification input не се
+не може да е generic `README.md`; controlled baseline/requirements input не се
 представя като имплементация.
 
 ## Клас на нормата
@@ -138,7 +138,7 @@ component/selector.
 ## Component selectors
 
 `component_id` използва ID от [каноничния component
-catalog](../reference/specification-v0.2.md#61-логически-компоненти) или следния
+catalog](../architecture.md#логически-компоненти) или следния
 контролиран selector: `ALL-COMPONENTS`, `ALL-REPOS`, `ALL-SERVICES`,
 `ALL-WRITE-PATHS`, `KEY-BEARING-SERVICES`, `STATEFUL-SERVICES`, `CI`, `RELEASE`
 или `GOVERNANCE`. Множество стойности се разделят с `;`. Platform/operations

@@ -23,46 +23,55 @@ flowchart TB
     Impact --> Profile
 ```
 
-## Работна техническа стойност
+## Контролирани източници на baseline
 
-| Артефакт | Временна стойност | Правило |
-|---|---|---|
-| EUDI ARF | candidate `v2.9.0`; observed local gitlink `c03dc5a…` | candidate release и текущият shallow `main` snapshot са различни записи; approval е pending |
-| Android RI | candidate `2026.06.38-Demo`; observed `5657268…` | demo release е reference-only; dependency lock и adoption review са pending |
-| iOS RI | candidate `2026.06.38-Demo`; observed `2bce046…` | demo release е reference-only; dependency resolution и adoption review са pending |
-| Server и библиотеки | observed local gitlinks; component selection pending | без плаващ `main` в одобрен build; избраните commit-и и locks се записват в baseline |
-| OpenID/HAIP/ISO/ETSI | candidate profile от observed RI/ARF/TS и приложимите актове; selection е `PENDING` | legal/trust/public cryptographic profile се одобрява с `DEC`; зависимата реализация се записва в ADR и не може да override-не DEC |
-| WUA = WIA + KA | TS3 candidate profile; exact version pending | двата артефакта и revocation chaining се профилират заедно; WIA не е самостоятелен feature flag |
-| Transparency engine | заменяем | стабилен проектен интерфейс, без vendor coupling |
+Тази страница не повтаря version, legal-source или feature-gate tables. Техни
+единствени източници на истина са:
+
+- [baseline index](../baseline/README.md) — статус и ред на използване;
+- [legal source register](../baseline/legal-sources.md) — source class,
+  applicability, official URL и national-law status;
+- [`versions.lock`](../baseline/versions.lock) — exact observed commits,
+  candidate releases, checksums и approval status;
+- [candidate conformance profile](../baseline/conformance-profile.md) — formats,
+  protocols, cryptographic choices и disabled/enabled gates;
+- [change watch](../baseline/change-watch.md) — C1/C2/C3 triggers и impact
+  decisions;
+- [exceptions register](../baseline/exceptions.md) — единственият допустим
+  запис за formally approved deviation.
+
+PID Rulebook се контролира отделно като `GUIDE-EU-004` от moved Attestation
+Rulebooks Catalog. Неговият observed 1.6 commit е записан във
+[`versions.lock`](../baseline/versions.lock), но не се наследява от ARF pin-а и
+не е approved production profile. Source classification и приложимостта му са
+в [legal source register](../baseline/legal-sources.md), а release/profile
+промените — в [change watch](../baseline/change-watch.md).
 
 > [!CAUTION]
-> `Demo` endpoints, test trust anchors, sample credentials, default secrets и
-> debug telemetry никога не преминават в release profile.
-
-## Правни източници, посочени в спецификацията
-
-[Контролираният source register](../baseline/legal-sources.md) включва eIDAS,
-актовете за изпълнение, хоризонталните GDPR/accessibility/NIS2 източници,
-QES/validation актовете и отделно маркирания български draft. Той съдържа URL,
-applicability и дата на проверка, но всички clause mappings остават
-`NOT_ASSESSED` до независим legal/technical review.
+> Candidate или `Demo` artefact не е implementation default. Test endpoints,
+> trust anchors, sample credentials, default secrets и debug telemetry никога
+> не преминават в release profile.
 
 ## Национален контекст
 
-До Q-01 спецификацията използва МЕУ като sponsor/candidate Wallet Provider и
-моделира registration, trust publication, wallet lifecycle, operations и
-supervision като отделни роли. Това е planning assumption, а не окончателно
-правно разпределение.
+Българската публична консултация е регистрирана като `BG-DRAFT-001`, а не като
+`BG-LAW`. Точният статус, applicability и official-source evidence се поддържат
+в [legal source register](../baseline/legal-sources.md); adoption,
+promulgation и final actor/controller allocation се следят чрез `CW-006` в
+[change watch](../baseline/change-watch.md).
+
+До Q-01 МЕУ остава само sponsor/candidate Wallet Provider за planning цели.
+Registration, trust publication, wallet lifecycle, operations и supervision се
+моделират като отделни роли; това не е окончателно legal mandate или
+controller/processor allocation.
 
 ## Change control
 
-| Клас | Пример | Реакция |
-|---|---|---|
-| C1 — нормативен blocker | задължителен credential/profile/certification change | незабавен impact analysis; milestone може да спре |
-| C2 — interoperability | нов RI release или protocol correction | regression и cross-version tests |
-| C3 — maintenance | dependency/security update без protocol change | нормален release процес |
-
-След M3 protocol baseline не се сменя, освен при C1 или Critical security fix.
+Класовете, active watch items, owners и required responses се управляват само
+в [change watch](../baseline/change-watch.md). Прието изменение актуализира
+атомарно legal sources, exact pins, conformance profile, traceability и tests;
+draft или moving branch не се превръща автоматично в requirement. След M3
+protocol baseline се променя само чрез приложимия controlled C1/C2/C3 process.
 
 ## Какво още липсва
 
@@ -78,5 +87,7 @@ supervision като отделни роли. Това е planning assumption, �
   expectations;
 - DPIA, real-data authority, QTSP contract и production trust/key ceremonies.
 
-Вижте [пълната нормативна и техническа база](reference/specification-v0.2.md#2-нормативна-и-техническа-база)
-и [Q-01/Q-02](decisions.md#p0-блокери).
+Текущият machine-/agent-readable статус е в
+[controlled baseline index](../baseline/README.md). Институционалният модел и
+version approval се затварят съответно чрез [Q-01](decisions.md#q-01) и
+[Q-02](decisions.md#q-02).

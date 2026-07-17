@@ -2,7 +2,7 @@
 
 [← Wiki начало](../README.md) · [Правна и техническа база](../baseline.md)
 
-Тази секция е вход към evidence-driven refinement на спецификацията. Тя не
+Тази секция е вход към evidence-driven refinement на requirements и controls. Тя не
 твърди, че pilot-ът е compliant, certified или notified.
 
 ## Controlled baseline

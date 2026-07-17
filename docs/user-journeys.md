@@ -2,6 +2,28 @@
 
 [← Архитектура](architecture.md) · [Wiki начало](README.md) · [Security →](security-and-privacy.md)
 
+## Каталог на потребителските сценарии
+
+| ID | Сценарий | Приемлив резултат |
+|---|---|---|
+| <a id="j-01"></a>J-01 | Wallet Unit activation | Wallet Instance и Wallet Provider се автентикират взаимно, създават се user-authentication methods/account и key storage, издават се WIA+KA и unit става `OPERATIONAL`; това само по себе си не е LoA High доказване на civil identity. |
+| <a id="j-02"></a>J-02 | Получаване и activation на PID | PID subject identification/delivery достига LoA High; потребителят вижда issuer, тип, атрибути и срок; PID остава под local `ACTIVATION_PENDING` gate и е използваем само след успешен activation mapping. |
+| <a id="j-03"></a>J-03 | Online presentation | RP е валидирана; заявката е в регистрирания purpose/attribute set; потребителят потвърждава disclosure. |
+| <a id="j-04"></a>J-04 | Proximity/offline presentation | Представянето работи без wallet network; verifier прилага freshness и risk policy. |
+| <a id="j-05"></a>J-05 | Pseudonymous access | Избраният регистриран pseudonym е стабилен в scope-а на същата RP; user може да има повече от един pseudonym за RP, а различни RP не могат да ги корелират по стойност или protocol metadata. |
+| <a id="j-06"></a>J-06 | Qualified signature | Потребителят вижда DTBS/R контекст, потвърждава, device създава authorization evidence и QTSP връща валидируем QES. |
+| <a id="j-07"></a>J-07 | Загубено устройство | Старият unit влиза в immediate project hold и след потвърждение се revoke-ва terminally; successor минава нова Wallet Unit activation; private keys не се възстановяват от backup. |
+| <a id="j-08"></a>J-08 | RP complaint/erasure request | Wallet генерира адресирана заявка и следи статуса ѝ локално; не твърди, че изтриването е изпълнено без доказателство от RP. |
+| <a id="j-09"></a>J-09 | Второ устройство | Всеки wallet unit има отделни keys/attestations и се управлява/отнема независимо. |
+| <a id="j-10"></a>J-10 | Upgrade | Нов build има одобрена provenance/measurement; няма downgrade; credential data се мигрира без export на non-exportable keys. |
+| <a id="j-11"></a>J-11 | Wallet-to-wallet | Capability остава disabled до Q-26. След pin Holder wallet автентикира genuine/non-revoked Verifier wallet по approved TS9 mechanism, Verifier валидира presentation, user одобрява, rate limits важат и двата units записват type-specific result без WIA/KA disclosure. |
+| <a id="j-12"></a>J-12 | Export/migration | До `DEC-027` capability-то е disabled. Одобреният profile трябва да reconcile-не ARF Mig_03a metadata fallback с exact TS10 schema, без private-key export или proprietary field по подразбиране. |
+| <a id="j-13"></a>J-13 | Support/report | User достига technical support и може да report-не vulnerability/security incident през payload-minimised support boundary; suspicious/unlawful RP request използва отделно публикуваните канали на компетентния DPA и се записва локално. |
+
+Точните контролирани wallet изисквания са в
+[requirements каталога](requirements/wallet.md); таблицата по-горе описва
+резултата, който потребителят трябва да наблюдава.
+
 ## Wallet Solution и Wallet Unit lifecycle
 
 ```mermaid
@@ -38,7 +60,28 @@ attestations. Wallet Solution suspension и Wallet Unit revocation са разл
 решения; solution suspension не създава автоматично unit state. Reversible
 `PROJECT_LOCAL_HOLD` е отделен fail-closed operation gate за loss/risk review,
 не ARF state. Replacement revoke-ва стария unit, създава successor с нови
-keys/WIA/KA и не възстановява private keys от backup.
+keys/WIA/KA и не възстановява private keys от backup. `REVOKED` е
+terminal и блокира всяко ново PID/attestation issuance; точното service
+изискване е в [SRV-005](requirements/services.md#srv-005).
+
+### WIA/KA измерения
+
+WUA е umbrella понятието за WIA и KA. За всеки artefact се следят
+четири отделни измерения:
+
+| Измерение | Точен lifecycle |
+|---|---|
+| Token time | `NOT_YET_VALID → TEMPORALLY_VALID → TOKEN_EXPIRED` |
+| WIA status target | `WALLET_INSTANCE_NOT_REVOKED → WALLET_INSTANCE_REVOKED` |
+| KA status target | `KEY_STORAGE_NOT_REVOKED → KEY_STORAGE_REVOKED` |
+| Status maintenance | `STATUS_MAINTAINED_UNTIL <timestamp>` |
+
+WIA status reference описва Wallet Instance; KA status reference описва
+WSCD/keystore type или instance според пинованата index option. Token
+expiry, underlying-object revocation и maintenance horizon не се сливат в
+един state. Точните reuse, horizon, PID-validity и checking правила са
+канонични само в [SRV-020](requirements/services.md#srv-020), а
+изборът на exact TS3 profile остава [Q-07](decisions.md#q-07).
 
 ## Activation и PID issuance
 
@@ -49,15 +92,18 @@ sequenceDiagram
     participant Id as PID identification / LoA High
     participant WP as Wallet Provider
     participant PID as PID Provider
+    participant Act as Approved activation endpoint
     participant A as Authentic Source Adapter
     participant Src as Authentic Source
     participant Log as Transparency Log
 
     U->>W: Инсталира и стартира Wallet Unit activation
     W->>W: Създава non-exportable device key
-    W->>WP: Mutual authentication + WSCA/WSCD and key-control evidence
+    W->>U: Purpose + minimum device/key-storage characteristics
+    U-->>W: Explicit consent
+    W->>WP: Mutual authentication + minimised WSCA/WSCD and key-control evidence
     WP->>WP: Validate the approved device / certification profile
-    WP-->>W: Account + device-independent user-authentication setup
+    WP-->>W: Pseudonymous account association + device-independent authentication setup
     WP->>Log: Commit на допустимото issuance събитие
     Log-->>WP: Signed receipt
     WP-->>W: WUA artefacts WIA + KA
@@ -75,9 +121,11 @@ sequenceDiagram
     PID-->>W: mdoc / SD-JWT VC + issuer state + receipt reference
     Note over PID,WP: PID and Wallet Unit lifecycles transition at issuance under the pinned contract
     W->>W: Validate cross-format data, signatures, status and receipt
-    W->>W: Local ACTIVATION_PENDING gate blocks use
-    W->>PID: Complete the pinned LoA High activation mechanism
-    PID-->>W: Activation success; local gate ACTIVATED
+    W->>U: Issuer, type, attributes, validity and storage approval
+    U-->>W: Approve secure credential storage
+    W->>W: Store credential; local ACTIVATION_PENDING gate blocks use
+    W->>Act: Complete the pinned LoA High activation mechanism
+    Act-->>W: Activation success; local gate ACTIVATED
     W->>W: Local issuance / activation result history entry
 ```
 
@@ -86,7 +134,12 @@ request-correlated събитие; не доказва, че никъде не �
 идентичност — Q-08 остава отворен.
 
 Неуспешният issuance/activation path също създава local result entry с failure
-reason; диаграмата показва успешния path за четимост.
+reason; отказаното storage approval не персистира credential.
+Диаграмата показва успешния path за четимост. Pseudonymous account
+association е default; real-world attributes в Wallet Provider account са допустими
+само ако изрично одобрен PID-activation policy го изисква.
+Участникът `Act` остава PID Provider или Wallet Provider според бъдещото
+[Q-06](decisions.md#q-06) решение; диаграмата не избира endpoint.
 
 При ordinary issuance на или след `validFrom` issuer PID и Wallet Unit
 lifecycle transitions настъпват при issuance, независимо от local activation
@@ -132,6 +185,7 @@ sequenceDiagram
     Status-->>W: Status / freshness result
     W->>U: RP identity, purpose, retention и exact attributes
     U->>W: Approve selected disclosure
+    W->>W: Holder binding + device authentication bound to request/session
     W->>RP: Selective presentation
     RP-->>W: Result / optional receipt
     W->>W: Local-only history entry
@@ -140,6 +194,21 @@ sequenceDiagram
 Wallet блокира нерегистрирана RP, revoked access certificate, purpose mismatch,
 overasking или downgrade преди disclosure. Provider-specific CA calls остават
 зад adapter-ите; Wallet не се свързва директно с външен CA endpoint.
+
+## Anti-overasking решение
+
+Wallet не решава самостоятелно дали всяка цел е законосъобразна; той проверява
+криптографски и регистърно заявеното:
+
+1. валидира RP certificate и registry status;
+2. извлича регистрираните `intended_use`, `requested_attribute_set` и `policy_version`, както и project extensions `retention`, `controller` и `legal_basis_reference`, ако са налични;
+3. сравнява ги с подписаната presentation request;
+4. пресмята минималното сечение между допустими, налични и user-selected атрибути;
+5. блокира неизвестен атрибут, по-широка цел, по-дълъг retention или несъответстващ endpoint;
+6. показва на потребителя несъответствието и локална възможност за report.
+
+Derived claim като `age_over_18=true` се предпочита пред пълна дата на раждане,
+когато RP profile го допуска.
 
 ## RP registration lifecycle
 
@@ -184,26 +253,24 @@ flowchart LR
 flowchart LR
     Request[Verifier Wallet requests presentation] --> Gate{"DEC-026 + immutable TS9 profile approved?"}
     Gate -->|no| Disabled[Capability remains disabled]
-    Gate -->|yes| Engage[QR engagement + BLE device retrieval]
+    Gate -->|yes| Engage[Establish engagement and transport from approved profile]
     Engage --> Auth{"Genuine non-revoked Verifier Wallet Unit?"}
     Auth -->|no| Reject[Reject without disclosure]
     Auth -->|yes| Limit{"Pinned sliding rate limits allow?"}
     Limit -->|no| Reject
-    Limit -->|yes| Disclosure[Show RP role, purpose and exact mdoc attributes]
+    Limit -->|yes| Disclosure[Show verifier role, purpose and exact requested attributes]
     Disclosure --> Consent{"User approves disclosure?"}
     Consent -->|no| Reject
-    Consent -->|yes| Present[Send proximity-only mdoc presentation]
+    Consent -->|yes| Present[Send presentation per Q-26 or DEC-026 profile]
     Present --> Verify{"Verifier validation succeeds?"}
     Reject --> History[Each participating unit records its local result]
     Verify -->|yes / no| History
     Profile[Approved TS9 trust/status/privacy profile] --> Gate
 ```
 
-Преди `DEC-026` могат да се изпълняват само isolated fixtures и capability-то
-не се предлага на user. Candidate profile-ът използва QR + BLE, proximity-only
-mdoc и sliding verifier limits `5/hour`, `20/day`, `50/week`, освен ако
-решението изрично ги замени. WIA/KA никога не се показват на друг wallet/RP, а
-всеки успешен или неуспешен опит се записва локално.
+Диаграмата визуализира gated flow-а. Точните candidate restrictions и release
+gate са дефинирани само в [WAL-018](requirements/wallet.md#wal-018)
+и [Q-26](decisions.md#q-26).
 
 ## Qualified electronic signature
 
@@ -222,7 +289,7 @@ sequenceDiagram
     W->>U: WYSIWYS summary, QTSP и правен ефект
     U->>W: Изрично потвърждение
     W->>W: Sign single-use, audience- and DTBS/R-bound project AER
-    W->>A: CSC request + detached AER + pinned SAD/SCAL inputs
+    W->>A: CSC request + Q-20-selected AER evidence + pinned SAD/SCAL inputs
     A->>A: Reject expired, replayed, altered or wrong-bound AER
     A->>Log: Prepare request-correlated signing commitment
     Log-->>A: LOG_COMMITMENT_ACCEPTED
@@ -235,26 +302,25 @@ sequenceDiagram
     end
     A->>Log: Finalize artifact hash
     Log-->>A: Signed receipt
-    A-->>W: Signature + detached evidence + log receipt
-    W->>V: Validate signature, certificate, timestamp и evidence
+    A-->>W: Signature + applicable evidence + log receipt
+    W->>V: Mandatory independent final validation of signature, certificate, timestamp and evidence
     V-->>W: Validation report
-    W->>W: Local signing result history entry
-    opt ACC-031 enabled by approved decision and separate consent
-        A->>N: Payload-free QES result notification
+    alt Final validation succeeds
+        W->>W: Local successful signing history entry
+        opt ACC-031 enabled by approved decision and separate consent
+            A->>N: Payload-free QES result notification
+        end
+        W-->>RP: Validated signature result
+    else Final validation fails
+        W->>W: Local failed signing history entry
+        W-->>RP: Failure; no QES success result
     end
-    W-->>RP: Signature result
 ```
 
-За всяка project QES transaction wallet-ът създава signed, single-use,
-audience- и DTBS/R-bound AER и пази detached evidence package. Това е
-задължително и за pilot/simulator flow, но не е твърдение за production
-enforcement. AER не е SAD и не го заменя; bearer-only activation/signing без
-валидно SAD по пинования SCAL profile са недопустими. Production rQES остава
-disabled, докато approved QTSP contract и pinned profile не направят
-AER-to-SAM/authorization mapping-а testable. Standard-profile embedding също
-остава disabled до Q-20. Successful signature result не се връща преди
-`LOG_COMMITMENT_ACCEPTED`. Cancel, validation failure, replay и provider outage
-също създават local signing history entry; диаграмата показва happy path.
+Диаграмата е визуален flow. Единственият каноничен AER/SAD, enrollment, format
+и production-gate contract е в [QES](qes.md); точните acceptance резултати са
+в [ACC-009](acceptance-criteria.md#acc-009) и
+[ACC-010](acceptance-criteria.md#acc-010).
 
 ## Credential lifecycle
 
@@ -292,10 +358,9 @@ flowchart LR
     Profile[ARF Mig_03a + exact TS10 schema] --> Gate
 ```
 
-Преди `DEC-027` wallet не export-ва proprietary approximation. Final
-`ACC-022` pass изисква approved exact representation и negative tests за
-tamper, wrong password, downgrade и неразрешено включване на attribute
-identifiers/values или private keys.
+Точният enablement contract е в [WAL-023](requirements/wallet.md#wal-023),
+[Q-27](decisions.md#q-27) и [ACC-022](acceptance-criteria.md#acc-022);
+диаграмата не добавя отделна policy.
 
 ## Поведение при lost device
 
@@ -330,5 +395,10 @@ PID identification/activation и QES enrollment/entitlement остават от�
 flows. Старите device keys не се извличат или прехвърлят, а wallet delivery на
 revocation notice е само допълнителен канал.
 
-Подробните flow contracts са в
-[§11 на спецификацията](reference/specification-v0.2.md#11-жизнени-цикли-и-ключови-потоци).
+Свързани точни договори:
+
+- [Wallet requirements](requirements/wallet.md)
+- [Service requirements](requirements/services.md)
+- [Интерфейси и договори](interfaces-and-contracts.md)
+- [QES profile](qes.md)
+- [Operations и resilience](operations.md)

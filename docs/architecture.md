@@ -68,7 +68,7 @@ flowchart LR
     Wallet -->|credential / unit status checks| STATUS
     WP -->|publish unit / WIA / KA status| STATUS
     PID -->|publish PID and check WIA / KA status| STATUS
-    Wallet -->|CSC + detached project AER; production gate| QTSPADP
+    Wallet -->|CSC + Q-20-selected AER evidence; production gate| QTSPADP
     QTSPADP --> QTSP
     WP -->|unit-revocation notice| NOTIFADP
     QTSPADP -->|optional separately consented QES notice| NOTIFADP
@@ -97,30 +97,35 @@ manifest/provenance. RP registration не създава неописан log ev
 
 ## Логически компоненти
 
-| ID | Компонент | Отговорност | Основни данни |
-|---|---|---|---|
-| APP-AND / APP-IOS | Mobile wallets | ключове, credentials, consent, presentation, QES UX | криптирани credentials и history само на устройството |
-| SVC-PID | PID Provider | canonical mapping и issuance | минимални issuance metadata; без presentation history |
-| SVC-WP | Wallet Provider | ARF Wallet Unit states, project hold, user account association и WIA/KA issuance по пинования TS3 profile | `INSTALLED`/`OPERATIONAL`/`VALID`/`REVOKED`; hold и opaque replacement relation; attestation/status metadata |
-| SVC-RPREG | RP Registry | RP legal identity, intended use, attribute policy и registry lifecycle | публични/регулаторни registration records; не държи certificate-provider signing keys |
-| SVC-TRUST | Trust Publication | валидира Commission trust artefacts и публикува само actor-scoped national/project mirror artefacts | trust entries, versions и signatures без приписване на Commission publication duties |
-| SVC-STATUS | Status Service | privacy-preserving validity/revocation status по конкретния credential/unit profile | compact status без subject lookup API |
-| SVC-VAL | Validation Service | signature/attestation validation API | policies; report retention само по заявена политика |
-| SVC-TLOG | Transparency Service | append-only wallet-attestation, PID-issuance, QES и release-manifest commitments/checkpoints | без raw PID attributes и low-entropy identity identifier; linkability и personal-data classification остават Q-08/Q-14/DPIA |
-| SVC-WIT | Witness/Gossip | consistency и split-view evidence | checkpoints и consistency proofs |
-| ADP-REG | Authentic Source Adapter | RegiX/ГРАО/МВР contract boundary | transient data само ако е разрешено |
-| ADP-RP-ACCESS-CA | RP Access-CA Adapter | contract/status boundary към отделния access-certificate provider | certificate references и минимални status metadata |
-| ADP-RP-REGCERT-CA | RP Registration-CA Adapter | contract/status boundary към optional registration-certificate provider | certificate references и минимални status metadata |
-| ADP-QTSP | QTSP Adapter | CSC/ETSI provider boundary | provider config, transaction refs, evidence hashes |
-| ADP-NOTIF | Notification Adapter | mandatory independent Wallet Unit revocation notices и optional separately consented QES second channel | destination token/consent; без document payload |
-| ADP-SUPPORT | Support/Reporting Adapter | inbound support, vulnerability и security-incident boundary; competent-DPA reporting остава отделен external route | case metadata, contact/consent и payload-minimised attachments |
-| PKG-CONTRACTS | Shared Contracts | OpenAPI, JSON Schema, AsyncAPI | няма runtime data |
-| PKG-TESTKIT | Conformance/Test Kit | fixtures, simulators, negative tests | само synthetic data |
-| PKG-POLICY | Shared Policy Models | versioned intended-use, retention, risk и lifecycle schemas | няма runtime data |
-| OPS-PLATFORM | Platform | deployment, telemetry и evidence collection | operational metadata без business payload |
+| ID | Компонент | Основа/стек по подразбиране | Отговорност | Основни данни |
+|---|---|---|---|---|
+| APP-AND | Android Wallet | EUDI Android app + wallet libraries; Kotlin/Compose | ключове, credentials, consent, presentation, QES UX | криптирани credentials и history само на устройството |
+| APP-IOS | iOS Wallet | EUDI iOS app + wallet libraries; Swift/SwiftUI | ключове, credentials, consent, presentation, QES UX | криптирани credentials и history само на устройството |
+| SVC-PID | PID Provider | fork/adaptation на `eudi-srv-pid-issuer`; запазва се upstream stack | canonical mapping и issuance | минимални issuance metadata; без presentation history |
+| SVC-WP | Wallet Provider | JVM/Kotlin service по подразбиране | ARF Wallet Unit states, project hold, user account association и WIA/KA issuance по пинования TS3 profile | `INSTALLED`/`OPERATIONAL`/`VALID`/`REVOKED`; hold и opaque replacement relation; attestation/status metadata |
+| SVC-RPREG | RP Registry | JVM/Kotlin + relational DB | RP legal identity, intended use, attribute policy и registry lifecycle | публични/регулаторни registration records; не държи certificate-provider signing keys |
+| SVC-TRUST | Trust Publication | подписани статични artefacts + API | валидира Commission trust artefacts и публикува само actor-scoped national/project mirror artefacts | trust entries, versions и signatures без приписване на Commission publication duties |
+| SVC-STATUS | Status Service | stateless/read-optimised API + compact status data | privacy-preserving validity/revocation status по конкретния credential/unit profile | compact status без subject lookup API |
+| SVC-VAL | Validation Service | adapter around mature ETSI/e-signature validation libraries | signature/attestation validation API | policies; report retention само по заявена политика |
+| SVC-TLOG | Transparency Service | RFC-9162-class append-only interface; engine replaceable | append-only wallet-attestation, PID-issuance, QES и release-manifest commitments/checkpoints | без raw PID attributes и low-entropy identity identifier; linkability и personal-data classification остават Q-08/Q-14/DPIA |
+| SVC-WIT | Witness/Gossip | независима минимална услуга | consistency и split-view evidence | checkpoints и consistency proofs |
+| ADP-REG | Authentic Source Adapter | отделен adapter за RegiX/ГРАО/МВР/друг източник | authoritative-source contract boundary | transient data само ако е разрешено |
+| ADP-RP-ACCESS-CA | RP Access-CA Adapter | provider-neutral contract към отделния access-certificate provider | contract/status boundary към отделния access-certificate provider | certificate references и минимални status metadata |
+| ADP-RP-REGCERT-CA | RP Registration-CA Adapter | provider-neutral contract към optional registration-certificate provider | contract/status boundary към optional registration-certificate provider | certificate references и минимални status metadata |
+| ADP-QTSP | QTSP Adapter | CSC API v2/ETSI profile adapter | CSC/ETSI provider boundary | provider config, transaction refs, evidence hashes |
+| ADP-NOTIF | Notification Adapter | provider-neutral boundary за mandatory independent Wallet Unit revocation notices и optional separately consented QES second channel | mandatory independent Wallet Unit revocation notices и optional separately consented QES second channel | destination token/consent; без document payload |
+| ADP-SUPPORT | Support/Reporting Adapter | provider-neutral inbound boundary само за technical support, vulnerability и security-incident reports; DPA reporting остава отделен external route | inbound support, vulnerability и security-incident boundary; competent-DPA reporting остава отделен external route | case metadata, contact/consent и payload-minimised attachments |
+| PKG-CONTRACTS | Shared Contracts | OpenAPI 3.1, JSON Schema, AsyncAPI | versioned shared interfaces | няма runtime data |
+| PKG-TESTKIT | Conformance/Test Kit | fixtures, simulators, negative tests | conformance и interoperability support | само synthetic data |
+| PKG-POLICY | Shared Policy Models | versioned intended-use, retention, risk и lifecycle policy schemas | shared policy contracts | няма runtime data |
+| OPS-PLATFORM | Platform | Kubernetes-compatible manifests, Helm, OpenTofu/Terraform, OpenTelemetry | deployment, telemetry и evidence collection | operational metadata без business payload |
 
-Пълният каталог е в
-[§6 на спецификацията](reference/specification-v0.2.md#6-компонентен-каталог).
+Контролираните service задължения са в
+[Service requirements](requirements/services.md), а външните и вътрешните
+договори са в [Interfaces and contracts](interfaces-and-contracts.md).
+Локалните upstream repositories са само candidates; component-to-repository
+shortlist-ът и review state са в
+[upstream adoption map](upstream-repositories.md#candidate-component-adoption-map).
 
 До изрично разрешение за real identities и одобрена DPIA `ADP-REG` сочи към
 synthetic authentic-source adapter. Нито наличен production connector, нито
@@ -149,28 +154,73 @@ flowchart TB
   законосъобразност или identity-wide completeness;
 - CAB и supervisory functions остават извън имплементационния екип.
 
-## Основни договори
+## Интерфейсна граница
 
-| Поток | Договор |
-|---|---|
-| PID/EAA issuance | OpenID4VCI + proof of possession + issuer metadata validation |
-| Online presentation | OpenID4VP с подписана request object, валиден RP access certificate и отделна проверка на registry/intended-use data; optional registration certificate само когато е издаден по приложимия profile |
-| Remote presentation | OpenID4VP + приложим ISO 18013-7 profile |
-| Proximity presentation | ISO 18013-5; пинован transport/reader-auth profile |
-| Credential formats | ISO/IEC 18013-5 mdoc и SD-JWT VC по отделно пинованите ARF и PID Rulebook sources; съответствието на втория profile с W3C VCDM 1.1 legal reference остава неустановено до пинован clause-level mapping и независим review |
-| QES | CSC API v2 / приложим ETSI profile + валидно SAD по пинован SCAL profile; всяка project transaction пази detached AER evidence package, което не е еквивалент на SAD или production enforcement; production signing чака approved contract и pinned testable AER-to-SAM mapping, а embedding остава disabled до Q-20 |
-| Trust/status | ETSI trusted lists и пинован privacy-preserving status profile |
-| Internal APIs | OpenAPI 3.1, mTLS, OAuth2 workload identity, idempotency и unified errors |
-| Events | AsyncAPI/schema registry; allowlisted operational fields и без business payload; personal-data classification/retention по Q-14/DPIA |
+Архитектурата определя кои компоненти комуникират; точните protocol, API,
+error, event и adapter contracts имат единствен каноничен дом в
+[Интерфейси и договори](interfaces-and-contracts.md). QES-specific
+authorization profile-ът е в [QES](qes.md).
 
-## Federated workspace
+## Целева workspace структура
 
 Тук се различават текущото repository layout и целевата component структура:
 
 | Състояние | Директории | Значение |
 |---|---|---|
-| Текущо | `docs/`, `baseline/`, `scripts/`, `upstream/` | спецификация, baseline/change-control инструменти и отделно linked upstream submodules; product компонентите още не са scaffold-нати |
+| Текущо | `.github/`, `docs/`, `baseline/`, `scripts/`, `upstream/` | CI, wiki, baseline/change-control инструменти и отделно linked upstream submodules; product компонентите още не са scaffold-нати |
 | Целево след одобрен baseline | `apps/`, `services/`, `adapters/`, `packages/`, `infra/`, `integration/`, `tools/` | project-owned components, cross-component tests/orchestration и release-tooling boundaries |
+
+```text
+/
+├── .github/
+├── baseline/
+├── docs/
+│   ├── architecture/
+│   ├── adr/
+│   ├── decisions/
+│   ├── threat-models/
+│   ├── data-inventories/
+│   └── evidence/
+├── apps/
+│   ├── android-wallet/
+│   └── ios-wallet/
+├── services/
+│   ├── pid-provider/
+│   ├── wallet-provider/
+│   ├── rp-registry/
+│   ├── trust-publication/
+│   ├── status-service/
+│   ├── validation-service/
+│   ├── transparency-service/
+│   └── witness-service/
+├── adapters/
+│   ├── authentic-sources/
+│   ├── rp-access-ca/
+│   ├── rp-registration-ca/
+│   ├── qtsp/
+│   ├── notifications/
+│   └── support-reporting/
+├── packages/
+│   ├── contracts/
+│   ├── testkit/
+│   └── policy-model/
+├── infra/
+│   ├── local/
+│   ├── staging/
+│   ├── pilot/
+│   └── observability/
+├── integration/
+│   ├── presentation/
+│   ├── qes/
+│   ├── recovery-migration-incidents/
+│   └── release/
+├── scripts/
+├── upstream/
+└── tools/
+    ├── sbom/
+    ├── provenance/
+    └── conformance/
+```
 
 Непромененият upstream код остава под
 [`upstream/eu-digital-identity-wallet/`](upstream-repositories.md). Целевите

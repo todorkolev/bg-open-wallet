@@ -15,7 +15,7 @@
 `upstream/eu-digital-identity-wallet/`: това repository пази URL и exact commit
 gitlink, но не vendor-ва upstream source files.
 
-За specification, code и interoperability review се използват локалните
+За protocol, code и interoperability review се използват локалните
 `code` връзки и gitlink commit-ите по-долу. Remote URL служи за идентичност и
 контролирано `update`, а не като заместител на проверката на локалния snapshot.
 
@@ -44,6 +44,28 @@ mindmap
 и security assessment са отделни стъпки. Текстът в колоната `Purpose` е
 snapshot на upstream metadata; думи като `compliant` в него не са assessment
 или твърдение на този проект.
+
+## Candidate component adoption map
+
+Това е shortlist за локален code review, не adoption verdict. Exact commit-ът
+се чете от gitlink-а/manifest-а и не се повтаря тук. `CANDIDATE` означава, че
+`WP-00` още трябва да завърши compatibility, license, security и maintenance
+review под [Q-02](decisions.md#q-02). Неизброено repository остава достъпно в
+пълния каталог, но не е автоматично dependency.
+
+| Target component | Local candidate repositories | Adoption state | Remaining gate |
+|---|---|---|---|
+| `APP-AND` | [wallet UI](../upstream/eu-digital-identity-wallet/eudi-app-android-wallet-ui), [wallet core](../upstream/eu-digital-identity-wallet/eudi-lib-android-wallet-core), [document manager](../upstream/eu-digital-identity-wallet/eudi-lib-android-wallet-document-manager), [ISO transfer](../upstream/eu-digital-identity-wallet/eudi-lib-android-iso18013-data-transfer), [rQES core/UI](../upstream/eu-digital-identity-wallet/eudi-lib-android-rqes-core) | `CANDIDATE` | Q-02/WP-00; license, API-fit, threat and release review `PENDING` |
+| `APP-IOS` | [wallet UI](../upstream/eu-digital-identity-wallet/eudi-app-ios-wallet-ui), [wallet kit](../upstream/eu-digital-identity-wallet/eudi-lib-ios-wallet-kit), [storage](../upstream/eu-digital-identity-wallet/eudi-lib-ios-wallet-storage), [OpenID4VCI](../upstream/eu-digital-identity-wallet/eudi-lib-ios-openid4vci-swift), [OpenID4VP](../upstream/eu-digital-identity-wallet/eudi-lib-ios-openid4vp-swift), [ISO transfer](../upstream/eu-digital-identity-wallet/eudi-lib-ios-iso18013-data-transfer), [rQES kit](../upstream/eu-digital-identity-wallet/eudi-lib-ios-rqes-kit) | `CANDIDATE` | Q-02/Q-23/WP-00; license, API-fit, threat and release review `PENDING` |
+| `SVC-PID` | [PID issuer](../upstream/eu-digital-identity-wallet/eudi-srv-pid-issuer), [OIDC issuer](../upstream/eu-digital-identity-wallet/eudi-srv-issuer-oidc-py), [web issuing backend](../upstream/eu-digital-identity-wallet/eudi-srv-web-issuing-eudiw-py) | `PREFERRED CANDIDATE`: PID issuer; alternatives reference-only | Q-02/Q-05/Q-06; legal/profile mapping and production hardening `PENDING` |
+| `SVC-WP` | [wallet provider](../upstream/eu-digital-identity-wallet/eudi-srv-wallet-provider) | `CANDIDATE` | Q-02/Q-04/Q-07; TS3 and lifecycle gap review `PENDING` |
+| `SVC-RPREG` | [RP registration service](../upstream/eu-digital-identity-wallet/eudi-srv-web-relyingparty-registration-py) | `CANDIDATE` | Q-02/Q-10; 2025/848/national-role mapping and hardening `PENDING` |
+| `SVC-TRUST` | [trusted-list manager](../upstream/eu-digital-identity-wallet/eudi-srv-web-trustedlist-manager-py), [trust validator](../upstream/eu-digital-identity-wallet/eudi-srv-trust-validator), [JVM trust manager](../upstream/eu-digital-identity-wallet/eudi-lib-jvm-trust-manager-kt) | `CANDIDATE SET` | Q-01/Q-02; actor scope, format compatibility and key ownership `PENDING` |
+| `SVC-STATUS` | [status list](../upstream/eu-digital-identity-wallet/eudi-srv-statuslist-py), [status validator](../upstream/eu-digital-identity-wallet/eudi-srv-status-validator-py), [KMP Statium](../upstream/eu-digital-identity-wallet/eudi-lib-kmp-statium) | `CANDIDATE SET` | Q-02/Q-15; privacy/enumeration and exact profile review `PENDING` |
+| `SVC-VAL` | [ETSI KMP library](../upstream/eu-digital-identity-wallet/eudi-lib-kmp-etsi-1196x2), [trust validator](../upstream/eu-digital-identity-wallet/eudi-srv-trust-validator), [status validator](../upstream/eu-digital-identity-wallet/eudi-srv-status-validator-py) | `REFERENCE/CANDIDATE SET`; no complete service adopted | Q-02/Q-21; QES/credential/wallet policy coverage and independent validation `PENDING` |
+| `ADP-QTSP` | [Android rQES core](../upstream/eu-digital-identity-wallet/eudi-lib-android-rqes-core), [iOS CSC](../upstream/eu-digital-identity-wallet/eudi-lib-ios-rqes-csc-swift), [JVM CSC](../upstream/eu-digital-identity-wallet/eudi-lib-jvm-rqes-csc-kt), [QTSP test service](../upstream/eu-digital-identity-wallet/eudi-srv-web-walletdriven-rpcentric-signer-qtsp-java) | client libraries `CANDIDATE`; server `REFERENCE ONLY` | Q-11/Q-18/Q-20; provider contract and production assurance `PENDING` |
+| `PKG-TESTKIT` | [functional conformance](../upstream/eu-digital-identity-wallet/eudi-doc-functional-conformance-assessment), [testing application](../upstream/eu-digital-identity-wallet/eudi-doc-testing-application), [ITB](../upstream/eu-digital-identity-wallet/eudi-itb), [wallet tester](../upstream/eu-digital-identity-wallet/eudi-app-web-wallet-tester-py) | `CANDIDATE/REFERENCE SET` | Q-02/WP-00; pin test intent, fixtures and result schemas `PENDING` |
+| `SVC-TLOG`, `SVC-WIT`, `ADP-REG`, RP-CA adapters, `ADP-NOTIF`, `ADP-SUPPORT`, shared packages, platform | no direct upstream implementation selected | `PROJECT-OWNED OR TO BE EVALUATED` | architecture/contract decision before scaffold; no inferred reuse |
 
 ## Клониране и обновяване
 

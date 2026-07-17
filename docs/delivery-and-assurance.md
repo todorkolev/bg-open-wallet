@@ -6,8 +6,11 @@
 
 ```mermaid
 flowchart LR
-    Base[Baseline + contracts] --> Slice[Wallet + PID + verifier vertical slice]
-    Slice --> Trust[Wallet lifecycle + RP + trust/status]
+    Base[Baseline + contracts] --> Shells[Mobile shells + PID/verifier adapters]
+    Base --> Lifecycle[Wallet Unit lifecycle + WIA/KA]
+    Shells --> Slice[Integrated PID + presentation slice]
+    Lifecycle --> Slice
+    Slice --> Trust[RP + trust/status + recovery]
     Trust --> QES[QES + validation + evidence]
     QES --> Hardening[Security, privacy, resilience hardening]
     Hardening --> RC[Pilot release candidate]
@@ -15,7 +18,8 @@ flowchart LR
     Decisions[P0 decisions] -. unblock .-> Base
     Upstreams[Pinned upstream commits] --> Base
     Compliance[Clause matrix + approved profiles] --> Base
-    Tests[Conformance + negative tests] --> Slice
+    Tests[Conformance + negative tests] --> Shells
+    Tests --> Lifecycle
     Tests --> Trust
     Tests --> QES
     Evidence[Traceability + SBOM + provenance] --> RC
@@ -45,35 +49,44 @@ gantt
 ```
 
 Датите са engineering targets. Сертификацията, нотификацията и official
-provision са извън инженерния контрол.
+provision са извън инженерния контрол. Component scaffolding може да е
+паралелно, но integrated PID issuance не минава acceptance преди валидния
+Wallet Unit lifecycle/WIA/KA gate. TEE/attestation implementation започва след
+стабилен service contract и преди high-assurance evidence, не като скрито
+предположение в ранния simulator slice.
 
-## Единен verification interface
+| Milestone | Краен срок | Резултат |
+|---|---:|---|
+| M0 — Baseline freeze | 31.07.2026 | Q-01/Q-02 working assumptions; pinned source commits; contracts; repo manifests; synthetic test data |
+| M1 — Contract/simulator slice | 31.08.2026 | Android+iOS build; synthetic onboarding; PID/verifier adapters against reviewed contracts or simulators; CI; no claim of full WIA/KA-conformant issuance |
+| M2 — Trust and lifecycle | 30.09.2026 | `SVC-WP`, WIA+KA по TS3 WUA профила, RP registry/certificates, status/revocation, lost-device flow, offline presentation |
+| M3 — QES and evidence | 31.10.2026 | QTSP simulator + first real integration; AER; `SVC-VAL` reports; transparency commitments; protocol freeze |
+| M4 — Hardening | 30.11.2026 | mobile/backend hardening, TEE/HSM profile where available, negative interop, resilience, DPIA inputs, runbooks |
+| M5 — Pilot release candidate | 18.12.2026 | all `ACC-001`–`ACC-044`, independent review closure, evidence pack, clean staging deployment, handoff |
+| Institutional deadline | 24.12.2026 | извън инженерния контрол: certification/notification/official provision |
 
-Всеки компонент трябва да предостави еквивалентни, автоматизируеми команди за:
+## Component delivery contract
 
-```text
-bootstrap → lint → unit → contract → integration → security → sbom → evidence
-```
+`COMPONENT.yaml`, задължителните component files, exact verification targets,
+Definition of Ready и Definition of Done се поддържат еднократно в
+[Implementation work packages](implementation-work-packages.md#component-repository-contract).
+Тази страница определя общите verification нива, roadmap и release evidence.
 
-Component manifest описва owner, upstream/license, toolchain, interfaces, data,
-keys, trust assumptions, verification commands, threat model и deployment
-profile. Exact command names могат да следват stack-а, но CI semantics са общи.
+## Нива на проверка
 
-## Definition of Done
+| Ниво | Обхват |
+|---|---|
+| V1 Static | formatting, lint, type checks, forbidden APIs/secrets, license policy |
+| V2 Unit/property | parsers, policy evaluation, state machines, crypto-library integration |
+| V3 Contract | OpenAPI/AsyncAPI/schema compatibility, consumer-driven contracts |
+| V4 Component integration | DB, HSM/KMS simulator, status/trust, adapters |
+| V5 Protocol conformance | OpenID4VCI/VP, mdoc, SD-JWT VC, CSC, signature validation |
+| V6 End-to-end | Android/iOS × issuer × RP × QTSP flows |
+| V7 Security/privacy | abuse cases, penetration, mobile hardening, fuzzing, traffic/log inspection |
+| V8 Resilience | outage, replay, clock skew, partial commit, restore, key rotation |
+| V9 Independent assessment | external review/CAB-preparation evidence |
 
-- source и dependencies са exact-pinned;
-- unit, contract, negative, integration и security tests са зелени;
-- SBOM, provenance и license report са генерирани;
-- threat model и data inventory са review-нати;
-- personal-data classification и DPIA gate са записани; real-data tests не се
-  изпълняват без изрично одобрение;
-- logs/traces са проверени за PII и secrets;
-- restore, rotation, revocation и rollback са упражнени, когато са приложими;
-- requirement-to-test traceability има evidence URI и reviewer;
-- няма unresolved Critical/High finding;
-- clean staging deployment е възпроизводим.
-
-## P0 acceptance path
+## Mandatory acceptance coverage path
 
 ```mermaid
 flowchart LR
@@ -90,18 +103,24 @@ flowchart LR
 ```
 
 Това е coverage order, не разрешение за паралелно пропускане на dependency или
-human gate. Пълните очаквания за всеки ID са в
-[§14.3](reference/specification-v0.2.md#143-p0-acceptance-сценарии), а изпълнимите
-tasks и dependency graph са в
-[implementation work packages](implementation-work-packages.md).
+human gate. Пълните очаквания за всеки ID са в единствения каноничен
+[acceptance catalog](acceptance-criteria.md), а изпълнимите tasks и dependency
+graph са в [implementation work packages](implementation-work-packages.md).
 
 ## Interoperability matrix
 
-Минимално се покриват Android и iOS срещу нашия issuer/verifier, поне един
-независим EUDI issuer или verifier, ISO/IEC 18013-5 mdoc и пинования SD-JWT VC
-profile за един canonical PID с отделен VCDM 1.1 traceability mapping,
-online/proximity modes, status variants, RP lifecycle/overasking, QES error
-paths, old/new compatible versions и Bulgarian/English accessibility paths.
+Преди M5 се изпълняват минимум:
+
+- Android wallet ↔ наш PID issuer ↔ наш verifier;
+- iOS wallet ↔ наш PID issuer ↔ наш verifier;
+- наш wallet ↔ поне един независим/официален EUDI test issuer или verifier;
+- mdoc и SD-JWT VC за един и същ canonical PID;
+- online и proximity presentation;
+- issuer-valid/expired/revoked и unknown-status cases, плюс отделни Wallet Solution suspension, Wallet Unit revocation и project-hold cases;
+- registered, suspended, cancelled и overasking RP;
+- CSC/QES happy path, user cancel, replay, expired AER, wrong DTBS/R и provider outage;
+- old/new compatible client-server version pair;
+- Bulgarian/English rendering и accessibility path.
 
 ## Evidence pack
 
@@ -132,19 +151,51 @@ Evidence pack-ът е **certification-relevant**, но не е сертифик�
 всички identity-bearing fixtures, onboarding и authentic-source responses са
 synthetic; успешният тест не отваря real-data gate.
 
+Пакетът включва:
+
+- system architecture и trust-boundary diagrams;
+- asset/data inventory и DPIA inputs;
+- normative baseline и change log;
+- requirement traceability;
+- source, build, SBOM и provenance records;
+- key-management design и ceremony/runbooks;
+- threat models и security test results;
+- protocol conformance reports;
+- mobile platform assurance evidence;
+- operational/resilience test results;
+- incident, vulnerability disclosure и patch processes;
+- list of deviations/open institutional dependencies;
+- independent review reports;
+- reproducible deployment instructions за clean staging environment.
+
 ## Scope guardrails до M5
 
 Извън scope до M5 остават QEAA domain, blockchain anchoring, custom credential
-formats, threshold/SIM signing, broad production migration и всяка feature без
-requirement ID и acceptance test. Q-22 започва едва след стабилен PID/RP/QES
-vertical slice.
+formats, threshold/SIM signing, broad production migration, нова analytics
+platform и всяка feature без requirement ID и acceptance test. Q-22 започва
+едва след стабилен PID/RP/QES vertical slice.
 
-## Подробности
+## Release profile checklist
 
-- [Agent/engineering workflow](reference/specification-v0.2.md#13-модел-за-изпълнение-от-автономни-агенти)
+- [ ] няма demo endpoints, anchors, credentials или secrets;
+- [ ] exact source/dependencies са пиновани;
+- [ ] supported protocol/profile matrix е публикувана;
+- [ ] trust/status/RP certificate negative tests са зелени;
+- [ ] PII/log inspection е зелен;
+- [ ] mobile hardening и jailbreak/root policy са документирани;
+- [ ] SBOM, provenance, vulnerability triage и license report са приложени;
+- [ ] key rotation/revocation/restore tests са приложени;
+- [ ] accessibility/localization regression е зелен;
+- [ ] open deviations имат owner, expiry и compensating control;
+- [ ] independent reviewer е подписал release evidence;
+- [ ] deployment е възпроизведен от чиста среда.
+
+## Свързани страници
+
 - [Implementation work packages](implementation-work-packages.md)
+- [Acceptance criteria](acceptance-criteria.md)
+- [Operations и resilience](operations.md)
+- [Security exit gate](security-and-privacy.md#security-exit-gate)
 - [Compliance и traceability workspace](compliance/README.md)
 - [Evidence workspace](evidence/README.md)
-- [Verification и evidence pack](reference/specification-v0.2.md#14-проверка-интероперабилност-и-evidence-pack)
-- [Roadmap](reference/specification-v0.2.md#15-пътна-карта-до-технически-pilot-handoff)
-- [Рискове](reference/specification-v0.2.md#16-рискове-и-съзнателни-компромиси)
+- [Risk register](risks.md)

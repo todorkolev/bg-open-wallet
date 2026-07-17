@@ -5,9 +5,8 @@
 | Термин | Значение в проекта |
 |---|---|
 | ADR | Architecture Decision Record — техническо implementation решение в границите на одобрени `DEC`, baseline и trust boundaries; не решава legal/institutional въпрос. |
-| AER | Authorization Evidence Record — проектен, device-signed и transaction-bound evidence object. Не е SAD и не го заменя; допустимото mapping към SAD/SCAL се пинова по Q-20. |
+| AER | Authorization Evidence Record — проектен, device-signed и transaction-bound evidence object. Не е SAD и не го заменя. [Q-20](decisions.md#q-20) определя interoperable representation/embedding, а [Q-18](decisions.md#q-18) — contractually testable provider enforcement. |
 | ARF | EUDI Wallet Architecture and Reference Framework. |
-| B1–B6 | Legacy conceptual backend labels: B1 = `SVC-PID`/`ADP-REG`, B2 = `SVC-WP`, B3 = `SVC-RPREG`, B4 = `SVC-TRUST`, B5 = `SVC-STATUS`, B6 = `SVC-VAL`. `APP-*`/`SVC-*`/`ADP-*` IDs са authoritative за implementation ownership. |
 | CAB | Conformity Assessment Body — външният орган за оценка на съответствието. |
 | Certification-relevant | Control, artefact или evidence, предназначени да подпомогнат бъдеща оценка; не означава certified, conformant или CAB-approved. |
 | Certified | Статус само след оценка в приложимия scope/scheme от оправомощения CAB; не се извежда от self-test или evidence pack. |
@@ -26,6 +25,7 @@
 | OpenID4VP | OpenID for Verifiable Presentations. |
 | P0 / P1 / P2 | Блокиращо преди core implementation / важно преди handoff / след core MVP. |
 | PID | Person Identification Data. |
+| Pilot profile | Ограничен deployment/conformance profile за техническа проверка; не е production/national profile. |
 | Personal data / PII | Работен umbrella термин за personal data; opaque, pseudonymous или hashed identifier не се приема автоматично за anonymous/non-personal. Classification и retention се решават по Q-14/DPIA. |
 | Policy version | Неизменяем идентификатор на правилата, по които е взето решение. |
 | QTSP / КДУУ | Qualified Trust Service Provider / квалифициран доставчик на удостоверителни услуги. |
@@ -44,7 +44,3 @@
 | WUA / WIA / KA | Wallet Unit Attestation е общият ARF/TS3 profile; Wallet Instance Attestation и Key Attestation са пинованите му artefacts. Това не е feature flag. |
 | WSCA / WSCD | Wallet Secure Cryptographic Application / Device. |
 | WYSIWYS | What You See Is What You Sign. |
-| ✅ / 🟦 / ⚠️ / 🔶 | Фиксирано решение / временен default / външна зависимост или непотвърден факт / отворен profile или interop въпрос. |
-
-Пълните дефиниции и контролирани референции са в
-[§18 на спецификацията](reference/specification-v0.2.md#18-дефиниции-и-референции).

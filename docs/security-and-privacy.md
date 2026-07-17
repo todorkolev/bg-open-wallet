@@ -87,66 +87,223 @@ test flows използват synthetic identities и synthetic source records.
 | Клас | Примери | Основно правило |
 |---|---|---|
 | D0 Public | trust list, RP profile, release hash | publish след integrity review |
-| D1 Operational | health и доказано non-user metrics | кратка retention; opaque request IDs остават D3 по подразбиране, докато DPIA не установи друго |
+| D1 Operational | service health и доказано non-user aggregate metrics | кратка retention; без връзка към subject |
 | D2 Security-sensitive | key ID, attestation, admin audit | encryption, strict RBAC, limited retention |
-| D3 Personal | PID attributes, contacts, registrations | purpose limitation, encryption, access logging |
+| D3 Personal/linkable | PID attributes, contact destination, registration records и request/transaction IDs до DPIA доказване на unlinkability | purpose limitation, encryption, access logging и approved retention |
 | D4 Secret | private keys, recovery secrets, HSM credentials | non-exportable или secret manager; никога plaintext logs/backups |
 
-## Transparency: три различни гаранции
+## Data location contract
 
-| Цел | Доказва | Не доказва |
-|---|---|---|
-| Binary transparency | одобрен release/measurement е публикуван | че потребителят изпълнява точно този build без attestation |
-| Request-correlated issuance/signing | конкретна наблюдавана issuance или signing заявка има commitment/receipt | че няма друго паралелно издаване или неподписана/неотчетена операция извън наблюдавания flow |
-| Identity-wide detection | всяко издаване за една legal identity се открива | остава нерешено без privacy-safe design по Q-08 |
+| Данни | Място |
+|---|---|
+| PID/EAA credentials | само в wallet secure storage, освен transient issuance processing |
+| Transaction history | само локално в wallet по подразбиране |
+| RP registration | `SVC-RPREG`; mandatory records се пазят 10 години |
+| Wallet unit lifecycle | `SVC-WP`, минимален state record |
+| Credential/unit status | `SVC-STATUS` в privacy-preserving representation |
+| QES certificate/transaction reference | QTSP и локален wallet record; adapter-ът пази само минимално необходимото |
+| Document to be signed | не се съхранява от wallet backend; QTSP получава само допустимия DTBS/R или документа според профила и договора |
+| Security audit | отделен protected audit store без payload |
+| Transparency commitments | `SVC-TLOG`, без raw identity или low-entropy identifier |
 
-Log-gating и witnesses правят omission/equivocation откриваеми в определения
-модел, но не правят split view математически невъзможен и не заместват DPIA,
-governance или законов контрол.
+## Local history и GDPR действия
 
-## Ключове и trusted computing base
+Wallet dashboard пази локално всички завършени и незавършени транзакции през
+wallet unit. Този раздел е единственият project contract за семантиката на
+local-history records; exact wire names, multiplicities и version pin идват от
+controlled ARF/TS10/TS8 baseline, а не от implementation-specific model.
+
+Всеки record има точно един type-specific payload и следния общ envelope:
+
+| Поле | Правило |
+|---|---|
+| `transactionIdentifier` | Локален opaque identifier; не е stable subject identifier. |
+| `time` | ISO 8601 дата/час на опита. |
+| `transactionType` | Само тип от пинования TS10 enum; project-specific event е `OtherTransaction`, не тихо разширение на друг type. |
+| `transactionResult` | `Completed` или `NotCompleted`; при `NotCompleted` се пази причината в type-specific mapping-а. |
+
+Type-specific payload-ът пази целия минимален набор, а не само display summary:
+
+| Тип | Задължителна семантика |
+|---|---|
+| `Presentation` | RP identifiers, type, name и contact/country; intermediary flag и неговите identifier/name/contact, когато има; registrar URL; intended purposes и privacy-policy references; supervising DPA name/country/contact; credential types и отделни lists на requested и presented claim identifiers; non-completion reason. Attribute values не се пазят. Transactional-data value се пази само ако пинованата attestation-specific TS изрично го изисква. |
+| `W2WPresentationRequest` / `W2WPresentation` | Local role (`Verifier` или `Holder`), credential types и отделни requested/presented claim identifiers, както и non-completion reason за presentation. Никога attribute values или WIA/KA на другия wallet. |
+| `CredentialIssuance` / `CredentialReissuance` | Provider identifiers/type/name/contact, requested и issued counts, requested/issued credential types, user-triggered flag, registrar URL и non-completion reason. |
+| `CredentialDeletion` | Credential type и issuer identifier/name; това е local deletion record, не issuer revocation. |
+| `PseudonymGeneration` / `PseudonymDeletion` | Пинованият pseudonym object (`value`, optional user alias) остава local-only и linkability-sensitive. |
+| `PseudonymPresentation` | RP identifier/type/name, избрания pseudonym object и non-completion reason; не се добавят identity attributes. |
+| `CertificateIssuance` / `CertificateDeletion` | Provider identifier/type/name/contact и certificate identifier; при deletion се пази issuer identifier/name. |
+| `SigningSealing` | Provider identifier/type/name/contact, signing transaction identifier, certificate identifier, DTBS/R и optional file identifier/name/size; не се създава backend document archive. |
+| `DataDeletionRequest` | RP identifier/name и claim identifiers, за които се иска изтриване; destination channel/contact и local dispatch state се пазят само в одобрения mapping. |
+| `DPAReport` | DPA name/country, channel (`web`, `email` или `phone`) и точния URL/e-mail/phone, използван за initiation; machine-readable excerpt за RP/intermediary identity и requested claim identifiers; local dispatch state и optional recipient acknowledgement/evidence reference. |
+| `OtherTransaction` | Human-readable description и само одобрени project fields; не се използва за заобикаляне на пинован type. |
+
+Когато ARF semantic field няма еднозначно място в избраната TS10
+schema, capability-то остава disabled до изричен profile pin; agent не
+измисля proprietary field.
+
+### DPA recipient и доказателство
+
+По подразбиране recipient е DPA, който надзирава RP. Contact source
+order-ът е registration certificate, access certificate, след това
+lookup в RP Registry. Ако тази DPA и contact-ът ѝ не са налични,
+единственият default fallback е DPA на региона, в който е установен
+Wallet Provider. Exact fallback authority/contact се пинова в controlled
+profile; wallet не го отгатва по домейн или език. User може да
+избере и друг DPA от одобрения directory.
+
+`Completed` при external browser, mail или phone hand-off доказва само,
+че wallet е инициирал пинования channel. То не доказва delivery,
+receipt или action от DPA/RP. Статус „получателят потвърди“ се
+показва само при локално запазен response/receipt, обвързан с recipient,
+destination, original transaction/report identifier и time. Local evidence reference е
+project extension и не дублира credential, claim value или document payload.
+
+Dashboard-ът:
+
+- позволява export/download и остава достъпен независимо от външния доставчик;
+- позволява на user да изтрие всеки transaction, включително преди minimum retention period, след предупреждение за последствията;
+- не позволява на друг actor да изтрива history; единственото пиновано изключение е неизбежно capacity/size-driven изтриване, което предупреждава предварително и дава export instructions;
+- генерира erasure/access/complaint request към публикувания RP contact;
+- поддържа DPA report дори когато presentation-ът е блокиран преди disclosure и пази локално initiation/result/evidence;
+- различава **„заявката е изпратена“** от **„получателят потвърди изпълнение“**.
+
+## Transparency граница
+
+Трите различни гаранции, event schema, log-gating state machine и witness
+правилата имат единствен каноничен дом в [Transparency](transparency.md).
+Transparency не заменя DPIA, governance, status/revocation или local history.
+
+## Trusted Computing Base
+
+Минималният TCB включва:
+
+- wallet application и пинованите wallet libraries;
+- mobile OS и secure hardware/WSCD implementation;
+- issuer/QTSP trust anchors и status mechanisms;
+- Wallet Provider/PID Provider signing keys;
+- RP registration authority и access-certificate chain;
+- selected cryptographic libraries;
+- CI signing/provenance keys;
+- при активен TEE profile — CPU vendor attestation root, firmware/TCB и verifier policy;
+- measurement/release governance.
+
+TEE не се нарича „суверенен“ или еквивалентен на сертифициран HSM/QSCD.
+
+## Обхват на атестирана услуга
+
+TEE/confidential-computing profile е задължителен само за high-assurance
+key-bearing или gate-enforcing компоненти, когато инфраструктурата го поддържа:
+
+- `SVC-WP` attestation signer и state transition authority;
+- `SVC-PID` issuance signer/gate;
+- `SVC-RPREG` registry/policy-record signer; CA signing keys остават зад отделните adapters;
+- `SVC-TLOG` checkpoint signer;
+- optional authorization policy layer пред QTSP.
+
+Той не е задължителен за public read-only trust mirror, static documentation,
+frontend assets, отделени stateless validation workers и test/simulator
+environments. При липса на одобрена TEE среда pilot profile използва HSM/KMS,
+hardened workloads, measured boot/provenance и separation of duties с записано
+deviation.
+
+## Remote attestation protocol
+
+Remote attestation се валидира при първа secure session, при изтичане на TTL,
+при промяна на endpoint/certificate/measurement/policy version, преди
+privileged operation при stale evidence и след incident/recovery marker.
+
+| Параметър | Pilot value |
+|---|---|
+| standard session TTL | 15 минути |
+| privileged issuance/signing-gate TTL | 2 минути |
+| maximum clock skew | 60 секунди |
+| stale evidence | hard failure за issuance/signing; warning/cache policy за public read-only data |
+
+Verifier-ът проверява measurement allowlist, TCB status, nonce, workload
+identity, key binding, policy version и expiry. Allowlist-ът е подписан и
+versioned; wallet не съдържа hardcoded вечен списък.
+
+## Управление на ключове
 
 | Актив | Място | Забрана |
 |---|---|---|
 | Wallet unit private key | WSCD / platform secure hardware | export, backup или server generation |
-| Wallet/issuer/RP service keys | HSM или одобрен key service | shared operator keys и unlogged admin use |
-| QTSP signing key | certified rQSCD/HSM под QTSP control | wallet backend custody |
-| Build/release signing key | отделна protected release identity | същият actor да build-ва и еднолично да approve-ва |
-| Transparency signing key | log service protected key | PII-bearing entries |
+| Wallet attestation issuer key | HSM или одобрена enclave-bound key | ротация с overlap и trust-list update |
+| PID issuer key | HSM/qualified profile според изискването | overlap, published key history, emergency revoke |
+| RP access certificate CA key | HSM | отделна root/intermediate policy; four-eyes issuance |
+| Trust-list signing key | HSM/offline root + online delegated key | ceremony, archival evidence, emergency procedure |
+| Transparency checkpoint key | HSM/enclave | key-transition entry, witness approval, no silent replacement |
+| CI/release signing key | protected signing service | short-lived identity where possible; provenance transparency |
+| Service TLS/workload keys | automated workload identity | кратък живот и автоматична ротация |
 
-TEE/remote attestation е defense-in-depth само за избрани key-bearing или gating
-services. При липса се използва HSM + hardened runtime + signed provenance +
-network/workload controls и изрично deviation; не се симулира assurance.
+Private key material е забранен в environment variables, container images,
+source control, CI logs и generic backups.
 
-## Threat model minima
+## Задължителен threat model
 
-Всеки компонент трябва да разглежда поне:
+| ID | Нападател/събитие | Основни контроли |
+|---|---|---|
+| THR-01 | откраднат или malware-компрометиран телефон | WSCD/non-exportable keys, PIN/biometric rate limits, device integrity risk signals, revocation, minimal local exposure |
+| THR-02 | злонамерена или компрометирана RP | registration/access certificate, signed request, anti-overasking, selective disclosure, user consent |
+| THR-03 | злонамерен PID/attestation issuer | authoritative-source provenance, log commitments, user-visible issuer, monitoring, independent audit |
+| THR-04 | злонамерен/компрометиран QTSP | device-bound authorization, SAM policy, transaction evidence, second channel, contractual audit/transparency |
+| THR-05 | паралелно издаване на credential/certificate | issuer controls, public commitments, notification; identity-wide detection остава ограничена до Q-08 |
+| THR-06 | supply-chain compromise | pinned dependencies, SBOM, signed provenance, reproducible verification, binary transparency |
+| THR-07 | malicious operator/insider | separation of duties, workload identity, HSM/TEE, four-eyes, immutable security audit, no support override |
+| THR-08 | log equivocation/split view | signed checkpoints, consistency proofs, witnesses, gossip, independent archives |
+| THR-09 | downgrade/replay/relay | protocol state binding, nonce, audience, transaction hash, version policy, anti-relay controls |
+| THR-10 | denial of service | rate limits, multi-AZ deployment, cached trust/status, provider failover where legally valid |
+| THR-11 | privacy correlation | pairwise pseudonyms, no central history, uniform status responses, no subject identifiers in logs |
+| THR-12 | compromised build/release authority | N-of-M release approval, protected branch, provenance verification in clients |
+| THR-13 | clock manipulation | trusted time sources, max skew, signed timestamps for critical evidence |
+| THR-14 | backup leakage | encrypted backups, no exportable wallet/QES private keys, tested restore and access audit |
 
-- compromised/mobile-rooted device и malicious app;
-- malicious or compromised service/QTSP/operator;
-- parallel issuance и enrollment abuse;
-- replay, downgrade, status bypass и RP overasking;
-- supply-chain compromise и unsigned dependencies;
-- log omission, split view и witness collusion;
-- PII leakage чрез logs, traces, crash data или backups;
-- denial of service, recovery abuse и insider/admin override.
+Всеки component threat model описва assets, trust boundaries, entry points,
+attacker capabilities, abuse cases, mitigations, residual risk и test
+references.
 
-## Fail behavior
+## Supply-chain и release security
 
-Trust, issuer, RP certificate, status, authorization evidence и release
-measurement failures са fail-closed за чувствителната операция. Локалното
-четене на вече съхранени данни и несекретните UX функции остават достъпни,
-когато това не увеличава риска.
+Всеки release има exact source revision, pinned build inputs, SPDX/CycloneDX
+SBOM, vulnerability triage, signed provenance, license report, artifact и
+deployment-manifest hashes, transparency entry, approval record и
+rollback/migration plan. Android има independently reproducible verification
+procedure. За iOS се изискват source reproducibility, dependency locks, CI
+provenance, notarization/signing evidence и binary transparency; byte-for-byte
+App Store reproducibility не се твърди.
+
+## Fail-open / fail-closed матрица
+
+| Условие | Поведение |
+|---|---|
+| RP certificate invalid/unknown/revoked | fail closed; няма presentation |
+| Issuer trust/status unknown за online issuance | fail closed |
+| Credential status temporarily unavailable при online high-risk use | fail closed |
+| Credential status unavailable при offline verification | verifier policy според freshness; wallet показва ограничението |
+| Attestation stale за privileged issuance/signing gate | fail closed и refresh |
+| Transparency log unavailable след accepted commitment | issuance transaction остава pending/recoverable; не се връща success без commitment |
+| Witness unavailable, но log consistency е валидна | ограничен режим според quorum policy; аларма, без фалшива success декларация |
+| Notification provider unavailable | подписът не се отменя автоматично; локален record + retry + warning |
+| Local transaction history corrupt | credentials не се изтриват; history се quarantine-ва и се предлага recovery/export evidence |
+| Analytics unavailable | няма ефект; analytics не е critical dependency |
 
 ## Security exit gate
 
-Release е блокиран при unresolved Critical/High finding, private-key export,
-presentation без валидно consent/RP policy, PII в logs, status bypass,
-non-idempotent duplicate issuance, QES без валидно SAD по пинования SCAL
-profile или без приложимия project AER evidence, unpinned production dependency
-или липсващ recovery/rollback test. AER не се приема за SAD или за
-certification evidence без одобрен Q-20 mapping и verifier contract.
+Pilot release е блокиран при:
 
-Подробности: [Data и transparency](reference/specification-v0.2.md#8-данни-поверителност-и-transparency),
-[Security архитектура](reference/specification-v0.2.md#9-security-архитектура) и
-[QES архитектура](reference/specification-v0.2.md#10-архитектура-за-квалифициран-електронен-подпис).
+- unresolved Critical/High vulnerability;
+- known private-key export path;
+- RP bypass или presentation without consent;
+- unsigned/unpinned production dependency;
+- PII in logs/transparency entries;
+- status/revocation bypass;
+- non-idempotent issuance that can create unintended duplicates;
+- production QES signing без valid SAD или approved, contractually testable AER-to-SAM/authorization mapping;
+- pilot/simulator QES flow без избраната по Q-20 AER evidence representation или с false production sole-control claim;
+- missing rollback/recovery test;
+- unreviewed legal/profile deviation.
+
+Свързани канонични страници: [Transparency](transparency.md),
+[QES](qes.md), [Operations](operations.md) и
+[cross-cutting requirements](requirements/cross-cutting.md).

@@ -1,5 +1,8 @@
 # Documentation and compliance gap assessment — 17.07.2026
 
+**Assessment date:** 17.07.2026 · **Last revised:** 18.07.2026 · **Status:**
+current working assessment; Git history is the change record.
+
 [← Compliance workspace](README.md) · [Wiki начало](../README.md) ·
 [Traceability](../evidence/README.md)
 
@@ -48,20 +51,24 @@ flowchart LR
 
 ## Отворени compliance blockers
 
-| ID | Blocker | Защо блокира | Необходим резултат | Owner/gate |
+| ID | Blocker | Защо блокира | Необходим резултат | Required owner/reviewer role |
 |---|---|---|---|---|
-| `GAP-01` | Български роли и действаща национална рамка | Draft текст не определя production mandate, registrar, supervisor или controllers/processors | Official national source + Q-01 decision + actor/data-controller map | Legal / institution / DPO |
-| `GAP-02` | Clause-level legal review | Seed mapping-ът е candidate interpretation от агенти | Всеки приложим ред да има reviewer, applicability решение и approved interpretation | Legal + technical reviewer |
-| `GAP-03` | Exact technical profile | OpenID, HAIP, PID Rulebook, SD-JWT VC, TS1/TS3/TS9/TS10, ISO, ETSI, status, crypto options, W2W authentication и ARF Mig_03a representability са pending | Одобрен immutable version set, Q-26/Q-27 decisions и conformance profile | Architecture / security / interop |
-| `GAP-04` | Local verification на candidate releases | Трите recorded candidate commit objects не са в shallow local clones | Controlled fetch/update, local object/tag verification, dependency locks and diff review | Baseline owner |
-| `GAP-05` | Certification scheme и TOE | Evidence scope не може да се самодефинира от проекта | National scheme, CAB liaison, TOE boundary и evidence-format decision | Certification lead / CAB |
-| `GAP-06` | Privacy governance и real data | Няма approved DPIA, lawful-basis/retention/controller map или real-data authority | Data inventory, DPIA, notices, access/retention controls и written approval | DPO / legal / institution |
-| `GAP-07` | LoA High и authentic sources | Synthetic adapter не доказва production identity proofing или register authority | Approved onboarding routes, source contracts, evidence and failure handling | PID/WP owners / institution |
-| `GAP-08` | RP ecosystem | Registrar, certificate providers, intended-use review и alternative path не са operational | Approved RP profile, CA/registrar contracts, records and negative tests | RP governance / legal |
-| `GAP-09` | QES entitlement и QTSP contract | Sandbox signing и detached AER не изпълняват production free-QES, liability, SAD/SCAL или AER-to-SAM enforcement obligations | Approved QTSP/provider profile, testable contract mapping, entitlement/funding policy and conformance evidence | QES / legal / procurement |
-| `GAP-10` | Incident and notification operation | Timelines са описани, но national contacts, CIRAS route и authority are pending | Exercised runbooks, recipient register, notification adapter and reviewed drill evidence | Security ops / authority |
-| `GAP-11` | Implementation evidence | Няма product code, deployed controls, test results, SBOM или independent assessment | Изпълнени work packages и immutable evidence chain | Engineering / verification |
-| `GAP-12` | Requirement decomposition | Някои parent IDs събират независимо имплементируеми или оценими obligations; един row-level status би скрил partial implementation | `WP-00` child controls с отделни provenance, tests, owners и status; parent aggregation rule | Specification / verification |
+| <a id="gap-01"></a>`GAP-01` | Български роли и действаща национална рамка | Draft текст не определя production mandate, registrar, supervisor или controllers/processors | Official national source + Q-01 decision + actor/data-controller map | Legal / institution / DPO |
+| <a id="gap-02"></a>`GAP-02` | Clause-level legal review | Seed mapping-ът е candidate interpretation от агенти | Всеки приложим ред да има reviewer, applicability решение и approved interpretation | Legal + technical reviewer |
+| <a id="gap-03"></a>`GAP-03` | Exact technical profile | OpenID, HAIP, PID Rulebook, SD-JWT VC, TS1/TS3/TS9/TS10, ISO, ETSI, status, crypto options, W2W authentication и ARF Mig_03a representability са pending | Одобрен immutable version set, Q-26/Q-27 decisions и conformance profile | Architecture / security / interop |
+| <a id="gap-04"></a>`GAP-04` | Local verification на candidate releases | Трите recorded candidate commit objects не са в shallow local clones | Controlled fetch/update, local object/tag verification, dependency locks and diff review | Baseline owner |
+| <a id="gap-05"></a>`GAP-05` | Certification scheme и TOE | Evidence scope не може да се самодефинира от проекта | National scheme, CAB liaison, TOE boundary и evidence-format decision | Certification lead / CAB |
+| <a id="gap-06"></a>`GAP-06` | Privacy governance и real data | Няма approved DPIA, lawful-basis/retention/controller map или real-data authority | Data inventory, DPIA, notices, access/retention controls и written approval | DPO / legal / institution |
+| <a id="gap-07"></a>`GAP-07` | LoA High и authentic sources | Synthetic adapter не доказва production identity proofing или register authority | Approved onboarding routes, source contracts, evidence and failure handling | PID/WP owners / institution |
+| <a id="gap-08"></a>`GAP-08` | RP ecosystem | Registrar, certificate providers, intended-use review и alternative path не са operational | Approved RP profile, CA/registrar contracts, records and negative tests | RP governance / legal |
+| <a id="gap-09"></a>`GAP-09` | QES entitlement и QTSP contract | Sandbox signing и detached AER не изпълняват production free-QES, liability, SAD/SCAL или AER-to-SAM enforcement obligations | Approved QTSP/provider profile, testable contract mapping, entitlement/funding policy and conformance evidence | QES / legal / procurement |
+| <a id="gap-10"></a>`GAP-10` | Incident and notification operation | Timelines са описани, но national contacts, CIRAS route и authority are pending | Exercised runbooks, recipient register, notification adapter and reviewed drill evidence | Security ops / authority |
+| <a id="gap-11"></a>`GAP-11` | Implementation evidence | Няма product code, deployed controls, test results, SBOM или independent assessment | Изпълнени work packages и immutable evidence chain | Engineering / verification |
+| <a id="gap-12"></a>`GAP-12` | Requirement decomposition | Някои parent IDs събират независимо имплементируеми или оценими obligations; един row-level status би скрил partial implementation | `WP-00` child controls с отделни provenance, tests, owners и status; parent aggregation rule | Requirements / verification |
+
+Последната колона описва необходимата роля, не текущо назначен owner. Докато
+decision/risk register-ът показва `UNASSIGNED`, съответният blocker остава
+отворен.
 
 ## Status interpretation
 
@@ -105,5 +112,6 @@ authority.
 - [Candidate version lock](../../baseline/versions.lock)
 - [Candidate conformance profile](../../baseline/conformance-profile.md)
 - [Exceptions register](../../baseline/exceptions.md)
-- [Controlled requirement groups and acceptance scenarios](../reference/specification-v0.2.md#5-функционален-обхват-и-изисквания)
+- [Controlled requirement groups](../requirements/README.md)
+- [Acceptance scenarios](../acceptance-criteria.md)
 - [Traceability rules and seed matrix](../evidence/README.md)
