@@ -1,11 +1,11 @@
 # Речник
 
-[← Wiki начало](README.md)
+[← Wiki начало](../README.md)
 
 | Термин | Значение в проекта |
 |---|---|
 | ADR | Architecture Decision Record — техническо implementation решение в границите на одобрени `DEC`, baseline и trust boundaries; не решава legal/institutional въпрос. |
-| AER | Authorization Evidence Record — проектен, device-signed и transaction-bound evidence object. Не е SAD и не го заменя. [Q-20](decisions.md#q-20) определя interoperable representation/embedding, а [Q-18](decisions.md#q-18) — contractually testable provider enforcement. |
+| AER | Authorization Evidence Record — проектен, device-signed и transaction-bound evidence object. Не е SAD и не го заменя. [Q-20](../governance/decision-register.md#q-20) определя interoperable representation/embedding, а [Q-18](../governance/decision-register.md#q-18) — contractually testable provider enforcement. |
 | ARF | EUDI Wallet Architecture and Reference Framework. |
 | CAB | Conformity Assessment Body — външният орган за оценка на съответствието. |
 | Certification-relevant | Control, artefact или evidence, предназначени да подпомогнат бъдеща оценка; не означава certified, conformant или CAB-approved. |

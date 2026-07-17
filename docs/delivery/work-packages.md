@@ -1,6 +1,6 @@
 # Implementation work packages
 
-[← Изпълнение и assurance](delivery-and-assurance.md) · [Wiki начало](README.md)
+[← Изпълнение и assurance](README.md) · [Wiki начало](../README.md)
 
 > **Статус:** planning model за бъдеща multi-agent имплементация
 >
@@ -74,10 +74,11 @@ flowchart LR
 и upstream gitlinks; създаването на implementation repositories/directories се
 управлява от M0 workspace decision.
 
-`docs/architecture/`, `docs/adr/` и `docs/decisions/` са coordinator-owned shared
-record paths, а не feature-agent ownership. Промяна там се подава като отделен
-architecture/decision commit и се интегрира от coordinator след преглед на
-засегнатите contracts и consumers.
+`docs/architecture/adr/` и `docs/governance/decisions/` са coordinator-owned
+shared record paths, а не feature-agent ownership. Промяна там се подава като
+отделен architecture/decision commit и се интегрира от coordinator след преглед
+на засегнатите contracts и consumers. Каноничните wiki каталози около тях се
+поддържат чрез същия review процес.
 
 `integration/` директориите съдържат orchestration, cross-component contracts и
 tests, а не втори owner на component code. Consumer commits в mobile apps за
@@ -120,8 +121,8 @@ tests/
 ```
 
 Целевите component paths и default stacks са в
-[Architecture](architecture.md#целева-workspace-структура), а shared interface
-contracts са в [Interfaces and contracts](interfaces-and-contracts.md).
+[Architecture](../architecture/README.md#целева-workspace-структура), а shared interface
+contracts са в [Interfaces and contracts](../architecture/interfaces.md).
 
 ## Task contract за агент
 

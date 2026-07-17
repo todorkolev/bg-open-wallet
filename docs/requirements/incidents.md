@@ -1,6 +1,6 @@
 # Incident requirements
 
-[← Cross-cutting](cross-cutting.md) · [Requirements index](README.md) · [Acceptance criteria →](../acceptance-criteria.md)
+[← Cross-cutting](cross-cutting.md) · [Requirements index](README.md) · [Acceptance criteria →](acceptance-criteria.md)
 
 Това е единственият каноничен дом на `INC-001`–`INC-007` и техните source
 labels.

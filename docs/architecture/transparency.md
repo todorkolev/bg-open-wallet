@@ -1,6 +1,6 @@
 # Transparency
 
-[← Сигурност и поверителност](security-and-privacy.md) · [Wiki начало](README.md) · [Operations →](operations.md)
+[← Сигурност и поверителност](security-and-privacy.md) · [Wiki начало](../README.md) · [Operations →](../delivery/operations.md)
 
 Тази страница определя точните и ограничени гаранции на transparency слоя. Той
 не заменя wallet transaction history, status/revocation, правната оценка или
@@ -84,5 +84,5 @@ external infrastructure, compromised trust root или issuer извън дог�
 - blockchain/EBSI anchoring остава опционално и никога не съдържа лични или linkable данни.
 
 Текущият quorum default, организациите и операторите се поддържат само в
-[Q-17](decisions.md#q-17). Тази страница определя механизма, но не дублира
+[Q-17](../governance/decision-register.md#q-17). Тази страница определя механизма, но не дублира
 променливата стойност.

@@ -1,6 +1,6 @@
 # Потоци и жизнени цикли
 
-[← Архитектура](architecture.md) · [Wiki начало](README.md) · [Security →](security-and-privacy.md)
+[← Архитектура](README.md) · [Wiki начало](../README.md) · [Security →](security-and-privacy.md)
 
 ## Каталог на потребителските сценарии
 
@@ -21,7 +21,7 @@
 | <a id="j-13"></a>J-13 | Support/report | User достига technical support и може да report-не vulnerability/security incident през payload-minimised support boundary; suspicious/unlawful RP request използва отделно публикуваните канали на компетентния DPA и се записва локално. |
 
 Точните контролирани wallet изисквания са в
-[requirements каталога](requirements/wallet.md); таблицата по-горе описва
+[requirements каталога](../requirements/wallet.md); таблицата по-горе описва
 резултата, който потребителят трябва да наблюдава.
 
 ## Wallet Solution и Wallet Unit lifecycle
@@ -62,7 +62,7 @@ attestations. Wallet Solution suspension и Wallet Unit revocation са разл
 не ARF state. Replacement revoke-ва стария unit, създава successor с нови
 keys/WIA/KA и не възстановява private keys от backup. `REVOKED` е
 terminal и блокира всяко ново PID/attestation issuance; точното service
-изискване е в [SRV-005](requirements/services.md#srv-005).
+изискване е в [SRV-005](../requirements/services.md#srv-005).
 
 ### WIA/KA измерения
 
@@ -80,8 +80,8 @@ WIA status reference описва Wallet Instance; KA status reference опис�
 WSCD/keystore type или instance според пинованата index option. Token
 expiry, underlying-object revocation и maintenance horizon не се сливат в
 един state. Точните reuse, horizon, PID-validity и checking правила са
-канонични само в [SRV-020](requirements/services.md#srv-020), а
-изборът на exact TS3 profile остава [Q-07](decisions.md#q-07).
+канонични само в [SRV-020](../requirements/services.md#srv-020), а
+изборът на exact TS3 profile остава [Q-07](../governance/decision-register.md#q-07).
 
 ## Activation и PID issuance
 
@@ -139,7 +139,7 @@ reason; отказаното storage approval не персистира credenti
 association е default; real-world attributes в Wallet Provider account са допустими
 само ако изрично одобрен PID-activation policy го изисква.
 Участникът `Act` остава PID Provider или Wallet Provider според бъдещото
-[Q-06](decisions.md#q-06) решение; диаграмата не избира endpoint.
+[Q-06](../governance/decision-register.md#q-06) решение; диаграмата не избира endpoint.
 
 При ordinary issuance на или след `validFrom` issuer PID и Wallet Unit
 lifecycle transitions настъпват при issuance, независимо от local activation
@@ -269,8 +269,8 @@ flowchart LR
 ```
 
 Диаграмата визуализира gated flow-а. Точните candidate restrictions и release
-gate са дефинирани само в [WAL-018](requirements/wallet.md#wal-018)
-и [Q-26](decisions.md#q-26).
+gate са дефинирани само в [WAL-018](../requirements/wallet.md#wal-018)
+и [Q-26](../governance/decision-register.md#q-26).
 
 ## Qualified electronic signature
 
@@ -319,8 +319,8 @@ sequenceDiagram
 
 Диаграмата е визуален flow. Единственият каноничен AER/SAD, enrollment, format
 и production-gate contract е в [QES](qes.md); точните acceptance резултати са
-в [ACC-009](acceptance-criteria.md#acc-009) и
-[ACC-010](acceptance-criteria.md#acc-010).
+в [ACC-009](../requirements/acceptance-criteria.md#acc-009) и
+[ACC-010](../requirements/acceptance-criteria.md#acc-010).
 
 ## Credential lifecycle
 
@@ -358,8 +358,8 @@ flowchart LR
     Profile[ARF Mig_03a + exact TS10 schema] --> Gate
 ```
 
-Точният enablement contract е в [WAL-023](requirements/wallet.md#wal-023),
-[Q-27](decisions.md#q-27) и [ACC-022](acceptance-criteria.md#acc-022);
+Точният enablement contract е в [WAL-023](../requirements/wallet.md#wal-023),
+[Q-27](../governance/decision-register.md#q-27) и [ACC-022](../requirements/acceptance-criteria.md#acc-022);
 диаграмата не добавя отделна policy.
 
 ## Поведение при lost device
@@ -397,8 +397,8 @@ revocation notice е само допълнителен канал.
 
 Свързани точни договори:
 
-- [Wallet requirements](requirements/wallet.md)
-- [Service requirements](requirements/services.md)
-- [Интерфейси и договори](interfaces-and-contracts.md)
+- [Wallet requirements](../requirements/wallet.md)
+- [Service requirements](../requirements/services.md)
+- [Интерфейси и договори](interfaces.md)
 - [QES profile](qes.md)
-- [Operations и resilience](operations.md)
+- [Operations и resilience](../delivery/operations.md)

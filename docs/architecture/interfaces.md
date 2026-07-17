@@ -1,11 +1,11 @@
 # Интерфейси и договори
 
-[← Архитектура](architecture.md) · [Wiki начало](README.md) · [Потоци →](user-journeys.md)
+[← Архитектура](README.md) · [Wiki начало](../README.md) · [Потоци →](journeys.md)
 
 Тази страница е единственият каноничен каталог на външните протоколи и
 вътрешните service contracts. Конкретните версии и cryptographic options се
 активират само чрез одобрения
-[conformance profile](../baseline/conformance-profile.md).
+[conformance profile](../../baseline/conformance-profile.md).
 
 ```mermaid
 flowchart LR
@@ -23,7 +23,7 @@ flowchart LR
 shared-package и platform границите. `Artifact`
 стойност с префикс `planned:` е целеви path, не твърдение, че schema/API вече
 съществува. Exact versions и algorithms идват само от
-[conformance profile](../baseline/conformance-profile.md); `BLOCKED` contract
+[conformance profile](../../baseline/conformance-profile.md); `BLOCKED` contract
 не се имплементира по предположение. Data class-овете са дефинирани в
 [security модела](security-and-privacy.md#класификация); location правилата са в
 [съседния contract](security-and-privacy.md#data-location-contract).
@@ -45,27 +45,27 @@ requirements. В `WP-00` те се свързват към child requirements/AC
 
 | ID | Посока | Owning component | Contract / artifact | Version/profile gate | Data | Errors / events | Status |
 |---|---|---|---|---|---|---|---|
-| <a id="ctr-001"></a>CTR-001 | `APP-AND/APP-IOS ↔ SVC-WP` | `SVC-WP` | Wallet Unit activation/lifecycle; `planned: packages/contracts/wallet-provider/v1/` | TS3 + [Q-04](decisions.md#q-04) + [Q-07](decisions.md#q-07) | D2–D3; D4 private keys never cross | stable `WUA_*`; `wallet_attestation` commitment | `BLOCKED` |
-| <a id="ctr-002"></a>CTR-002 | `APP-AND/APP-IOS ↔ SVC-PID` | `SVC-PID` | OpenID4VCI + PID schemas; `planned: packages/contracts/pid-issuance/v1/` | ARF/PID Rulebook + [Q-06](decisions.md#q-06) | D2–D3; minimised issuance metadata | `PID_*`; `pid_issuance_commit` | `BLOCKED` |
-| <a id="ctr-003"></a>CTR-003 | `SVC-PID ↔ ADP-REG ↔ authentic source` | `ADP-REG` | canonical source lookup; [adapter model](#authentic-source-adapter) | source-specific pin + [Q-05](decisions.md#q-05) | D3 transient | match/provenance errors; no public event | `BLOCKED` |
-| <a id="ctr-004"></a>CTR-004 | `SVC-PID ↔ LoA High route` | `SVC-PID` | identification/delivery result; `planned: packages/contracts/pid-proofing/v1/` | national profile + [Q-06](decisions.md#q-06) | D3 | cancelled/failed/ambiguous; security audit only | `BLOCKED` |
-| <a id="ctr-005"></a>CTR-005 | `RP ↔ SVC-RPREG` | `SVC-RPREG` | OpenAPI 3.1 + policy schemas; `planned: packages/contracts/rp-registry/v1/` | 2025/848 + [Q-10](decisions.md#q-10) | D2–D3; ten-year registrar records | `RPREG_*`; lifecycle audit, no transparency event | `BLOCKED` |
-| <a id="ctr-006"></a>CTR-006 | `APP-*/SVC-RPREG → ADP-RP-ACCESS-CA ↔ access-CA provider` | `ADP-RP-ACCESS-CA` | access-certificate validation; `planned: packages/contracts/rp-access-ca/v1/` | provider profile + [Q-10](decisions.md#q-10) | D2–D3 certificate refs | invalid/revoked/unknown/timeout | `BLOCKED` |
-| <a id="ctr-007"></a>CTR-007 | `APP-*/SVC-RPREG → ADP-RP-REGCERT-CA ↔ registration-CA provider` | `ADP-RP-REGCERT-CA` | optional registration-certificate validation; `planned: packages/contracts/rp-registration-ca/v1/` | national mandate + [Q-10](decisions.md#q-10) | D2–D3 certificate/policy refs | absent/invalid/mismatch/timeout | `BLOCKED` |
+| <a id="ctr-001"></a>CTR-001 | `APP-AND/APP-IOS ↔ SVC-WP` | `SVC-WP` | Wallet Unit activation/lifecycle; `planned: packages/contracts/wallet-provider/v1/` | TS3 + [Q-04](../governance/decision-register.md#q-04) + [Q-07](../governance/decision-register.md#q-07) | D2–D3; D4 private keys never cross | stable `WUA_*`; `wallet_attestation` commitment | `BLOCKED` |
+| <a id="ctr-002"></a>CTR-002 | `APP-AND/APP-IOS ↔ SVC-PID` | `SVC-PID` | OpenID4VCI + PID schemas; `planned: packages/contracts/pid-issuance/v1/` | ARF/PID Rulebook + [Q-06](../governance/decision-register.md#q-06) | D2–D3; minimised issuance metadata | `PID_*`; `pid_issuance_commit` | `BLOCKED` |
+| <a id="ctr-003"></a>CTR-003 | `SVC-PID ↔ ADP-REG ↔ authentic source` | `ADP-REG` | canonical source lookup; [adapter model](#authentic-source-adapter) | source-specific pin + [Q-05](../governance/decision-register.md#q-05) | D3 transient | match/provenance errors; no public event | `BLOCKED` |
+| <a id="ctr-004"></a>CTR-004 | `SVC-PID ↔ LoA High route` | `SVC-PID` | identification/delivery result; `planned: packages/contracts/pid-proofing/v1/` | national profile + [Q-06](../governance/decision-register.md#q-06) | D3 | cancelled/failed/ambiguous; security audit only | `BLOCKED` |
+| <a id="ctr-005"></a>CTR-005 | `RP ↔ SVC-RPREG` | `SVC-RPREG` | OpenAPI 3.1 + policy schemas; `planned: packages/contracts/rp-registry/v1/` | 2025/848 + [Q-10](../governance/decision-register.md#q-10) | D2–D3; ten-year registrar records | `RPREG_*`; lifecycle audit, no transparency event | `BLOCKED` |
+| <a id="ctr-006"></a>CTR-006 | `APP-*/SVC-RPREG → ADP-RP-ACCESS-CA ↔ access-CA provider` | `ADP-RP-ACCESS-CA` | access-certificate validation; `planned: packages/contracts/rp-access-ca/v1/` | provider profile + [Q-10](../governance/decision-register.md#q-10) | D2–D3 certificate refs | invalid/revoked/unknown/timeout | `BLOCKED` |
+| <a id="ctr-007"></a>CTR-007 | `APP-*/SVC-RPREG → ADP-RP-REGCERT-CA ↔ registration-CA provider` | `ADP-RP-REGCERT-CA` | optional registration-certificate validation; `planned: packages/contracts/rp-registration-ca/v1/` | national mandate + [Q-10](../governance/decision-register.md#q-10) | D2–D3 certificate/policy refs | absent/invalid/mismatch/timeout | `BLOCKED` |
 | <a id="ctr-008"></a>CTR-008 | `RP ↔ APP-AND/APP-IOS` | `PKG-CONTRACTS` | OpenID4VP + ISO 18013-7 remote; ISO 18013-5 proximity | exact HAIP/ISO pins in baseline | D3 device-local disclosure; D4 never crosses | signed-request, holder-binding, trust/status and consent failures; local history | `PENDING PIN` |
-| <a id="ctr-009"></a>CTR-009 | `EU/national sources → SVC-TRUST → consumers` | `SVC-TRUST` | signed/versioned trust artefacts + read API; `planned: packages/contracts/trust/v1/` | actor scope + [Q-01](decisions.md#q-01) + [Q-02](decisions.md#q-02) | D1–D2 | signature/version/staleness errors; trust publication audit | `BLOCKED` |
+| <a id="ctr-009"></a>CTR-009 | `EU/national sources → SVC-TRUST → consumers` | `SVC-TRUST` | signed/versioned trust artefacts + read API; `planned: packages/contracts/trust/v1/` | actor scope + [Q-01](../governance/decision-register.md#q-01) + [Q-02](../governance/decision-register.md#q-02) | D1–D2 | signature/version/staleness errors; trust publication audit | `BLOCKED` |
 | <a id="ctr-010"></a>CTR-010 | `SVC-WP/SVC-PID → SVC-STATUS → consumers` | `SVC-STATUS` | privacy-preserving status publish/read; `planned: packages/contracts/status/v1/` | credential/unit-specific profile | D2–D3; no stable subject lookup | unknown/stale/revoked; no usage event | `PENDING PIN` |
-| <a id="ctr-011"></a>CTR-011 | `APP-*/RP → SVC-VAL` | `SVC-VAL` | machine-readable validation report; `planned: packages/contracts/validation/v1/` | ETSI/EUDI policies + [Q-21](decisions.md#q-21) | D3 request/report; D4 never crosses | stable validation findings; report evidence | `BLOCKED` |
-| <a id="ctr-012"></a>CTR-012 | `APP-* → ADP-QTSP → QTSP` | `ADP-QTSP` | CSC API v2/ETSI + [Signature Provider](#signature-provider-plug-in) | [Q-11](decisions.md#q-11), [Q-18](decisions.md#q-18), [Q-20](decisions.md#q-20) | D3 DTBS/R and authorization evidence; keys stay in D4 boundary | `QES_*`; `qes_event_commit`; transaction evidence | `BLOCKED` |
+| <a id="ctr-011"></a>CTR-011 | `APP-*/RP → SVC-VAL` | `SVC-VAL` | machine-readable validation report; `planned: packages/contracts/validation/v1/` | ETSI/EUDI policies + [Q-21](../governance/decision-register.md#q-21) | D3 request/report; D4 never crosses | stable validation findings; report evidence | `BLOCKED` |
+| <a id="ctr-012"></a>CTR-012 | `APP-* → ADP-QTSP → QTSP` | `ADP-QTSP` | CSC API v2/ETSI + [Signature Provider](#signature-provider-plug-in) | [Q-11](../governance/decision-register.md#q-11), [Q-18](../governance/decision-register.md#q-18), [Q-20](../governance/decision-register.md#q-20) | D3 DTBS/R and authorization evidence; keys stay in D4 boundary | `QES_*`; `qes_event_commit`; transaction evidence | `BLOCKED` |
 | <a id="ctr-013"></a>CTR-013 | `SVC-WP/SVC-PID/ADP-QTSP/CI → SVC-TLOG` | `SVC-TLOG` | CloudEvents/JSON Schema commitment API; `planned: packages/contracts/transparency/v1/` | [Transparency](transparency.md) + Q-08/Q-14/Q-17 | D1–D3 minimised; no identity hash/payload | accepted/aborted/finalized; four allowlisted event types | `BLOCKED` |
-| <a id="ctr-014"></a>CTR-014 | `SVC-TLOG → SVC-WIT` | `SVC-WIT` | checkpoint, inclusion and consistency proofs; `planned: packages/contracts/witness/v1/` | [Q-17](decisions.md#q-17) | D1 public proofs | inconsistent/split-view/timeout; witness evidence | `BLOCKED` |
+| <a id="ctr-014"></a>CTR-014 | `SVC-TLOG → SVC-WIT` | `SVC-WIT` | checkpoint, inclusion and consistency proofs; `planned: packages/contracts/witness/v1/` | [Q-17](../governance/decision-register.md#q-17) | D1 public proofs | inconsistent/split-view/timeout; witness evidence | `BLOCKED` |
 | <a id="ctr-015"></a>CTR-015 | `SVC-WP/ADP-QTSP → ADP-NOTIF ↔ independent notification provider` | `ADP-NOTIF` | payload-minimised notification API; `planned: packages/contracts/notification/v1/` | mandatory revocation channel; optional QES channel by decision | D3 destination/consent; no document payload | queued/delivered/failed/expired; security audit | `PLANNED` |
 | <a id="ctr-016"></a>CTR-016 | `APP-* → ADP-SUPPORT ↔ support/incident system` | `ADP-SUPPORT` | support/vulnerability/security-case API; `planned: packages/contracts/support/v1/` | Q-14/Q-16 + support runbook | D3 minimised and consented; D4 secrets prohibited | accepted/case-ref/rejected; no credential payload by default | `PLANNED` |
 | <a id="ctr-017"></a>CTR-017 | `APP-* → competent DPA channels` | `APP-AND/APP-IOS` | published browser/email/phone route; not an ADP-SUPPORT API | competent authority publication | D3 report metadata; attachments by user choice | local sent/failed/response evidence | `PENDING AUTHORITY` |
 | <a id="ctr-018"></a>CTR-018 | `PKG-CONTRACTS → all components` | `PKG-CONTRACTS` | versioned OpenAPI/AsyncAPI/JSON Schema release | reviewed baseline commit | no runtime data | compatibility/breaking-change result | `PLANNED` |
 | <a id="ctr-019"></a>CTR-019 | `PKG-POLICY → consuming components` | `PKG-POLICY` | intended-use, retention, risk and lifecycle schemas | governing DEC/policy version | no runtime data in package | schema/policy-version rejection | `PLANNED` |
 | <a id="ctr-020"></a>CTR-020 | `PKG-TESTKIT ↔ components` | `PKG-TESTKIT` | synthetic fixtures, simulators and conformance result schema | pinned test artifacts | synthetic only | immutable pass/fail result + evidence URI | `PLANNED` |
-| <a id="ctr-021"></a>CTR-021 | `components → OPS-PLATFORM` | `OPS-PLATFORM` | deployment config + OpenTelemetry allowlist | [Q-14](decisions.md#q-14) + [Q-25](decisions.md#q-25) | D1–D2 only; no business payload | health/metric/audit events; body sampling forbidden | `BLOCKED` |
+| <a id="ctr-021"></a>CTR-021 | `components → OPS-PLATFORM` | `OPS-PLATFORM` | deployment config + OpenTelemetry allowlist | [Q-14](../governance/decision-register.md#q-14) + [Q-25](../governance/decision-register.md#q-25) | D1–D2 only; no business payload | health/metric/audit events; body sampling forbidden | `BLOCKED` |
 
 ## Вътрешни API правила
 

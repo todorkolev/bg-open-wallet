@@ -1,11 +1,11 @@
 # Квалифициран електронен подпис
 
-[← Потоци](user-journeys.md) · [Wiki начало](README.md) · [Интерфейси](interfaces-and-contracts.md)
+[← Потоци](journeys.md) · [Wiki начало](../README.md) · [Интерфейси](interfaces.md)
 
 Тук е каноничният project profile за QES. Визуалният user flow остава в
-[потоците](user-journeys.md#qualified-electronic-signature), а точните
+[потоците](journeys.md#qualified-electronic-signature), а точните
 нормативни и protocol pins се управляват от
-[controlled baseline](../baseline/conformance-profile.md).
+[controlled baseline](../../baseline/conformance-profile.md).
 
 ```mermaid
 sequenceDiagram
@@ -34,10 +34,10 @@ sequenceDiagram
 QES success не се връща към RP/user и не се записва като successful,
 докато отделният validation boundary не потвърди signature, certificate
 chain и qualified-service status, revocation/time, timestamp, format/profile и
-приложимата evidence representation по [Q-20](decisions.md#q-20). Този
+приложимата evidence representation по [Q-20](../governance/decision-register.md#q-20). Този
 validator не е signing adapter-ът и връща доклад по
-[SRV-011](requirements/services.md#srv-011); exact pass/fail outcome е
-[ACC-009](acceptance-criteria.md#acc-009).
+[SRV-011](../requirements/services.md#srv-011); exact pass/fail outcome е
+[ACC-009](../requirements/acceptance-criteria.md#acc-009).
 
 ## Фиксиран пилотен път
 
@@ -119,11 +119,11 @@ AER:
 2. **Detached evidence package** — AER, QTSP receipt, timestamp и signature hash се пакетират като подписан evidence object, който `SVC-VAL` може да верифицира независимо.
 
 Текущият selection/default между тези режими и enablement състоянието се
-поддържат само в [Q-20](decisions.md#q-20). Representation не доказва provider
+поддържат само в [Q-20](../governance/decision-register.md#q-20). Representation не доказва provider
 enforcement; production gate-ът се поддържа само в
-[Q-18](decisions.md#q-18), а проверимите резултати са
-[ACC-009](acceptance-criteria.md#acc-009) и
-[ACC-010](acceptance-criteria.md#acc-010).
+[Q-18](../governance/decision-register.md#q-18), а проверимите резултати са
+[ACC-009](../requirements/acceptance-criteria.md#acc-009) и
+[ACC-010](../requirements/acceptance-criteria.md#acc-010).
 
 ## Формати и validation longevity
 
@@ -138,7 +138,7 @@ enforcement; production gate-ът се поддържа само в
 Не се обещава автоматично LTA за всяко подписване. LT/LTA изисква validation
 material, timestamps и preservation policy; това е отделна услуга/операция.
 Нито един candidate формат не се активира от implementation agent, преди
-[conformance profile](../baseline/conformance-profile.md) да бъде одобрен.
+[conformance profile](../../baseline/conformance-profile.md) да бъде одобрен.
 
 ## WYSIWYS и user intent
 

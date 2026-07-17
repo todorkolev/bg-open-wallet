@@ -1,6 +1,6 @@
 # Controlled requirements
 
-[← Wiki home](../README.md) · [Acceptance criteria](../acceptance-criteria.md)
+[← Wiki home](../README.md) · [Acceptance criteria](acceptance-criteria.md)
 
 Тази директория е единственият каноничен и удобен за преглед каталог за 61-те
 controlled requirement group ID. Формулировката и source label-ите се променят
@@ -16,7 +16,7 @@ controlled requirement group ID. Формулировката и source label-и
 | [Incidents](incidents.md) | `INC-001`–`INC-007` | 7 |
 | **Total** |  | **61** |
 
-Validation scenarios are cataloged separately as [`ACC-001`–`ACC-044`](../acceptance-criteria.md). Evidence mappings remain in [`docs/evidence/traceability.csv`](../evidence/traceability.csv).
+Validation scenarios are cataloged separately as [`ACC-001`–`ACC-044`](acceptance-criteria.md). Evidence mappings remain in [`docs/evidence/traceability.csv`](../evidence/traceability.csv).
 
 ## Controlled-ID decomposition rule
 

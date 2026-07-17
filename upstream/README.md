@@ -4,7 +4,7 @@
 repository commit-ва `.gitmodules` и gitlink commit SHA, но не upstream
 файловете.
 
-- [Пълен каталог и инструкции](../docs/upstream-repositories.md)
+- [Пълен каталог и инструкции](../docs/upstream/README.md)
 - [Machine-readable organization snapshot](../baseline/eu-digital-identity-wallet-repositories.json)
 - `eu-digital-identity-wallet/` — всички публични repositories на официалната
   EUDI Wallet GitHub организация към catalog snapshot-а.

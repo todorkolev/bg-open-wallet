@@ -1,6 +1,6 @@
 # Operations и resilience
 
-[← Delivery и assurance](delivery-and-assurance.md) · [Wiki начало](README.md) · [Рискове →](risks.md)
+[← Delivery и assurance](README.md) · [Wiki начало](../README.md) · [Рискове →](../governance/risks.md)
 
 Тази страница е каноничният operational profile за пилота. Стойностите са
 engineering targets, не production SLO или правно одобрени retention срокове.
@@ -8,7 +8,7 @@ engineering targets, не production SLO или правно одобрени re
 ## Pilot capacity profile
 
 - cohort size и use cases: текущият временен default е само в
-  [Q-03](decisions.md#q-03);
+  [Q-03](../governance/decision-register.md#q-03);
 - 1 000 едновременни активни сесии;
 - burst 100 API requests/s на public services;
 - 1 000 000 transparency entries;
@@ -48,7 +48,7 @@ presentation, onboarding и QES операции.
 ## Retention profile
 
 Точните временни стойности за operational logs, security audit и validation
-reports се поддържат само в [Q-14](decisions.md#q-14). След `DEC-014` те се
+reports се поддържат само в [Q-14](../governance/decision-register.md#q-14). След `DEC-014` те се
 заменят с одобрен retention schedule; тук остават само domain-specific
 изключенията и ограниченията, които не произтичат от този временен default.
 
@@ -83,7 +83,7 @@ reports се поддържат само в [Q-14](decisions.md#q-14). След 
 ## Incident response
 
 Атомарните `INC-001`–`INC-007` задължения са в
-[controlled incident requirements](requirements/incidents.md). Вътрешният
+[controlled incident requirements](../requirements/incidents.md). Вътрешният
 процес, който осигурява данните и действията за тях, е:
 
 | Internal severity | Triage meaning |

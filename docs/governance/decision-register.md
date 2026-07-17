@@ -1,6 +1,6 @@
 # Решения и отворени въпроси
 
-[← Изпълнение](delivery-and-assurance.md) · [Wiki начало](README.md) · [Compliance](compliance/README.md) · [Upstreams →](upstream-repositories.md)
+[← Изпълнение](../delivery/README.md) · [Wiki начало](../README.md) · [Compliance](../compliance/README.md) · [Upstreams →](../upstream/README.md)
 
 > [!IMPORTANT]
 > Проектът е изпълним само под описаните временни defaults. Тринадесет
@@ -10,8 +10,8 @@
 > **Каноничен регистър:** тази страница е единственият live регистър за
 > Q-01…Q-27, техните временни defaults и връзките към бъдещите `DEC-###` записи.
 >
-> **Свързани каталози:** [Controlled requirements](requirements/README.md) и
-> [acceptance criteria](acceptance-criteria.md)
+> **Свързани каталози:** [Controlled requirements](../requirements/README.md) и
+> [acceptance criteria](../requirements/acceptance-criteria.md)
 >
 > **Последен преглед:** 18.07.2026 г.
 
@@ -113,14 +113,15 @@ Expiry/review date:
 
 | Запис | Управлява | Не може да прави | Целеви път |
 |---|---|---|---|
-| `DEC-###` | Отговор на `Q-##`: legal/institutional ownership, trust или cryptographic profile, scope и policy | да бъде заместен от implementation избор на агент | `docs/decisions/DEC-###.md` |
-| `ADR-###` | Техническа реализация вътре в вече одобрен baseline, contracts и trust boundaries | да затвори `Q-##`, да тълкува закон или да override-не `DEC` | `docs/adr/ADR-###.md` |
+| `DEC-###` | Отговор на `Q-##`: legal/institutional ownership, trust или cryptographic profile, scope и policy | да бъде заместен от implementation избор на агент | `docs/governance/decisions/DEC-###.md` |
+| `ADR-###` | Техническа реализация вътре в вече одобрен baseline, contracts и trust boundaries | да затвори `Q-##`, да тълкува закон или да override-не `DEC` | `docs/architecture/adr/ADR-###.md` |
 
 `DEC` е governing record; зависимите ADR-и го цитират. Ако ADR открие нужда от
 промяна на trust boundary, legal interpretation, public cryptographic profile
 или certification assumption, той остава proposed и отваря/връща `DEC` за
-решение. `docs/decisions/` и `docs/adr/` са целеви record директории и се
-създават при първия одобрен запис; тази страница остава индексът.
+решение. `docs/governance/decisions/` и `docs/architecture/adr/` са целеви
+record директории и се създават при първия одобрен запис; тази страница остава
+индексът.
 
 ## Подробни decision briefs
 
@@ -701,7 +702,7 @@ Use-case risk assessment, revocation propagation tests, verifier UX, incident si
 
 ### Предложена стойност по подразбиране
 
-Pilot targets са в [Operations](operations.md#slo-latency-и-recovery); production
+Pilot targets са в [Operations](../delivery/operations.md#slo-latency-и-recovery); production
 стойностите са unset. Handoff не се приема без named service owner, on-call
 rota, incident authority и funded maintenance horizon.
 
@@ -1097,7 +1098,7 @@ implementation.
 ## Следващо действие
 
 Започнете с Q-01, Q-02 и Q-03. За всеки от тях създайте отделен
-`docs/decisions/DEC-###.md` с owner, evidence и expiry; след одобрение
+`docs/governance/decisions/DEC-###.md` с owner, evidence и expiry; след одобрение
 актуализирайте baseline, requirements, засегнатите diagrams и traceability. Работният
 Q-01 отговор е:
 

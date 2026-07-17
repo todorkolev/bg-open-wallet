@@ -1,6 +1,11 @@
 # Архитектура
 
-[← Baseline](baseline.md) · [Wiki начало](README.md) · [Потоци →](user-journeys.md)
+[← Baseline](../foundation/baseline.md) · [Wiki начало](../README.md) · [Потоци →](journeys.md)
+
+**В тази секция:** [Интерфейси и договори](interfaces.md) ·
+[Потоци и жизнени цикли](journeys.md) · [QES](qes.md) ·
+[Сигурност и поверителност](security-and-privacy.md) ·
+[Transparency](transparency.md)
 
 ## System context
 
@@ -121,11 +126,11 @@ manifest/provenance. RP registration не създава неописан log ev
 | OPS-PLATFORM | Platform | Kubernetes-compatible manifests, Helm, OpenTofu/Terraform, OpenTelemetry | deployment, telemetry и evidence collection | operational metadata без business payload |
 
 Контролираните service задължения са в
-[Service requirements](requirements/services.md), а външните и вътрешните
-договори са в [Interfaces and contracts](interfaces-and-contracts.md).
+[Service requirements](../requirements/services.md), а външните и вътрешните
+договори са в [Interfaces and contracts](interfaces.md).
 Локалните upstream repositories са само candidates; component-to-repository
 shortlist-ът и review state са в
-[upstream adoption map](upstream-repositories.md#candidate-component-adoption-map).
+[upstream adoption map](../upstream/README.md#candidate-component-adoption-map).
 
 До изрично разрешение за real identities и одобрена DPIA `ADP-REG` сочи към
 synthetic authentic-source adapter. Нито наличен production connector, нито
@@ -158,7 +163,7 @@ flowchart TB
 
 Архитектурата определя кои компоненти комуникират; точните protocol, API,
 error, event и adapter contracts имат единствен каноничен дом в
-[Интерфейси и договори](interfaces-and-contracts.md). QES-specific
+[Интерфейси и договори](interfaces.md). QES-specific
 authorization profile-ът е в [QES](qes.md).
 
 ## Целева workspace структура
@@ -176,8 +181,9 @@ authorization profile-ът е в [QES](qes.md).
 ├── baseline/
 ├── docs/
 │   ├── architecture/
-│   ├── adr/
-│   ├── decisions/
+│   │   └── adr/
+│   ├── governance/
+│   │   └── decisions/
 │   ├── threat-models/
 │   ├── data-inventories/
 │   └── evidence/
@@ -223,9 +229,14 @@ authorization profile-ът е в [QES](qes.md).
 ```
 
 Непромененият upstream код остава под
-[`upstream/eu-digital-identity-wallet/`](upstream-repositories.md). Целевите
-директории са архитектурен план, не описание на вече наличен код; създават се
-само след пинован baseline и одобрени component contracts.
+[`upstream/eu-digital-identity-wallet/`](../../upstream/eu-digital-identity-wallet/).
+Съществуващите `docs/architecture/` и `docs/governance/` са wiki секции, а
+`docs/evidence/` вече съдържа traceability registry. Дървото разгръща само
+планираните record/artifact leaves под тях; `adr/`, `decisions/`,
+`threat-models/` и `data-inventories/`, както и product директориите, се
+създават след пинован baseline и одобрени component contracts. Текущата wiki
+структура и каноничните й входни точки са в
+[`docs/README.md`](../README.md).
 
 ```mermaid
 flowchart LR

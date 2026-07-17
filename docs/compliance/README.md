@@ -1,6 +1,6 @@
 # Compliance workspace
 
-[← Wiki начало](../README.md) · [Правна и техническа база](../baseline.md)
+[← Wiki начало](../README.md) · [Правна и техническа база](../foundation/baseline.md)
 
 Тази секция е вход към evidence-driven refinement на requirements и controls. Тя не
 твърди, че pilot-ът е compliant, certified или notified.

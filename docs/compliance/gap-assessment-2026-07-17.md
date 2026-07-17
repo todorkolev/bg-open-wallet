@@ -102,7 +102,7 @@ authority.
 4. Exact conformance profile за PID, WUA, RP, status/trust, QES и crypto.
 5. DPIA/data inventory и explicit synthetic-to-real-data gate.
 6. `WP-00` contracts/testkit, след което implementation work packages по
-   [dependency graph](../implementation-work-packages.md).
+   [dependency graph](../delivery/work-packages.md).
 7. Independent verification, CAB/DPO/legal review и само тогава ограничени
    status/claim updates с evidence URI.
 
@@ -113,5 +113,5 @@ authority.
 - [Candidate conformance profile](../../baseline/conformance-profile.md)
 - [Exceptions register](../../baseline/exceptions.md)
 - [Controlled requirement groups](../requirements/README.md)
-- [Acceptance scenarios](../acceptance-criteria.md)
+- [Acceptance scenarios](../requirements/acceptance-criteria.md)
 - [Traceability rules and seed matrix](../evidence/README.md)

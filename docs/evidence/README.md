@@ -138,7 +138,7 @@ component/selector.
 ## Component selectors
 
 `component_id` използва ID от [каноничния component
-catalog](../architecture.md#логически-компоненти) или следния
+catalog](../architecture/README.md#логически-компоненти) или следния
 контролиран selector: `ALL-COMPONENTS`, `ALL-REPOS`, `ALL-SERVICES`,
 `ALL-WRITE-PATHS`, `KEY-BEARING-SERVICES`, `STATEFUL-SERVICES`, `CI`, `RELEASE`
 или `GOVERNANCE`. Множество стойности се разделят с `;`. Platform/operations

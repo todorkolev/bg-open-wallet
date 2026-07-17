@@ -24,20 +24,20 @@ REQUIREMENT_CATALOGS = (
     ROOT / "docs/requirements/cross-cutting.md",
     ROOT / "docs/requirements/incidents.md",
 )
-ACCEPTANCE_CRITERIA = ROOT / "docs/acceptance-criteria.md"
+ACCEPTANCE_CRITERIA = ROOT / "docs/requirements/acceptance-criteria.md"
 TRACEABILITY = ROOT / "docs/evidence/traceability.csv"
 GAP_ASSESSMENT = ROOT / "docs/compliance/gap-assessment-2026-07-17.md"
 COMPLIANCE_INDEX = ROOT / "docs/compliance/README.md"
 EXCEPTIONS = ROOT / "baseline/exceptions.md"
-UPSTREAM_INDEX = ROOT / "docs/upstream-repositories.md"
+UPSTREAM_INDEX = ROOT / "docs/upstream/README.md"
 BASELINE_INDEX = ROOT / "baseline/README.md"
-DECISIONS_INDEX = ROOT / "docs/decisions.md"
-WORK_PACKAGES = ROOT / "docs/implementation-work-packages.md"
-ARCHITECTURE = ROOT / "docs/architecture.md"
-INTERFACES = ROOT / "docs/interfaces-and-contracts.md"
-OVERVIEW = ROOT / "docs/overview.md"
-RISKS = ROOT / "docs/risks.md"
-JOURNEYS = ROOT / "docs/user-journeys.md"
+DECISIONS_INDEX = ROOT / "docs/governance/decision-register.md"
+WORK_PACKAGES = ROOT / "docs/delivery/work-packages.md"
+ARCHITECTURE = ROOT / "docs/architecture/README.md"
+INTERFACES = ROOT / "docs/architecture/interfaces.md"
+OVERVIEW = ROOT / "docs/foundation/README.md"
+RISKS = ROOT / "docs/governance/risks.md"
+JOURNEYS = ROOT / "docs/architecture/journeys.md"
 WORKFLOW_DIRECTORY = ROOT / ".github/workflows"
 
 EXPECTED_REQUIREMENT_IDS = (
@@ -157,9 +157,8 @@ COMPONENT_SELECTORS = {
     "STATEFUL-SERVICES",
 }
 COORDINATOR_OWNED_PATHS = {
-    "docs/architecture/",
-    "docs/adr/",
-    "docs/decisions/",
+    "docs/architecture/adr/",
+    "docs/governance/decisions/",
 }
 
 PROVENANCE_CLASSES = {
@@ -1227,13 +1226,13 @@ def validate_controlled_baseline(errors: list[str]) -> None:
     for statement in expected_count_statements:
         if statement not in upstream_text:
             errors.append(
-                "docs/upstream-repositories.md: missing or stale catalog count "
+                "docs/upstream/README.md: missing or stale catalog count "
                 f"statement {statement!r}"
             )
     expected_snapshot_statement = f"> **Catalog snapshot:** `{discovered_at}`"
     if expected_snapshot_statement not in upstream_text:
         errors.append(
-            "docs/upstream-repositories.md: catalog snapshot timestamp is stale"
+            "docs/upstream/README.md: catalog snapshot timestamp is stale"
         )
     baseline_text = BASELINE_INDEX.read_text(encoding="utf-8")
     expected_baseline_snapshot = (
@@ -1247,7 +1246,7 @@ def validate_controlled_baseline(errors: list[str]) -> None:
     catalog_end = "<!-- catalog:end -->"
     if upstream_text.count(catalog_start) != 1 or upstream_text.count(catalog_end) != 1:
         errors.append(
-            "docs/upstream-repositories.md: catalog markers must occur exactly once"
+            "docs/upstream/README.md: catalog markers must occur exactly once"
         )
     elif all(isinstance(item, dict) for item in repositories):
         def catalog_cell(value: object) -> str:
@@ -1273,7 +1272,7 @@ def validate_controlled_baseline(errors: list[str]) -> None:
                 f"{catalog_cell(item.get('language'))} | "
                 f"`{catalog_cell(item.get('default_branch'))}` | "
                 f"{repository_status} | {catalog_cell(item.get('size_kib'))} | "
-                f"[code](../{catalog_cell(item.get('path'))}) |"
+                f"[code](../../{catalog_cell(item.get('path'))}) |"
             )
         rendered_table = (
             upstream_text.split(catalog_start, 1)[1]
@@ -1293,7 +1292,7 @@ def validate_controlled_baseline(errors: list[str]) -> None:
                 min(len(rendered_table), len(expected_table)) + 1,
             )
             errors.append(
-                "docs/upstream-repositories.md: rendered catalog differs from JSON "
+                "docs/upstream/README.md: rendered catalog differs from JSON "
                 f"at table line {mismatch}"
             )
 

@@ -1,6 +1,6 @@
 # Изпълнение, тестове и assurance
 
-[← Security](security-and-privacy.md) · [Wiki начало](README.md) · [Решения →](decisions.md)
+[← Security](../architecture/security-and-privacy.md) · [Wiki начало](../README.md) · [Решения →](../governance/decision-register.md)
 
 ## Build dependency order
 
@@ -69,7 +69,7 @@ Wallet Unit lifecycle/WIA/KA gate. TEE/attestation implementation започва
 
 `COMPONENT.yaml`, задължителните component files, exact verification targets,
 Definition of Ready и Definition of Done се поддържат еднократно в
-[Implementation work packages](implementation-work-packages.md#component-repository-contract).
+[Implementation work packages](work-packages.md#component-repository-contract).
 Тази страница определя общите verification нива, roadmap и release evidence.
 
 ## Нива на проверка
@@ -104,8 +104,8 @@ flowchart LR
 
 Това е coverage order, не разрешение за паралелно пропускане на dependency или
 human gate. Пълните очаквания за всеки ID са в единствения каноничен
-[acceptance catalog](acceptance-criteria.md), а изпълнимите tasks и dependency
-graph са в [implementation work packages](implementation-work-packages.md).
+[acceptance catalog](../requirements/acceptance-criteria.md), а изпълнимите tasks и dependency
+graph са в [implementation work packages](work-packages.md).
 
 ## Interoperability matrix
 
@@ -192,10 +192,10 @@ platform и всяка feature без requirement ID и acceptance test. Q-22 з
 
 ## Свързани страници
 
-- [Implementation work packages](implementation-work-packages.md)
-- [Acceptance criteria](acceptance-criteria.md)
+- [Implementation work packages](work-packages.md)
+- [Acceptance criteria](../requirements/acceptance-criteria.md)
 - [Operations и resilience](operations.md)
-- [Security exit gate](security-and-privacy.md#security-exit-gate)
-- [Compliance и traceability workspace](compliance/README.md)
-- [Evidence workspace](evidence/README.md)
-- [Risk register](risks.md)
+- [Security exit gate](../architecture/security-and-privacy.md#security-exit-gate)
+- [Compliance и traceability workspace](../compliance/README.md)
+- [Evidence workspace](../evidence/README.md)
+- [Risk register](../governance/risks.md)

@@ -1,6 +1,6 @@
 # Сигурност и поверителност
 
-[← Потоци](user-journeys.md) · [Wiki начало](README.md) · [Изпълнение →](delivery-and-assurance.md)
+[← Потоци](journeys.md) · [Wiki начало](../README.md) · [Изпълнение →](../delivery/README.md)
 
 ## Security теза
 
@@ -305,5 +305,5 @@ Pilot release е блокиран при:
 - unreviewed legal/profile deviation.
 
 Свързани канонични страници: [Transparency](transparency.md),
-[QES](qes.md), [Operations](operations.md) и
-[cross-cutting requirements](requirements/cross-cutting.md).
+[QES](qes.md), [Operations](../delivery/operations.md) и
+[cross-cutting requirements](../requirements/cross-cutting.md).
