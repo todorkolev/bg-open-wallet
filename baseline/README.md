@@ -1,17 +1,57 @@
-# Baseline
+# Controlled baseline
 
-Тази директория съдържа machine-readable входове за възпроизводима проектна
-baseline.
+Тази директория съдържа контролираните, machine-readable или agent-readable
+входове за възпроизводима проектна baseline. Тя **не е декларация за
+съответствие**. Докато Q-01/Q-02 и свързаните правни, privacy и certification
+решения не са одобрени, baseline-ът остава `PENDING`, а оценките —
+`NOT_ASSESSED`.
 
-| Файл | Роля |
-|---|---|
-| [`eu-digital-identity-wallet-repositories.json`](eu-digital-identity-wallet-repositories.json) | Пълен catalog snapshot на 85-те публични upstream repositories, техните URL, default branches и classification към 17.07.2026 г. |
+## Артефакти
 
-Catalog snapshot-ът не избира автоматично dependencies за MVP. Exact upstream
-commit-ите в текущото repository са Git gitlinks под
-[`upstream/eu-digital-identity-wallet/`](../upstream/README.md).
+| Файл | Роля | Текущ статус |
+|---|---|---|
+| [`legal-sources.md`](legal-sources.md) | Контролиран register на EU и национални правни източници, applicability и source-of-norm classification | `NOT_ASSESSED` |
+| [`versions.lock`](versions.lock) | Точни observed Git SHAs, checksums и чакащи version selections | `PENDING` |
+| [`conformance-profile.md`](conformance-profile.md) | Формати, протоколи, криптографски избори и feature gates | `PENDING` |
+| [`change-watch.md`](change-watch.md) | Нормативни и interoperability промени, които изискват impact analysis | `PENDING` |
+| [`exceptions.md`](exceptions.md) | Контролиран регистър на одобрени отклонения; в момента няма одобрени изключения | `NOT_ASSESSED` |
+| [`eu-digital-identity-wallet-repositories.json`](eu-digital-identity-wallet-repositories.json) | Catalog snapshot на 85 публични upstream repositories към 16.07.2026 г. | inventory only |
 
-След решение Q-02 тук трябва да се добавят планираните `versions.lock`,
-`legal-sources.md`, `conformance-profile.md`, `change-watch.md` и
-`exceptions.md`. Те ще описват одобрената implementation baseline, докато
-organization catalog-ът остава по-широк справочен набор.
+Exact upstream commit-ите в текущото repository са Git gitlinks под
+[`upstream/eu-digital-identity-wallet/`](../upstream/README.md). Catalog
+snapshot-ът не избира dependencies за MVP и не заменя `versions.lock`.
+
+## Ред на използване
+
+```mermaid
+flowchart LR
+    Sources[legal-sources.md] --> Profile[conformance-profile.md]
+    Versions[versions.lock] --> Profile
+    Watch[change-watch.md] --> Impact[Impact analysis]
+    Impact --> Sources
+    Impact --> Versions
+    Impact --> Profile
+    Profile --> Trace[Requirement traceability]
+    Exceptions[exceptions.md] --> Trace
+    Trace --> Build[Implementation and evidence]
+```
+
+1. Потвърждава се приложимият източник и датата му на прилагане.
+2. Пинова се точната техническа версия или commit.
+3. Одобрява се conformance profile; `PENDING` избор не се превръща в production
+   default.
+4. Изискванията, тестовете и evidence се свързват с точни клаузи.
+5. Отклонение се допуска само чрез одобрен запис в `exceptions.md`; запис не
+   може да отменя законово задължение.
+
+## Контролни правила
+
+- `EU_REGULATION`, `EU_IMPLEMENTING_REGULATION`, `EU_DIRECTIVE` и
+  `NATIONAL_LAW` са класове правни източници; ARF, reference implementations и
+  project policy не се представят като закон.
+- Консолидираният EUR-Lex текст е удобен за четене, но автентичните актове в
+  Official Journal остават правният източник.
+- `PENDING` означава, че липсва одобрено решение или pin.
+- `NOT_ASSESSED` означава, че няма завършена clause-by-clause оценка и evidence.
+- Нито един от тези статуси не може да се интерпретира като `COMPLIANT`.
+- Register-ът се проверява седмично до M5 и преди всеки release candidate.

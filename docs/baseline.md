@@ -3,9 +3,10 @@
 [← Обхват](overview.md) · [Wiki начало](README.md) · [Архитектура →](architecture.md)
 
 > [!WARNING]
-> Тази страница организира твърденията от работната спецификация; тя не е нова
-> правна проверка. Временните версии и национални допускания остават временни,
-> докато Q-01 и Q-02 не бъдат формално решени.
+> Тази страница обобщава контролирания baseline; тя не е правно становище или
+> assessment за съответствие. Candidate версиите, националните роли и source
+> mappings остават `PENDING`/`NOT_ASSESSED`, докато Q-01, Q-02 и съответните
+> human review gates не бъдат формално приключени.
 
 ## Слоеве на baseline
 
@@ -26,12 +27,12 @@ flowchart TB
 
 | Артефакт | Временна стойност | Правило |
 |---|---|---|
-| EUDI ARF | 2.9.0 | информативен design baseline; правните актове имат предимство |
-| Android RI | `2026.06.38-Demo` | exact commit и dependency lock при kickoff |
-| iOS RI | съответстващ `2026.06.38-Demo` | exact commit и dependency resolution |
-| Server и библиотеки | взаимно съвместими версии към kickoff | без плаващ `main`; пинове в baseline |
+| EUDI ARF | candidate `v2.9.0`; observed local gitlink `c03dc5a…` | candidate release и текущият shallow `main` snapshot са различни записи; approval е pending |
+| Android RI | candidate `2026.06.38-Demo`; observed `5657268…` | demo release е reference-only; dependency lock и adoption review са pending |
+| iOS RI | candidate `2026.06.38-Demo`; observed `2bce046…` | demo release е reference-only; dependency resolution и adoption review са pending |
+| Server и библиотеки | observed local gitlinks; component selection pending | без плаващ `main` в одобрен build; избраните commit-и и locks се записват в baseline |
 | OpenID/HAIP/ISO/ETSI | профилът на пинования RI и приложимите актове | отклонение само чрез ADR |
-| WIA | feature flag | production activation само след приложимо и пиновано изискване |
+| WUA = WIA + KA | TS3 candidate profile; exact version pending | двата артефакта и revocation chaining се профилират заедно; WIA не е самостоятелен feature flag |
 | Transparency engine | заменяем | стабилен проектен интерфейс, без vendor coupling |
 
 > [!CAUTION]
@@ -40,13 +41,11 @@ flowchart TB
 
 ## Правни източници, посочени в спецификацията
 
-Работният register включва eIDAS 910/2014, изменен с 2024/1183, актовете
-2024/2977, 2024/2979, 2024/2980, 2024/2981, 2024/2982, 2025/846–849,
-2025/1567, 2025/1569 и 2026/798. Точните CELEX URL, клаузи, дата на проверка и
-applicability трябва да се попълнят в планирания `baseline/legal-sources.md`.
-
-Липсата на този source register е известна документационна празнина, не
-основание тези препратки да се приемат за независимо потвърдени.
+[Контролираният source register](../baseline/legal-sources.md) включва eIDAS,
+актовете за изпълнение, хоризонталните GDPR/accessibility/NIS2 източници,
+QES/validation актовете и отделно маркирания български draft. Той съдържа URL,
+applicability и дата на проверка, но всички clause mappings остават
+`NOT_ASSESSED` до независим legal/technical review.
 
 ## Национален контекст
 
@@ -67,11 +66,17 @@ supervision като отделни роли. Това е planning assumption, �
 
 ## Какво още липсва
 
-- `baseline/legal-sources.md` с официални URL и verification dates;
-- окончателно Q-01 разпределение на роли и data controllers;
-- Q-02 решение и exact release/commit pins;
-- conformance profile, change watch и exceptions register;
-- одобрени national certification scheme и CAB evidence expectations.
+- окончателно Q-01 разпределение на роли, controllers/processors и legal
+  mandates;
+- Q-02 approval на candidate releases и локално проверими exact release
+  objects/dependency locks;
+- одобрение на [conformance profile](../baseline/conformance-profile.md) и
+  точните OpenID/ISO/ETSI/CSC профили;
+- clause-level human review на seed-натата
+  [traceability matrix](evidence/traceability.csv);
+- одобрена national certification scheme, TOE boundary и CAB evidence
+  expectations;
+- DPIA, real-data authority, QTSP contract и production trust/key ceremonies.
 
 Вижте [пълната нормативна и техническа база](reference/specification-v0.2.md#2-нормативна-и-техническа-база)
 и [Q-01/Q-02](decisions.md#p0-блокери).

@@ -32,7 +32,10 @@ flowchart LR
 | видите системата и границите на доверие | [Архитектура](docs/architecture.md) |
 | проследите основните потребителски потоци | [Потоци и жизнени цикли](docs/user-journeys.md) |
 | разберете security/privacy модела | [Сигурност и поверителност](docs/security-and-privacy.md) |
+| проверите controlled legal/version baseline | [Compliance workspace](docs/compliance/README.md) |
+| видите текущите регулаторни и assurance gaps | [Compliance gap assessment](docs/compliance/gap-assessment-2026-07-17.md) |
 | видите roadmap, тестове и evidence gates | [Изпълнение и assurance](docs/delivery-and-assurance.md) |
+| разделите работата между implementation agents | [Implementation work packages](docs/implementation-work-packages.md) |
 | решите блокиращите въпроси | [Решения](docs/decisions.md) |
 | прочетете пълната спецификация | [Спецификация v0.2](docs/reference/specification-v0.2.md) |
 | разгледате EUDI upstream кода | [Upstream repositories](docs/upstream-repositories.md) |

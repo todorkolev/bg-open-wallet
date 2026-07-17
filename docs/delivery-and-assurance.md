@@ -14,10 +14,12 @@ flowchart LR
 
     Decisions[P0 decisions] -. unblock .-> Base
     Upstreams[Pinned upstream commits] --> Base
+    Compliance[Clause matrix + approved profiles] --> Base
     Tests[Conformance + negative tests] --> Slice
     Tests --> Trust
     Tests --> QES
     Evidence[Traceability + SBOM + provenance] --> RC
+    Compliance --> Evidence
 ```
 
 ## Milestones
@@ -63,6 +65,8 @@ profile. Exact command names могат да следват stack-а, но CI se
 - unit, contract, negative, integration и security tests са зелени;
 - SBOM, provenance и license report са генерирани;
 - threat model и data inventory са review-нати;
+- personal-data classification и DPIA gate са записани; real-data tests не се
+  изпълняват без изрично одобрение;
 - logs/traces са проверени за PII и secrets;
 - restore, rotation, revocation и rollback са упражнени, когато са приложими;
 - requirement-to-test traceability има evidence URI и reviewer;
@@ -72,23 +76,30 @@ profile. Exact command names могат да следват stack-а, но CI se
 ## P0 acceptance path
 
 ```mermaid
-flowchart TD
-    A1[ACC-001 Activation] --> A2[ACC-002 PID in mdoc + SD-JWT]
-    A2 --> A3[ACC-003 Minimal disclosure]
-    A3 --> A4[ACC-004/005 Overasking + revoked RP blocked]
-    A4 --> A5[ACC-006/007 Offline freshness]
-    A5 --> A6[ACC-008 Lost device]
-    A6 --> A7[ACC-009/010 QES evidence + replay rejection]
-    A7 --> A8[ACC-011/012 Log consistency]
-    A8 --> A9[ACC-013 No PII in logs]
-    A9 --> A10[ACC-014 Supply-chain evidence]
-    A10 --> A11[ACC-015 Restore exercise]
+flowchart LR
+    A["ACC-001–007<br/>activation, PID, disclosure, RP, offline"]
+    B["ACC-008–015<br/>recovery, QES, transparency, supply chain, restore"]
+    C["ACC-016–020<br/>PID activation, wallet-to-wallet, history, incident, RP lifecycle"]
+    D["ACC-021–026<br/>Trust Mark, export, support, policies, alternative, certification boundary"]
+    E["ACC-027–031<br/>pseudonyms, local privacy, accessibility, freshness UX, second channel"]
+    F["ACC-032–035<br/>trust/status/validation, API/admin controls, QES entitlement, security exit"]
+    G["ACC-036–039<br/>protocol split, WYSIWYS, key boundaries, PID revocation"]
+    H["ACC-040–044<br/>role separation, manifests, real-data gate, resilience, unit notice"]
+
+    A --> B --> C --> D --> E --> F --> G --> H
 ```
+
+Това е coverage order, не разрешение за паралелно пропускане на dependency или
+human gate. Пълните очаквания за всеки ID са в
+[§14.3](reference/specification-v0.2.md#143-p0-acceptance-сценарии), а изпълнимите
+tasks и dependency graph са в
+[implementation work packages](implementation-work-packages.md).
 
 ## Interoperability matrix
 
 Минимално се покриват Android и iOS срещу нашия issuer/verifier, поне един
-независим EUDI issuer или verifier, mdoc и SD-JWT за един canonical PID,
+независим EUDI issuer или verifier, ISO/IEC 18013-5 mdoc и пинования SD-JWT VC
+profile за един canonical PID с отделен VCDM 1.1 traceability mapping,
 online/proximity modes, status variants, RP lifecycle/overasking, QES error
 paths, old/new compatible versions и Bulgarian/English accessibility paths.
 
@@ -104,7 +115,7 @@ flowchart TB
 
     Source[Source + exact versions] --> Pack
     SBOM[SBOM + provenance] --> Pack
-    Threat[Threat models + DPIA inputs] --> Pack
+    Threat[Threat models + DPIA status / inputs] --> Pack
     Ops[Runbooks + resilience results] --> Pack
     Deviations[Open deviations + institutional dependencies] --> Pack
 ```
@@ -113,15 +124,24 @@ flowchart TB
 машинно четим формат с requirement, source clause, component, control, test,
 result, owner, status и deviation.
 
+Evidence pack-ът е **certification-relevant**, но не е сертификат и не определя
+сам certification scope. До одобрена DPIA и изрично institutional permission
+всички identity-bearing fixtures, onboarding и authentic-source responses са
+synthetic; успешният тест не отваря real-data gate.
+
 ## Scope guardrails до M5
 
-Не се добавят втори QEAA domain, blockchain anchoring, custom credential
-formats, threshold/SIM signing, broad production migration или feature без
-requirement ID и acceptance test.
+Извън scope до M5 остават QEAA domain, blockchain anchoring, custom credential
+formats, threshold/SIM signing, broad production migration и всяка feature без
+requirement ID и acceptance test. Q-22 започва едва след стабилен PID/RP/QES
+vertical slice.
 
 ## Подробности
 
 - [Agent/engineering workflow](reference/specification-v0.2.md#13-модел-за-изпълнение-от-автономни-агенти)
+- [Implementation work packages](implementation-work-packages.md)
+- [Compliance и traceability workspace](compliance/README.md)
+- [Evidence workspace](evidence/README.md)
 - [Verification и evidence pack](reference/specification-v0.2.md#14-проверка-интероперабилност-и-evidence-pack)
 - [Roadmap](reference/specification-v0.2.md#15-пътна-карта-до-технически-pilot-handoff)
 - [Рискове](reference/specification-v0.2.md#16-рискове-и-съзнателни-компромиси)

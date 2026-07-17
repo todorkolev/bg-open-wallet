@@ -1,0 +1,73 @@
+---
+schema: bg-open-wallet.baseline.change-watch/v1
+checked_at: 2026-07-17
+next_scheduled_check: 2026-07-24
+approval_status: PENDING
+assessment_status: NOT_ASSESSED
+owner: PENDING
+---
+
+# Change watch
+
+Този register следи промени, които могат да обезсилят правна, техническа или
+evidence baseline. Наличието на watch item не го прави production requirement.
+Draft или moving branch се прилага само след официално приемане/pin и impact
+analysis.
+
+## Change classes
+
+| Class | Trigger | Required response |
+|---|---|---|
+| `C1` | Ново/изменено задължение, applicability, national role или certification requirement | Незабавен legal/architecture impact analysis; засегнат milestone/release може да бъде блокиран |
+| `C2` | ARF, rulebook, protocol, test suite или RI interoperability промяна | Pin candidate, diff requirements, regression и cross-version tests |
+| `C3` | Dependency/security/maintenance промяна без protocol impact | Нормален security and release review |
+
+## Active watch items
+
+| ID | Class | Източник/сигнал | Какво се следи | Trigger за промяна | Owner | Last checked | Status |
+|---|---|---|---|---|---|---|---|
+| `CW-001` | `C1/C2` | [Commission EUDI implementing-acts page](https://ec.europa.eu/digital-building-blocks/sites/spaces/EUDIGITALIDENTITYWALLET/pages/915931811/The%2BEuropean%2BDigital%2BIdentity%2BRegulation) — `PLAN/2025/2856` | Изменения на 2024/2977, /2979, /2980 и /2982, включително WUA/WIA and interface changes | Adopted act published in OJ or an official final text is available | Legal + Architecture `PENDING` | 2026-07-17 | `PENDING` |
+| `CW-002` | `C1/C2` | Same Commission page — `PLAN/2025/2854` | Update of RP registration Regulation 2025/848 and evolving registration-certificate profile | Adopted act published in OJ | Legal + RP Registry `PENDING` | 2026-07-17 | `PENDING` |
+| `CW-003` | `C1/C2` | Same Commission page — `PLAN/2025/2863` | Update of Regulation 2025/1569 for QEAA/public-source EAA | Adopted act published in OJ or QEAA enters project scope | Legal + Credential `PENDING` | 2026-07-17 | `PENDING` |
+| `CW-004` | `C2` | [ARF releases](https://github.com/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework/releases) | Release after candidate `v2.9.0`, corrections and normative/high-level requirement changes | New release/tag or security correction | Architecture `PENDING` | 2026-07-17 | `PENDING` |
+| `CW-005` | `C2` | [EUDI standards and technical specifications](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications) | OpenID, ISO, W2W, RP registration, ZKP and signature technical specifications | Accepted/final specification or pinned RI compatibility change | Interoperability `PENDING` | 2026-07-17 | `PENDING` |
+| `CW-006` | `C1` | [Bulgarian consultation 12172-K](https://www.strategy.bg/bg/public-consultations/12172) | Adoption, promulgation and final actor/controller/supervisor allocation | Official State Gazette publication | Bulgarian legal owner `PENDING` | 2026-07-17 | `PENDING` |
+| `CW-007` | `C1` | Regulation 2024/2981 and future Bulgarian scheme material | National wallet certification scheme, designated/accredited CABs and target of evaluation | Scheme/CAB material officially published | Certification lead `PENDING` | 2026-07-17 | `PENDING` |
+| `CW-008` | `C1` | Regulation 2024/2981 Article 21 | First European cybersecurity certification scheme for wallet solutions and resulting review/transition | Scheme adopted or Commission review initiated | Security + Certification `PENDING` | 2026-07-17 | `PENDING` |
+| `CW-009` | `C1` | Regulation 2025/1569 | Articles 6–9 apply from 19.08.2026 | Pre-application review by 2026-08-05 or scope activation | Credential + Legal `PENDING` | 2026-07-17 | `PENDING` |
+| `CW-010` | `C1` | Regulation 2025/1567 and 2025/1566 | Remote-QSCD management and qualified identity-verification standards apply from 19.08.2027 | QTSP contract/profile selection or pre-application review | QES + Legal `PENDING` | 2026-07-17 | `PENDING` |
+| `CW-011` | `C1/C2` | `LAW-EU-031`–`LAW-EU-037` in [`legal-sources.md`](legal-sources.md) | Actor/scope mapping for QES certificates, validation, timestamps, preservation, QTSP and CAB duties | QTSP/validator architecture or contract decision | QES + Legal `PENDING` | 2026-07-17 | `PENDING` |
+| `CW-012` | `C2/C3` | Android/iOS/server RI release pages and dependency advisories | Compatible release set, security fixes and demo-to-production deltas | Dependency selection, upstream release or critical advisory | Platform owners `PENDING` | 2026-07-17 | `PENDING` |
+
+## Review procedure
+
+1. Record the official URL, publication/tag date, immutable identifier and
+   detected date.
+2. Classify C1/C2/C3; do not use a draft as a binding requirement.
+3. Diff affected clauses, ARF requirement IDs, interfaces and test vectors.
+4. Identify impacted local requirements, components, evidence and milestones.
+5. Decide `ACCEPT`, `DEFER`, `REJECT` or `NOT_APPLICABLE` with named reviewers.
+6. Update `legal-sources.md`, `versions.lock`, `conformance-profile.md` and tests
+   atomically when the decision is accepted.
+7. Record any temporary approved deviation in `exceptions.md`.
+
+## Change event template
+
+```yaml
+id: CHG-YYYY-NNN
+watch_id: CW-NNN
+detected_at: YYYY-MM-DD
+source_url: PENDING
+immutable_ref: PENDING
+class: C1|C2|C3
+summary: PENDING
+affected_requirement_ids: []
+affected_components: []
+decision: PENDING
+decision_owner: PENDING
+legal_reviewer: PENDING
+security_reviewer: PENDING
+required_by: PENDING
+evidence: []
+status: PENDING
+```

@@ -4,7 +4,7 @@
 > [Решения и отворени въпроси](../decisions.md).
 >
 > **Версия:** 0.2  
-> **Дата:** 16.07.2026 г.  
+> **Дата:** 17.07.2026 г.
 > **Свързана спецификация:** [Спецификация v0.2](specification-v0.2.md)
 > **Цел:** въпросите да се решават атомарно, в реда на зависимостите, без повторно отваряне на вече фиксирани имплементационни детайли
 
@@ -20,6 +20,8 @@ Question ID:
 Date:
 Decision owner:
 Consulted parties:
+Source classes (EU/BG/ARF/EUDI-TS/STANDARD/PROJECT/CONTRACT/OPEN):
+Normative references and clauses:
 Decision:
 Scope:
 Effective milestone:
@@ -35,14 +37,14 @@ Expiry/review date:
 1. Един decision record отговаря на един въпрос.
 2. Решение без named owner и evidence е временно допускане.
 3. Всяко временно допускане има expiry date.
-4. Ако решението променя правен/криптографски/trust profile, се актуализират baseline, threat model и traceability.
+4. Всяко решение маркира отделно кое е `EU`/`BG` норма, кое е `ARF`, `EUDI-TS` или външен `STANDARD`, кое е `PROJECT`/`CONTRACT` policy и кое остава `OPEN`; umbrella `ARF/TS` се използва само за още непинована алтернатива. Ако решението променя правен/криптографски/trust profile, се актуализират baseline, threat model и traceability.
 5. „Ще се уточни при имплементация“ не е допустим отговор за P0 въпрос.
 6. Докато няма решение, агентите използват **предложената стойност по подразбиране**, но не я представят като окончателна институционална позиция.
 
 ## 2. Препоръчан ред
 
 1. **Първо:** Q-01, Q-02, Q-03 — кой носи отговорност, по коя база и какво точно е пилотът.
-2. **След това:** Q-04–Q-07 — activation/PID/wallet attestation профилът.
+2. **След това:** Q-04–Q-07 и Q-26 — activation/PID/wallet attestation и W2W профилите.
 3. **Паралелно:** Q-10–Q-12 — RP, QTSP и certification evidence.
 4. **Преди M3:** Q-08, Q-09, Q-20 — transparency, TEE и QES authorization evidence.
 5. **Преди M4:** Q-13–Q-18, Q-21, Q-23–Q-25 — lifecycle, privacy, operations и договори.
@@ -52,7 +54,7 @@ Expiry/review date:
 
 ## Q-01 — Национален институционален модел
 
-**Приоритет:** P0  
+**Приоритет:** P0
 **Blocker:** legal authority, production ownership, key ownership, certification
 
 ### Решение, което е нужно
@@ -61,7 +63,7 @@ Expiry/review date:
 
 - Wallet Provider;
 - PID Provider;
-- RP Registrar и RP access-certificate authority;
+- RP Registrar, RP access-certificate provider и optional RP registration-certificate provider;
 - national trust-list/notification operator;
 - operational hosting/SOC/on-call;
 - supervisory body;
@@ -88,7 +90,9 @@ Expiry/review date:
 ```text
 Wallet Provider = …
 PID Provider = …
-RP Registrar/CA = …
+RP Registrar = …
+RP Access-Certificate Provider = …
+RP Registration-Certificate Provider (if used) = …
 Trust operator = …
 Production operator = …
 Supervisory body = …
@@ -99,7 +103,7 @@ Certification scheme owner = …
 
 ## Q-02 — Пинован baseline и change control
 
-**Приоритет:** P0  
+**Приоритет:** P0
 **Blocker:** всички компоненти и conformance tests
 
 ### Решение, което е нужно
@@ -110,12 +114,16 @@ Certification scheme owner = …
 - EUDI Android/iOS tags и exact commit SHA;
 - server/library versions;
 - OpenID/HAIP/ISO/ETSI profiles;
-- активни feature flags, включително WIA;
+- пинована TS3 версия и WIA/KA formats, claims, status и privacy options в WUA профила;
 - cut-off дата за protocol changes.
 
 ### Предложена стойност по подразбиране
 
-ARF 2.9.0; Android/iOS `2026.06.38-Demo`; exact SHA и lockfiles до M0; draft amendments са watch items; protocol freeze след M3.
+ARF `v2.9.0` и Android/iOS `2026.06.38-Demo` са само recorded candidates.
+Техните commit objects не са налични в текущите shallow local clones; observed
+gitlinks се разглеждат отделно. M0 изисква controlled fetch/update, local
+tag/object verification, source/dependency diff, exact locks и одобрен `DEC`.
+Draft amendments са watch items; protocol freeze е след M3.
 
 ### Алтернативи
 
@@ -125,6 +133,7 @@ ARF 2.9.0; Android/iOS `2026.06.38-Demo`; exact SHA и lockfiles до M0; draft 
 ### Необходими доказателства
 
 - compatibility matrix;
+- local tag/object verification срещу recorded candidate commit;
 - release notes/security deltas;
 - clean build results;
 - legal-source review.
@@ -137,7 +146,7 @@ ARF 2.9.0; Android/iOS `2026.06.38-Demo`; exact SHA и lockfiles до M0; draft 
 
 ## Q-03 — Официален pilot cohort и use cases
 
-**Приоритет:** P0  
+**Приоритет:** P0
 **Blocker:** DPIA, test data, capacity, acceptance
 
 ### Решение, което е нужно
@@ -164,7 +173,7 @@ One-page Pilot Charter: cohort, use cases, data class, environments, support, en
 
 ## Q-04 — Поддържани устройства, WSCD и attestation policy
 
-**Приоритет:** P0  
+**Приоритет:** P0
 **Blocker:** mobile scope, key assurance, certification evidence
 
 ### Решение, което е нужно
@@ -186,6 +195,8 @@ Capability tiers:
 
 Android използва hardware-backed Keystore/StrongBox, когато е наличен; iOS използва Secure Enclave. Device integrity verdict е risk signal, а key attestation е отделно доказателство.
 
+Hardware-backed, StrongBox или Secure Enclave не са сами по себе си доказателство за certified WSCA/WSCD или за приемливост по националната certification scheme. Tier A е pilot capability label до изрично CAB/scheme mapping.
+
 ### Необходими доказателства
 
 Device matrix, key-attestation samples, OS support lifetime, independent mobile assurance review.
@@ -204,11 +215,12 @@ Device matrix, key-attestation samples, OS support lifetime, independent mobile 
 - matching key и ambiguity handling;
 - transliteration и historical-name policy;
 - update/reissuance triggers;
-- canonical schema и mapping към mdoc/SD-JWT VC.
+- canonical schema и mapping към ISO/IEC 18013-5 mdoc и пинования SD-JWT VC профил;
+- clause-level обосновка как SD-JWT VC профилът изпълнява правната референция към W3C VCDM 1.1, без да се приема съответствие преди pin/review.
 
 ### Предложена стойност по подразбиране
 
-Един canonical PID record, изграден от authoritative adapters; mdoc и SD-JWT VC се генерират от същата versioned snapshot. Ambiguous/partial match блокира issuance. Няма free-text manual override от оператор.
+Един canonical PID record, изграден от authoritative adapters; ISO/IEC 18013-5 mdoc и SD-JWT VC по пинования ARF/PID Rulebook се генерират от същата versioned snapshot. SD-JWT-to-VCDM legal mapping остава недоказан до пинован профил и independent review. Ambiguous/partial match блокира issuance. Няма free-text manual override от оператор.
 
 ### Необходими доказателства
 
@@ -220,26 +232,32 @@ Data-owner approval, attribute provenance table, example records, error/remediat
 
 ---
 
-## Q-06 — LoA High onboarding и роля на еАвтентикация
+<a id="q-06--loa-high-onboarding-и-роля-на-еавтентикация"></a>
+
+## Q-06 — LoA High PID identification, delivery/activation и роля на еАвтентикация
 
 **Приоритет:** P0  
-**Blocker:** activation
+**Blocker:** PID issuance/activation
 
 ### Решение, което е нужно
 
-Кои onboarding methods са валидни за:
+Кои methods и evidence са валидни за LoA High PID subject identification,
+delivery и activation при:
 
-- първа активация;
-- replacement device;
+- първо PID issuance;
+- replacement Wallet Unit и PID reissuance;
 - high-risk recovery;
 - foreign/cross-border user;
 - assisted/on-site fallback.
 
-Трябва да се реши дали еАвтентикация е identity proofing bridge, authentication channel, fallback или извън пилота.
+Това решение е отделно от Wallet Unit activation, която установява
+Wallet-Provider/Wallet-Instance trust и WIA/KA, без автоматично да доказва civil
+identity. Трябва да се реши дали еАвтентикация е identity-proofing bridge,
+authentication channel, fallback или извън пилота.
 
 ### Предложена стойност по подразбиране
 
-Remote onboarding profile по 2026/798 с assisted fallback. еАвтентикация може да bootstrap-не/подкрепи flow само ако пълният end-to-end процес достига LoA High и е документиран; сама по себе си не се приема автоматично като достатъчно доказателство.
+Ако средството е LoA High, се използва отделният High-eID onboarding route. 2026/798 се прилага само когато базовото eID средство е LoA Substantial и допълнителните дистанционни процедури заедно постигат LoA High. еАвтентикация може да участва само след такава класификация и end-to-end evidence.
 
 ### Необходими доказателства
 
@@ -247,23 +265,26 @@ LoA mapping, fraud controls, liveness/document verification evidence, recovery t
 
 ---
 
-## Q-07 — WUA/WIA production baseline
+<a id="q-07--wuawia-production-baseline"></a>
+
+## Q-07 — WUA профил: WIA и KA по ARF 2.9/TS3
 
 **Приоритет:** P0  
 **Blocker:** wallet attestation, verifier interoperability
 
 ### Решение, което е нужно
 
-- кое е задължително по приетите актове към release date;
-- формати и claims;
+- точната TS3 версия и съвместимият OID4VCI профил;
+- WIA формат/claims за Wallet Instance и KA формат/claims за WSCA/WSCD/keystore keys;
 - issuer/trust chain;
 - key binding и device attestation;
 - status/revocation;
-- migration от WUA-only към WUA+WIA.
+- WIA/KA privacy options, техническа validity и status-maintenance periods;
+- всяко бъдещо правно/TS изменение като change-watch item.
 
 ### Предложена стойност по подразбиране
 
-WUA е production baseline; WIA се имплементира и тества зад feature flag, но не се изисква от external production verifier, докато изменението не е прието и пиновано.
+WUA е umbrella понятието за WIA+KA, не трети артефакт. Пилотът пинова точния ARF 2.9/TS3 профил и издава/validate-ва WIA и KA според ролята им. Няма „WIA feature flag“ или migration от WUA-only; бъдещи правни/TS промени се оценяват от change control.
 
 ### Необходими доказателства
 
@@ -331,7 +352,9 @@ Hosting inventory, sample attestations, threat model, failover/migration test, p
 
 ---
 
-## Q-10 — RP Registry, access-certificate CA и policy approval
+<a id="q-10--rp-registry-access-certificate-ca-и-policy-approval"></a>
+
+## Q-10 — RP Registry, access/registration certificates и policy approval
 
 **Приоритет:** P0  
 **Blocker:** presentation и anti-overasking
@@ -341,14 +364,17 @@ Hosting inventory, sample attestations, threat model, failover/migration test, p
 - кой приема/отказва registration;
 - кой валидира legal basis/purpose;
 - кой издава RP access certificates;
+- дали и кой издава optional RP registration certificates;
+- как access certificate-ът за authentication остава отделен от registration certificate-а за intended use/attributes;
 - кой suspend/revoke-ва;
+- как се пазят registration, certificate-issuance и change records 10 години;
 - срокове, renewals, appeals;
 - machine-readable schema;
 - дали sub-processors/endpoints се регистрират отделно.
 
 ### Предложена стойност по подразбиране
 
-Отделна B3 услуга и отделна CA policy; four-eyes approval за activation и attribute-set changes; certificate audience/endpoint binding; всяка промяна на purpose/attributes създава нов policy version.
+Отделна SVC-RPREG услуга и отделни provider policies за access и optional registration certificates; four-eyes approval за activation и attribute-set changes; access-certificate audience/endpoint binding; всяка промяна на intended use/attributes създава нов policy version и registration certificate, когато такъв се издава. Registrar-ът пази записите 10 години.
 
 ### Необходими доказателства
 
@@ -364,7 +390,8 @@ Registration procedure, CP/CPS, role separation, sample certificates, appeal/inc
 ### Решение, което е нужно
 
 - кои QTSP могат да участват;
-- кой плаща и как се доказва „непрофесионална цел“;
+- кой финансира задължителната free-QES production възможност за физически лица;
+- дали държавата членка формално въвежда пропорционална граница до непрофесионални цели и как се прилага;
 - единно или provider-specific enrollment;
 - CSC API/SCAL2/AER support;
 - certificate lifecycle при multiple wallets;
@@ -373,7 +400,7 @@ Registration procedure, CP/CPS, role separation, sample certificates, appeal/inc
 
 ### Предложена стойност по подразбиране
 
-Един QTSP за пилота, избран чрез capability/contract fit; архитектурата остава multi-provider. Enrollment е on-demand. Bearer-token-only signature activation не се приема. Free-QES entitlement се управлява извън wallet-unit броя.
+Един QTSP за пилота, избран чрез capability/contract fit; архитектурата остава multi-provider. Enrollment е on-demand. Bearer-token-only signature activation не се приема. Free-QES entitlement се управлява извън wallet-unit броя. Pilot sandbox/pre-production integration не се представя като изпълнено production free-QES задължение.
 
 ### Необходими доказателства
 
@@ -390,7 +417,7 @@ Provider capability responses, sandbox access, contract draft, CP/CPS, qualifica
 
 - има ли приета national scheme;
 - кой е scheme owner и CAB;
-- target of evaluation;
+- target of evaluation за цялата приложима Wallet Solution — software, hardware, services, settings, configurations и operational processes;
 - required assurance levels и platforms;
 - acceptance на reuse evidence от EUDI RI/SDK/OS;
 - penetration, source review и operational evidence;
@@ -398,7 +425,7 @@ Provider capability responses, sandbox access, contract draft, CP/CPS, qualifica
 
 ### Предложена стойност по подразбиране
 
-Generic evidence pack по 2024/2981 + ранна informal gap assessment с prospective CAB. Не се твърди scheme compliance преди официалното mapping.
+Generic evidence pack по 2024/2981 + ранна informal gap assessment с prospective CAB. Малкото security-critical ядро е engineering цел, но не определя само target of evaluation. Не се твърди scheme compliance преди официалното mapping.
 
 ### Необходими доказателства
 
@@ -422,7 +449,7 @@ Official scheme/version, CAB checklist, evaluation plan, evidence reuse policy, 
 
 ### Предложена стойност по подразбиране
 
-Разрешени са multiple wallet units; всеки има отделни keys и attestation. QES enrollment/entitlement е person/provider-level, не се издава автоматично нов certificate за всеки unit. Activation device се регистрира отделно в QTSP authorization policy.
+Разрешени са multiple wallet units; всеки има отделни keys и attestation. QES enrollment/entitlement е person/provider-level, не се издава автоматично нов certificate за всеки unit. Activation device се регистрира отделно в QTSP authorization policy. Entitlement/anti-abuse решението не може да превърне задължителната production free-QES възможност в платена по подразбиране.
 
 ### Необходими доказателства
 
@@ -599,7 +626,7 @@ Certification report, card technical profile, QTSP statement, real-card mobile p
 - OID/schema/version;
 - detached package format;
 - privacy и retention;
-- как B6 и външни валидатори го интерпретират;
+- как SVC-VAL и външни валидатори го интерпретират;
 - legal evidentiary wording.
 
 ### Предложена стойност по подразбиране
@@ -612,14 +639,16 @@ ETSI/QTSP/CAB review, sample signatures, multi-validator tests, evidence-dispute
 
 ---
 
-## Q-21 — B6 validation service и ЦАИС ЕОП
+<a id="q-21--b6-validation-service-и-цаис-еоп"></a>
+
+## Q-21 — SVC-VAL validation service и ЦАИС ЕОП
 
 **Приоритет:** P1  
 **Blocker:** втори pilot use case, administrative adoption
 
 ### Решение, което е нужно
 
-- какви артефакти валидира B6: QES, seals, timestamps, PID/EAA, WUA/WIA;
+- какви артефакти валидира SVC-VAL: QES, seals, timestamps, PID/EAA, WIA/KA от WUA профила;
 - policy sets и report schema;
 - sync/async API;
 - document upload vs hash/URL;
@@ -735,6 +764,44 @@ Cloud-portable Kubernetes-compatible deployment, EU data location, external mana
 ### Необходими доказателства
 
 Hosting decision, security accreditation, data-location contract, HSM/TEE capabilities, DR/exit test and cost model.
+
+---
+
+## Q-26 — Wallet-to-wallet verifier authentication profile
+
+**Приоритет:** P0
+**Blocker:** WAL-018, ACC-017, wallet-to-wallet release
+
+### Решение, което е нужно
+
+- exact TS9 version и compatibility set;
+- mechanism, с който Holder Wallet Unit автентикира genuine, non-revoked
+  Verifier Wallet Unit на recognised Wallet Provider;
+- trust anchors, status/freshness, privacy и downgrade behavior;
+- explicit accept/replace decision за observed candidate constraints:
+  proximity-only mdoc, QR engagement, BLE device retrieval и sliding Verifier
+  limits 5/hour, 20/day, 50/week;
+- rate-limit storage/reset и anti-abuse controls за Verifier mode;
+- exact TS10 transaction-log mapping и negative fixtures;
+- migration rule, когато observed TS9 placeholder бъде заменен.
+
+TS3 WIA/KA не се използват за тази цел: observed TS3 ги ограничава до issuance
+на PID/attestations, а observed TS9 STS9_30 все още не определя authentication
+mechanism.
+
+### Предложена стойност по подразбиране
+
+Wallet-to-wallet capability е `disabled`. Агент може да изгражда само isolated
+fixtures/contracts по observed candidate constraints; не може да избере
+proprietary mechanism, SD-JWT/remote W2W, различни limits или да показва WIA/KA
+на друг wallet/RP. Enable става с `DEC-026`, approved immutable TS9 pin и
+пълни conformance/negative tests.
+
+### Необходими доказателства
+
+Pinned local TS9 artefact, пълна STS9 conformance mapping, trust/status design,
+privacy review, threat model, cross-wallet QR/BLE mdoc interop results,
+sliding-rate-limit tests и transaction-log schema.
 
 ---
 

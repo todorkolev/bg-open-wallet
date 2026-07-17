@@ -1,0 +1,100 @@
+# Documentation and compliance gap assessment — 17.07.2026
+
+[← Compliance workspace](README.md) · [Wiki начало](../README.md) ·
+[Traceability](../evidence/README.md)
+
+> **Заключение:** документацията е по-добре структурирана за бъдеща оценка, но
+> проектът **не е оценен като compliant, certified или production-ready**.
+> Всички 57 controlled requirement groups и 109 candidate source mappings са
+> `NOT_ASSESSED`, техническият profile е
+> `PENDING`, а implementation и evidence още липсват. Това е engineering gap
+> assessment, не правно становище.
+
+## Текуща maturity картина
+
+```mermaid
+flowchart LR
+    Sources["Official-source register<br/>наличен"] --> Mapping["57 controlled requirement groups / 109 source mappings<br/>NOT_ASSESSED"]
+    Mapping --> Profile["Conformance profile<br/>PENDING"]
+    Profile --> Build["Implementation<br/>not started"]
+    Build --> Evidence["Test evidence<br/>missing"]
+    Evidence --> Review["Independent legal / technical / CAB review<br/>missing"]
+    Review --> Claim["Bounded compliance claim<br/>not permitted yet"]
+```
+
+## Коригирани документационни проблеми
+
+| Област | Предишен риск | Текуща корекция |
+|---|---|---|
+| Upstream baseline | Candidate release и checkout на `main` можеха да изглеждат като една версия | [`versions.lock`](../../baseline/versions.lock) отделя candidate release от observed local gitlink и маркира липсващите shallow-clone objects като непроверени локално |
+| WUA terminology | WIA беше описвана като самостоятелен toggle/обща attestation | WUA е umbrella за отделните WIA и KA; lifecycle и revocation chaining са разделени |
+| Lifecycle | Wallet Solution suspension, Wallet Unit revocation и local safety hold бяха слети | Solution и unit имат отделни ARF state machines; project hold е orthogonal control, replacement е relation |
+| Activation | Wallet Unit activation неправилно доказваше civil identity на LoA High | Unit activation установява provider/instance trust и WIA/KA; PID identification/delivery/activation има отделен LoA High gate |
+| Wallet-to-wallet | WIA/KA неправилно се използваха за mutual authentication | TS3 artefacts остават issuance-only; W2W е disabled до одобрен механизъм за verifier-wallet authentication в TS9 |
+| PID lifecycle | Issuer state и activation се сливаха в invented wire state | ARF issuer lifecycle е отделен; local `ACTIVATION_PENDING` gate блокира употребата до пинования LoA High activation mapping |
+| RP governance | Access и optional registration certificates се смесваха; terminal state се различаваше | Ролите са разделени и каноничният registry terminal state е `CANCELLED` |
+| Credential formats | SD-JWT VC можеше да се чете като автоматично изпълнение на W3C VCDM 1.1 референцията | Съответствието остава неустановено до exact TS/Rulebook pin, clause mapping и independent review |
+| rQES authorization | Project AER и SAD можеха да изглеждат еквивалентни | SAD остава пинован SCAL/QTSP artefact; AER е допълнителен project evidence object |
+| Recovery | Lost-device flow обещаваше безусловно reissuance | Нови keys/attestations са задължителни; credential reissuance следва policy на конкретния issuer |
+| Privacy/evidence | „Opaque“ и успешен тест можеха да се приемат за достатъчни | Linkability/personal-data classification, DPIA, reviewer и immutable evidence са отделни gates |
+| Dashboard deletion | Minimum retention беше описан като забрана за user deletion | User може да изтрие всеки transaction след warning; non-user/capacity deletion има отделни ограничения и export guidance |
+| Certification wording | Evidence pack можеше да изглежда като certification result | Pack-ът е само certification-relevant; TOE и verdict се определят от приложимата схема/CAB |
+
+## Отворени compliance blockers
+
+| ID | Blocker | Защо блокира | Необходим резултат | Owner/gate |
+|---|---|---|---|---|
+| `GAP-01` | Български роли и действаща национална рамка | Draft текст не определя production mandate, registrar, supervisor или controllers/processors | Official national source + Q-01 decision + actor/data-controller map | Legal / institution / DPO |
+| `GAP-02` | Clause-level legal review | Seed mapping-ът е candidate interpretation от агенти | Всеки приложим ред да има reviewer, applicability решение и approved interpretation | Legal + technical reviewer |
+| `GAP-03` | Exact technical profile | OpenID, HAIP, SD-JWT VC, TS1/TS3, ISO, ETSI, status и crypto options са pending | Одобрен immutable version set и conformance profile | Architecture / security / interop |
+| `GAP-04` | Local verification на candidate releases | Трите recorded candidate commit objects не са в shallow local clones | Controlled fetch/update, local object/tag verification, dependency locks and diff review | Baseline owner |
+| `GAP-05` | Certification scheme и TOE | Evidence scope не може да се самодефинира от проекта | National scheme, CAB liaison, TOE boundary и evidence-format decision | Certification lead / CAB |
+| `GAP-06` | Privacy governance и real data | Няма approved DPIA, lawful-basis/retention/controller map или real-data authority | Data inventory, DPIA, notices, access/retention controls и written approval | DPO / legal / institution |
+| `GAP-07` | LoA High и authentic sources | Synthetic adapter не доказва production identity proofing или register authority | Approved onboarding routes, source contracts, evidence and failure handling | PID/WP owners / institution |
+| `GAP-08` | RP ecosystem | Registrar, certificate providers, intended-use review и alternative path не са operational | Approved RP profile, CA/registrar contracts, records and negative tests | RP governance / legal |
+| `GAP-09` | QES entitlement и QTSP contract | Sandbox signing не изпълнява production free-QES, liability и SAD/SCAL obligations | Approved QTSP/provider profile, entitlement/funding policy and conformance evidence | QES / legal / procurement |
+| `GAP-10` | Incident and notification operation | Timelines са описани, но national contacts, CIRAS route и authority are pending | Exercised runbooks, recipient register, notification adapter and reviewed drill evidence | Security ops / authority |
+| `GAP-11` | Implementation evidence | Няма product code, deployed controls, test results, SBOM или independent assessment | Изпълнени work packages и immutable evidence chain | Engineering / verification |
+| `GAP-12` | Requirement decomposition | Някои parent IDs събират независимо имплементируеми или оценими obligations; един row-level status би скрил partial implementation | `WP-00` child controls с отделни provenance, tests, owners и status; parent aggregation rule | Specification / verification |
+
+## Status interpretation
+
+```mermaid
+stateDiagram-v2
+    [*] --> NOT_ASSESSED
+    NOT_ASSESSED --> PLANNED: approved mapping + owner
+    PLANNED --> IMPLEMENTED: implementation reference
+    IMPLEMENTED --> VERIFIED: reviewed test evidence
+    VERIFIED --> COMPLIANT: authorised scope-specific review
+    NOT_ASSESSED --> NOT_APPLICABLE: reviewed applicability decision
+    PLANNED --> DEVIATION: approved exception where legally possible
+```
+
+`COMPLIANT` е допустим само за точно определено requirement, actor, version,
+environment и temporal scope. Дори всички редове да бъдат `VERIFIED`, това не
+създава автоматично wallet certification, notification или national legal
+authority.
+
+## Следващ контролиран refinement ред
+
+1. `WP-00` decomposition на coarse parent groups до независимо оценими child
+   controls, без промяна на source meaning.
+2. Human legal review на [`legal-sources.md`](../../baseline/legal-sources.md),
+   57-те primary реда и всички 109 source-mapping реда в
+   [`traceability.csv`](../evidence/traceability.csv).
+3. Q-01/Q-02 decisions и локално проверим immutable technical baseline.
+4. Exact conformance profile за PID, WUA, RP, status/trust, QES и crypto.
+5. DPIA/data inventory и explicit synthetic-to-real-data gate.
+6. `WP-00` contracts/testkit, след което implementation work packages по
+   [dependency graph](../implementation-work-packages.md).
+7. Independent verification, CAB/DPO/legal review и само тогава ограничени
+   status/claim updates с evidence URI.
+
+## Evidence за този assessment
+
+- [Controlled source register](../../baseline/legal-sources.md)
+- [Candidate version lock](../../baseline/versions.lock)
+- [Candidate conformance profile](../../baseline/conformance-profile.md)
+- [Exceptions register](../../baseline/exceptions.md)
+- [Controlled requirement groups and acceptance scenarios](../reference/specification-v0.2.md#5-функционален-обхват-и-изисквания)
+- [Traceability rules and seed matrix](../evidence/README.md)

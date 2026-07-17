@@ -32,6 +32,7 @@ mindmap
       Tests
       SBOM и provenance
       Threat models
+      Compliance traceability
       Evidence pack
 ```
 
@@ -39,20 +40,33 @@ mindmap
 
 - Android и iOS wallet;
 - един PID issuer и един canonical PID attribute set;
-- mdoc и SD-JWT VC;
+- ISO/IEC 18013-5 mdoc и SD-JWT VC по пинования ARF/PID Rulebook profile;
+  съответствието на втория profile с правната W3C VCDM 1.1 референция остава
+  неустановено до пинован clause-level mapping и независим review;
 - OpenID4VP online и ISO 18013-5 proximity presentation;
+- wallet-to-wallet presentation по approved immutable TS9 profile; Q-26 блокира
+  M5, а capability остава disabled преди решението;
 - един RP registry и поне два RP use cases;
-- suspension, revocation, replacement и multiple wallet-unit модел;
+- Wallet Solution suspension/withdrawal, Wallet Unit terminal revocation,
+  отделен project hold, replacement relation и multiple-unit model;
 - един real/pre-production QTSP integration path;
 - generic validation API;
 - binary transparency и request-correlated issuance commitments;
 - пълен operations и evidence пакет.
+
+> [!IMPORTANT]
+> MVP използва synthetic identities и synthetic authentic-source data, докато
+> няма изрично институционално разрешение за реални данни, определени
+> controller/processor роли, notices, access controls, incident/support процес
+> и одобрена DPIA. Наличието на работещ flow не отменя тази граница.
 
 ## Какво не е обещано
 
 - получена сертификация, нотификация или production national rollout;
 - окончателно институционално разпределение на ролите;
 - собствен HSM, rQSCD, QTSP или криптографски протокол;
+- QEAA issuer или QEAA domain в MVP; Q-22 е след стабилен PID/RP/QES vertical
+  slice;
 - SIM signing, threshold signing или blockchain anchoring в MVP;
 - NFC подписване преди Q-19;
 - централизирана история на използванията;
@@ -64,7 +78,8 @@ mindmap
 device lifecycle, QES потокът, privacy проверките, P0 acceptance тестовете,
 reproducible build evidence и независимият security review са едновременно
 завършени. Институционалните блокери трябва да са отделени от техническите
-резултати без compliance overclaim.
+резултати без compliance overclaim. Real-data pilot не е „готов“ преди
+изричното DPIA/institutional gate по-горе.
 
 Пълният списък `SUC-001`–`SUC-012` е в
 [§1.2 на спецификацията](reference/specification-v0.2.md#12-критерий-пилотът-е-готов).
@@ -74,8 +89,8 @@ reproducible build evidence и независимият security review са е�
 | Принцип | Практическо следствие |
 |---|---|
 | Reuse before rewrite | EUDI RI и зрели OpenID/ETSI библиотеки се адаптират; не се пише собствена криптография. |
-| Минимално сертифицирано ядро | Security-critical кодът е малък, изолиран и с по-строг release процес. |
-| Privacy by construction | Няма централен usage graph, hidden analytics или PII в operational/transparency logs. |
+| Ограничена certification-relevant повърхност | Security-critical кодът е малък, изолиран и с по-строг release процес; действителният certification scope се определя от приложимата схема и CAB. |
+| Privacy by construction | Няма централен usage graph или hidden analytics; raw PID/business payloads са забранени в logs, а останалите identifiers, commitments и retention се класифицират по Q-14/DPIA. |
 | Explicit trust | Trust roots, операторски права и външни зависимости са записани и проверими. |
 | Fail closed for trust | Неясен issuer, RP, status или attestation блокира чувствителната операция. |
 | Сменяемост | QTSP, registry, log engine, notification и hosting са зад договори и adapters. |
@@ -89,7 +104,9 @@ flowchart TB
     WP[Wallet Provider] --> Wallet
     PID[PID Provider] --> Wallet
     Wallet --> RP[Relying Party]
-    Registrar[RP Registrar / CA] --> RP
+    Registrar[RP Registrar] --> RP
+    AccessCA[RP Access-Certificate Provider] --> RP
+    RegistrationCA[Optional RP Registration-Certificate Provider] --> RP
     Trust[Trust-list operator] --> Wallet
     Status[Status operator] --> Wallet
     Wallet --> QTSP[QTSP / rQES provider]

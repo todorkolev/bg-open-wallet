@@ -2,27 +2,35 @@
 
 [← Архитектура](architecture.md) · [Wiki начало](README.md) · [Security →](security-and-privacy.md)
 
-## Wallet unit lifecycle
+## Wallet Solution и Wallet Unit lifecycle
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Unregistered
-    Unregistered --> PendingActivation: onboarding започва
-    PendingActivation --> Active: identity + device proof са валидни
-    PendingActivation --> Unregistered: cancel / timeout
-    Active --> Suspended: user, risk или incident
-    Suspended --> Active: разрешено възстановяване
-    Active --> Revoked: loss, replacement или policy event
-    Suspended --> Revoked: окончателно отнемане
-    Active --> UpgradeRequired: неподдържан или рисков build
-    UpgradeRequired --> Active: одобрен upgrade
-    UpgradeRequired --> Revoked: deadline / incident
-    Revoked --> [*]
+    state "Wallet Solution" as Solution {
+        [*] --> CANDIDATE
+        CANDIDATE --> VALID_SOLUTION: certification + Member-State decision
+        VALID_SOLUTION --> SUSPENDED_SOLUTION: temporary solution measure
+        SUSPENDED_SOLUTION --> VALID_SOLUTION: re-established
+        VALID_SOLUTION --> WITHDRAWN: withdrawal
+        SUSPENDED_SOLUTION --> WITHDRAWN: unresolved withdrawal
+    }
+
+    state "Wallet Unit" as Unit {
+        [*] --> INSTALLED
+        INSTALLED --> OPERATIONAL: unit activation + WIA/KA
+        OPERATIONAL --> VALID_UNIT: first valid PID
+        VALID_UNIT --> OPERATIONAL: no valid PID remains
+        OPERATIONAL --> REVOKED: unit revocation
+        VALID_UNIT --> REVOKED: unit revocation
+    }
 ```
 
 Всеки телефон е отделен wallet unit със собствени non-exportable keys и
-attestations. Replacement създава нови ключове; не възстановява старите private
-keys от backup.
+attestations. Wallet Solution suspension и Wallet Unit revocation са различни
+решения; solution suspension не създава автоматично unit state. Reversible
+`PROJECT_LOCAL_HOLD` е отделен fail-closed operation gate за loss/risk review,
+не ARF state. Replacement revoke-ва стария unit, създава successor с нови
+keys/WIA/KA и не възстановява private keys от backup.
 
 ## Activation и PID issuance
 
@@ -30,31 +38,43 @@ keys от backup.
 sequenceDiagram
     actor U as Потребител
     participant W as Wallet
-    participant On as Onboarding / LoA High
+    participant Id as PID identification / LoA High
     participant WP as Wallet Provider
     participant PID as PID Provider
     participant Src as Authentic Source
     participant Log as Transparency Log
 
-    U->>W: Стартира activation
+    U->>W: Инсталира и стартира Wallet Unit activation
     W->>W: Създава non-exportable device key
-    W->>On: Identity proof + device/key evidence
-    On-->>WP: Проверен onboarding result
+    W->>WP: Mutual provider/instance authentication + device characteristics
+    WP-->>W: User-authentication setup + account association
     WP->>Log: Commit на допустимото issuance събитие
     Log-->>WP: Signed receipt
-    WP-->>W: Active unit + WUA / pilot WIA
+    WP-->>W: WUA artefacts WIA + KA
+    W->>W: Verify token time, bindings and status; unit OPERATIONAL
     U->>W: Заявява PID
-    W->>PID: OpenID4VCI + proof of possession
+    W->>PID: OpenID4VCI + proof + WIA/KA
+    PID->>Id: Approved PID subject identification/delivery route
+    Id-->>PID: LoA High assurance inputs
     PID->>Src: Canonical PID lookup
     Src-->>PID: Authoritative attributes
     PID->>Log: Request-correlated commitment
     Log-->>PID: Signed receipt
     PID-->>W: mdoc / SD-JWT VC + receipt reference
+    W->>W: Validate cross-format data, signatures, status and receipt
+    W->>W: Local ACTIVATION_PENDING gate
+    W->>PID: Complete the pinned LoA High activation mechanism
+    PID-->>W: Issuer VALID + activation success; unit VALID
 ```
 
 Успешен отговор не се връща преди приет log commitment. Това доказва
 request-correlated събитие; не доказва, че никъде не е издадена друга
 идентичност — Q-08 остава отворен.
+
+> [!IMPORTANT]
+> Този поток използва synthetic identity и synthetic authentic-source adapter,
+> докато няма изрично разрешение за real identities и одобрена DPIA с notices,
+> access controls, incident и support процеси.
 
 ## Online presentation
 
@@ -63,11 +83,14 @@ sequenceDiagram
     actor U as Потребител
     participant RP as Relying Party
     participant W as Wallet
-    participant Reg as RP Registry / CA
+    participant Cert as RP Certificate Providers
+    participant Reg as RP Registry
     participant Trust as Trust + Status
 
     RP->>W: Signed OpenID4VP request
-    W->>Reg: Validate RP certificate, purpose и attribute policy
+    W->>Cert: Validate RP access certificate
+    Cert-->>W: Certificate status and legal identity
+    W->>Reg: Validate registry state, intended use и attribute policy
     Reg-->>W: Registration decision
     W->>Trust: Validate issuer/status/freshness
     Trust-->>W: Validation result
@@ -80,6 +103,26 @@ sequenceDiagram
 
 Wallet блокира нерегистрирана RP, revoked access certificate, purpose mismatch,
 overasking или downgrade преди disclosure.
+
+## RP registration lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> DRAFT
+    DRAFT --> REVIEW: подадена регистрация
+    REVIEW --> ACTIVE: одобрени policy и certificates
+    ACTIVE --> SUSPENDED: incident или policy breach
+    SUSPENDED --> ACTIVE: разрешен review
+    ACTIVE --> CANCELLED: окончателно прекратяване
+    SUSPENDED --> CANCELLED: окончателно прекратяване
+    CANCELLED --> [*]
+```
+
+Промяна на intended use, attribute set, legal entity или endpoint създава нова
+policy version и може да изисква нов certificate. RP access certificate
+автентикира RP; optional registration certificate може да носи регистриран
+intended use/attributes по приложимия profile. Те са различни роли/artefacts и
+UI labels не създават допълнителни registry states.
 
 ## Proximity / offline presentation
 
@@ -111,9 +154,9 @@ sequenceDiagram
     RP->>W: DTBS/R + human-readable context
     W->>U: WYSIWYS summary, QTSP и правен ефект
     U->>W: Изрично потвърждение
-    W->>W: Device-signs transaction-bound AER/SAD
-    W->>A: CSC request + authorization evidence
-    A->>Q: Verify evidence and activate signing key
+    W->>W: Device-signs transaction-bound project AER
+    W->>A: CSC request + AER + pinned SAD/SCAL inputs
+    A->>Q: Verify mapped SAD/authorization evidence
     Q-->>A: QES + timestamp data
     A-->>W: Signature + detached evidence reference
     W->>V: Validate signature, certificate, timestamp и evidence
@@ -121,32 +164,41 @@ sequenceDiagram
     W-->>RP: Signature result
 ```
 
-Bearer-only activation и signing без валидна transaction-bound authorization
-evidence са недопустими. Detached evidence е задължителният fallback, докато
-интероперабилен embedding profile не бъде одобрен по Q-20.
+Bearer-only activation и signing без валидно SAD по пинования SCAL profile са
+недопустими. AER е проектен, transaction-bound evidence object; той не е SAD,
+не го заменя и не доказва interoperability, докато mapping-ът и verification
+contract не бъдат пиновани по Q-20. Detached AER package е проектният fallback
+за audit/evidence до това решение.
 
 ## Credential lifecycle
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Offered
-    Offered --> Issued: валидно issuance
-    Issued --> Suspended: временно състояние
-    Suspended --> Issued: възстановяване
-    Issued --> Revoked: отнемане
-    Suspended --> Revoked: окончателно отнемане
-    Issued --> Expired: срокът изтича
-    Revoked --> [*]
-    Expired --> [*]
+    [*] --> ISSUED
+    ISSUED --> VALID: validity start / approved profile
+    VALID --> REVOKED: issuer revocation
+    VALID --> EXPIRED: validity end
+    REVOKED --> [*]
+    EXPIRED --> [*]
 ```
+
+Това е issuer lifecycle. PID activation се следи отделно с local
+`ACTIVATION_PENDING → ACTIVATED | ACTIVATION_FAILED` gate; той не е wire
+status. WIA/KA също не използват тази диаграма: token time, Wallet
+Instance/WSCD/keystore revocation status и status-maintenance horizon са
+отделни dimensions. Local credential deletion не променя issuer status.
 
 ## Поведение при lost device
 
-1. Потребителят или incident process suspend/revoke-ва стария wallet unit.
-2. Старите device keys остават неизвличаеми и не се прехвърлят.
-3. Новото устройство преминава нов LoA High onboarding.
-4. Издават се нови unit keys/attestations и credentials.
-5. QES enrollment/entitlement се обработва отделно от wallet recovery.
+1. Потребителят report-ва стария unit; системата прилага незабавен
+   `PROJECT_LOCAL_HOLD`, без да го нарича Wallet Unit suspension.
+2. След потвърждение Wallet Provider terminally revoke-ва стария unit.
+3. Старите device keys остават неизвличаеми и не се прехвърлят.
+4. Новото устройство преминава нова Wallet Unit activation; PID subject
+   identification/activation остава отделен LoA High flow.
+5. Издават се нови unit keys/WIA/KA; credentials се revoke/reissue-ват
+   само според policy на съответния issuer.
+6. QES enrollment/entitlement се обработва отделно от wallet recovery.
 
 Подробните flow contracts са в
 [§11 на спецификацията](reference/specification-v0.2.md#11-жизнени-цикли-и-ключови-потоци).

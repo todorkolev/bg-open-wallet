@@ -29,7 +29,7 @@ flowchart LR
 flowchart TB
     subgraph Device[Само на устройството]
         Cred[PID / EAA credentials]
-        Hist[Presentation history]
+        Hist[Transaction history]
         Keys[Wallet private keys]
     end
 
@@ -43,7 +43,7 @@ flowchart TB
     subgraph Public[Публични artefacts]
         Trust[Trust lists]
         Releases[Release hashes]
-        Commit[Non-PII commitments]
+        Commit[Privacy-reviewed commitments]
         Check[Checkpoints]
     end
 
@@ -54,11 +54,22 @@ flowchart TB
 
     Source -->|transient issuance| Services
     Services -->|credential delivery| Cred
-    Services -->|без raw PII| Commit
+    Services -->|без raw PID attributes| Commit
     Commit --> Check
     Keys -. non-exportable .-> Device
     QTSP -->|minimum reference| Services
 ```
+
+> [!CAUTION]
+> `Opaque`, pseudonymous или hashed не означава автоматично „не е personal
+> data“. Commitments, destination tokens, request IDs и evidence references се
+> третират консервативно като potentially personal/linkable, докато Q-08/Q-14
+> и DPIA не определят classification, lawful basis, access и retention. Никой
+> публичен artefact не съдържа raw PID attributes или low-entropy identity
+> identifier.
+
+До изрично институционално разрешение и одобрена DPIA всички identity-bearing
+test flows използват synthetic identities и synthetic source records.
 
 ### Забранени централни данни
 
@@ -76,7 +87,7 @@ flowchart TB
 | Клас | Примери | Основно правило |
 |---|---|---|
 | D0 Public | trust list, RP profile, release hash | publish след integrity review |
-| D1 Operational | request ID, health, non-user metrics | кратка retention; без subject link |
+| D1 Operational | health и доказано non-user metrics | кратка retention; opaque request IDs остават D3 по подразбиране, докато DPIA не установи друго |
 | D2 Security-sensitive | key ID, attestation, admin audit | encryption, strict RBAC, limited retention |
 | D3 Personal | PID attributes, contacts, registrations | purpose limitation, encryption, access logging |
 | D4 Secret | private keys, recovery secrets, HSM credentials | non-exportable или secret manager; никога plaintext logs/backups |
@@ -131,8 +142,10 @@ measurement failures са fail-closed за чувствителната опер
 
 Release е блокиран при unresolved Critical/High finding, private-key export,
 presentation без валидно consent/RP policy, PII в logs, status bypass,
-non-idempotent duplicate issuance, QES без валидна AER/SAD evidence, unpinned
-production dependency или липсващ recovery/rollback test.
+non-idempotent duplicate issuance, QES без валидно SAD по пинования SCAL
+profile или без приложимия project AER evidence, unpinned production dependency
+или липсващ recovery/rollback test. AER не се приема за SAD или за
+certification evidence без одобрен Q-20 mapping и verifier contract.
 
 Подробности: [Data и transparency](reference/specification-v0.2.md#8-данни-поверителност-и-transparency),
 [Security архитектура](reference/specification-v0.2.md#9-security-архитектура) и

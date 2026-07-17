@@ -15,6 +15,10 @@
 `upstream/eu-digital-identity-wallet/`: това repository пази URL и exact commit
 gitlink, но не vendor-ва upstream source files.
 
+За specification, code и interoperability review се използват локалните
+`code` връзки и gitlink commit-ите по-долу. Remote URL служи за идентичност и
+контролирано `update`, а не като заместител на проверката на локалния snapshot.
+
 ## Как е организиран каталогът
 
 ```mermaid
@@ -37,7 +41,9 @@ mindmap
 
 Имената са upstream имена и не означават автоматично, че всеки проект влиза в
 българския MVP. Adoption decision, license review, exact release compatibility
-и security assessment са отделни стъпки.
+и security assessment са отделни стъпки. Текстът в колоната `Purpose` е
+snapshot на upstream metadata; думи като `compliant` в него не са assessment
+или твърдение на този проект.
 
 ## Клониране и обновяване
 

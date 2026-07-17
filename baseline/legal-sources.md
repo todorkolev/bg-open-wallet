@@ -1,0 +1,116 @@
+---
+schema: bg-open-wallet.baseline.legal-sources/v1
+checked_at: 2026-07-17
+assessment_status: NOT_ASSESSED
+approval_status: PENDING
+owner: PENDING
+---
+
+# Legal source register
+
+> [!WARNING]
+> Това е контролиран source register, не правно становище, certification report
+> или декларация за съответствие. `Registered` означава само, че източникът е
+> идентифициран. Всеки ред остава `NOT_ASSESSED`, докато няма clause-level
+> mapping, evidence и определен reviewer.
+
+## Source-of-norm classification
+
+| Код | Значение |
+|---|---|
+| `EU_REGULATION` | Пряко приложим акт на ЕС. Автентичният Official Journal текст е правният източник. |
+| `EU_IMPLEMENTING_REGULATION` | Пряко приложим акт за изпълнение на ЕС в неговия материален и времеви обхват. |
+| `EU_DIRECTIVE` | Изисква национално транспониране; конкретните задължения се проверяват и срещу действащото българско право. |
+| `NATIONAL_LAW` | Приет и обнародван национален акт. В този register все още няма потвърден такъв за българския EUDI Wallet. |
+| `NATIONAL_DRAFT` | Консултационен или проектен текст без сила на действащ закон. |
+| `OFFICIAL_GUIDANCE` | Официална, но сама по себе си необвързваща архитектура, препоръка или guidance. |
+| `OFFICIAL_GUIDANCE_CANDIDATE` | Draft или moving technical item в официална guidance baseline; не е одобрен production избор. |
+| `REFERENCE_IMPLEMENTATION` | Код и примерни конфигурации за interoperability; сами по себе си нямат нормативна сила. |
+| `STANDARD_INCORPORATED_BY_LAW` | Стандарт/спецификация, който е нормативен само в границите на акта, който го посочва. |
+| `PROJECT_POLICY` | Одобрена проектна мярка; не се представя като изискване на ЕС. |
+
+При конфликт или неяснота агентите не прилагат автоматична „йерархия“, а
+създават legal-review blocker. Lex specialis, преходни правила, национално право
+и точният actor scope изискват човешка правна преценка.
+
+## Core EUDI Wallet sources
+
+| ID | Официален източник | Клас | Влизане в сила / прилагане | Проектна релевантност | Статус |
+|---|---|---|---|---|---|
+| `LAW-EU-001` | [Regulation (EU) No 910/2014, consolidated text at 18.10.2024](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A02014R0910-20241018) | `EU_REGULATION` (documentation view) | Consolidation date 18.10.2024; the consolidated text itself has no independent legal effect | Main readable eIDAS reference; use authentic amending acts for legal evidence | `NOT_ASSESSED` |
+| `LAW-EU-002` | [Regulation (EU) 2024/1183](https://eur-lex.europa.eu/eli/reg/2024/1183/oj/eng) | `EU_REGULATION` | Published 30.04.2024; in force 20.05.2024 | European Digital Identity Framework and EUDI Wallet duties | `NOT_ASSESSED` |
+| `LAW-EU-003` | [Implementing Regulation (EU) 2024/2977](https://eur-lex.europa.eu/eli/reg_impl/2024/2977/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 04.12.2024; in force and applicable 24.12.2024 | PID/EAA data, issuance and lifecycle | `NOT_ASSESSED` |
+| `LAW-EU-004` | [Implementing Regulation (EU) 2024/2979](https://eur-lex.europa.eu/eli/reg_impl/2024/2979/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 04.12.2024; in force and applicable 24.12.2024 | Wallet integrity, core functionality, logs, formats, pseudonyms and signing API | `NOT_ASSESSED` |
+| `LAW-EU-005` | [Implementing Regulation (EU) 2024/2980](https://eur-lex.europa.eu/eli/reg_impl/2024/2980/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 04.12.2024; in force and applicable 24.12.2024 | Notifications to the Commission concerning the European Digital Identity Wallet ecosystem | `NOT_ASSESSED` |
+| `LAW-EU-006` | [Implementing Regulation (EU) 2024/2981](https://eur-lex.europa.eu/eli/reg_impl/2024/2981/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 04.12.2024; in force and applicable 24.12.2024 | Wallet certification framework and national scheme dependency | `NOT_ASSESSED` |
+| `LAW-EU-007` | [Implementing Regulation (EU) 2024/2982](https://eur-lex.europa.eu/eli/reg_impl/2024/2982/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 04.12.2024; in force and applicable 24.12.2024 | Protocols and interfaces; Annex pins ISO/IEC 18013-5:2021 and ISO/IEC TS 18013-7:2024 | `NOT_ASSESSED` |
+| `LAW-EU-008` | [Implementing Regulation (EU) 2025/846](https://eur-lex.europa.eu/eli/reg_impl/2025/846/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force 27.05.2025; applies from 24.12.2026 | Cross-border identity matching; actor and pilot scope remain to be fixed | `NOT_ASSESSED` |
+| `LAW-EU-009` | [Implementing Regulation (EU) 2025/847](https://eur-lex.europa.eu/eli/reg_impl/2025/847/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force 27.05.2025; Article 10 applies from 07.05.2026 | Security breach, suspension/withdrawal and CIRAS reporting | `NOT_ASSESSED` |
+| `LAW-EU-010` | [Implementing Regulation (EU) 2025/848](https://eur-lex.europa.eu/eli/reg_impl/2025/848/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force 27.05.2025; applies from 24.12.2026 | RP registration, access/registration certificates and registrar records | `NOT_ASSESSED` |
+| `LAW-EU-011` | [Implementing Regulation (EU) 2025/849](https://eur-lex.europa.eu/eli/reg_impl/2025/849/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force and applicable 27.05.2025 | Submission of certified-wallet information by Member States | `NOT_ASSESSED` |
+| `LAW-EU-012` | [Implementing Regulation (EU) 2025/1567](https://eur-lex.europa.eu/eli/reg_impl/2025/1567/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force 19.08.2025; applies from 19.08.2027 | Remote qualified signature/seal creation-device management; principally QTSP scope | `NOT_ASSESSED` |
+| `LAW-EU-013` | [Implementing Regulation (EU) 2025/1569](https://eur-lex.europa.eu/eli/reg_impl/2025/1569/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force 19.08.2025; Articles 6–9 apply from 19.08.2026 | QEAA/public-source EAA, catalogues and authentic-source verification | `NOT_ASSESSED` |
+| `LAW-EU-014` | [Implementing Regulation (EU) 2026/798](https://eur-lex.europa.eu/eli/reg_impl/2026/798/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 08.04.2026; in force and applicable 28.04.2026 | Remote onboarding using LoA substantial eID plus additional procedures reaching LoA high; not the only LoA-high route | `NOT_ASSESSED` |
+| `LAW-EU-015` | [Implementing Regulation (EU) 2015/1502](https://eur-lex.europa.eu/eli/reg_impl/2015/1502/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 09.09.2015; in force and applicable 29.09.2015 | Assurance-level controls referenced by the wallet acts | `NOT_ASSESSED` |
+
+## Horizontal sources
+
+| ID | Официален източник | Клас | Прилагане | Project applicability | Статус |
+|---|---|---|---|---|---|
+| `LAW-EU-020` | [Regulation (EU) 2016/679 — GDPR](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) | `EU_REGULATION` | Applies from 25.05.2018 | All personal-data processing; exact controllers, processors, purposes, lawful bases, DPIA and retention remain pending | `NOT_ASSESSED` |
+| `LAW-EU-021` | [Directive (EU) 2019/882 — European Accessibility Act](https://eur-lex.europa.eu/eli/dir/2019/882/oj/eng) | `EU_DIRECTIVE`; also referenced by eIDAS Article 5a(21) | National measures apply from 28.06.2025, subject to the Directive's scope and transitions | Wallet accessibility plus Bulgarian transposition mapping | `NOT_ASSESSED` |
+| `LAW-EU-022` | [Directive (EU) 2022/2555 — NIS2](https://eur-lex.europa.eu/eli/dir/2022/2555/oj/eng) | `EU_DIRECTIVE` | National measures apply from 18.10.2024 | Actor-specific cybersecurity duties and Bulgarian transposition; do not assume every project component is an in-scope entity | `NOT_ASSESSED` |
+
+## QES, validation, timestamp and preservation sources
+
+Тези актове са добавени, защото спецификацията включва rQES, validation report,
+qualified timestamp и optional preservation. Actor mapping е `PENDING`: част от
+задълженията могат да принадлежат на външен QTSP, а не на wallet provider или
+project-operated validator.
+
+| ID | Официален източник | Клас | Влизане в сила / прилагане | Candidate scope | Статус |
+|---|---|---|---|---|---|
+| `LAW-EU-030` | [Implementing Regulation (EU) 2025/1566](https://eur-lex.europa.eu/eli/reg_impl/2025/1566/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force 19.08.2025; applies from 19.08.2027 | Identity/attribute verification for qualified certificates and QEAAs | `NOT_ASSESSED` |
+| `LAW-EU-031` | [Implementing Regulation (EU) 2025/1929](https://eur-lex.europa.eu/eli/reg_impl/2025/1929/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 30.09.2025; in force and applicable 20.10.2025 | Qualified electronic timestamps | `NOT_ASSESSED` |
+| `LAW-EU-032` | [Implementing Regulation (EU) 2025/1942](https://eur-lex.europa.eu/eli/reg_impl/2025/1942/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 30.09.2025; in force and applicable 20.10.2025 | Qualified validation services | `NOT_ASSESSED` |
+| `LAW-EU-033` | [Implementing Regulation (EU) 2025/1943](https://eur-lex.europa.eu/eli/reg_impl/2025/1943/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 30.09.2025; in force and applicable 20.10.2025 | Qualified signature/seal certificates | `NOT_ASSESSED` |
+| `LAW-EU-034` | [Implementing Regulation (EU) 2025/1945](https://eur-lex.europa.eu/eli/reg_impl/2025/1945/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 30.09.2025; in force and applicable 20.10.2025 | Validation of qualified and advanced signatures/seals | `NOT_ASSESSED` |
+| `LAW-EU-035` | [Implementing Regulation (EU) 2025/1946](https://eur-lex.europa.eu/eli/reg_impl/2025/1946/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 30.09.2025; in force and applicable 20.10.2025 | Qualified preservation services | `NOT_ASSESSED` |
+| `LAW-EU-036` | [Implementing Regulation (EU) 2025/2162](https://eur-lex.europa.eu/eli/reg_impl/2025/2162/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force and applicable 17.11.2025; specific grandfathering to 17.05.2027 | CAB accreditation and QTSP conformity assessment | `NOT_ASSESSED` |
+| `LAW-EU-037` | [Implementing Regulation (EU) 2025/2530](https://eur-lex.europa.eu/eli/reg_impl/2025/2530/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 17.12.2025; in force and applicable 06.01.2026 | General requirements for QTSPs providing qualified trust services | `NOT_ASSESSED` |
+
+## Official technical guidance
+
+| ID | Източник | Клас | Pin | Правило | Статус |
+|---|---|---|---|---|---|
+| `GUIDE-EU-001` | [EUDI Wallet Architecture and Reference Framework](https://github.com/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework) | `OFFICIAL_GUIDANCE` | Release `v2.9.0` is the candidate design baseline; exact observed checkout is in [`versions.lock`](versions.lock) | ARF informs architecture and test coverage but does not replace EU or national law | `NOT_ASSESSED` |
+| `GUIDE-EU-002` | [EUDI standards and technical specifications repository](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications) | `OFFICIAL_GUIDANCE` | Exact observed commit in [`versions.lock`](versions.lock) | Draft/in-progress specifications do not become production requirements without an approved profile and source classification | `NOT_ASSESSED` |
+| `GUIDE-EU-003` | [EUDI Functional Conformance Assessment repository](https://github.com/eu-digital-identity-wallet/eudi-doc-functional-conformance-assessment) | `OFFICIAL_GUIDANCE` | Exact observed commit in [`versions.lock`](versions.lock) | Test material is evidence support, not a legal or certification verdict | `NOT_ASSESSED` |
+
+## Bulgarian national source
+
+| ID | Източник | Клас | Applicability | Статус |
+|---|---|---|---|---|
+| `BG-DRAFT-001` | [Public consultation 12172-K — draft Law on the European Digital Identity Wallet](https://www.strategy.bg/bg/public-consultations/12172) | `NATIONAL_DRAFT` | Consultation 17.02–09.04.2026; **not a production legal basis**. Replace with an official State Gazette citation only after adoption and promulgation are independently verified. | `PENDING` |
+
+## Required review fields
+
+Clause-level entries derived from this register must include:
+
+```text
+source_id | article_or_annex | actor | effective_from | requirement_or_child_control_id
+implementation_target | verification | evidence | legal_reviewer | status
+```
+
+Allowed assessment statuses at this stage are `NOT_ASSESSED` and `PENDING`.
+`COMPLIANT` is prohibited until implementation evidence, legal review and the
+applicable certification process support that conclusion.
+
+## Refresh control
+
+- Last official-source check: **2026-07-17**.
+- Next scheduled weekly check: **2026-07-24**.
+- Mandatory extra check: before every release candidate and after any
+  `change-watch.md` C1 trigger.
+- Record a source change as a new review event; do not silently rewrite an
+  already-used baseline.
