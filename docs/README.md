@@ -106,7 +106,7 @@ flowchart TD
 | Qualified-signature project profile | [QES](architecture/qes.md) |
 | Data, privacy, threat model и security controls | [Сигурност и поверителност](architecture/security-and-privacy.md) |
 | Public commitments, log-gating и witnesses | [Transparency](architecture/transparency.md) |
-| Operational SLO targets, fixed retention rules, resilience и runbooks | [Operations](delivery/operations.md) |
+| Operational SLO targets, pending retention schedule/domain exceptions, resilience и runbooks | [Operations](delivery/operations.md) |
 | Verification model, roadmap и evidence pack | [Изпълнение и assurance](delivery/README.md) |
 | Exact expected result за всеки `ACC-*` | [Acceptance criteria](requirements/acceptance-criteria.md) |
 | Agent ownership и delivery graph | [Implementation work packages](delivery/work-packages.md) |

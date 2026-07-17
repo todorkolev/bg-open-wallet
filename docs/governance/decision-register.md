@@ -1,9 +1,11 @@
 # Решения и отворени въпроси
 
-[← Изпълнение](../delivery/README.md) · [Wiki начало](../README.md) · [Compliance](../compliance/README.md) · [Upstreams →](../upstream/README.md)
+[← Изпълнение](../delivery/README.md) · [Governance index](README.md) · [Wiki начало](../README.md) · [Compliance](../compliance/README.md) · [Upstreams →](../upstream/README.md)
 
 > [!IMPORTANT]
-> Проектът е изпълним само под описаните временни defaults. Тринадесет
+> Описаните временни defaults разрешават само `WP-00` documentation,
+> schema, contract и isolated synthetic-fixture work. Те не разрешават feature
+> implementation, integration с real identities или release claim. Тринадесет
 > P0 въпроса все още блокират legal authority, production profile или core
 > integration. Default не е институционално решение.
 >
@@ -39,7 +41,8 @@ flowchart LR
 ```
 
 Milestone constraints: Q-08/Q-09/Q-20 се решават преди M3; Q-13–Q-18,
-Q-21 и Q-23–Q-25 — преди M4; Q-27 — преди migration release; Q-19 и Q-22
+Q-21 и Q-23–Q-25 — преди M4; Q-26 и Q-27 са explicit M5 blockers,
+защото final `ACC-017`/`ACC-022` pass изисква одобрените profiles; Q-19 и Q-22
 остават след core MVP.
 
 ## Компактен индекс
@@ -107,7 +110,7 @@ Expiry/review date:
 3. Всяко временно допускане има expiry date.
 4. Всяко решение маркира отделно кое е `EU`/`BG` норма, кое е `ARF`, `EUDI-TS` или външен `STANDARD`, кое е `PROJECT`/`CONTRACT` policy и кое остава `OPEN`; umbrella `ARF/TS` се използва само за още непинована алтернатива. Ако решението променя правен/криптографски/trust profile, се актуализират baseline, threat model и traceability.
 5. „Ще се уточни при имплементация“ не е допустим отговор за P0 въпрос.
-6. Докато няма решение, агентите използват **предложената стойност по подразбиране**, но не я представят като окончателна институционална позиция.
+6. Докато няма `DECIDED` въпрос с приет `DEC-###`, **предложената стойност по подразбиране** може да се използва само от `WP-00` за documentation, schema/contract design и isolated synthetic fixtures. Тя не отключва feature work package и не се представя като окончателна институционална позиция.
 
 ### DEC срещу ADR
 
@@ -540,12 +543,19 @@ Registration procedure, CP/CPS, role separation, sample certificates, appeal/inc
 - единно или provider-specific enrollment;
 - CSC API/SCAL2/AER support;
 - certificate lifecycle при multiple wallets;
+- дали optional second-channel QES notification по WAL-015 се enable-ва и с
+  какви consent, privacy, post-validation и delivery-evidence правила;
 - SLA, rate limits, evidence export, timestamps;
 - switching/failover.
 
 ### Предложена стойност по подразбиране
 
-Един QTSP за пилота, избран чрез capability/contract fit; архитектурата остава multi-provider. Enrollment е on-demand. Bearer-token-only signature activation не се приема. Free-QES entitlement се управлява извън wallet-unit броя. Pilot sandbox/pre-production integration не се представя като изпълнено production free-QES задължение.
+Един QTSP за пилота, избран чрез capability/contract fit; архитектурата остава
+multi-provider. Enrollment е on-demand. Bearer-token-only signature activation
+не се приема. Free-QES entitlement се управлява извън wallet-unit броя.
+Optional second-channel QES notification остава disabled в candidate default-а.
+Pilot sandbox/pre-production integration не се представя като изпълнено
+production free-QES задължение.
 
 ### Необходими доказателства
 
@@ -589,7 +599,7 @@ Official scheme/version, CAB checklist, evaluation plan, evidence reuse policy, 
 ## Q-13 — Multiple wallet units и free-QES entitlement
 
 - **Приоритет:** P1
-- **Blocker:** lifecycle, cost, abuse controls
+- **Blocker:** WAL-010, ACC-008 final multi-unit pass, lifecycle, cost и abuse controls
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
@@ -606,7 +616,14 @@ Official scheme/version, CAB checklist, evaluation plan, evidence reuse policy, 
 
 ### Предложена стойност по подразбиране
 
-Разрешени са multiple wallet units; всеки има отделни keys и attestation. QES enrollment/entitlement е person/provider-level, не се издава автоматично нов certificate за всеки unit. Activation device се регистрира отделно в QTSP authorization policy. Entitlement/anti-abuse решението не може да превърне задължителната production free-QES възможност в платена по подразбиране.
+До `DEC-013` multiple-simultaneous-unit capability остава disabled; само WP-00
+може да подготвя documentation/schema и isolated synthetic fixtures.
+Предложената стойност за решение допуска multiple wallet units, всеки с отделни
+keys и attestation. QES enrollment/entitlement е person/provider-level, не се
+издава автоматично нов certificate за всеки unit. Activation device се
+регистрира отделно в QTSP authorization policy. Entitlement/anti-abuse решението
+не може да превърне задължителната production free-QES възможност в платена по
+подразбиране.
 
 ### Необходими доказателства
 
@@ -837,11 +854,13 @@ Certification report, card technical profile, QTSP statement, real-card mobile p
 
 ### Предложена стойност по подразбиране
 
-Detached, signed evidence package е задължително за всеки project flow.
-Signature съдържа hash/reference само при договорен и interop-tested profile.
-Production sole-control claim изисква отделно contractually testable
-AER-to-SAM/SAD mapping по Q-18; detached package сам не го доказва. Не се
-твърди, че нестандартен attribute е универсално съвместим.
+Преди `DEC-020` само WP-00 може да подготвя документация, contract/schema
+описания и isolated synthetic fixtures за detached, signed evidence package;
+feature implementation и QES enablement по default-а са забранени. Signature
+съдържа hash/reference само при договорен и interop-tested profile. Production
+sole-control claim изисква отделно contractually testable AER-to-SAM/SAD
+mapping по Q-18; detached package сам не го доказва. Не се твърди, че
+нестандартен attribute е универсално съвместим.
 
 ### Необходими доказателства
 
@@ -1035,11 +1054,12 @@ mechanism.
 
 ### Предложена стойност по подразбиране
 
-Wallet-to-wallet capability е `disabled`. Агент може да изгражда само isolated
-fixtures/contracts по observed candidate constraints; не може да избере
-proprietary mechanism, SD-JWT/remote W2W, различни limits или да показва WIA/KA
-на друг wallet/RP. Enable става с `DEC-026`, approved immutable TS9 pin и
-пълни conformance/negative tests.
+Wallet-to-wallet capability е `disabled`. Само WP-00 може да подготвя
+документация, contract/schema описания и isolated synthetic fixtures по
+observed candidate constraints; feature implementation и enablement са
+забранени. Не може да се избере proprietary mechanism, SD-JWT/remote W2W,
+различни limits или да се показва WIA/KA на друг wallet/RP. Enable става с
+`DEC-026`, approved immutable TS9 pin и пълни conformance/negative tests.
 
 ### Необходими доказателства
 
@@ -1055,7 +1075,7 @@ sliding-rate-limit tests и transaction-log schema.
 
 - **Приоритет:** P1
 
-- **Blocker:** WAL-023, ACC-022, migration capability
+- **Blocker:** WAL-023, ACC-022, migration capability и M5 release candidate
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
@@ -1080,11 +1100,12 @@ fallback при non-device-bound attestation. Това е profile conflict за 
 
 ### Предложена стойност по подразбиране
 
-Migration capability е `disabled`. Може да се разработват само isolated
-schema/negative fixtures; не се export-ва object, който пропуска ARF fallback,
-не се добавя непиновано extension поле и не се съхранява full credential без
-изричния user choice. Enable става само с `DEC-027`, approved immutable pins и
-cross-wallet tests за двата ARF пътя.
+Migration capability е `disabled`. Само WP-00 може да подготвя документация,
+contract/schema описания и isolated synthetic schema/negative fixtures;
+feature implementation и enablement са забранени. Не се export-ва object,
+който пропуска ARF fallback, не се добавя непиновано extension поле и не се
+съхранява full credential без изричния user choice. Enable става само с
+`DEC-027`, approved immutable pins и cross-wallet tests за двата ARF пътя.
 
 ### Необходими доказателства
 

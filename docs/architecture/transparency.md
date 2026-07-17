@@ -1,6 +1,6 @@
 # Transparency
 
-[← Сигурност и поверителност](security-and-privacy.md) · [Wiki начало](../README.md) · [Operations →](../delivery/operations.md)
+[← Сигурност и поверителност](security-and-privacy.md) · [Архитектура](README.md) · [Wiki начало](../README.md) · [Operations →](../delivery/operations.md)
 
 Тази страница определя точните и ограничени гаранции на transparency слоя. Той
 не заменя wallet transaction history, status/revocation, правната оценка или
@@ -57,22 +57,34 @@ stateDiagram-v2
     LOG_PREPARED --> LOG_COMMITMENT_ACCEPTED
     LOG_PREPARED --> ABORTED: operation fails
     LOG_COMMITMENT_ACCEPTED --> ARTIFACT_ISSUED
+    LOG_COMMITMENT_ACCEPTED --> ABORTED_AFTER_COMMIT: downstream fails before artifact
     ARTIFACT_ISSUED --> LOG_FINALIZED
+    ARTIFACT_ISSUED --> FINALIZATION_PENDING: log unavailable
+    FINALIZATION_PENDING --> LOG_FINALIZED: idempotent retry verifies exact hash
+    ARTIFACT_ISSUED --> SECURITY_INCIDENT: artifact/hash mismatch
+    FINALIZATION_PENDING --> SECURITY_INCIDENT: conflict or unrecoverable mismatch
     LOG_FINALIZED --> COMPLETED
+    ABORTED --> [*]
+    ABORTED_AFTER_COMMIT --> [*]
+    SECURITY_INCIDENT --> [*]
 ```
 
 Правила:
 
-- credential/signature final response не се връща преди `LOG_COMMITMENT_ACCEPTED`;
+- `LOG_COMMITMENT_ACCEPTED` е необходимо, но не достатъчно: credential/signature final success не се връща преди `LOG_FINALIZED` с exact artifact hash;
 - всяка стъпка е идемпотентна и crash-recoverable;
 - orphan `LOG_PREPARED` entries се маркират `ABORTED`, без да се изтриват;
+- accepted commitment, след който downstream operation се провали преди artifact creation, се затваря с immutable `ABORTED_AFTER_COMMIT`, което сочи original commitment и failure class;
+- след artifact creation finalization outage остава `FINALIZATION_PENDING` и никога не връща success; retry-то е idempotent и приема само същия artifact hash;
+- hash/conflict mismatch след accepted commitment е terminal `SECURITY_INCIDENT`, който quarantine-ва result-а и блокира retry с друг artifact;
 - artifact hash се финализира след issuance; при несъответствие операцията е security incident;
 - wallet проверява inclusion/consistency асинхронно и алармира при timeout или mismatch;
 - key-bearing service и log service са отделни failure domains.
 
-**Точна гаранция:** одобреният code path не може да завърши успешно без log
-commitment. Гаранцията не обхваща друг signing key, rogue administrator with
-external infrastructure, compromised trust root или issuer извън договора.
+**Точна гаранция:** одобреният code path не може да завърши успешно без accepted
+log commitment и финализиране на exact artifact hash. Гаранцията не обхваща
+друг signing key, rogue administrator with external infrastructure,
+compromised trust root или issuer извън договора.
 
 ## Witnesses, gossip и split view
 

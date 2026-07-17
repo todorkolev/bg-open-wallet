@@ -4,14 +4,30 @@
 
 > **Статус:** planning model за бъдеща multi-agent имплементация
 >
-> Feature work package не се стартира, ако изискванията, baseline входовете или
-> blocking decisions в него не са в състояние `READY`. `WP-00` е единственият
-> bootstrap package: той приема изрично регистрирани gaps като вход и завършва
-> само когато създаде reviewed baseline/contracts/testkit за следващите WPs.
+> Feature task или independently owned work-package slice не се стартира, ако
+> приложимият domain-specific readiness projection по-долу не е изпълнен. Един
+> package може да движи готовите си slices, докато отделен decision-gated final
+> pass остава unassigned. `WP-00` е единственият bootstrap package: той приема
+> изрично регистрирани gaps като вход и завършва само когато създаде reviewed
+> baseline/contracts/testkit за следващите WPs.
 
 Тази страница разделя MVP на независимо притежавани промени. Целта е няколко
 агента да работят паралелно, без да създават различни интерпретации на
 протоколите, lifecycle-а или evidence изискванията.
+
+`READY` не е общ status за всички артефакти. Readiness projection-ът е
+изпълнен само когато:
+
+| Input domain | Изискван gate |
+|---|---|
+| Requirement/control | independently testable atomic control, canonical owner/test и evidence status поне `PLANNED`; conjunctive parent без children не минава gate-а |
+| Controlled baseline/profile | приложимите source, version и conformance gates са `APPROVED`, не `PENDING`/`NOT_ASSESSED` |
+| Governing question | status `DECIDED` и linked accepted `DEC-###`; decision `READY` означава готовност за решение, не прието решение |
+| Interface contract | contract status `READY`: reviewed artifact, exact profile, owner и passing contract tests |
+| Work-package task/slice | всички горни gates, приложими за този independently testable slice, плюс Definition of Ready са изпълнени |
+
+Временен Q-default не минава нито един от тези gates. Само `WP-00` може да го
+използва за documentation, schema/contract design и isolated synthetic fixtures.
 
 ## Dependency graph
 
@@ -61,14 +77,14 @@ flowchart LR
 | <a id="wp-10"></a>`WP-10` | възпроизводими build, CI, SBOM, provenance и staging foundation | `.github/`, `infra/local/`, `infra/staging/`, `infra/pilot/`, `tools/sbom/`, `tools/provenance/` | V1; ACC-014; clean bootstrap |
 | <a id="wp-20"></a>`WP-20` | Android wallet shell, secure storage и общ wallet-domain contract | `apps/android-wallet/` | WAL requirements; platform security tests |
 | <a id="wp-21"></a>`WP-21` | iOS wallet shell, secure storage и общ wallet-domain contract | `apps/ios-wallet/` | WAL requirements; platform security tests |
-| <a id="wp-30"></a>`WP-30` | onboarding, wallet-unit activation, WUA/WIA/KA, lifecycle и validation mechanisms | `services/wallet-provider/` | ACC-001/008/011/039/044; independent recovery authentication, LoA-High-certified WSCA/WSCD evidence and per-keystore KA/key-control matrix; lifecycle, log-gated WUA issuance, TS3 privacy/status and independent-channel notice tests |
+| <a id="wp-30"></a>`WP-30` | onboarding, wallet-unit activation, WUA/WIA/KA, lifecycle и validation mechanisms | `services/wallet-provider/` | ACC-001/008/011/039/044; Q-13/DEC-013 blocks the final multiple-unit pass; independent recovery authentication, LoA-High-certified WSCA/WSCD evidence and per-keystore KA/key-control matrix; lifecycle, log-gated WUA issuance, TS3 privacy/status and independent-channel notice tests |
 | <a id="wp-40"></a>`WP-40` | canonical PID, authoritative-source mapping, issuance, activation и revocation | `services/pid-provider/`, `adapters/authentic-sources/` | ACC-002/011/016/019/039; separately pinned `GUIDE-EU-004` PID Rulebook; orthogonal issuer/unit/activation lifecycle; issuer policy |
 | <a id="wp-50"></a>`WP-50` | RP registration, signed registry data, separate certificate-provider contracts и verifier policy | `services/rp-registry/`, `adapters/rp-access-ca/`, `adapters/rp-registration-ca/` | ACC-003/004/005/020/025/040; 2025/848 mapping; provider keys remain outside registry custody |
 | <a id="wp-60"></a>`WP-60` | online/proximity/W2W presentation, local history, trust/status и pseudonyms | `services/trust-publication/`, `services/status-service/`, `integration/presentation/` | ACC-003–007/017/018/024/027/028/030/032/036/039; Q-26 blocks W2W completion and M5 |
-| <a id="wp-70"></a>`WP-70` | explicit QES enrollment, transaction-bound authorization, log-gated QTSP adapter и validation report | `adapters/qtsp/`, `services/validation-service/`, `integration/qes/` | WAL-027; ACC-009/010/011/032/034/037/038; ACC-031 only if enabled; Q-20-selected AER evidence plus contractually testable AER-to-SAM/SAD mapping; pinned CSC/ETSI profile |
-| <a id="wp-80"></a>`WP-80` | lost-device recovery, TS10 migration/export, mandatory independent Wallet Unit revocation notice, inbound support/vulnerability/security reporting, separate competent-DPA route, optional QES second channel и regulatory incident workflows | `adapters/notifications/`, `adapters/support-reporting/`, `integration/recovery-migration-incidents/` | ACC-008/019/022/023/044; ACC-031 only if enabled; notification-deadline exercises; Q-27 blocks migration enablement |
-| <a id="wp-90"></a>`WP-90` | transparency/witness services, threat models, privacy controls, resilience, evidence store и operational runbooks | `services/transparency-service/`, `services/witness-service/`, `docs/evidence/`, `docs/threat-models/`, `docs/data-inventories/`, `infra/observability/` | ACC-011–015/021/026/029/032/033/035/040–043; DPIA inputs; V7–V9 |
-| <a id="wp-99"></a>`WP-99` | интегриран release candidate и handoff pack | `integration/release/`; без component ownership | всички `ACC-001`–`ACC-044`; independent review |
+| <a id="wp-70"></a>`WP-70` | explicit QES enrollment, transaction-bound authorization, log-gated QTSP adapter и validation report | `adapters/qtsp/`, `services/validation-service/`, `integration/qes/` | WAL-027; ACC-009/010/011/032/034/037/038; ACC-031 only if `DEC-011` enables it; DEC-020-approved AER evidence plus contractually testable AER-to-SAM/SAD mapping; pinned CSC/ETSI profile |
+| <a id="wp-80"></a>`WP-80` | lost-device recovery, TS10 migration/export, TS7 RP erasure hand-off, mandatory independent Wallet Unit revocation notice, inbound support/vulnerability/security reporting, separate competent-DPA route, optional QES second channel и regulatory incident workflows | `adapters/notifications/`, `adapters/incident-notifications/`, `adapters/support-reporting/`, `integration/recovery-migration-incidents/` | ACC-008/019/022/023/044/045; Q-13/DEC-013 blocks the final multiple-unit recovery pass; ACC-031 only if `DEC-011` enables it; CIRAS/recipient/deadline exercises; Q-27 blocks M5 migration pass |
+| <a id="wp-90"></a>`WP-90` | transparency/witness services, threat models, privacy controls, resilience, evidence store и operational runbooks | `services/transparency-service/`, `services/witness-service/`, `docs/evidence/artifacts/`, `docs/threat-models/`, `docs/data-inventories/`, `infra/observability/` | ACC-011–015/021/026/029/032/033/035/040–043; DPIA inputs; V7–V9 |
+| <a id="wp-99"></a>`WP-99` | интегриран release candidate и handoff pack | `integration/release/`; без component ownership | всички `ACC-001`–`ACC-045`; independent review |
 
 Таблицата описва бъдещи target paths. Текущото repository съдържа документация
 и upstream gitlinks; създаването на implementation repositories/directories се
@@ -79,6 +95,15 @@ shared record paths, а не feature-agent ownership. Промяна там се
 отделен architecture/decision commit и се интегрира от coordinator след преглед
 на засегнатите contracts и consumers. Каноничните wiki каталози около тях се
 поддържат чрез същия review процес.
+
+По време на `WP-00` coordinator-ът е единствен active owner на
+`docs/requirements/`, `docs/architecture/interfaces.md` и
+`docs/evidence/traceability.csv`. `WP-00` agents предлагат atomic
+requirement/control, contract и mapping changes, но coordinator-ът ги интегрира
+като отделни controlled-document commits. След baseline freeze `WP-90` поема
+evidence artefact/store work само под `docs/evidence/artifacts/`, а
+registry/schema changes остават coordinator-owned; feature и verification
+agents връщат само reviewable proposals и immutable evidence outputs.
 
 `integration/` директориите съдържат orchestration, cross-component contracts и
 tests, а не втори owner на component code. Consumer commits в mobile apps за
@@ -198,7 +223,7 @@ make verify
 - има migration/backward-compatibility очакване;
 - има owner на open institutional dependency;
 - source-of-norm и exact versions са записани в controlled baseline;
-- blocking P0 decisions имат прието решение или изрично synthetic substitute;
+- blocking decisions са `DECIDED` и имат linked accepted `DEC-###`; synthetic substitute е допустим само в bootstrap `WP-00` и не отключва feature package;
 - allowed/forbidden paths не се застъпват с друг активен agent;
 - очакваните evidence artefacts и reviewer role са известни.
 

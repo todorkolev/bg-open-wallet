@@ -28,6 +28,7 @@ flowchart LR
         REGCERTADP[RP Registration-CA Adapter]
         QTSPADP[QTSP Adapter]
         NOTIFADP[Notification Adapter]
+        INCNOTIFADP[Regulatory Incident Notification Adapter]
         SUPPORTADP[Support / Reporting Adapter]
         TRUST[Trust Publication]
         STATUS[Status Service]
@@ -48,6 +49,7 @@ flowchart LR
         REGCERTCA[RP Registration-Certificate Provider]
         QTSP[QTSP / rQES]
         NOTIFY[Independent notification provider]
+        CIRAS[CIRAS / Commission / national SPOC]
         SUPPORT[Support / incident handling systems]
         DPA[Competent DPA published channels]
         EU[EU trust / test ecosystem]
@@ -61,6 +63,7 @@ flowchart LR
     REGADP --> SRC
     Wallet -->|"remote: OpenID4VP + ISO 18013-7<br/>proximity: ISO 18013-5"| RP
     RP -->|registration и intended use| RPREG
+    Wallet -->|consented TS7/TS8 contact lookup| RPREG
     RPREG -->|registration / lifecycle contract| ACCESSADP
     RPREG -->|optional registration-certificate contract| REGCERTADP
     Wallet -->|validate RP access certificate| ACCESSADP
@@ -73,14 +76,18 @@ flowchart LR
     Wallet -->|credential / unit status checks| STATUS
     WP -->|publish unit / WIA / KA status| STATUS
     PID -->|publish PID and check WIA / KA status| STATUS
-    Wallet -->|CSC + Q-20-selected AER evidence; production gate| QTSPADP
+    Wallet -->|CSC + DEC-020-approved AER evidence; production gate| QTSPADP
     QTSPADP --> QTSP
     WP -->|unit-revocation notice| NOTIFADP
-    QTSPADP -->|optional separately consented QES notice| NOTIFADP
+    Wallet -->|optional QES notice after final validation| NOTIFADP
     NOTIFADP --> NOTIFY
+    WP -->|regulated solution incident package| INCNOTIFADP
+    INCNOTIFADP -->|CIRAS and authority routes| CIRAS
+    INCNOTIFADP -->|affected-user / registered-RP notices| NOTIFY
     Wallet -->|payload-minimised support / security report| SUPPORTADP
     SUPPORTADP --> SUPPORT
-    Wallet -->|suspicious / unlawful request report| DPA
+    Wallet -->|TS8 suspicious / unlawful request report| DPA
+    Wallet -->|TS7 external erasure hand-off| RP
     RP --> VAL
     Wallet -->|QES / evidence validation| VAL
     EU -->|Commission trust artefacts / history| TRUST
@@ -119,6 +126,7 @@ manifest/provenance. RP registration не създава неописан log ev
 | ADP-RP-REGCERT-CA | RP Registration-CA Adapter | provider-neutral contract към optional registration-certificate provider | contract/status boundary към optional registration-certificate provider | certificate references и минимални status metadata |
 | ADP-QTSP | QTSP Adapter | CSC API v2/ETSI profile adapter | CSC/ETSI provider boundary | provider config, transaction refs, evidence hashes |
 | ADP-NOTIF | Notification Adapter | provider-neutral boundary за mandatory independent Wallet Unit revocation notices и optional separately consented QES second channel | mandatory independent Wallet Unit revocation notices и optional separately consented QES second channel | destination token/consent; без document payload |
+| ADP-INCIDENT-NOTIF | Regulatory Incident Notification Adapter | separate provider-neutral boundary за 2025/847 notifications към Commission/national SPOC чрез CIRAS и към affected users/registered RPs | recipient resolution, deadline-aware delivery, retry и immutable dispatch evidence; не взема authority suspension/revocation decisions | incident package, recipient/channel status и protected evidence references; без credential payload |
 | ADP-SUPPORT | Support/Reporting Adapter | provider-neutral inbound boundary само за technical support, vulnerability и security-incident reports; DPA reporting остава отделен external route | inbound support, vulnerability и security-incident boundary; competent-DPA reporting остава отделен external route | case metadata, contact/consent и payload-minimised attachments |
 | PKG-CONTRACTS | Shared Contracts | OpenAPI 3.1, JSON Schema, AsyncAPI | versioned shared interfaces | няма runtime data |
 | PKG-TESTKIT | Conformance/Test Kit | fixtures, simulators, negative tests | conformance и interoperability support | само synthetic data |
@@ -135,6 +143,13 @@ shortlist-ът и review state са в
 До изрично разрешение за real identities и одобрена DPIA `ADP-REG` сочи към
 synthetic authentic-source adapter. Нито наличен production connector, нито
 успешен integration test разрешава самостоятелно обработване на реални данни.
+
+TS7 data-erasure flow-ът не добавя backend, който твърди, че RP е
+изтрила данни. `APP-AND`/`APP-IOS` избират пинован `supportURI`, при
+нужда четат `SVC-RPREG` след user consent и предават контрола към
+external browser/e-mail/phone application. Local record-ът доказва само
+initiation/result на hand-off-а, освен ако RP не върне отделно обвързано
+потвърждение.
 
 ## Trust boundaries
 
@@ -187,6 +202,7 @@ authorization profile-ът е в [QES](qes.md).
 │   ├── threat-models/
 │   ├── data-inventories/
 │   └── evidence/
+│       └── artifacts/
 ├── apps/
 │   ├── android-wallet/
 │   └── ios-wallet/
@@ -205,6 +221,7 @@ authorization profile-ът е в [QES](qes.md).
 │   ├── rp-registration-ca/
 │   ├── qtsp/
 │   ├── notifications/
+│   ├── incident-notifications/
 │   └── support-reporting/
 ├── packages/
 │   ├── contracts/
@@ -231,8 +248,9 @@ authorization profile-ът е в [QES](qes.md).
 Непромененият upstream код остава под
 [`upstream/eu-digital-identity-wallet/`](../../upstream/eu-digital-identity-wallet/).
 Съществуващите `docs/architecture/` и `docs/governance/` са wiki секции, а
-`docs/evidence/` вече съдържа traceability registry. Дървото разгръща само
-планираните record/artifact leaves под тях; `adr/`, `decisions/`,
+`docs/evidence/` вече съдържа coordinator-owned traceability registry, а
+бъдещите immutable outputs са под `docs/evidence/artifacts/`. Дървото разгръща
+само планираните record/artifact leaves под тях; `adr/`, `decisions/`,
 `threat-models/` и `data-inventories/`, както и product директориите, се
 създават след пинован baseline и одобрени component contracts. Текущата wiki
 структура и каноничните й входни точки са в

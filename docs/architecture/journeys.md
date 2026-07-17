@@ -13,8 +13,8 @@
 | <a id="j-05"></a>J-05 | Pseudonymous access | Избраният регистриран pseudonym е стабилен в scope-а на същата RP; user може да има повече от един pseudonym за RP, а различни RP не могат да ги корелират по стойност или protocol metadata. |
 | <a id="j-06"></a>J-06 | Qualified signature | Потребителят вижда DTBS/R контекст, потвърждава, device създава authorization evidence и QTSP връща валидируем QES. |
 | <a id="j-07"></a>J-07 | Загубено устройство | Старият unit влиза в immediate project hold и след потвърждение се revoke-ва terminally; successor минава нова Wallet Unit activation; private keys не се възстановяват от backup. |
-| <a id="j-08"></a>J-08 | RP complaint/erasure request | Wallet генерира адресирана заявка и следи статуса ѝ локално; не твърди, че изтриването е изпълнено без доказателство от RP. |
-| <a id="j-09"></a>J-09 | Второ устройство | Всеки wallet unit има отделни keys/attestations и се управлява/отнема независимо. |
+| <a id="j-08"></a>J-08 | RP data-erasure request | От prior presentation record user избира RP и claim identifiers, Wallet прилага пинования TS7 `supportURI` resolution и отваря external browser/e-mail/phone application; local status различава initiation/hand-off от RP acknowledgement и никога не твърди completed erasure без обвързано RP evidence. Access и complaint requests са отделен optional profile. |
+| <a id="j-09"></a>J-09 | Второ устройство | Capability-то е disabled до `DEC-013`; след решението всеки simultaneously valid wallet unit има отделни keys/attestations и се управлява/отнема независимо според approved entitlement policy. |
 | <a id="j-10"></a>J-10 | Upgrade | Нов build има одобрена provenance/measurement; няма downgrade; credential data се мигрира без export на non-exportable keys. |
 | <a id="j-11"></a>J-11 | Wallet-to-wallet | Capability остава disabled до Q-26. След pin Holder wallet автентикира genuine/non-revoked Verifier wallet по approved TS9 mechanism, Verifier валидира presentation, user одобрява, rate limits важат и двата units записват type-specific result без WIA/KA disclosure. |
 | <a id="j-12"></a>J-12 | Export/migration | До `DEC-027` capability-то е disabled. Одобреният profile трябва да reconcile-не ARF Mig_03a metadata fallback с exact TS10 schema, без private-key export или proprietary field по подразбиране. |
@@ -104,9 +104,12 @@ sequenceDiagram
     W->>WP: Mutual authentication + minimised WSCA/WSCD and key-control evidence
     WP->>WP: Validate the approved device / certification profile
     WP-->>W: Pseudonymous account association + device-independent authentication setup
-    WP->>Log: Commit на допустимото issuance събитие
-    Log-->>WP: Signed receipt
-    WP-->>W: WUA artefacts WIA + KA
+    WP->>Log: Prepare WUA issuance commitment
+    Log-->>WP: LOG_COMMITMENT_ACCEPTED
+    WP->>WP: Issue WUA artefacts WIA + KA
+    WP->>Log: Finalize exact WUA artifact hash
+    Log-->>WP: LOG_FINALIZED signed receipt
+    WP-->>W: WUA artefacts WIA + KA + receipt
     W->>W: Verify token time, bindings and status; unit OPERATIONAL
     U->>W: Заявява PID
     W->>PID: OpenID4VCI + proof + WIA/KA
@@ -116,9 +119,13 @@ sequenceDiagram
     A->>Src: Authorised source query
     Src-->>A: Authoritative attributes + provenance
     A-->>PID: Validated canonical response
-    PID->>Log: Request-correlated commitment
-    Log-->>PID: Signed receipt
+    PID->>Log: Prepare request-correlated PID commitment
+    Log-->>PID: LOG_COMMITMENT_ACCEPTED
+    PID->>PID: Issue mdoc / SD-JWT VC
+    PID->>Log: Finalize exact credential hash
+    Log-->>PID: LOG_FINALIZED signed receipt
     PID-->>W: mdoc / SD-JWT VC + issuer state + receipt reference
+    Note over WP,PID,Log: Post-accept pre-artifact failure → ABORTED_AFTER_COMMIT; post-artifact outage → FINALIZATION_PENDING/no success; hash conflict → SECURITY_INCIDENT
     Note over PID,WP: PID and Wallet Unit lifecycles transition at issuance under the pinned contract
     W->>W: Validate cross-format data, signatures, status and receipt
     W->>U: Issuer, type, attributes, validity and storage approval
@@ -129,9 +136,12 @@ sequenceDiagram
     W->>W: Local issuance / activation result history entry
 ```
 
-Успешен отговор не се връща преди приет log commitment. Това доказва
-request-correlated събитие; не доказва, че никъде не е издадена друга
-идентичност — Q-08 остава отворен.
+Приетият log commitment е необходим, но не е достатъчен: успешен отговор се
+връща само след `LOG_FINALIZED` с exact artifact hash. Failure path-овете след
+acceptance следват [каноничната transparency state
+machine](transparency.md#log-gated-издаване). Това доказва request-correlated
+събитие; не доказва, че никъде не е издадена друга идентичност — Q-08 остава
+отворен.
 
 Неуспешният issuance/activation path също създава local result entry с failure
 reason; отказаното storage approval не персистира credential.
@@ -230,6 +240,30 @@ policy version и може да изисква нов certificate. RP access cer
 intended use/attributes по приложимия profile. Те са различни роли/artefacts и
 UI labels не създават допълнителни registry states.
 
+## RP data-erasure hand-off
+
+```mermaid
+flowchart LR
+    History[Prior presentation in local history] --> Select[User selects RP and claim identifiers]
+    Select --> Contact{"Pinned supportURI available in recorded WRPRC/RPAC?"}
+    Contact -->|yes| Channel[Choose pinned browser, e-mail or phone route]
+    Contact -->|no| Consent{"User consents to RP Registry lookup?"}
+    Consent -->|no| Cancel[Record NotCompleted / cancelled]
+    Consent -->|yes| Registry[SVC-RPREG supportURI lookup]
+    Registry --> Channel
+    Channel --> Handoff[Open external application with TS7 context]
+    Handoff --> Local[Record DataDeletionRequest initiation/result locally]
+    Local --> Await[Await separate RP acknowledgement if any]
+    Await --> NoClaim[Do not claim delivery, authentication or completed erasure]
+```
+
+Wallet-ът не изпраща credential/attribute values в този hand-off. E-mail
+subject/body и channel priority идват от пинования TS7 profile; RP
+автентикира user/request по собствения си одобрен процес. Exact
+requirement, contract и oracle са [WAL-028](../requirements/wallet.md#wal-028),
+[CTR-023](interfaces.md#ctr-023) и
+[ACC-045](../requirements/acceptance-criteria.md#acc-045).
+
 ## Proximity / offline presentation
 
 Offline означава, че wallet не се нуждае от мрежа в момента на presentation.
@@ -261,7 +295,7 @@ flowchart LR
     Limit -->|yes| Disclosure[Show verifier role, purpose and exact requested attributes]
     Disclosure --> Consent{"User approves disclosure?"}
     Consent -->|no| Reject
-    Consent -->|yes| Present[Send presentation per Q-26 or DEC-026 profile]
+    Consent -->|yes| Present[Send presentation per approved DEC-026 profile]
     Present --> Verify{"Verifier validation succeeds?"}
     Reject --> History[Each participating unit records its local result]
     Verify -->|yes / no| History
@@ -289,7 +323,7 @@ sequenceDiagram
     W->>U: WYSIWYS summary, QTSP и правен ефект
     U->>W: Изрично потвърждение
     W->>W: Sign single-use, audience- and DTBS/R-bound project AER
-    W->>A: CSC request + Q-20-selected AER evidence + pinned SAD/SCAL inputs
+    W->>A: CSC request + DEC-020-approved AER evidence + pinned SAD/SCAL inputs
     A->>A: Reject expired, replayed, altered or wrong-bound AER
     A->>Log: Prepare request-correlated signing commitment
     Log-->>A: LOG_COMMITMENT_ACCEPTED
@@ -307,8 +341,8 @@ sequenceDiagram
     V-->>W: Validation report
     alt Final validation succeeds
         W->>W: Local successful signing history entry
-        opt ACC-031 enabled by approved decision and separate consent
-            A->>N: Payload-free QES result notification
+        opt ACC-031 enabled by DEC-011/Q-11 and separate consent
+            W->>N: Payload-free notification after final validation
         end
         W-->>RP: Validated signature result
     else Final validation fails

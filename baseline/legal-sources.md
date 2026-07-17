@@ -13,8 +13,8 @@ owner: PENDING
 > [!WARNING]
 > Това е контролиран source register, не правно становище, certification report
 > или декларация за съответствие. `Registered` означава само, че източникът е
-> идентифициран. Всеки ред остава `NOT_ASSESSED`, докато няма clause-level
-> mapping, evidence и определен reviewer.
+> идентифициран. Всеки ред остава `NOT_ASSESSED` или `PENDING`, докато няма
+> clause-level mapping, evidence и определени legal и technical reviewers.
 
 ## Source-of-norm classification
 
@@ -102,8 +102,14 @@ Clause-level entries derived from this register must include:
 
 ```text
 source_id | article_or_annex | actor | effective_from | requirement_or_child_control_id
-implementation_target | verification | evidence | legal_reviewer | status
+implementation_target | verification | evidence | legal_reviewer | legal_reviewed_at
+technical_reviewer | technical_reviewed_at | status
 ```
+
+Източник без traceability ред не се приема мълчаливо за неприложим. Той има
+контролирано `PENDING_REVIEW` disposition в [evidence
+workspace](../docs/evidence/README.md#source-coverage-и-disposition), докато
+human review не определи actor scope и следващия mapping gate.
 
 Allowed assessment statuses at this stage are `NOT_ASSESSED` and `PENDING`.
 `COMPLIANT` is prohibited until implementation evidence, legal review and the

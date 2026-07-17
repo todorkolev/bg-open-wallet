@@ -1,6 +1,6 @@
 # Рискове и съзнателни компромиси
 
-[← Operations](../delivery/operations.md) · [Wiki начало](../README.md) · [Решения →](decision-register.md)
+[← Operations](../delivery/operations.md) · [Governance index](README.md) · [Wiki начало](../README.md) · [Решения →](decision-register.md)
 
 Това е каноничният project risk register. Риск се затваря само когато
 accountable owner приеме посоченото exit evidence. `UNASSIGNED` е blocker, не

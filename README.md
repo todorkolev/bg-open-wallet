@@ -54,8 +54,9 @@ flowchart LR
 Официалните публични repositories на
 [`eu-digital-identity-wallet`](https://github.com/eu-digital-identity-wallet)
 са свързани като плитки Git submodules под
-`upstream/eu-digital-identity-wallet/`. Главното repository записва само URL и
-пинован commit за всяко upstream repository, не неговите файлове.
+`upstream/eu-digital-identity-wallet/`; layout-ът и правилата са в
+[`upstream/README.md`](upstream/README.md). Главното repository записва само
+URL и пинован commit за всяко upstream repository, не неговите файлове.
 
 ```bash
 # При първо клониране на това repository

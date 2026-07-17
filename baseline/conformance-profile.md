@@ -29,8 +29,10 @@ owner: PENDING
 | Privacy approval | Data inventory, lawful bases, DPIA, retention and controller map | `PENDING` |
 | Certification profile | National scheme, CAB scope, target of evaluation and evidence format | `PENDING` |
 
-До затваряне на всички gates profile-ът може да се използва само за design и
-synthetic-data prototyping.
+До затваряне на всички gates само `WP-00` може да използва candidate стойности
+за документация, contract/schema design и isolated synthetic fixtures. Те не
+разрешават feature implementation, integration с real identities, enablement
+или release claim.
 
 ## Source-of-norm rule
 
@@ -96,15 +98,16 @@ defaults.
 
 ## Capability gates
 
-`pilot_state` is intentionally conservative. `disabled` here means “do not claim
-or release”, not that the underlying legal obligation disappears.
+`pilot_state` is intentionally conservative. `disabled` тук означава без
+feature implementation/enablement извън `WP-00` fixtures и без claim/release;
+underlying legal obligation не изчезва.
 
 | Capability | Pilot state | Release state | Blocker |
 |---|---|---|---|
 | PID issuance/activation/revocation | `PENDING` | disabled | Approved PID Rulebook pin, national provider, LoA-high evidence, orthogonal activation/unit-state mapping and lifecycle tests |
 | Remote presentation | `PENDING` | disabled | Exact OpenID profile, RP authentication and transaction-log mapping |
 | Proximity/offline presentation | `PENDING` | disabled | ISO profiles, reader authentication and device matrix |
-| Wallet-to-wallet | `PENDING` | disabled | Accepted EUDI TS, reciprocal roles and log/dashboard behavior |
+| Wallet-to-wallet | disabled | disabled | `DEC-026`, accepted immutable EUDI TS9 profile, reciprocal roles and log/dashboard behavior |
 | Migration Object | disabled | disabled | `DEC-027`: reconcile ARF Mig_03a metadata-only fallback with an exact immutable TS10 schema; no proprietary representation by default |
 | Trust Mark display | `PENDING` | disabled | Official asset/interface and validation rules |
 | Dashboard, erasure and DPA report | `PENDING` | disabled | Complete Article 5a / Regulations 2024/2979 and 2024/2982 mapping |

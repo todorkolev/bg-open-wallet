@@ -62,7 +62,7 @@ Wallet Unit lifecycle/WIA/KA gate. TEE/attestation implementation започва
 | M2 — Trust and lifecycle | 30.09.2026 | `SVC-WP`, WIA+KA по TS3 WUA профила, RP registry/certificates, status/revocation, lost-device flow, offline presentation |
 | M3 — QES and evidence | 31.10.2026 | QTSP simulator + first real integration; AER; `SVC-VAL` reports; transparency commitments; protocol freeze |
 | M4 — Hardening | 30.11.2026 | mobile/backend hardening, TEE/HSM profile where available, negative interop, resilience, DPIA inputs, runbooks |
-| M5 — Pilot release candidate | 18.12.2026 | all `ACC-001`–`ACC-044`, independent review closure, evidence pack, clean staging deployment, handoff |
+| M5 — Pilot release candidate | 18.12.2026 | all `ACC-001`–`ACC-045`, including Q-13/Q-26/Q-27-gated final multi-unit/W2W/migration passes; independent review closure, evidence pack, clean staging deployment, handoff |
 | Institutional deadline | 24.12.2026 | извън инженерния контрол: certification/notification/official provision |
 
 ## Component delivery contract
@@ -97,7 +97,7 @@ flowchart LR
     E["ACC-027–031<br/>pseudonyms, local privacy, accessibility, freshness UX, second channel"]
     F["ACC-032–035<br/>trust/status/validation, API/admin controls, QES entitlement, security exit"]
     G["ACC-036–039<br/>protocol split, WYSIWYS, key boundaries,<br/>TS3 privacy/horizon/polling + PID revocation"]
-    H["ACC-040–044<br/>role separation, manifests, real-data gate, resilience, unit notice"]
+    H["ACC-040–045<br/>role separation, manifests, real-data gate,<br/>resilience, unit notice, RP erasure"]
 
     A --> B --> C --> D --> E --> F --> G --> H
 ```

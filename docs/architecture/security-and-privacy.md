@@ -1,6 +1,6 @@
 # Сигурност и поверителност
 
-[← Потоци](journeys.md) · [Wiki начало](../README.md) · [Изпълнение →](../delivery/README.md)
+[← Потоци](journeys.md) · [Архитектура](README.md) · [Wiki начало](../README.md) · [Изпълнение →](../delivery/README.md)
 
 ## Security теза
 
@@ -120,7 +120,7 @@ controlled ARF/TS10/TS8 baseline, а не от implementation-specific model.
 | `transactionIdentifier` | Локален opaque identifier; не е stable subject identifier. |
 | `time` | ISO 8601 дата/час на опита. |
 | `transactionType` | Само тип от пинования TS10 enum; project-specific event е `OtherTransaction`, не тихо разширение на друг type. |
-| `transactionResult` | `Completed` или `NotCompleted`; при `NotCompleted` се пази причината в type-specific mapping-а. |
+| `transactionResult` | Пинованият TS10 enum `Completed` или `NotCompleted`; `Completed` означава само че локалната wallet операция за конкретния type е завършила. При external hand-off не означава recipient delivery/action или completed erasure. При `NotCompleted` се пази причината в type-specific mapping-а. |
 
 Type-specific payload-ът пази целия минимален набор, а не само display summary:
 
@@ -134,7 +134,7 @@ Type-specific payload-ът пази целия минимален набор, а
 | `PseudonymPresentation` | RP identifier/type/name, избрания pseudonym object и non-completion reason; не се добавят identity attributes. |
 | `CertificateIssuance` / `CertificateDeletion` | Provider identifier/type/name/contact и certificate identifier; при deletion се пази issuer identifier/name. |
 | `SigningSealing` | Provider identifier/type/name/contact, signing transaction identifier, certificate identifier, DTBS/R и optional file identifier/name/size; не се създава backend document archive. |
-| `DataDeletionRequest` | RP identifier/name и claim identifiers, за които се иска изтриване; destination channel/contact и local dispatch state се пазят само в одобрения mapping. |
+| `DataDeletionRequest` | RP identifier/name и claim identifiers, за които се иска изтриване; destination channel/contact и local dispatch state се пазят само в одобрения TS7 mapping. Hand-off state не е RP acknowledgement или completed erasure. |
 | `DPAReport` | DPA name/country, channel (`web`, `email` или `phone`) и точния URL/e-mail/phone, използван за initiation; machine-readable excerpt за RP/intermediary identity и requested claim identifiers; local dispatch state и optional recipient acknowledgement/evidence reference. |
 | `OtherTransaction` | Human-readable description и само одобрени project fields; не се използва за заобикаляне на пинован type. |
 
@@ -152,21 +152,25 @@ Wallet Provider. Exact fallback authority/contact се пинова в controlle
 profile; wallet не го отгатва по домейн или език. User може да
 избере и друг DPA от одобрения directory.
 
-`Completed` при external browser, mail или phone hand-off доказва само,
-че wallet е инициирал пинования channel. То не доказва delivery,
-receipt или action от DPA/RP. Статус „получателят потвърди“ се
-показва само при локално запазен response/receipt, обвързан с recipient,
-destination, original transaction/report identifier и time. Local evidence reference е
-project extension и не дублира credential, claim value или document payload.
+TS10 `transactionResult=Completed` при external browser, mail или phone
+hand-off означава само, че wallet успешно е предал контрола към пинования
+channel. User-facing/domain status-ът е `HANDOFF_INITIATED`, никога `SENT`,
+`DELIVERED` или `ERASURE_COMPLETED` само от този факт. Recipient acknowledgement
+се показва единствено при локално запазен response/receipt, обвързан с
+recipient, destination, original transaction/report identifier и time. Local
+evidence reference е project extension и не дублира credential, claim value
+или document payload.
 
 Dashboard-ът:
 
 - позволява export/download и остава достъпен независимо от външния доставчик;
 - позволява на user да изтрие всеки transaction, включително преди minimum retention period, след предупреждение за последствията;
 - не позволява на друг actor да изтрива history; единственото пиновано изключение е неизбежно capacity/size-driven изтриване, което предупреждава предварително и дава export instructions;
-- генерира erasure/access/complaint request към публикувания RP contact;
+- инициира TS7 Article 17 erasure request към пинования RP `supportURI`; access/complaint requests са отделен optional controlled profile;
 - поддържа DPA report дори когато presentation-ът е блокиран преди disclosure и пази локално initiation/result/evidence;
-- различава **„заявката е изпратена“** от **„получателят потвърди изпълнение“**.
+- различава **„external hand-off е иницииран“** от отделно доказани
+  **„получателят потвърди receipt/action“** и никога не показва completed
+  erasure/DPA action само от hand-off-а.
 
 ## Transparency граница
 
@@ -282,7 +286,7 @@ App Store reproducibility не се твърди.
 | Credential status temporarily unavailable при online high-risk use | fail closed |
 | Credential status unavailable при offline verification | verifier policy според freshness; wallet показва ограничението |
 | Attestation stale за privileged issuance/signing gate | fail closed и refresh |
-| Transparency log unavailable след accepted commitment | issuance transaction остава pending/recoverable; не се връща success без commitment |
+| Transparency log unavailable след accepted commitment | преди artifact failure-ът се затваря `ABORTED_AFTER_COMMIT`; след artifact остава `FINALIZATION_PENDING` и допуска само exact-hash retry; няма success преди `LOG_FINALIZED`, а conflict/hash mismatch става `SECURITY_INCIDENT` |
 | Witness unavailable, но log consistency е валидна | ограничен режим според quorum policy; аларма, без фалшива success декларация |
 | Notification provider unavailable | подписът не се отменя автоматично; локален record + retry + warning |
 | Local transaction history corrupt | credentials не се изтриват; history се quarantine-ва и се предлага recovery/export evidence |
@@ -300,7 +304,7 @@ Pilot release е блокиран при:
 - status/revocation bypass;
 - non-idempotent issuance that can create unintended duplicates;
 - production QES signing без valid SAD или approved, contractually testable AER-to-SAM/authorization mapping;
-- pilot/simulator QES flow без избраната по Q-20 AER evidence representation или с false production sole-control claim;
+- QES feature flow преди `DEC-020`, без одобрената чрез Q-20 AER evidence representation или с false production sole-control claim;
 - missing rollback/recovery test;
 - unreviewed legal/profile deviation.
 

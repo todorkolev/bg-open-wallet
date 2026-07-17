@@ -14,11 +14,26 @@
 
 | Файл | Роля |
 |---|---|
-| [`traceability.csv`](traceability.csv) | Един primary ред и всички нужни secondary provenance редове за всяка контролирана `WAL-*`, `SRV-*`, `INC-*`, `GOV-*`, `DAT-*`, `SEC-*`, `SUP-*` или `OPS-*` requirement group. |
+| [`traceability.csv`](traceability.csv) | Един primary ред и текущо идентифицираните candidate secondary provenance редове за всяка контролирана `WAL-*`, `SRV-*`, `INC-*`, `GOV-*`, `DAT-*`, `SEC-*`, `SUP-*` или `OPS-*` requirement group. Липсващ source mapping се управлява чрез disposition регистъра по-долу, а не се приема мълчаливо за неприложим. |
 | [`../../baseline/legal-sources.md`](../../baseline/legal-sources.md) | Официални правни източници, клаузи и приложимост. |
 | [`../../baseline/versions.lock`](../../baseline/versions.lock) | Възпроизводими версии и immutable references. |
 | [`../../baseline/conformance-profile.md`](../../baseline/conformance-profile.md) | Активни протоколи, формати, алгоритми и feature flags. |
 | [`../../baseline/exceptions.md`](../../baseline/exceptions.md) | Одобрени отклонения, owner, срок и compensating controls. |
+
+Каноничният CSV header е:
+
+```text
+requirement_id,norm_class,source_reference,source_clause,actor,effective_from,
+applicability,interpretation,component_id,control_id,implementation_uri,test_id,
+test_result_uri,manual_evidence_uri,owner,legal_reviewer,legal_reviewed_at,
+technical_reviewer,technical_reviewed_at,reviewer,reviewed_at,status,deviation_id,notes
+```
+
+`actor` и `effective_from` са структурирани legal-applicability полета. При
+непрегледан seed ред стойността им е `PENDING`; това не е applicability решение.
+`legal_reviewer`/`legal_reviewed_at` и
+`technical_reviewer`/`technical_reviewed_at` записват отделните specialist
+reviews, а `reviewer`/`reviewed_at` записват финалното bounded status решение.
 
 `implementation_uri` стои между `control_id` и `test_id`. Полето е празно при
 `NOT_ASSESSED`/`PLANNED`, но е задължително за `IMPLEMENTED`, `VERIFIED` и
@@ -36,7 +51,7 @@ evidence. Локален `implementation_uri` е под `.github/`, `apps/`, `se
 
 | Стойност | Значение |
 |---|---|
-| `EU-LAW` | Приет акт на ЕС; temporal/material/actor applicability се записва отделно в `applicability` и може да е бъдеща. |
+| `EU-LAW` | Приет акт на ЕС; actor и temporal scope са в `actor`/`effective_from`, а material applicability и ограниченията са в `applicability`. |
 | `BG-LAW` | Български закон, подзаконов акт или формално решение. |
 | `ARF` | Пиновано изискване от EUDI Architecture and Reference Framework. |
 | `EUDI-TS` | Пинована техническа спецификация от EUDI technical-specifications repository; не е закон или външен стандарт. |
@@ -54,6 +69,35 @@ Moved artefact не наследява repository pin мълчаливо. PID Ru
 Един проектен ред може да има повече от един източник. В такъв случай се
 добавят отделни traceability редове със същия `requirement_id` и различен
 `source_reference`, но само един ред се маркира като `primary` в `notes`.
+
+## Source coverage и disposition
+
+Таблицата съдържа всеки регистриран source ID, който още няма ред в
+`traceability.csv`. `PENDING_REVIEW` означава „не е взето applicability/actor
+решение“ — не `NOT_APPLICABLE`. При mapping source-ът се премахва от тази
+таблица атомарно с добавянето на traceability ред; при reviewed извънпроектен
+scope disposition-ът се заменя с изрично human-approved решение и evidence.
+
+| Source ID | Disposition | Защо още няма trace row | Следващ контролиран gate |
+|---|---|---|---|
+| `LAW-EU-001` | `PENDING_REVIEW` | Консолидираният eIDAS текст е reading view; конкретното задължение трябва да сочи автентичния изменящ акт, без дублиран provenance. | Legal review избира точния authentic-act source за всяка клауза. |
+| `LAW-EU-008` | `PENDING_REVIEW` | Cross-border identity-matching actor и pilot scope още не са определени. | Q-05 actor/applicability решение и independently reviewed matching child controls. |
+| `LAW-EU-011` | `PENDING_REVIEW` | Submission-ът на certified-wallet информация е Member-State duty с неразпределен institutional owner. | Q-01 role map, certification/notification process и legal reviewer. |
+| `LAW-EU-012` | `PENDING_REVIEW` | Remote-QSCD management е предимно QTSP scope и влиза в приложение през 2027 г.; provider/profile няма. | QES provider contract, actor mapping и pre-application legal review. |
+| `LAW-EU-013` | `PENDING_REVIEW` | QEAA/public-source EAA capability е disabled и actor/source scope не е одобрен. | Post-MVP scope decision и review преди приложимите Articles 6–9. |
+| `LAW-EU-014` | `PENDING_REVIEW` | Актът описва конкретен LoA-Substantial-to-High remote-onboarding route, но Q-06 още не е избрал route и actor. | Q-06 LoA decision, evidence profile и child-control mapping. |
+| `LAW-EU-021` | `PENDING_REVIEW` | European Accessibility Act applicability и българската транспозиция за wallet UX не са clause-mapped. | Bulgarian transposition review, accessibility profile и `WAL-014` child mappings. |
+| `LAW-EU-022` | `PENDING_REVIEW` | NIS2 entity/actor scope и българската транспозиция не са установени за project components. | Q-01 institutional map, national-source review и scoped security controls. |
+| `LAW-EU-030` | `PENDING_REVIEW` | Qualified-certificate/QEAA identity-verification duty зависи от бъдещ QTSP/QEAA actor scope. | QES/QEAA scope decision, provider contract и pre-application review. |
+| `LAW-EU-031` | `PENDING_REVIEW` | Не е решено дали qualified timestamp е външна QTSP dependency или project-operated service scope. | QES profile and contract map, followed by exact timestamp controls. |
+| `LAW-EU-032` | `PENDING_REVIEW` | `SVC-VAL` още не е класифициран като qualified validation service или като consumer на такава услуга. | Validator actor/service decision and qualified-service boundary review. |
+| `LAW-EU-033` | `PENDING_REVIEW` | Qualified signature/seal certificate profile и QTSP responsibility не са договорени. | QTSP contract, certificate profile и clause-level legal/technical review. |
+| `LAW-EU-034` | `PENDING_REVIEW` | Exact qualified/advanced signature-validation policy за `SVC-VAL` не е пинована. | Validator profile decision, immutable standards set и child controls. |
+| `LAW-EU-035` | `PENDING_REVIEW` | Qualified preservation е optional project scope и няма избран service actor. | Explicit preservation-scope decision and provider/retention profile. |
+| `LAW-EU-036` | `PENDING_REVIEW` | CAB accreditation/QTSP conformity-assessment duties зависят от national scheme и TOE boundary. | Certification scheme, CAB liaison и reviewed TOE/evidence scope. |
+| `LAW-EU-037` | `PENDING_REVIEW` | General QTSP duties принадлежат на още неизбран external provider и не са contract-mapped. | QES procurement, actor allocation и testable contractual controls. |
+| `GUIDE-EU-003` | `PENDING_REVIEW` | Functional-conformance material е test guidance, а exact suite/release още не е одобрен. | Pin approved test artefacts, then add bounded `TEST-GUIDANCE` rows. |
+| `BG-DRAFT-001` | `PENDING_REVIEW` | Consultation draft-ът няма сила на `BG-LAW` и не може да поддържа production claim. | Q-01 legal review; replace with an official State Gazette source after verified promulgation or cite only as an explicit open assumption. |
 
 ## Статуси
 
@@ -77,14 +121,16 @@ stateDiagram-v2
 | `PLANNED` | Има owner, canonical component/selector, control и планиран test/evidence. |
 | `IMPLEMENTED` | Има проверим `implementation_uri`, но независимата проверка не е завършила. |
 | `VERIFIED` | Има `implementation_uri`, пинованият тест е успешен и evidence artefact-ът е проверим. |
-| `COMPLIANT` | Има `implementation_uri`; приложимостта и evidence са прегледани от посочен reviewer. Това не замества CAB certification. |
-| `NOT_APPLICABLE` | Има reviewer и записана правна/архитектурна обосновка. |
+| `COMPLIANT` | Има `implementation_uri`; actor, effective date, приложимостта и evidence са прегледани от изискваните specialist reviewers и финалния reviewer. Това не замества CAB certification. |
+| `NOT_APPLICABLE` | Има specialist review според source class, финален reviewer и записана правна/архитектурна обосновка. |
 | `DEVIATION` | Има `APPROVED`, non-expired `deviation_id`, owner, срок и отделни `APPROVED` решения от Architecture, Security, Privacy/DPO, Legal и Certification в `baseline/exceptions.md`; failed test сам по себе си не е deviation. |
 
 ## Правила за промяна
 
-1. Всеки нормативен ред сочи точна клауза, immutable версия и дата на
-   приложимост; заглавие на акт без член/приложение не е достатъчно.
+1. Всеки reviewed нормативен ред сочи точна клауза, actor, immutable версия и
+   `effective_from`; заглавие на акт без член/приложение не е достатъчно.
+   `NOT_ASSESSED` seed може да пази `PENDING`, но не преминава към `PLANNED`,
+   преди actor и effective date да бъдат решени.
 2. `PLANNED`, `IMPLEMENTED`, `VERIFIED`, `COMPLIANT` и `DEVIATION` изискват
    named owner, canonical non-placeholder `component_id` и non-`PENDING`
    `control_id`. `IMPLEMENTED`, `VERIFIED`, `COMPLIANT` и `DEVIATION` не могат
@@ -94,9 +140,14 @@ stateDiagram-v2
    component/control label сам по себе си не доказва имплементация.
 3. `COMPLIANT` и `NOT_APPLICABLE` изискват `reviewer`, пълна ISO дата или RFC
    3339 timestamp в `reviewed_at` и поне един immutable evidence URI.
-   `COMPLIANT` изисква и `APPROVED` legal,
-   version и conformance baseline gates. AI agent може да подготви mapping, но
-   не е reviewer.
+   Всеки `COMPLIANT` или `NOT_APPLICABLE` ред изисква отделни
+   `legal_reviewer`/`legal_reviewed_at` и
+   `technical_reviewer`/`technical_reviewed_at`, защото финалният status прави
+   applicability/interpretation claim дори когато непосредственият source е
+   ARF, EUDI-TS, STANDARD, TEST-GUIDANCE или project policy. `VERIFIED` изисква
+   technical review, но не е legal verdict. `COMPLIANT` изисква и `APPROVED`
+   legal, version и conformance baseline gates. AI agent може да подготви
+   mapping, но не е reviewer.
 4. `VERIFIED` изисква тестов резултат или manual evidence с digest/provenance;
    линк към mutable dashboard не е самостоятелно доказателство.
 5. Едно изискване не се скрива в диапазон като `WAL-001–004`. Всеки ID има

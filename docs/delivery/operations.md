@@ -98,7 +98,7 @@ assessment, supervisory decision или приложимите notification ср
 
 1. detect и preserve evidence;
 2. freeze affected release/key/profile;
-3. suspend affected Wallet Solution provision/services, приложи `PROJECT_LOCAL_HOLD` само като reversible project gate и terminally revoke засегнатите Wallet Units/credentials, когато приложимият actor decision и issuer policy го изискват;
+3. freeze-ни affected project services/releases като internal containment и приложи `PROJECT_LOCAL_HOLD` само като reversible project gate; formal `SOLUTION_SUSPENDED`, provision/activation stop и terminal Wallet Unit/credential revocation се прилагат само след отделното competent-actor decision и приложимата issuer policy;
 4. publish signed incident marker и status update;
 5. notify competent institutional actors и засегнатите потребители по приложимата процедура;
 6. rotate/rebuild/re-attest;
@@ -122,12 +122,13 @@ unauthorized-signing evidence.
 ## Задължителни runbooks
 
 - compromised signing/release key;
-- wallet mass suspension;
+- Wallet Solution suspension и отделна mass project-service-freeze/Wallet Unit revocation-decision procedure;
 - RP CA or registry incident;
 - authoritative-source outage;
 - status/trust outage;
 - QTSP outage/unauthorized transaction report;
 - transparency inconsistency;
+- 2025/847 Commission/SPOC/CIRAS and affected-user/RP notification deadlines, retry and dispatch evidence;
 - failed deployment/rollback;
 - data-subject request;
 - security vulnerability disclosure;

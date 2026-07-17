@@ -1,6 +1,6 @@
 # Квалифициран електронен подпис
 
-[← Потоци](journeys.md) · [Wiki начало](../README.md) · [Интерфейси](interfaces.md)
+[← Потоци](journeys.md) · [Архитектура](README.md) · [Wiki начало](../README.md) · [Интерфейси](interfaces.md)
 
 Тук е каноничният project profile за QES. Визуалният user flow остава в
 [потоците](journeys.md#qualified-electronic-signature), а точните
@@ -34,7 +34,7 @@ sequenceDiagram
 QES success не се връща към RP/user и не се записва като successful,
 докато отделният validation boundary не потвърди signature, certificate
 chain и qualified-service status, revocation/time, timestamp, format/profile и
-приложимата evidence representation по [Q-20](../governance/decision-register.md#q-20). Този
+приложимата evidence representation, одобрена чрез [Q-20](../governance/decision-register.md#q-20). Този
 validator не е signing adapter-ът и връща доклад по
 [SRV-011](../requirements/services.md#srv-011); exact pass/fail outcome е
 [ACC-009](../requirements/acceptance-criteria.md#acc-009).
@@ -171,7 +171,8 @@ canonical rendering или да откаже „подпис на сляпо“,
 
 - user-configurable signing limits;
 - risk-based step-up, но не hidden scoring без explanation;
-- second-channel notification без document payload;
+- optional second-channel notification без document payload, disabled освен ако
+  `DEC-011` по [Q-11](../governance/decision-register.md#q-11) го enable-не;
 - per-transaction receipt export;
 - immediate QTSP credential suspension shortcut;
 - no background signing;

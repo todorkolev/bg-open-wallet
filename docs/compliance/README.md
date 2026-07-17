@@ -37,18 +37,14 @@ flowchart LR
 
 Началната traceability матрица с candidate clause pointers е
 [`docs/evidence/traceability.csv`](../evidence/traceability.csv), а правилата за
-статуси и evidence са в [evidence workspace](../evidence/README.md). Тя използва
-следните задължителни полета:
-
-```text
-requirement_id,norm_class,source_reference,source_clause,applicability,
-interpretation,component_id,control_id,implementation_uri,test_id,test_result_uri,
-manual_evidence_uri,owner,reviewer,reviewed_at,status,deviation_id,notes
-```
+каноничния CSV header, source dispositions, статуси и evidence са само в
+[evidence workspace](../evidence/README.md). Тази страница не дублира схемата
+или lifecycle-а им.
 
 Редовете са seed-нати като `NOT_ASSESSED`; source, clause, component и test са
-candidate mappings до human legal/technical review. Agent-generated текст не
-може сам да повиши status до `COMPLIANT`. `IMPLEMENTED`, `VERIFIED` и
+candidate mappings, `actor`/`effective_from` са `PENDING`, а specialist review
+полетата са празни до отделни human legal и technical reviews. Agent-generated
+текст не може сам да повиши status до `COMPLIANT`. `IMPLEMENTED`, `VERIFIED` и
 `COMPLIANT` изискват проверим `implementation_uri`; външни implementation и
-evidence URI минават през същия safe-scheme allowlist, описан в
-[evidence workspace](../evidence/README.md).
+evidence URI минават през същия safe-scheme allowlist, описан в [evidence
+workspace](../evidence/README.md#evidence-uri).

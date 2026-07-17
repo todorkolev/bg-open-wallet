@@ -18,7 +18,8 @@
 | [`eu-digital-identity-wallet-repositories.json`](eu-digital-identity-wallet-repositories.json) | Catalog snapshot на 85 публични upstream repositories към `2026-07-16T22:55:15Z` (17.07.2026 г., Europe/Sofia) | inventory only |
 
 Exact upstream commit-ите в текущото repository са Git gitlinks под
-[`upstream/eu-digital-identity-wallet/`](../upstream/README.md). Catalog
+`upstream/eu-digital-identity-wallet/`; техният human-readable каталог е в
+[`docs/upstream/README.md`](../docs/upstream/README.md). Catalog
 snapshot-ът не избира dependencies за MVP и не заменя `versions.lock`.
 
 ## Ред на използване

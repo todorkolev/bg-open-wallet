@@ -12,7 +12,7 @@ import sys
 import tomllib
 import unicodedata
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -26,6 +26,7 @@ REQUIREMENT_CATALOGS = (
 )
 ACCEPTANCE_CRITERIA = ROOT / "docs/requirements/acceptance-criteria.md"
 TRACEABILITY = ROOT / "docs/evidence/traceability.csv"
+EVIDENCE_INDEX = ROOT / "docs/evidence/README.md"
 GAP_ASSESSMENT = ROOT / "docs/compliance/gap-assessment-2026-07-17.md"
 COMPLIANCE_INDEX = ROOT / "docs/compliance/README.md"
 EXCEPTIONS = ROOT / "baseline/exceptions.md"
@@ -41,16 +42,16 @@ JOURNEYS = ROOT / "docs/architecture/journeys.md"
 WORKFLOW_DIRECTORY = ROOT / ".github/workflows"
 
 EXPECTED_REQUIREMENT_IDS = (
-    {f"WAL-{number:03d}" for number in range(1, 28)}
+    {f"WAL-{number:03d}" for number in range(1, 29)}
     | {f"SRV-{number:03d}" for number in range(1, 21)}
     | {f"INC-{number:03d}" for number in range(1, 8)}
     | {f"GOV-{number:03d}" for number in range(1, 4)}
     | {"DAT-001", "SEC-001", "SUP-001", "OPS-001"}
 )
 EXPECTED_REQUIREMENT_COUNT = len(EXPECTED_REQUIREMENT_IDS)
-EXPECTED_ACCEPTANCE_COUNT = 44
+EXPECTED_ACCEPTANCE_COUNT = 45
 EXPECTED_QUESTION_COUNT = 27
-EXPECTED_CONTRACT_COUNT = 21
+EXPECTED_CONTRACT_COUNT = 23
 EXPECTED_SUCCESS_COUNT = 12
 EXPECTED_RISK_COUNT = 20
 EXPECTED_JOURNEY_COUNT = 13
@@ -68,6 +69,8 @@ TRACEABILITY_FIELDS = (
     "norm_class",
     "source_reference",
     "source_clause",
+    "actor",
+    "effective_from",
     "applicability",
     "interpretation",
     "component_id",
@@ -77,6 +80,10 @@ TRACEABILITY_FIELDS = (
     "test_result_uri",
     "manual_evidence_uri",
     "owner",
+    "legal_reviewer",
+    "legal_reviewed_at",
+    "technical_reviewer",
+    "technical_reviewed_at",
     "reviewer",
     "reviewed_at",
     "status",
@@ -144,7 +151,28 @@ IMPLEMENTATION_ARTIFACT_ROOTS = {
     "tools",
 }
 EVIDENCE_REGISTRY_FILES = {"README.md", "traceability.csv"}
-PLACEHOLDER_VALUES = {"", "—", "N/A", "PENDING", "TBC", "TBD", "TODO", "UNKNOWN"}
+PLACEHOLDER_VALUES = {
+    "",
+    "—",
+    "N/A",
+    "PENDING",
+    "TBC",
+    "TBD",
+    "TODO",
+    "UNASSIGNED",
+    "UNKNOWN",
+    "UNSCHEDULED",
+}
+PLACEHOLDER_PREFIX_RE = re.compile(
+    r"^(?:"
+    + "|".join(
+        re.escape(value)
+        for value in sorted(PLACEHOLDER_VALUES - {"", "—"}, key=len, reverse=True)
+    )
+    + r")"
+    r"(?=$|[\s:;,/()\[\]{}\-–—])",
+    re.IGNORECASE,
+)
 COMPONENT_SELECTORS = {
     "ALL-COMPONENTS",
     "ALL-REPOS",
@@ -213,9 +241,7 @@ SUCCESS_RE = re.compile(
 RISK_RE = re.compile(
     r'^\|\s*<a id="r-\d{2}"></a>\s*(R-\d{2})\s*\|', re.MULTILINE
 )
-SOURCE_RE = re.compile(
-    r"^\|\s*`((?:LAW-EU|GUIDE-EU|BG-DRAFT)-\d{3})`\s*\|", re.MULTILINE
-)
+SOURCE_ID_RE = re.compile(r"(?:LAW-EU|LAW-BG|GUIDE-EU|BG-DRAFT)-\d{3}")
 FENCE_RE = re.compile(r"^\s*(```+|~~~+)([^\n]*)$", re.MULTILINE)
 GAP_RE = re.compile(
     r'^\|\s*<a id="gap-\d{2}"></a>\s*`(GAP-\d{2})`\s*\|', re.MULTILINE
@@ -236,6 +262,13 @@ MERMAID_DIRECTIVES = {
 }
 
 
+def is_placeholder(value: str) -> bool:
+    """Recognise bare and annotated placeholders, including Markdown wrappers."""
+
+    plain = re.sub(r"[`*_~]", "", value).strip()
+    return not plain or plain.startswith("—") or bool(PLACEHOLDER_PREFIX_RE.match(plain))
+
+
 def markdown_files() -> list[Path]:
     files = [ROOT / "README.md", ROOT / "upstream/README.md"]
     files.extend((ROOT / "docs").rglob("*.md"))
@@ -247,14 +280,13 @@ def authored_text_files() -> list[Path]:
     files = markdown_files()
     files.extend(WORKFLOW_DIRECTORY.rglob("*.yml"))
     files.extend(WORKFLOW_DIRECTORY.rglob("*.yaml"))
+    files.extend(path for path in (ROOT / "scripts").rglob("*") if path.is_file())
     files.extend(
         (
             ROOT / ".gitmodules",
             ROOT / "baseline/eu-digital-identity-wallet-repositories.json",
             ROOT / "baseline/versions.lock",
             ROOT / "docs/evidence/traceability.csv",
-            ROOT / "scripts/check-docs",
-            ROOT / "scripts/upstreams",
         )
     )
     return sorted(set(path for path in files if path.is_file()))
@@ -303,6 +335,25 @@ def anchors(path: Path) -> set[str]:
     return result
 
 
+def local_markdown_targets(source: Path) -> set[Path]:
+    """Resolve direct local Markdown links using GitHub's directory README behavior."""
+
+    targets: set[Path] = set()
+    text = strip_fenced_blocks(source.read_text(encoding="utf-8"))
+    for match in LINK_RE.finditer(text):
+        raw = (match.group(1) or match.group(2)).strip().strip("<>")
+        if raw.startswith(("http://", "https://", "mailto:", "tel:", "data:")):
+            continue
+        parsed = urlsplit(raw)
+        if not parsed.path:
+            continue
+        target = (source.parent / unquote(parsed.path)).resolve()
+        if target.is_dir():
+            target = target / "README.md"
+        targets.add(target)
+    return targets
+
+
 def validate_links(errors: list[str]) -> None:
     anchor_cache: dict[Path, set[str]] = {}
     for source in markdown_files():
@@ -338,21 +389,10 @@ def validate_navigation(errors: list[str]) -> None:
     """Require every authored Markdown page to be browsable from the root README."""
 
     pages = set(markdown_files())
-    graph: dict[Path, set[Path]] = {page: set() for page in pages}
-    for source in pages:
-        text = strip_fenced_blocks(source.read_text(encoding="utf-8"))
-        for match in LINK_RE.finditer(text):
-            raw = (match.group(1) or match.group(2)).strip().strip("<>")
-            if raw.startswith(("http://", "https://", "mailto:", "tel:", "data:")):
-                continue
-            parsed = urlsplit(raw)
-            if not parsed.path:
-                continue
-            target = (source.parent / unquote(parsed.path)).resolve()
-            if target.is_dir():
-                target = target / "README.md"
-            if target in pages:
-                graph[source].add(target)
+    graph = {
+        source: local_markdown_targets(source) & pages
+        for source in pages
+    }
 
     root = ROOT / "README.md"
     reached = {root}
@@ -366,6 +406,56 @@ def validate_navigation(errors: list[str]) -> None:
         errors.append(
             f"{page.relative_to(ROOT)}: page is not reachable from README.md navigation"
         )
+
+
+def validate_docs_section_navigation(errors: list[str]) -> None:
+    """Enforce the shallow docs/ hierarchy used for GitHub browsing."""
+
+    docs_root = ROOT / "docs"
+    docs_index = docs_root / "README.md"
+    root_markdown = set(docs_root.glob("*.md"))
+    expected_root_markdown = {docs_index}
+    if root_markdown != expected_root_markdown:
+        errors.append(
+            "docs/: only docs/README.md may be a root-level Markdown page "
+            f"(unexpected={sorted(str(path.relative_to(ROOT)) for path in root_markdown - expected_root_markdown)}, "
+            f"missing={sorted(str(path.relative_to(ROOT)) for path in expected_root_markdown - root_markdown)})"
+        )
+    if not docs_index.is_file():
+        return
+
+    root_targets = local_markdown_targets(docs_index)
+    sections = sorted(
+        path
+        for path in docs_root.iterdir()
+        if path.is_dir() and any(path.iterdir())
+    )
+    for section in sections:
+        section_index = section / "README.md"
+        if not section_index.is_file():
+            errors.append(
+                f"{section.relative_to(ROOT)}/: nonempty docs section lacks README.md"
+            )
+            continue
+        if section_index.resolve() not in root_targets:
+            errors.append(
+                f"docs/README.md: does not directly link {section_index.relative_to(ROOT)}"
+            )
+
+        section_targets = local_markdown_targets(section_index)
+        children = sorted(
+            path for path in section.glob("*.md") if path != section_index
+        )
+        for child in children:
+            if child.resolve() not in section_targets:
+                errors.append(
+                    f"{section_index.relative_to(ROOT)}: does not directly link "
+                    f"child {child.relative_to(ROOT)}"
+                )
+            if section_index.resolve() not in local_markdown_targets(child):
+                errors.append(
+                    f"{child.relative_to(ROOT)}: does not link sibling README.md"
+                )
 
 
 def catalog_component_ids(text: str, start_heading: str, end_heading: str) -> list[str]:
@@ -551,6 +641,7 @@ def validate_document_model(errors: list[str]) -> None:
     overview_text = required_text(OVERVIEW, errors, "readiness overview")
     risks_text = required_text(RISKS, errors, "risk register")
     journeys_text = required_text(JOURNEYS, errors, "journey catalog")
+    package_text = required_text(WORK_PACKAGES, errors, "work-package catalog")
     if (
         decisions_text is None
         or acceptance_text is None
@@ -559,6 +650,7 @@ def validate_document_model(errors: list[str]) -> None:
         or overview_text is None
         or risks_text is None
         or journeys_text is None
+        or package_text is None
     ):
         return
 
@@ -611,7 +703,7 @@ def validate_document_model(errors: list[str]) -> None:
             "contract register: architecture components are not represented: "
             f"{missing_contract_components}"
         )
-    if "contract_ids:" not in (WORK_PACKAGES.read_text(encoding="utf-8")):
+    if "contract_ids:" not in package_text:
         errors.append("agent task contract must declare contract_ids")
 
     success_ids = SUCCESS_RE.findall(overview_text)
@@ -676,9 +768,6 @@ def validate_document_model(errors: list[str]) -> None:
 
     canonical_paths, leaf_paths = catalog_workspace_paths(architecture_text, errors)
     if canonical_paths:
-        package_text = required_text(WORK_PACKAGES, errors, "work-package catalog")
-        if package_text is None:
-            return
         ownership: Counter[str] = Counter()
         package_acceptance: set[str] = set()
         package_ids = WORK_PACKAGE_RE.findall(package_text)
@@ -901,7 +990,10 @@ def normalized_repository_url(value: str) -> str:
 
 
 def front_matter_value(path: Path, key: str) -> str:
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
     if not text.startswith("---\n"):
         return ""
     end = text.find("\n---\n", 4)
@@ -964,7 +1056,84 @@ def markdown_table_cells(line: str) -> list[str]:
     return cells
 
 
-def parse_iso_date_or_datetime(value: str) -> date | None:
+def legal_source_registry(
+    source_text: str, disposition_text: str, errors: list[str]
+) -> tuple[Counter[str], Counter[str]]:
+    """Read source definitions and their separate canonical disposition table."""
+
+    def controlled_table_rows(
+        text: str, header_name: str
+    ) -> list[tuple[int, list[str]]]:
+        lines = text.splitlines()
+        rows: list[tuple[int, list[str]]] = []
+        index = 0
+        while index + 1 < len(lines):
+            header = markdown_table_cells(lines[index])
+            separator = markdown_table_cells(lines[index + 1])
+            if (
+                not header
+                or header[0] != header_name
+                or len(separator) != len(header)
+                or not all(
+                    re.fullmatch(r":?-{3,}:?", cell.replace(" ", ""))
+                    for cell in separator
+                )
+            ):
+                index += 1
+                continue
+            row_index = index + 2
+            while row_index < len(lines):
+                cells = markdown_table_cells(lines[row_index])
+                if not cells:
+                    break
+                rows.append((row_index + 1, cells))
+                row_index += 1
+            index = row_index
+        return rows
+
+    registered: Counter[str] = Counter()
+    dispositions: Counter[str] = Counter()
+    for number, cells in controlled_table_rows(source_text, "ID"):
+        source_id = cells[0].strip().strip("`")
+        if not SOURCE_ID_RE.fullmatch(source_id):
+            errors.append(
+                f"baseline/legal-sources.md:{number}: malformed controlled "
+                f"source ID {source_id!r}"
+            )
+            continue
+        if len(cells) in {5, 6}:
+            registered[source_id] += 1
+        else:
+            errors.append(
+                f"baseline/legal-sources.md:{number}: {source_id} must be a "
+                "five/six-column registered-source row"
+            )
+
+    for number, cells in controlled_table_rows(disposition_text, "Source ID"):
+        source_id = cells[0].strip().strip("`")
+        if not SOURCE_ID_RE.fullmatch(source_id):
+            errors.append(
+                f"docs/evidence/README.md:{number}: malformed controlled source "
+                f"ID {source_id!r}"
+            )
+            continue
+        status = cells[1].strip().strip("`") if len(cells) > 1 else ""
+        if len(cells) != 4 or status != "PENDING_REVIEW":
+            errors.append(
+                f"docs/evidence/README.md:{number}: disposition for {source_id} "
+                "must be a four-column PENDING_REVIEW row"
+            )
+            continue
+        dispositions[source_id] += 1
+        if any(is_placeholder(cell) for cell in cells[2:4]):
+            errors.append(
+                f"docs/evidence/README.md:{number}: disposition for {source_id} "
+                "requires rationale and next gate"
+            )
+    return registered, dispositions
+
+
+def parse_iso_date_or_datetime(value: str) -> date | datetime | None:
     """Parse a complete ISO date or RFC 3339 timestamp without suffix tolerance."""
 
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
@@ -978,7 +1147,7 @@ def parse_iso_date_or_datetime(value: str) -> date | None:
     ):
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).date()
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
 
@@ -1021,7 +1190,7 @@ def validate_artifact_uri(
 ) -> bool:
     """Validate a repository-relative or explicitly allowed artefact URI."""
 
-    if value in PLACEHOLDER_VALUES or any(char.isspace() for char in value):
+    if is_placeholder(value) or any(char.isspace() for char in value):
         errors.append(f"{location}: invalid {field}")
         return False
 
@@ -1217,7 +1386,10 @@ def validate_controlled_baseline(errors: list[str]) -> None:
         if count > 1:
             errors.append(f"{catalog_relative}: duplicate repository name {name!r}")
 
-    upstream_text = UPSTREAM_INDEX.read_text(encoding="utf-8")
+    upstream_text = required_text(UPSTREAM_INDEX, errors, "upstream catalog")
+    baseline_text = required_text(BASELINE_INDEX, errors, "baseline index")
+    if upstream_text is None or baseline_text is None:
+        return
     expected_count_statements = (
         f"> **Публични repositories:** {len(repositories)}",
         f"root(({len(repositories)} repositories))",
@@ -1234,7 +1406,6 @@ def validate_controlled_baseline(errors: list[str]) -> None:
         errors.append(
             "docs/upstream/README.md: catalog snapshot timestamp is stale"
         )
-    baseline_text = BASELINE_INDEX.read_text(encoding="utf-8")
     expected_baseline_snapshot = (
         f"Catalog snapshot на {len(repositories)} публични upstream repositories "
         f"към `{discovered_at}`"
@@ -1618,19 +1789,23 @@ def validate_controlled_baseline(errors: list[str]) -> None:
         )
 
     docs_workflow = ROOT / ".github/workflows/docs.yml"
-    docs_workflow_text = docs_workflow.read_text(encoding="utf-8")
-    workflow_filter_count = len(
-        re.findall(
-            r"^\s*-\s*[\"']?\.github/workflows/\*\*[\"']?\s*$",
-            docs_workflow_text,
-            re.MULTILINE,
-        )
+    docs_workflow_text = required_text(
+        docs_workflow, errors, "documentation workflow"
     )
-    if workflow_filter_count != 2:
-        errors.append(
-            ".github/workflows/docs.yml: push and pull_request must watch "
-            ".github/workflows/**"
-        )
+    if docs_workflow_text is not None:
+        for watched_path in (".github/workflows/**", "scripts/**"):
+            workflow_filter_count = len(
+                re.findall(
+                    rf"^\s*-\s*[\"']?{re.escape(watched_path)}[\"']?\s*$",
+                    docs_workflow_text,
+                    re.MULTILINE,
+                )
+            )
+            if workflow_filter_count != 2:
+                errors.append(
+                    ".github/workflows/docs.yml: push and pull_request must watch "
+                    f"{watched_path}"
+                )
     used_actions: Counter[str] = Counter()
     for workflow_path, token in workflow_uses:
         location = str(workflow_path.relative_to(ROOT))
@@ -1675,7 +1850,10 @@ def validate_controlled_baseline(errors: list[str]) -> None:
 
 def approved_exception_ids(errors: list[str]) -> dict[str, tuple[str, str]]:
     operative: dict[str, tuple[str, str]] = {}
-    lines = EXCEPTIONS.read_text(encoding="utf-8").splitlines()
+    exceptions_text = required_text(EXCEPTIONS, errors, "exceptions register")
+    if exceptions_text is None:
+        return operative
+    lines = exceptions_text.splitlines()
     header_line = next(
         (
             number
@@ -1832,15 +2010,35 @@ def validate_traceability(errors: list[str]) -> None:
             f"through ACC-{EXPECTED_ACCEPTANCE_COUNT:03d}"
         )
 
-    legal_source_text = (ROOT / "baseline/legal-sources.md").read_text(encoding="utf-8")
-    source_mentions = SOURCE_RE.findall(legal_source_text)
-    source_counts = Counter(source_mentions)
+    legal_source_path = ROOT / "baseline/legal-sources.md"
+    legal_source_text = required_text(
+        legal_source_path, errors, "legal source register"
+    )
+    disposition_text = required_text(
+        EVIDENCE_INDEX, errors, "source disposition register"
+    )
+    if legal_source_text is None or disposition_text is None:
+        return
+    source_counts, disposition_counts = legal_source_registry(
+        legal_source_text, disposition_text, errors
+    )
     for source_id, count in sorted(source_counts.items()):
         if count > 1:
             errors.append(
                 f"baseline/legal-sources.md: source {source_id} is defined {count} times"
             )
     source_ids = set(source_counts)
+    for source_id, count in sorted(disposition_counts.items()):
+        if source_id not in source_ids:
+            errors.append(
+                "docs/evidence/README.md: disposition references unregistered "
+                f"source {source_id}"
+            )
+        if count > 1:
+            errors.append(
+                f"docs/evidence/README.md: source {source_id} has {count} "
+                "PENDING_REVIEW dispositions"
+            )
     try:
         with (ROOT / "baseline/versions.lock").open("rb") as handle:
             trace_lock = tomllib.load(handle)
@@ -1907,38 +2105,71 @@ def validate_traceability(errors: list[str]) -> None:
                 f"{requirement_id}/{source_reference}"
             )
 
-    mapping_count = len(rows)
-    gap_text = GAP_ASSESSMENT.read_text(encoding="utf-8")
-    count_statements = (
-        f"Всички {len(requirement_ids)} controlled requirement groups и {mapping_count} "
-        "candidate source mappings",
-        f"{len(requirement_ids)} controlled requirement groups / {mapping_count} source mappings",
-        f"{len(requirement_ids)}-те primary реда и всички {mapping_count} source-mapping реда",
-    )
-    for statement in count_statements:
-        if statement not in gap_text:
+    traced_sources = {
+        row["source_reference"]
+        for row in rows
+        if row["source_reference"] in source_ids
+    }
+    for source_id in sorted(source_ids):
+        disposition_count = disposition_counts[source_id]
+        if source_id in traced_sources:
+            if disposition_count:
+                errors.append(
+                    f"docs/evidence/README.md: traced source {source_id} must not "
+                    "also have a PENDING_REVIEW disposition"
+                )
+        elif disposition_count == 0:
             errors.append(
-                "docs/compliance/gap-assessment-2026-07-17.md: missing or stale "
-                f"controlled count statement {statement!r}"
+                f"docs/evidence/README.md: untraced source {source_id} requires "
+                "exactly one PENDING_REVIEW disposition"
             )
 
-    gap_ids = GAP_RE.findall(gap_text)
-    gap_counts = Counter(gap_ids)
-    for gap_id, count in sorted(gap_counts.items()):
-        if count > 1:
-            errors.append(f"gap assessment: blocker {gap_id} is defined {count} times")
-    expected_gap_ids = {f"GAP-{number:02d}" for number in range(1, len(gap_ids) + 1)}
-    if set(gap_ids) != expected_gap_ids:
-        errors.append("gap assessment: blocker IDs must be unique and contiguous from GAP-01")
-    compliance_index = COMPLIANCE_INDEX.read_text(encoding="utf-8")
-    if f"от {len(gap_ids)}-те оставащи" not in compliance_index:
-        errors.append("docs/compliance/README.md: blocker count is stale")
+    mapping_count = len(rows)
+    gap_text = required_text(GAP_ASSESSMENT, errors, "gap assessment")
+    if gap_text is not None:
+        count_statements = (
+            f"Всички {len(requirement_ids)} controlled requirement groups и {mapping_count} "
+            "candidate source mappings",
+            f"{len(requirement_ids)} controlled requirement groups / {mapping_count} source mappings",
+            f"{len(requirement_ids)}-те primary реда и всички {mapping_count} source-mapping реда",
+        )
+        for statement in count_statements:
+            if statement not in gap_text:
+                errors.append(
+                    "docs/compliance/gap-assessment-2026-07-17.md: missing or stale "
+                    f"controlled count statement {statement!r}"
+                )
+
+        gap_ids = GAP_RE.findall(gap_text)
+        gap_counts = Counter(gap_ids)
+        for gap_id, count in sorted(gap_counts.items()):
+            if count > 1:
+                errors.append(
+                    f"gap assessment: blocker {gap_id} is defined {count} times"
+                )
+        expected_gap_ids = {
+            f"GAP-{number:02d}" for number in range(1, len(gap_ids) + 1)
+        }
+        if set(gap_ids) != expected_gap_ids:
+            errors.append(
+                "gap assessment: blocker IDs must be unique and contiguous from GAP-01"
+            )
+        compliance_index = required_text(
+            COMPLIANCE_INDEX, errors, "compliance index"
+        )
+        if (
+            compliance_index is not None
+            and f"от {len(gap_ids)}-те оставащи" not in compliance_index
+        ):
+            errors.append("docs/compliance/README.md: blocker count is stale")
 
     required_candidate_fields = (
         "requirement_id",
         "norm_class",
         "source_reference",
         "source_clause",
+        "actor",
+        "effective_from",
         "applicability",
         "interpretation",
         "component_id",
@@ -1966,9 +2197,48 @@ def validate_traceability(errors: list[str]) -> None:
             errors.append(f"traceability.csv:{number}: invalid norm_class {row['norm_class']!r}")
         if row["status"] not in STATUSES:
             errors.append(f"traceability.csv:{number}: invalid status {row['status']!r}")
+        review_pairs = (
+            ("legal_reviewer", "legal_reviewed_at"),
+            ("technical_reviewer", "technical_reviewed_at"),
+            ("reviewer", "reviewed_at"),
+        )
+        for reviewer_field, reviewed_at_field in review_pairs:
+            reviewer_value = row[reviewer_field].strip()
+            reviewed_at_value = row[reviewed_at_field].strip()
+            if not reviewed_at_value:
+                continue
+            reviewed_value = parse_iso_date_or_datetime(reviewed_at_value)
+            if reviewed_value is None:
+                errors.append(
+                    f"traceability.csv:{number}: {reviewed_at_field} must be a "
+                    "complete ISO date or RFC 3339 timestamp"
+                )
+            elif (
+                isinstance(reviewed_value, datetime)
+                and reviewed_value.astimezone(timezone.utc)
+                > datetime.now(timezone.utc)
+            ) or (
+                not isinstance(reviewed_value, datetime)
+                and reviewed_value > date.today()
+            ):
+                errors.append(
+                    f"traceability.csv:{number}: {reviewed_at_field} cannot be "
+                    "in the future"
+                )
+            if is_placeholder(reviewer_value):
+                errors.append(
+                    f"traceability.csv:{number}: {reviewed_at_field} requires "
+                    f"{reviewer_field}"
+                )
         if row["status"] in OWNED_CONTROL_STATUSES:
-            for field in ("owner", "component_id", "control_id"):
-                if row[field].strip().upper() in PLACEHOLDER_VALUES:
+            for field in (
+                "actor",
+                "effective_from",
+                "owner",
+                "component_id",
+                "control_id",
+            ):
+                if is_placeholder(row[field]):
                     errors.append(
                         f"traceability.csv:{number}: {row['status']} requires "
                         f"resolved {field}"
@@ -1982,14 +2252,20 @@ def validate_traceability(errors: list[str]) -> None:
                 "control_id",
                 "owner",
             ):
-                if row[field].strip().upper() in PLACEHOLDER_VALUES:
+                if is_placeholder(row[field]):
                     errors.append(
                         f"traceability.csv:{number}: {row['status']} requires "
                         f"resolved {field}"
                     )
         if row["status"] == "NOT_APPLICABLE":
-            for field in ("source_clause", "applicability", "interpretation"):
-                if row[field].strip().upper() in PLACEHOLDER_VALUES:
+            for field in (
+                "source_clause",
+                "actor",
+                "effective_from",
+                "applicability",
+                "interpretation",
+            ):
+                if is_placeholder(row[field]):
                     errors.append(
                         f"traceability.csv:{number}: NOT_APPLICABLE requires resolved {field}"
                     )
@@ -2025,6 +2301,8 @@ def validate_traceability(errors: list[str]) -> None:
         controlled_source_class: str | None = None
         if row["source_reference"].startswith("LAW-EU-"):
             controlled_source_class = "EU-LAW"
+        elif row["source_reference"].startswith("LAW-BG-"):
+            controlled_source_class = "BG-LAW"
         elif row["source_reference"] == "GUIDE-EU-001":
             controlled_source_class = "ARF"
         elif row["source_reference"] == "GUIDE-EU-002":
@@ -2088,26 +2366,34 @@ def validate_traceability(errors: list[str]) -> None:
                 errors,
                 repository_scope="implementation",
             )
+        required_review_pairs: list[tuple[str, str]] = []
+        if row["status"] == "VERIFIED":
+            required_review_pairs.append(
+                ("technical_reviewer", "technical_reviewed_at")
+            )
         if row["status"] in {"COMPLIANT", "NOT_APPLICABLE"}:
+            required_review_pairs.extend(
+                (
+                    ("reviewer", "reviewed_at"),
+                    ("legal_reviewer", "legal_reviewed_at"),
+                    ("technical_reviewer", "technical_reviewed_at"),
+                )
+            )
+        for reviewer_field, reviewed_at_field in required_review_pairs:
             if (
-                row["reviewer"].strip().upper() in PLACEHOLDER_VALUES
-                or not row["reviewed_at"]
+                is_placeholder(row[reviewer_field])
+                or not row[reviewed_at_field].strip()
             ):
                 errors.append(
-                    f"traceability.csv:{number}: {row['status']} requires reviewer and reviewed_at"
+                    f"traceability.csv:{number}: {row['status']} requires "
+                    f"{reviewer_field} and {reviewed_at_field}"
                 )
-            if row["reviewed_at"]:
-                reviewed_date = parse_iso_date_or_datetime(row["reviewed_at"])
-                if reviewed_date is None:
-                    errors.append(
-                        f"traceability.csv:{number}: reviewed_at must be a complete ISO "
-                        "date or RFC 3339 timestamp"
-                    )
-                elif reviewed_date > date.today():
-                    errors.append(
-                        f"traceability.csv:{number}: reviewed_at cannot be in the future"
-                    )
-            if not (row["test_result_uri"] or row["manual_evidence_uri"]):
+        has_evidence = any(
+            row[field].strip()
+            for field in ("test_result_uri", "manual_evidence_uri")
+        )
+        if row["status"] in {"COMPLIANT", "NOT_APPLICABLE"}:
+            if not has_evidence:
                 errors.append(
                     f"traceability.csv:{number}: {row['status']} requires evidence URI"
                 )
@@ -2117,9 +2403,7 @@ def validate_traceability(errors: list[str]) -> None:
                     errors.append(
                         f"traceability.csv:{number}: COMPLIANT requires {gate}=APPROVED"
                     )
-        if row["status"] == "VERIFIED" and not (
-            row["test_result_uri"] or row["manual_evidence_uri"]
-        ):
+        if row["status"] == "VERIFIED" and not has_evidence:
             errors.append(f"traceability.csv:{number}: VERIFIED requires evidence URI")
         for field in ("test_result_uri", "manual_evidence_uri"):
             value = row[field].strip()
@@ -2196,6 +2480,7 @@ def main() -> int:
     validate_controlled_baseline(errors)
     validate_links(errors)
     validate_navigation(errors)
+    validate_docs_section_navigation(errors)
     validate_fences(errors)
     validate_mermaid(errors)
     validate_markdown_tables(errors)
@@ -2249,7 +2534,7 @@ def main() -> int:
         f"Validated {len(markdown_files())} Markdown files, "
         f"{len(set(REQUIREMENT_RE.findall(validated_requirements or '')))} "
         f"requirement groups, {EXPECTED_ACCEPTANCE_COUNT} acceptance scenarios, "
-        f"{EXPECTED_QUESTION_COUNT} decisions, {EXPECTED_CONTRACT_COUNT} contracts, "
+        f"{EXPECTED_QUESTION_COUNT} decision briefs, {EXPECTED_CONTRACT_COUNT} contracts, "
         f"{EXPECTED_JOURNEY_COUNT} journeys, {EXPECTED_SUCCESS_COUNT} readiness "
         f"rollups, {EXPECTED_RISK_COUNT} risks, {mapping_count} source mappings, "
         "controlled baseline files, navigation, links, anchors, tables, fences, "

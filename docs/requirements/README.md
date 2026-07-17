@@ -2,28 +2,28 @@
 
 [← Wiki home](../README.md) · [Acceptance criteria](acceptance-criteria.md)
 
-Тази директория е единственият каноничен и удобен за преглед каталог за 61-те
-controlled requirement group ID. Формулировката и source label-ите се променят
+Тази директория е единственият каноничен и удобен за преглед каталог за 62
+controlled requirement group IDs. Формулировката и source label-ите се променят
 само тук; останалите wiki страници ги цитират по ID.
 
 ## Catalogs
 
 | Catalog | Controlled IDs | Count |
 | --- | --- | ---: |
-| [Wallet](wallet.md) | `WAL-001`–`WAL-027` | 27 |
+| [Wallet](wallet.md) | `WAL-001`–`WAL-028` | 28 |
 | [Services](services.md) | `SRV-001`–`SRV-020` | 20 |
 | [Cross-cutting](cross-cutting.md) | `GOV-001`–`GOV-003`, `DAT-001`, `SEC-001`, `SUP-001`, `OPS-001` | 7 |
 | [Incidents](incidents.md) | `INC-001`–`INC-007` | 7 |
-| **Total** |  | **61** |
+| **Total** |  | **62** |
 
-Validation scenarios are cataloged separately as [`ACC-001`–`ACC-044`](acceptance-criteria.md). Evidence mappings remain in [`docs/evidence/traceability.csv`](../evidence/traceability.csv).
+Validation scenarios are cataloged separately as [`ACC-001`–`ACC-045`](acceptance-criteria.md). Evidence mappings remain in [`docs/evidence/traceability.csv`](../evidence/traceability.csv).
 
 ## Controlled-ID decomposition rule
 
 Domain страниците са design elaboration на тези IDs; думата ТРЯБВА извън
 controlled таблиците не създава скрито untraced requirement.
 
-Тези 61 ID са coarse controlled requirement groups, а не твърдение, че всяка таблична клетка вече е една независимо имплементируема/оценима норма. `WAL-009`, `WAL-024`, `DAT-001`, `SEC-001`, `OPS-001` и всеки друг conjunctive ред се разбиват в child control/requirement IDs в `WP-00`, преди feature задача или parent status над `PLANNED`. Parent може да стане `VERIFIED`/`COMPLIANT` само след всички приложими children. Ако elaboration не може да бъде мапнато без скрит partial status, първо се добавя нов ID/child ID и traceability row.
+Тези 62 ID са coarse controlled requirement groups, а не твърдение, че всяка таблична клетка вече е една независимо имплементируема/оценима норма. `WAL-009`, `WAL-024`, `WAL-028`, `DAT-001`, `SEC-001`, `OPS-001` и всеки друг conjunctive ред се разбиват в child control/requirement IDs в `WP-00`, преди feature задача или parent status над `PLANNED`. Parent може да стане `VERIFIED`/`COMPLIANT` само след всички приложими children. Ако elaboration не може да бъде мапнато без скрит partial status, първо се добавя нов ID/child ID и traceability row.
 
 ## Normative strength
 

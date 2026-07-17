@@ -8,16 +8,17 @@ current working assessment; Git history is the change record.
 
 > **Заключение:** документацията е по-добре структурирана за бъдеща оценка, но
 > проектът **не е оценен като compliant, certified или production-ready**.
-> Всички 61 controlled requirement groups и 123 candidate source mappings са
+> Всички 62 controlled requirement groups и 132 candidate source mappings са
 > `NOT_ASSESSED`, техническият profile е
-> `PENDING`, а implementation и evidence още липсват. Това е engineering gap
-> assessment, не правно становище.
+> `PENDING`, 18 регистрирани sources без trace row са управлявани като
+> `PENDING_REVIEW`, а implementation и evidence още липсват. Това е engineering
+> gap assessment, не правно становище.
 
 ## Текуща maturity картина
 
 ```mermaid
 flowchart LR
-    Sources["Official-source register<br/>наличен"] --> Mapping["61 controlled requirement groups / 123 source mappings<br/>NOT_ASSESSED"]
+    Sources["Official-source register<br/>наличен"] --> Mapping["62 controlled requirement groups / 132 source mappings<br/>NOT_ASSESSED"]
     Mapping --> Profile["Conformance profile<br/>PENDING"]
     Profile --> Build["Implementation<br/>not started"]
     Build --> Evidence["Test evidence<br/>missing"]
@@ -54,7 +55,7 @@ flowchart LR
 | ID | Blocker | Защо блокира | Необходим резултат | Required owner/reviewer role |
 |---|---|---|---|---|
 | <a id="gap-01"></a>`GAP-01` | Български роли и действаща национална рамка | Draft текст не определя production mandate, registrar, supervisor или controllers/processors | Official national source + Q-01 decision + actor/data-controller map | Legal / institution / DPO |
-| <a id="gap-02"></a>`GAP-02` | Clause-level legal review | Seed mapping-ът е candidate interpretation от агенти | Всеки приложим ред да има reviewer, applicability решение и approved interpretation | Legal + technical reviewer |
+| <a id="gap-02"></a>`GAP-02` | Clause-level legal review | Seed mapping-ът е candidate interpretation от агенти; actor/effective date и specialist reviews още не са структурирано приключени | Всеки приложим ред да има resolved actor/effective date, отделни legal и technical reviewers с дати и approved interpretation; всеки unmapped source да има reviewed disposition | Legal + technical reviewer |
 | <a id="gap-03"></a>`GAP-03` | Exact technical profile | OpenID, HAIP, PID Rulebook, SD-JWT VC, TS1/TS3/TS9/TS10, ISO, ETSI, status, crypto options, W2W authentication и ARF Mig_03a representability са pending | Одобрен immutable version set, Q-26/Q-27 decisions и conformance profile | Architecture / security / interop |
 | <a id="gap-04"></a>`GAP-04` | Local verification на candidate releases | Трите recorded candidate commit objects не са в shallow local clones | Controlled fetch/update, local object/tag verification, dependency locks and diff review | Baseline owner |
 | <a id="gap-05"></a>`GAP-05` | Certification scheme и TOE | Evidence scope не може да се самодефинира от проекта | National scheme, CAB liaison, TOE boundary и evidence-format decision | Certification lead / CAB |
@@ -70,34 +71,21 @@ flowchart LR
 decision/risk register-ът показва `UNASSIGNED`, съответният blocker остава
 отворен.
 
-## Status interpretation
-
-```mermaid
-stateDiagram-v2
-    [*] --> NOT_ASSESSED
-    NOT_ASSESSED --> PLANNED: approved mapping + owner
-    PLANNED --> IMPLEMENTED: implementation reference
-    IMPLEMENTED --> VERIFIED: reviewed test evidence
-    VERIFIED --> COMPLIANT: authorised scope-specific review
-    NOT_ASSESSED --> NOT_APPLICABLE: reviewed applicability decision
-    PLANNED --> DEVIATION: approved exception where legally possible
-    IMPLEMENTED --> PLANNED: failed test + finding + remediation
-    IMPLEMENTED --> DEVIATION: independently approved exception
-    DEVIATION --> PLANNED: accepted remediation
-```
-
-`COMPLIANT` е допустим само за точно определено requirement, actor, version,
-environment и temporal scope. Дори всички редове да бъдат `VERIFIED`, това не
-създава автоматично wallet certification, notification или national legal
-authority.
+Каноничният status lifecycle, specialist-review gates и bounded meaning на
+`COMPLIANT` са само в [evidence workspace](../evidence/README.md#статуси). Това
+assessment не ги дублира или предефинира. Дори всички редове да бъдат
+`VERIFIED`, това не създава автоматично wallet certification, notification или
+national legal authority.
 
 ## Следващ контролиран refinement ред
 
 1. `WP-00` decomposition на coarse parent groups до независимо оценими child
    controls, без промяна на source meaning.
-2. Human legal review на [`legal-sources.md`](../../baseline/legal-sources.md),
-   61-те primary реда и всички 123 source-mapping реда в
-   [`traceability.csv`](../evidence/traceability.csv).
+2. Human legal и technical review на 62-те primary реда и всички 132 source-mapping реда в
+   [`traceability.csv`](../evidence/traceability.csv),
+   както и на 18-те `PENDING_REVIEW` source dispositions от
+   [`legal-sources.md`](../../baseline/legal-sources.md) в [evidence
+   workspace](../evidence/README.md#source-coverage-и-disposition).
 3. Q-01/Q-02 decisions и локално проверим immutable technical baseline.
 4. Exact conformance profile за PID, WUA, RP, status/trust, QES и crypto.
 5. DPIA/data inventory и explicit synthetic-to-real-data gate.
