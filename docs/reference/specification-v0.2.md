@@ -255,7 +255,7 @@ Credentials Data Model 1.1. Актуалният ARF 2.9/PID Rulebook изпол
 | J-09 | Второ устройство | Всеки wallet unit има отделни keys/attestations и се управлява/отнема независимо. |
 | J-10 | Upgrade | Нов build има одобрена provenance/measurement; няма downgrade; credential data се мигрира без export на non-exportable keys. |
 | J-11 | Wallet-to-wallet | Capability остава disabled до Q-26. След pin Holder wallet автентикира genuine/non-revoked Verifier wallet по approved TS9 mechanism, Verifier валидира presentation, user одобрява, rate limits важат и двата units записват type-specific result без WIA/KA disclosure. |
-| J-12 | Export/migration | User сваля цялостен migration object с data, attestations, transaction history и configuration; non-exportable keys не напускат secure hardware, а непреносимите credentials се reissue-ват. |
+| J-12 | Export/migration | До `DEC-027` capability-то е disabled, защото observed TS10 `MigrationData` не дава очевиден field за изисквания от ARF Mig_03a metadata fallback при non-device-bound attestation. Одобреният profile ТРЯБВА да запази transaction log, device-bound reissuance metadata без attribute identifiers/values и за всяка non-device-bound attestation — metadata fallback или, само по user choice, пълния transferable credential. Private keys не се export-ват; generic configuration не се представя като част от TS10 schema. |
 | J-13 | Support/report | User достига technical support и може да report-не vulnerability, incident или suspicious RP request, без wallet backend да копира credential payload по подразбиране. |
 
 ### 5.2 Изисквания към портфейла
@@ -271,8 +271,8 @@ Credentials Data Model 1.1. Актуалният ARF 2.9/PID Rulebook изпол
 | WAL-007 | ТРЯБВА | `EU + ARF/TS` | Генерира и управлява един или повече RP-specific pseudonyms без cross-RP linkability по пинования профил; user избира кой регистриран pseudonym да използва, когато има повече от един. |
 | WAL-008 | ТРЯБВА | `EU + ARF + PROJECT` | Блокира нерегистрирана RP, невалиден RP access certificate и downgrade. При registered intended-use/attribute mismatch observed ARF допуска user override след warning; по-строгият project default блокира заявката до отделно одобрен profile/decision и не се представя като ARF минимум. |
 | WAL-009 | ТРЯБВА | `EU + ARF + EUDI-TS + PROJECT` | Съхранява transaction history локално, confidential/integrity-protected, позволява export и не я синхронизира по подразбиране. User може да изтрие всеки transaction дори преди minimum retention period след предупреждение за последиците; автоматично/size-driven изтриване преди срока изисква предварително известяване и export guidance по пинования dashboard profile. |
-| WAL-010 | ТРЯБВА | `EU + ARF/TS + PROJECT` | Показва всички wallet units на user и поддържа незабавен lost-device report, reversible `PROJECT_LOCAL_HOLD` като fail-closed project control и user-requested Wallet Unit revocation. Hold-ът не е ARF suspension state; unit revocation е terminal, а replacement е връзка към нов unit. |
-| WAL-011 | ТРЯБВА | `EU + ARF/TS + PROJECT` | Поддържа rQES чрез сменяем Signature Provider интерфейс; QES enrollment е отделен, изрично иницииран процес. |
+| WAL-010 | ТРЯБВА | `EU + ARF/TS + PROJECT` | Показва всички wallet units на user и поддържа незабавен lost-device report, reversible `PROJECT_LOCAL_HOLD` като fail-closed project control и user-requested Wallet Unit revocation. Wallet Provider автентикира регистрирания user преди да приеме revocation request. Hold-ът не е ARF suspension state; unit revocation е terminal, а replacement е връзка към нов unit. |
+| WAL-011 | ТРЯБВА | `EU + ARF/TS + PROJECT` | Поддържа rQES чрез сменяем Signature Provider интерфейс и поне една configured default qualified signing service; remote flow валидира, че rQSCD е част от qualified service на QTSP, поддържа mandatory PAdES profile, показва потвърден резултат от signature creation и прилага пинования SCAL/ETSI/CSC contract. QES enrollment е отделен, изрично иницииран процес. |
 | WAL-012 | ТРЯБВА | `PROJECT + ARF/TS` | Показва WYSIWYS контекст за подписване: документ/тип, human-readable summary, hash/identifier, QTSP и правен ефект. |
 | WAL-013 | ТРЯБВА | `EU + PROJECT` | Не изпраща credential payload, presentation history или subject identifiers към analytics/crash systems. |
 | WAL-014 | ТРЯБВА | `EU + PROJECT` | Поддържа Bulgarian и English UX и приложимите accessibility изисквания; critical flows са достъпни без color-only cues. |
@@ -284,7 +284,7 @@ Credentials Data Model 1.1. Актуалният ARF 2.9/PID Rulebook изпол
 | WAL-020 | ТРЯБВА | `EU` | Поддържа подаване на report към компетентния орган за защита на данните и пази в transaction history запис за изпратения report. |
 | WAL-021 | ТРЯБВА | `EU + OPEN` | Production profile предоставя на физически лица QES по подразбиране и безплатно; отворени са само funding/entitlement и евентуалната пропорционална граница до непрофесионална употреба, а не самото задължение. Пилотът може да използва sandbox/pre-production QTSP, без да твърди production fulfillment. |
 | WAL-022 | ТРЯБВА | `EU + EUDI-TS` | Предоставя отделен EU Digital Identity Wallet Trust Mark интерфейс с марката, обща certification информация и връзки към актуалния certification status по пинования TS1. Пилотът показва ясен `NOT CERTIFIED / PILOT` state и никога не имитира официалната марка. |
-| WAL-023 | ТРЯБВА | `EU + EUDI-TS` | Поддържа download/export на wallet data, PIDs/attestations, transaction history и user configuration в цялостен migration object към избрано от потребителя хранилище, без export на non-exportable private keys; import/recovery пази provenance и изисква reissuance, когато binding не може да се пренесе сигурно. |
+| WAL-023 | ТРЯБВА | `EU + ARF + EUDI-TS + OPEN` | Migration capability остава disabled до `DEC-027`, защото observed TS10 `MigrationData.listOfCredentials` покрива device-bound metadata, а `nonDeviceBoundCredentials` съдържа full credential и не дава очевидна representation за ARF Mig_03a metadata fallback. Одобреният immutable profile ТРЯБВА да reconcile-не това без proprietary field по подразбиране и да използва JWE с `PBES2-HS256+A128KW` и `A128GCM`: current transaction log; device-bound reissuance metadata без attribute identifiers, attribute values или private keys; и за всяка non-device-bound attestation — същия metadata fallback или, само по user choice, пълния transferable credential. Import проверява integrity/password, пази provenance и reissue-ва metadata-only artefacts. Друг download/export или configuration format е отделен versioned contract, не разширение на TS10 schema. |
 | WAL-024 | ТРЯБВА | `EU + PROJECT` | Предоставя лесно достъпни technical-support, vulnerability, security-incident и suspicious/unlawful-request reporting entry points; показва owner, contact, status и expected response и не включва credential payload без изрична необходимост/consent. |
 | WAL-025 | ТРЯБВА | `EU + ARF/TS` | За QEAA, PuB-EAA и non-qualified EAA извлича и пази embedded disclosure policy, ако има; поддържа поне Annex III политиките „authorised relying parties only“ и „specific root of trust“, оценява ги спрямо RP request/access certificate, показва резултата и дава на user да allow/deny. Не се приписва такава policy на PID без отделна правна/техническа основа. |
 | WAL-026 | ТРЯБВА | `EU + OPEN` | Използването на wallet е доброволно; pilot RP acceptance не поставя неизползващите wallet в неблагоприятно положение и документира поне един достъпен alternative access path. Точната българска процедура остава open до приет national source и Q-01 review; draft не се маркира като `BG-LAW`. |
@@ -293,23 +293,26 @@ Credentials Data Model 1.1. Актуалният ARF 2.9/PID Rulebook изпол
 
 | ID | Компонент | Source class | Изискване |
 |---|---|---|---|
-| SRV-001 | SVC-PID | `EU + EUDI-TS` | Издава PID само след валидни WIA/KA и request proof, successful authoritative-source lookup и policy decision. |
+| SRV-001 | SVC-PID + ADP-REG | `EU + EUDI-TS + PROJECT` | Издава PID само след валидни WIA/KA и request proof, successful versioned authoritative-source lookup през ADP-REG с provenance и policy decision. ADP-REG/versioning са project architecture boundaries, не допълнителни полета, приписани на EU/TS източника. |
 | SRV-002 | SVC-PID | `EU + ARF/TS` | Поддържа ISO/IEC 18013-5 mdoc и пинования SD-JWT VC профил без divergent subject data; legal-to-ARF mapping-ът е versioned и tested. |
 | SRV-003 | SVC-PID | `PROJECT` | Използва idempotent issuance transaction; повторение със същия key не създава второ credential събитие. |
 | SRV-004 | SVC-WP | `EU + ARF + EUDI-TS` | Управлява ARF Wallet Unit states `INSTALLED`/`OPERATIONAL`/`VALID`/`REVOKED`, user account association и издава WIA и KA по пинования TS3; keys на wallet unit не се генерират на сървъра. |
-| SRV-005 | SVC-WP | `EU + ARF/TS + PROJECT` | Осигурява незабавен lost-device report, fail-closed project hold и документиран user-requested terminal revocation flow. Отделно прилага Member-State decision за units при Wallet Solution suspension; не създава нормативен `SUSPENDED` Wallet Unit state. |
+| SRV-005 | SVC-WP | `EU + ARF/TS + PROJECT` | Осигурява незабавен lost-device report, fail-closed project hold и документиран user-requested terminal revocation flow, който автентикира регистрирания user преди приемане на заявката. Отделно прилага Member-State decision за units при Wallet Solution suspension; не създава нормативен `SUSPENDED` Wallet Unit state. |
 | SRV-006 | SVC-WP | `EU` | Предоставя публични, безплатни validation artefacts/endpoints без user tracking. |
-| SRV-007 | SVC-RPREG | `EU + PROJECT` | Регистрира legal identity, intended uses, allowed attributes, contacts, endpoints, access-certificate references и, когато е мандатирано, optional registration-certificate references. Legal-basis reference, controller и retention declaration са `PROJECT` policy extension към Annex I minimum и не се представят като изрични полета на 2025/848. |
-| SRV-008 | SVC-RPREG | `EU` | Публикува human- и machine-readable view; управлява ACTIVE/SUSPENDED/CANCELLED lifecycle; пази registration, certificate-issuance и change records 10 години по 2025/848, чл. 10. |
-| SRV-009 | SVC-TRUST | `EU + ARF` | Публикува подписани, versioned trust lists и notification artefacts; старите версии са архивирани за доказване. |
+| SRV-007 | SVC-RPREG + ADP-RP-ACCESS-CA + ADP-RP-REGCERT-CA | `EU + PROJECT` | Регистрира legal identity, intended uses, allowed attributes, contacts, endpoints, access-certificate references и, когато е мандатирано, optional registration-certificate references през отделните provider adapters. Legal-basis reference, controller и retention declaration са `PROJECT` policy extension към Annex I minimum; registry не държи certificate-provider signing keys. |
+| SRV-008 | SVC-RPREG | `EU + PROJECT` | Публикува human- и machine-readable view; external registry lifecycle използва `REGISTERED`/`SUSPENDED`/`CANCELLED`, включително direct cancellation, а internal `DRAFT`/`REVIEW` са versioned project workflow states. Пази registration, certificate-issuance и change records 10 години по 2025/848, чл. 10. |
+| SRV-009 | SVC-TRUST | `EU + PROJECT` | Консумира и валидира подписаните/versioned Commission trust artefacts и history. Публикува само national/project notification data или mirror artefacts в actor scope-а на одобрената национална роля; project mirror-ът е versioned и archived, но не се представя като изпълнение на Commission-owned `TLPub_03`/`TLPub_05`/`TLPub_08`. |
 | SRV-010 | SVC-STATUS | `EU + PROJECT` | Отговаря без stable subject identifier и без response variation, позволяваща масово проследяване. |
 | SRV-011 | SVC-VAL | `PROJECT` | Валидира QES, credential и wallet evidence по отделни versioned policies и връща машинно четим report, не само boolean. Exact нормативни/standard profiles за трите scopes се пиноват поотделно; generic service не се приписва на несвързана ARF presentation section. |
 | SRV-012 | всички | `EU + PROJECT` | Не записват credential payloads, user consent contents или presentation pairs в operational logs; задължителната локална wallet transaction history не е operational telemetry. |
 | SRV-013 | всички write paths | `PROJECT` | Използват request ID, idempotency key, append-only security audit и four-eyes за privileged admin actions. |
 | SRV-014 | key-bearing services | `PROJECT + CONTRACT` | Използват approved HSM/KMS/TEE профила и договорената assurance граница за конкретната backend гаранция; няма plaintext export на private keys. Wallet-side WUA/WSCD clauses не се използват като blanket evidence за server key custody. |
 | SRV-015 | всички | `PROJECT` | Публикуват OpenAPI/AsyncAPI contracts и backward-compatibility policy. |
-| SRV-016 | SVC-PID + SVC-STATUS | `EU` | Публикуват PID validity/revocation policy; поддържат user-requested и WIA/KA-underlying-status-triggered PID revocation, необратим revocation state и privacy-preserving публичен PID status по 2024/2977. |
-| SRV-017 | SVC-WP + SVC-STATUS + ADP-NOTIF | `EU` | След Wallet Unit revocation Wallet Provider уведомява засегнатия user без забавяне и до 24 часа с ясни причина, последици, оставащи/недостъпни функции и recovery/migration мерки; публикува privacy-preserving Wallet Unit status по пинования profile. Това уведомление не се приписва на PID revocation. |
+| SRV-016 | SVC-PID + SVC-STATUS | `EU` | Публикуват PID validity/revocation policy; поддържат user-requested и mandatory SRV-020 WIA/KA-underlying-status-triggered PID revocation, необратим revocation state и privacy-preserving публичен PID status по 2024/2977. |
+| SRV-017 | SVC-WP + SVC-STATUS + ADP-NOTIF | `EU + ARF` | След Wallet Unit revocation Wallet Provider уведомява засегнатия user без забавяне и до 24 часа с ясни причина, последици, оставащи/недостъпни функции и recovery/migration мерки; задължително използва канал, независим от revoked Wallet Unit, а wallet channel е само допълнителен. Публикува privacy-preserving Wallet Unit status по пинования profile. Това уведомление не се приписва на PID revocation. |
+| SRV-018 | SVC-TLOG | `PROJECT` | Приема privacy-reviewed request-correlated commitments идемпотентно и crash-recoverable; issuance/signing response не е successful преди accepted commitment; публикува signed append-only checkpoints и никога raw PII, identity-derived или low-entropy correlation handle. |
+| SRV-019 | SVC-WIT | `PROJECT` | Независими witnesses проверяват log consistency, co-sign/archive-ват checkpoints и обменят gossip без user identifiers; incompatible checkpoints създават verifiable split-view finding и блокират false-success claim. |
+| SRV-020 | SVC-WP + SVC-PID + SVC-STATUS | `EUDI-TS` | Прилага пинования TS3 privacy/lifecycle contract: WIA TTL под 24 часа и at-most-one issuer/issuance употреба освен одобрен per-issuer reuse; KA и всеки attested key се използват at most once; presented WIA/KA status-maintenance horizon е поне 31 дни; PID Provider проверява WIA и KA status при issuance и след това поне веднъж на всеки 24 часа, докато PID е валиден, и terminally revoke-ва PID, ако което и да е underlying status е revoked. За PID с validity под 24 часа issuance check е достатъчен, освен ако пинованият profile изисква по-честа проверка. |
 
 ### 5.4 Cross-cutting governance, data и assurance изисквания
 
@@ -325,7 +328,7 @@ Credentials Data Model 1.1. Актуалният ARF 2.9/PID Rulebook изпол
 
 Раздели §7–§13 са design elaboration на тези IDs и на `WAL-*`/`SRV-*`/
 `INC-*`; думата ТРЯБВА извън таблиците не създава скрито untraced requirement.
-Тези 57 ID са coarse controlled requirement groups, а не твърдение, че всяка
+Тези 60 ID са coarse controlled requirement groups, а не твърдение, че всяка
 таблична клетка вече е една независимо имплементируема/оценима норма. `WAL-009`,
 `WAL-024`, `DAT-001`, `SEC-001`, `OPS-001` и всеки друг conjunctive ред се
 разбиват в child control/requirement IDs в `WP-00`, преди feature задача или
@@ -367,17 +370,20 @@ Derived claim като `age_over_18=true` ТРЯБВА да се предпоч�
 | APP-IOS | iOS Wallet | EUDI iOS app + wallet libraries; Swift/SwiftUI | encrypted local wallet data и transaction history |
 | SVC-PID | PID Provider | fork/adaptation на `eudi-srv-pid-issuer`; запазва се upstream stack | issuance transaction metadata, без presentation history |
 | SVC-WP | Wallet Provider Service | JVM/Kotlin service по подразбиране | wallet unit state, attestation metadata, revocation state |
-| SVC-RPREG | RP Registry | JVM/Kotlin + relational DB | RP registration, purposes, attribute policy, certificates |
-| SVC-TRUST | Trust Publication | подписани статични artefacts + API | trust entries, versions, signatures |
+| SVC-RPREG | RP Registry | JVM/Kotlin + relational DB | RP registration, purposes, attribute policy и certificate references; няма certificate-provider private keys |
+| SVC-TRUST | Trust Publication | подписани статични artefacts + API | validated Commission inputs и actor-scoped national/project mirrors, versions, signatures |
 | SVC-STATUS | Status Service | stateless/read-optimised API + compact status data | credential/unit status без subject lookup API |
 | SVC-VAL | Validation Service | adapter around mature ETSI/e-signature validation libraries | policy/configuration; report retention по заявена политика |
 | SVC-TLOG | Transparency Service | RFC-9162-class append-only interface; engine replaceable | public commitments/checkpoints; никакъв raw PII |
 | SVC-WIT | Witness/Gossip Service | независима минимална услуга | checkpoints и consistency evidence |
 | ADP-REG | Authentic Source Adapter | отделен adapter за RegiX/ГРАО/МВР/друг източник | краткотраен response cache само ако е разрешен |
+| ADP-RP-ACCESS-CA | RP Access-CA Adapter | provider-neutral contract към отделния access-certificate provider | certificate references и минимални status metadata |
+| ADP-RP-REGCERT-CA | RP Registration-CA Adapter | provider-neutral contract към optional registration-certificate provider | certificate references и минимални status metadata |
 | ADP-QTSP | QTSP Adapter | CSC API v2/ETSI profile adapter | provider config, transaction references, evidence hashes |
-| ADP-NOTIF | Second-channel Notification | provider-neutral adapter | destination token/consent; без document payload |
+| ADP-NOTIF | Notification Adapter | provider-neutral boundary за mandatory independent Wallet Unit revocation notices и optional separately consented QES second channel | destination token/consent; без document payload |
 | PKG-CONTRACTS | Shared Contracts | OpenAPI 3.1, JSON Schema, AsyncAPI | няма runtime data |
 | PKG-TESTKIT | Conformance/Test Kit | fixtures, simulators, negative tests | synthetic data only |
+| PKG-POLICY | Shared Policy Models | versioned intended-use, retention, risk и lifecycle policy schemas | няма runtime data |
 | OPS-PLATFORM | Deployment/Observability | Kubernetes-compatible manifests, Helm, OpenTofu/Terraform, OpenTelemetry | operational metadata без business payload |
 
 ✅ Не се пренаписва upstream компонент само за уеднаквяване на езика. Адаптер или contract boundary е предпочитан пред rewrite.
@@ -407,6 +413,8 @@ Derived claim като `age_over_18=true` ТРЯБВА да се предпоч�
 │   └── witness-service/
 ├── adapters/
 │   ├── authentic-sources/
+│   ├── rp-access-ca/
+│   ├── rp-registration-ca/
 │   ├── qtsp/
 │   └── notifications/
 ├── packages/
@@ -418,6 +426,11 @@ Derived claim като `age_over_18=true` ТРЯБВА да се предпоч�
 │   ├── staging/
 │   ├── pilot/
 │   └── observability/
+├── integration/
+│   ├── presentation/
+│   ├── qes/
+│   ├── recovery-migration-incidents/
+│   └── release/
 └── tools/
     ├── sbom/
     ├── provenance/
@@ -615,7 +628,7 @@ Dashboard-ът:
 | Цел | Какво доказва | Какво не доказва |
 |---|---|---|
 | T-A Binary transparency | кой source/build/measurement е одобрен и разпространен | че самият одобрен код няма vulnerability |
-| T-B Request-correlated issuance | че очаквана issuance/signing операция има immutable commitment | всички паралелни издавания за същото физическо лице |
+| T-B Request-correlated issuance/signing | че очаквана issuance/signing операция има immutable commitment | всички паралелни издавания за същото физическо лице или операции извън наблюдавания flow |
 | T-C Ecosystem accountability | че issuer/QTSP е публикувал договорения тип събитие и checkpoint | правната валидност на събитието или липсата на извънсистемен канал |
 
 ### 8.6 Публичен event commitment
@@ -725,7 +738,9 @@ REQUEST_VALIDATED
 
 - SVC-WP attestation signer и state transition authority;
 - SVC-PID issuance signer/gate;
-- SVC-RPREG certificate signer;
+- SVC-RPREG registry/policy-record signer; access-certificate и optional
+  registration-certificate signing keys са извън него и се достигат само през
+  ADP-RP-ACCESS-CA/ADP-RP-REGCERT-CA contracts;
 - SVC-TLOG checkpoint signer;
 - optional authorization policy layer пред QTSP.
 
@@ -817,7 +832,7 @@ Security incidents се класифицират SEV-1 до SEV-4. Операт�
 | INC-002 | `EU` | При формално Wallet Solution suspension provision и новата activation на solution-а се спират по приложимия incident profile. Issuing Member State взема и записва отделно решение дали associated Wallet Units да бъдат revoked; unit revocation не се извежда автоматично от solution suspension. Решението и мерките се прилагат без неоснователно забавяне и в приложимия 24-часов срок, като сигурната data portability остава налична. |
 | INC-003 | `EU` | За suspension се изпраща ясна информация без неоснователно забавяне и до 24 часа до националните SPOC, Commission, засегнатите users и регистрираните RPs. Payload-ът съдържа поне provider; solution ID/version; detection/effective/suspension times; contacts; breach и compromised-data description; approximate affected users; impacts/user mitigations; remedy, deadline и applicable transition plan. |
 | INC-004 | `EU` | При re-establishment всички получатели на suspension notice се уведомяват без неоснователно забавяне за remedy/re-establishment times, мерки и residual impacts. |
-| INC-005 | `EU` | Ако breach/compromise не е отстранен до 3 месеца от suspension, засегнатата Wallet Solution се оттегля и валидността ѝ се отнема без неоснователно забавяне и до 72 часа след изтичането. Associated Wallet Units се revoke-ват terminal чрез приложимите WIA/KA status механизми и issuer revocation chaining; не се издават нови WIA/KA или units, а сигурната portability се запазва. Краткоживеещ WUA token не се представя като самостоятелен normative lifecycle object. |
+| INC-005 | `EU + EUDI-TS` | Ако breach/compromise не е отстранен до 3 месеца от suspension, засегнатата Wallet Solution се оттегля и валидността ѝ се отнема без неоснователно забавяне и до 72 часа след изтичането. Associated Wallet Units се revoke-ват terminal: всички WIA entries се revoke-ват; KA entries — само по приложимото TS3 compromised-storage/per-KA правило; PID revocation chaining е задължително, а другите attestation issuers следват своята публикувана policy. Не се издават нови WIA/KA или units и сигурната portability се запазва. Краткоживеещ WUA token не се представя като самостоятелен normative lifecycle object. |
 | INC-006 | `EU` | За withdrawal се уведомяват SPOC, Commission, affected users и registered RPs без неоснователно забавяне и до 24 часа с полетата по 2025/847, чл. 9. |
 | INC-007 | `EU` | Информацията до Commission/SPOC се изпраща чрез CIRAS или договорен еквивалент; този път е активен от 07.05.2026 г. |
 
@@ -1054,18 +1069,23 @@ WIA status reference описва Wallet Instance; KA status reference опис�
 WSCD/keystore type или instance според пинованата index option. Token expiry,
 underlying-object revocation и края на status-maintenance периода не се сливат
 в един state. PID Provider проверява temporal validity и двата underlying
-status references и прилага PID revocation chaining по approved issuer policy.
+status references при issuance и след това поне веднъж на всеки 24 часа през
+PID validity. Ако PID validity е под 24 часа, issuance check е достатъчен,
+освен ако пинованият profile не е по-строг. Revoked WIA или KA задължително
+revoke-ва PID; optional issuer policy се отнася само за други attestation
+types и не отслабва TS3 PID chaining.
 
 ### 11.3 RP state machine
 
 ```text
-DRAFT -> REVIEW -> ACTIVE -> SUSPENDED -> ACTIVE
-                              -> CANCELLED
+DRAFT -> REVIEW -> REGISTERED -> SUSPENDED -> REGISTERED
+                    |              |
+                    +--------------+-> CANCELLED
 ```
 
-`DRAFT`/`REVIEW` са project workflow states, а `ACTIVE` е project label за ARF
-`REGISTERED`. External registry artefacts използват пинованите нормативни
-стойности; UI/API mapping-ът е versioned.
+`DRAFT`/`REVIEW` са project workflow states. External registry artefacts и API
+използват пинованото ARF `REGISTERED`; не въвеждат отделен `ACTIVE` normative
+state. Cancellation е допустима директно от `REGISTERED` или `SUSPENDED`.
 
 Всяка промяна на intended use или attribute set създава нов policy version и, когато се издава,
 нов/updated registration certificate. Промяна на legal identity, authentication key, endpoint binding или
@@ -1405,16 +1425,16 @@ TEE integration не блокира ранния functional slice; тя се д�
 | ID | Сценарий | Очакване |
 |---|---|---|
 | ACC-001 | fresh install → Wallet Unit activation → WIA+KA issuance | unit transitions `INSTALLED → OPERATIONAL`; provider/instance mutual authentication and user-authentication setup validate; no civil-identity/LoA claim is inferred |
-| ACC-002 | PID issuance in two formats | attributes match canonical record; both validate |
+| ACC-002 | PID issuance in two formats | authorised authentic-source lookup and its policy/provenance decision validate; attributes match the canonical record; both credential formats validate |
 | ACC-003 | legitimate RP requests age-over-18 | only derived claim disclosed |
 | ACC-004 | RP requests full DOB outside registration | wallet blocks before disclosure |
 | ACC-005 | RP access certificate revoked or RP registration suspended/cancelled | wallet blocks even if endpoint is reachable |
 | ACC-006 | offline presentation with fresh cache | verifier accepts under declared risk policy |
 | ACC-007 | offline presentation with stale cache | verifier warns/rejects according to policy; no false online claim |
-| ACC-008 | lost device | immediate project hold is distinguishable from ARF state; old unit is terminally revoked after confirmation; successor gets new keys/WIA/KA; credentials are reissued only when required or permitted by issuer policy |
-| ACC-009 | QES with valid SAD mapping and project AER | signature, pinned-SCAL SAD verification and detached project evidence validate |
+| ACC-008 | lost device | immediate project hold is distinguishable from ARF state; unauthenticated revocation request is rejected; after registered-user authentication/confirmation the old unit is terminally revoked; successor gets new keys/WIA/KA; credentials are reissued only when required or permitted by issuer policy |
+| ACC-009 | QES mandatory-profile happy path | configured default qualified signing service is available; remote QSCD is verified as part of a qualified QTSP service; mandatory PAdES output, pinned-SCAL SAD verification, detached project AER, result confirmation and final validation all succeed |
 | ACC-010 | replayed/altered AER | SAM/adapter rejects; no signature |
-| ACC-011 | log commit fails | no successful issuance response; transaction recoverable |
+| ACC-011 | log commit fails during issuance or signing | neither issuance nor signing returns a successful final response before `LOG_COMMITMENT_ACCEPTED`; both transaction classes recover without duplicate or unlogged success |
 | ACC-012 | incompatible log checkpoints | witness/gossip alert with verifiable evidence |
 | ACC-013 | operational log inspection | no token, PID attribute, EGN, document or disclosure payload |
 | ACC-014 | dependency/release verification | SBOM/provenance/hash match approved baseline |
@@ -1425,7 +1445,7 @@ TEE integration не блокира ранния functional slice; тя се д�
 | ACC-019 | time-compressed 2025/847 suspension/withdrawal drill | solution-level provision/activation controls, explicit Member-State unit-revocation decision, 24-hour/72-hour/three-month rules, recipients, payload fields, CIRAS package and portability controls validate |
 | ACC-020 | RP access vs registration certificate lifecycle | authentication and intended-use artefacts are not conflated; suspension/cancellation revokes applicable certificates; registrar change records retain 10 years |
 | ACC-021 | Trust Mark interface in pilot and certified fixtures | pilot never displays official mark; certified fixture shows mark, certification information and live status links per pinned TS1 |
-| ACC-022 | export to new wallet fixture | migration object contains data, attestations, transaction history and configuration; no non-exportable private key leaves its boundary |
+| ACC-022 | TS10 export/import to new wallet fixture | before `DEC-027`, the migration capability is disabled and no proprietary representation is emitted; final pass requires an approved immutable profile that reconciles ARF Mig_03a with the exact TS10 schema, uses `PBES2-HS256+A128KW` + `A128GCM`, includes transaction log and device-bound reissuance metadata without attribute identifiers/values, represents each non-device-bound attestation by reissuance metadata or—after user selection—its transferable credential, excludes configuration/private keys, rejects tamper/wrong-password imports and reissues metadata-only artefacts |
 | ACC-023 | support/vulnerability/suspicious-request report | correct owner/contact/status is shown; DPA report is logged; no credential payload is transmitted by default |
 | ACC-024 | both mandatory embedded disclosure policies | authorised-RP and specific-root policies are retrieved, stored and evaluated; user sees outcome and can deny/allow |
 | ACC-025 | pilot RP user declines wallet | documented accessible alternative path remains available without disadvantage |
@@ -1442,23 +1462,25 @@ TEE integration не блокира ранния functional slice; тя се д�
 | ACC-036 | remote/proximity protocol matrix | OpenID4VP with the pinned ISO 18013-7 remote profile and ISO 18013-5 proximity flows pass independently; transport/profile confusion and downgrade are rejected |
 | ACC-037 | WYSIWYS and blind-signing matrix | document/transaction type, canonical human-readable summary, hash/identifier, QTSP, certificate, format, legal effect and expiry are shown; non-renderable payload is refused unless an explicitly approved classified flow applies |
 | ACC-038 | key-boundary and export-negative suite | each guarantee maps to an approved WSCA/WSCD/keystore/HSM/KMS/TEE profile; private-key plaintext/export attempts fail; backup, rotation and revocation preserve the boundary |
-| ACC-039 | PID revocation and status matrix | user-requested and WIA/KA-underlying-status-triggered PID revocation are terminal and public PID status remains privacy-preserving; no Wallet Unit notice obligation is misattributed to this flow |
+| ACC-039 | TS3 privacy, horizon and PID revocation matrix | WIA TTL is below 24 hours and issuer/issuance reuse policy prevents linkability; KA/attested-key reuse fails; WIA/KA status horizons are at least 31 days; PID Provider checks both at issuance and within every subsequent 24-hour window while PID remains valid, with issuance-only sufficient for PID validity below 24 hours unless the pinned profile is stricter; either revocation terminally revokes PID; public PID status remains privacy-preserving |
 | ACC-040 | institutional/service role-separation matrix | incompatible roles, keys, deployment identities, approval groups and audit scopes remain distinct; privileged cross-role actions fail without the named four-eyes decision |
 | ACC-041 | component-manifest completeness | every component manifest contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation fields and all referenced artefacts exist |
 | ACC-042 | synthetic-to-real-data gate | production-like personal fixtures and real source connectors remain blocked until approved inventory, lawful basis, controller/processor map, retention, DPIA and explicit authority are linked; logs contain no prohibited payload/identity hash |
 | ACC-043 | operational resilience suite | backup/restore, key rotation/revocation, rollback, audit continuity and incident/support runbooks meet reviewed RTO/RPO without central wallet-key backup or state/evidence inconsistency |
-| ACC-044 | Wallet Unit revocation notice matrix | after unit revocation the affected user is informed without delay and within 24 hours, in concise accessible plain language, of the reason, consequences, remaining/unavailable functions and recovery/migration measures; published unit status is privacy-preserving |
+| ACC-044 | Wallet Unit revocation notice matrix | after unit revocation the affected user is informed without delay and within 24 hours, in concise accessible plain language, of the reason, consequences, remaining/unavailable functions and recovery/migration measures; the mandatory channel is independent of the revoked Wallet Unit, wallet delivery is supplementary only, and published unit status is privacy-preserving |
 
 ### 14.4 Traceability matrix
 
 `docs/evidence/traceability.csv` съдържа:
 
 ```text
-requirement_id,norm_class,source_reference,source_clause,applicability,interpretation,component_id,control_id,test_id,test_result_uri,manual_evidence_uri,owner,reviewer,reviewed_at,status,deviation_id,notes
+requirement_id,norm_class,source_reference,source_clause,applicability,interpretation,component_id,control_id,implementation_uri,test_id,test_result_uri,manual_evidence_uri,owner,reviewer,reviewed_at,status,deviation_id,notes
 ```
 
-Няма ред `COMPLIANT` без непразни `norm_class`, `source_reference`, `source_clause`, `applicability`,
-test/evidence URI, `reviewer` и `reviewed_at`. `OPEN` допускане не може да има status `COMPLIANT`.
+`IMPLEMENTED`, `VERIFIED` и `COMPLIANT` изискват immutable
+`implementation_uri`; няма ред `COMPLIANT` без непразни `norm_class`,
+`source_reference`, `source_clause`, `applicability`, test/evidence URI,
+`reviewer` и `reviewed_at`. `OPEN` допускане не може да има status `COMPLIANT`.
 
 ### 14.5 Evidence pack
 
@@ -1533,12 +1555,15 @@ Pilot release не се подписва при:
 - mdoc + SD-JWT VC;
 - online + proximity presentation;
 - wallet-to-wallet presentation по approved immutable TS9 profile; Q-26 блокира M5, а capability остава disabled преди решението;
+- TS10 migration/export capability, disabled до Q-27/DEC-027; финалният
+  ACC-022 pass изисква approved immutable profile, който reconcile-ва ARF
+  Mig_03a с exact TS10 schema;
 - един RP registry и минимум две RP use cases;
 - Wallet Solution suspension/withdrawal, Wallet Unit terminal revocation,
   `PROJECT_LOCAL_HOLD` и replacement relation;
 - един real/pre-production QTSP path;
 - one SVC-VAL validation API;
-- binary transparency + request-correlated issuance commitments;
+- binary transparency + request-correlated issuance/signing commitments;
 - complete evidence and operations package.
 
 QEAA pilot, NFC signing и public-ledger anchoring не са MVP blockers.
@@ -1623,6 +1648,7 @@ QEAA pilot, NFC signing и public-ledger anchoring не са MVP blockers.
 | Q-24 | P1 | Как се обработват смърт, настойничество, identity correction и legal incapacity? | manual institutional workflow; no automated assumption | revocation/legal lifecycle |
 | Q-25 | P1 | Къде се хоства production, какви sovereignty/DR constraints важат? | portable Kubernetes-compatible design; deployment unset | operations/TEE/DR |
 | Q-26 | P0 | Как Holder Wallet Unit автентикира genuine, non-revoked Verifier Wallet Unit по TS9? | W2W disabled; WIA/KA са issuance-only; mechanism се избира само чрез approved immutable TS9 profile | wallet-to-wallet |
+| Q-27 | P1 | Как ARF Mig_03a metadata-only fallback за non-device-bound attestation се представя в exact TS10 schema? | migration disabled; не се добавя proprietary field преди approved immutable profile | migration/export |
 
 Подробният decision brief за всеки въпрос е в
 [регистъра на отворените решения](open-questions-v0.2.md).
@@ -1676,20 +1702,21 @@ QEAA pilot, NFC signing и public-ledger anchoring не са MVP blockers.
 | WAL-011–016 | APP-AND, APP-IOS, ADP-QTSP, ADP-NOTIF | ACC-009/010/013/029/030/031/037 |
 | WAL-017–021 | APP-AND, APP-IOS, SVC-PID, ADP-QTSP | ACC-016/017/018/023/028/034 |
 | WAL-022–026 | APP-AND, APP-IOS, SVC-RPREG, ADP-NOTIF | ACC-021/022/023/024/025 |
-| SRV-001–003 | SVC-PID | ACC-002/011/016/033 |
+| SRV-001–003 | SVC-PID, ADP-REG | ACC-002/011/016/033 |
 | SRV-004–006 | SVC-WP, SVC-STATUS, SVC-TRUST | ACC-001/008/019/032 |
-| SRV-007–008 | SVC-RPREG | ACC-020 |
+| SRV-007–008 | SVC-RPREG, ADP-RP-ACCESS-CA, ADP-RP-REGCERT-CA | ACC-020/040 |
 | SRV-009–011 | SVC-TRUST, SVC-STATUS, SVC-VAL | ACC-032 |
 | SRV-012–015 | всички services, PKG-CONTRACTS, OPS | ACC-013/014/033/038 |
 | SRV-016 | SVC-PID, SVC-STATUS | ACC-016/039 |
 | SRV-017 | SVC-WP, SVC-STATUS, ADP-NOTIF | ACC-044 |
-| Incident INC-001–007 | SVC-WP, SVC-STATUS, SVC-TRUST, ADP-NOTIF, OPS | ACC-019 |
+| SRV-018–019 | SVC-TLOG, SVC-WIT, SVC-PID, SVC-WP, ADP-QTSP | ACC-011/012/013 |
+| SRV-020 | SVC-WP, SVC-PID, SVC-STATUS | ACC-039 |
+| Incident INC-001–007 | SVC-WP, SVC-PID, SVC-STATUS, SVC-TRUST, ADP-NOTIF, OPS | ACC-019 |
 | GOV-001–003 | всички repos, governance, CI, OPS | ACC-014/026/033/040/041 |
 | DAT-001 | wallets, services, OPS | ACC-013/018/028/042 |
 | SEC-001 | всички components, verification, security | ACC-035 |
 | SUP-001 | всички repos, CI, release engineering | ACC-014/026 |
 | OPS-001 | OPS, stateful services, runbooks | ACC-015/019/023/043 |
-| Transparency §8 | SVC-TLOG, SVC-WIT, wallets | ACC-011/012 |
 | Supply chain §9.6 | всички repos, CI, OPS | ACC-014 |
 
 ## Приложение B — Release profile checklist

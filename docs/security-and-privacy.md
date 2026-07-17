@@ -97,7 +97,7 @@ test flows използват synthetic identities и synthetic source records.
 | Цел | Доказва | Не доказва |
 |---|---|---|
 | Binary transparency | одобрен release/measurement е публикуван | че потребителят изпълнява точно този build без attestation |
-| Request-correlated issuance | конкретна наблюдавана заявка има commitment/receipt | че няма друго паралелно издаване |
+| Request-correlated issuance/signing | конкретна наблюдавана issuance или signing заявка има commitment/receipt | че няма друго паралелно издаване или неподписана/неотчетена операция извън наблюдавания flow |
 | Identity-wide detection | всяко издаване за една legal identity се открива | остава нерешено без privacy-safe design по Q-08 |
 
 Log-gating и witnesses правят omission/equivocation откриваеми в определения

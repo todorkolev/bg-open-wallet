@@ -41,6 +41,7 @@ sequenceDiagram
     participant Id as PID identification / LoA High
     participant WP as Wallet Provider
     participant PID as PID Provider
+    participant A as Authentic Source Adapter
     participant Src as Authentic Source
     participant Log as Transparency Log
 
@@ -56,8 +57,10 @@ sequenceDiagram
     W->>PID: OpenID4VCI + proof + WIA/KA
     PID->>Id: Approved PID subject identification/delivery route
     Id-->>PID: LoA High assurance inputs
-    PID->>Src: Canonical PID lookup
-    Src-->>PID: Authoritative attributes
+    PID->>A: Versioned canonical PID lookup contract
+    A->>Src: Authorised source query
+    Src-->>A: Authoritative attributes + provenance
+    A-->>PID: Validated canonical response
     PID->>Log: Request-correlated commitment
     Log-->>PID: Signed receipt
     PID-->>W: mdoc / SD-JWT VC + receipt reference
@@ -83,15 +86,20 @@ sequenceDiagram
     actor U as Потребител
     participant RP as Relying Party
     participant W as Wallet
-    participant Cert as RP Certificate Providers
+    participant AccessCA as RP Access-Certificate Provider
+    participant RegCertCA as Optional RP Registration-Certificate Provider
     participant Reg as RP Registry
     participant Trust as Trust + Status
 
     RP->>W: Signed OpenID4VP request
-    W->>Cert: Validate RP access certificate
-    Cert-->>W: Certificate status and legal identity
+    W->>AccessCA: Validate RP access certificate
+    AccessCA-->>W: Authentication-certificate status and legal identity
     W->>Reg: Validate registry state, intended use и attribute policy
     Reg-->>W: Registration decision
+    opt Registration certificate is supplied or required by profile
+        W->>RegCertCA: Validate optional registration certificate
+        RegCertCA-->>W: Certificate status + registered intended use/attributes
+    end
     W->>Trust: Validate issuer/status/freshness
     Trust-->>W: Validation result
     W->>U: RP identity, purpose, retention и exact attributes
@@ -110,10 +118,10 @@ overasking или downgrade преди disclosure.
 stateDiagram-v2
     [*] --> DRAFT
     DRAFT --> REVIEW: подадена регистрация
-    REVIEW --> ACTIVE: одобрени policy и certificates
-    ACTIVE --> SUSPENDED: incident или policy breach
-    SUSPENDED --> ACTIVE: разрешен review
-    ACTIVE --> CANCELLED: окончателно прекратяване
+    REVIEW --> REGISTERED: одобрени policy и certificates
+    REGISTERED --> SUSPENDED: incident или policy breach
+    SUSPENDED --> REGISTERED: разрешен review
+    REGISTERED --> CANCELLED: окончателно прекратяване
     SUSPENDED --> CANCELLED: окончателно прекратяване
     CANCELLED --> [*]
 ```
@@ -149,6 +157,7 @@ sequenceDiagram
     participant W as Wallet
     participant A as QTSP Adapter
     participant Q as QTSP SAM / rQSCD
+    participant Log as Transparency Log
     participant V as Validation Service
 
     RP->>W: DTBS/R + human-readable context
@@ -156,9 +165,13 @@ sequenceDiagram
     U->>W: Изрично потвърждение
     W->>W: Device-signs transaction-bound project AER
     W->>A: CSC request + AER + pinned SAD/SCAL inputs
+    A->>Log: Prepare request-correlated signing commitment
+    Log-->>A: LOG_COMMITMENT_ACCEPTED
     A->>Q: Verify mapped SAD/authorization evidence
     Q-->>A: QES + timestamp data
-    A-->>W: Signature + detached evidence reference
+    A->>Log: Finalize artifact hash
+    Log-->>A: Signed receipt
+    A-->>W: Signature + detached evidence + log receipt
     W->>V: Validate signature, certificate, timestamp и evidence
     V-->>W: Validation report
     W-->>RP: Signature result
@@ -168,7 +181,8 @@ Bearer-only activation и signing без валидно SAD по пинован�
 недопустими. AER е проектен, transaction-bound evidence object; той не е SAD,
 не го заменя и не доказва interoperability, докато mapping-ът и verification
 contract не бъдат пиновани по Q-20. Detached AER package е проектният fallback
-за audit/evidence до това решение.
+за audit/evidence до това решение. Successful signature result не се връща
+преди `LOG_COMMITMENT_ACCEPTED`.
 
 ## Credential lifecycle
 
@@ -188,17 +202,38 @@ status. WIA/KA също не използват тази диаграма: token
 Instance/WSCD/keystore revocation status и status-maintenance horizon са
 отделни dimensions. Local credential deletion не променя issuer status.
 
+## Migration/export gate
+
+```mermaid
+flowchart LR
+    Request[User requests migration/export] --> Gate{"DEC-027 + immutable ARF/TS10 profile approved?"}
+    Gate -->|no| Disabled[Capability remains disabled]
+    Gate -->|yes| Export[Create TS10 JWE Migration Object]
+    Export --> Choice{"Non-device-bound attestation choice"}
+    Choice -->|metadata fallback| Reissue[Reissue on the new Wallet Unit]
+    Choice -->|explicit full-transfer choice| Restore[Restore transferable credential]
+    Profile[ARF Mig_03a + exact TS10 schema] --> Gate
+```
+
+Преди `DEC-027` wallet не export-ва proprietary approximation. Final
+`ACC-022` pass изисква approved exact representation и negative tests за
+tamper, wrong password, downgrade и неразрешено включване на attribute
+identifiers/values или private keys.
+
 ## Поведение при lost device
 
 1. Потребителят report-ва стария unit; системата прилага незабавен
    `PROJECT_LOCAL_HOLD`, без да го нарича Wallet Unit suspension.
-2. След потвърждение Wallet Provider terminally revoke-ва стария unit.
+2. Wallet Provider автентикира регистрирания user преди да приеме заявката за
+   revocation; след потвърждение terminally revoke-ва стария unit.
 3. Старите device keys остават неизвличаеми и не се прехвърлят.
 4. Новото устройство преминава нова Wallet Unit activation; PID subject
    identification/activation остава отделен LoA High flow.
 5. Издават се нови unit keys/WIA/KA; credentials се revoke/reissue-ват
    само според policy на съответния issuer.
 6. QES enrollment/entitlement се обработва отделно от wallet recovery.
+7. Revocation notice-ът използва канал, независим от стария Wallet Unit; самият
+   wallet може да е само допълнителен канал.
 
 Подробните flow contracts са в
 [§11 на спецификацията](reference/specification-v0.2.md#11-жизнени-цикли-и-ключови-потоци).

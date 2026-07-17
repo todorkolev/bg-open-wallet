@@ -12,6 +12,7 @@ import sys
 import tomllib
 import unicodedata
 from collections import Counter
+from datetime import date
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -19,6 +20,11 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = ROOT / "docs/reference/specification-v0.2.md"
 TRACEABILITY = ROOT / "docs/evidence/traceability.csv"
+GAP_ASSESSMENT = ROOT / "docs/compliance/gap-assessment-2026-07-17.md"
+COMPLIANCE_INDEX = ROOT / "docs/compliance/README.md"
+EXCEPTIONS = ROOT / "baseline/exceptions.md"
+UPSTREAM_INDEX = ROOT / "docs/upstream-repositories.md"
+BASELINE_INDEX = ROOT / "baseline/README.md"
 
 EXPECTED_BASELINE = (
     "baseline/legal-sources.md",
@@ -37,6 +43,7 @@ TRACEABILITY_FIELDS = (
     "interpretation",
     "component_id",
     "control_id",
+    "implementation_uri",
     "test_id",
     "test_result_uri",
     "manual_evidence_uri",
@@ -70,6 +77,33 @@ STATUSES = {
     "DEVIATION",
 }
 
+IMPLEMENTATION_STATUSES = {"IMPLEMENTED", "VERIFIED", "COMPLIANT"}
+OWNED_CONTROL_STATUSES = {
+    "PLANNED",
+    "IMPLEMENTED",
+    "VERIFIED",
+    "COMPLIANT",
+    "DEVIATION",
+}
+
+EXCEPTION_FIELDS = (
+    "ID",
+    "Requirement/source",
+    "Scope",
+    "Owner",
+    "Expires",
+    "Compensating control",
+    "Evidence",
+    "Architecture approval",
+    "Security approval",
+    "Privacy/DPO approval",
+    "Legal approval",
+    "Certification approval",
+    "Status",
+)
+
+SAFE_ARTIFACT_URI_SCHEMES = {"https", "urn", "oci"}
+
 PROVENANCE_CLASSES = {
     "EU": {"EU-LAW"},
     "BG": {"BG-LAW"},
@@ -101,13 +135,38 @@ SOURCE_RE = re.compile(
     r"^\|\s*`((?:LAW-EU|GUIDE-EU|BG-DRAFT)-\d{3})`\s*\|", re.MULTILINE
 )
 FENCE_RE = re.compile(r"^\s*(```+|~~~+)([^\n]*)$", re.MULTILINE)
+GAP_RE = re.compile(r"^\|\s*`(GAP-\d{2})`\s*\|", re.MULTILINE)
+MERMAID_DIRECTIVES = {
+    "flowchart",
+    "gantt",
+    "graph",
+    "mindmap",
+    "sequenceDiagram",
+    "stateDiagram-v2",
+}
 
 
 def markdown_files() -> list[Path]:
-    files = [ROOT / "README.md"]
+    files = [ROOT / "README.md", ROOT / "upstream/README.md"]
     files.extend((ROOT / "docs").rglob("*.md"))
     files.extend((ROOT / "baseline").rglob("*.md"))
     return sorted(path for path in files if path.is_file())
+
+
+def authored_text_files() -> list[Path]:
+    files = markdown_files()
+    files.extend(
+        (
+            ROOT / ".gitmodules",
+            ROOT / ".github/workflows/docs.yml",
+            ROOT / "baseline/eu-digital-identity-wallet-repositories.json",
+            ROOT / "baseline/versions.lock",
+            ROOT / "docs/evidence/traceability.csv",
+            ROOT / "scripts/check-docs",
+            ROOT / "scripts/upstreams",
+        )
+    )
+    return sorted(set(path for path in files if path.is_file()))
 
 
 def strip_fenced_blocks(text: str) -> str:
@@ -201,6 +260,204 @@ def validate_fences(errors: list[str]) -> None:
             errors.append(f"{path.relative_to(ROOT)}:{open_line}: unclosed code fence")
 
 
+def validate_mermaid(errors: list[str]) -> None:
+    """Catch empty or mistyped Mermaid blocks before GitHub has to render them."""
+
+    for path in markdown_files():
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for index, line in enumerate(lines):
+            if not re.match(r"^\s*```mermaid\s*$", line):
+                continue
+            first_content = ""
+            for candidate in lines[index + 1 :]:
+                stripped = candidate.strip()
+                if stripped.startswith("```"):
+                    break
+                if stripped:
+                    first_content = stripped.split(maxsplit=1)[0]
+                    break
+            if not first_content:
+                errors.append(
+                    f"{path.relative_to(ROOT)}:{index + 1}: empty Mermaid block"
+                )
+            elif first_content not in MERMAID_DIRECTIVES:
+                errors.append(
+                    f"{path.relative_to(ROOT)}:{index + 2}: unsupported Mermaid "
+                    f"directive {first_content!r}"
+                )
+
+
+def validate_text_format(errors: list[str]) -> None:
+    """Apply a repository-wide text policy, including committed CI content."""
+
+    for path in authored_text_files():
+        content = path.read_bytes()
+        relative = path.relative_to(ROOT)
+        if b"\x00" in content:
+            errors.append(f"{relative}: NUL byte in project-authored text file")
+            continue
+        if content and not content.endswith(b"\n"):
+            errors.append(f"{relative}: missing final newline")
+        text = content.decode("utf-8", errors="replace")
+        if "\ufffd" in text:
+            errors.append(f"{relative}: invalid UTF-8")
+        for number, line in enumerate(text.splitlines(), 1):
+            suffix_match = re.search(r"[ \t]+$", line)
+            if not suffix_match:
+                continue
+            suffix = suffix_match.group(0)
+            # Exactly two spaces are a deliberate CommonMark hard break.
+            if path.suffix.lower() == ".md" and suffix == "  ":
+                continue
+            errors.append(f"{relative}:{number}: disallowed trailing whitespace")
+
+
+def git_output(arguments: list[str], errors: list[str], context: str) -> str | None:
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), *arguments],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        detail = result.stderr.strip() or result.stdout.strip() or "unknown Git error"
+        errors.append(f"{context}: {detail}")
+        return None
+    return result.stdout
+
+
+def normalized_repository_url(value: str) -> str:
+    return value.removesuffix(".git").rstrip("/")
+
+
+def front_matter_value(path: Path, key: str) -> str:
+    text = path.read_text(encoding="utf-8")
+    if not text.startswith("---\n"):
+        return ""
+    end = text.find("\n---\n", 4)
+    if end == -1:
+        return ""
+    match = re.search(rf"^{re.escape(key)}:\s*(.+?)\s*$", text[4:end], re.MULTILINE)
+    return match.group(1).strip('"\'') if match else ""
+
+
+def toml_top_level_value(path: Path, key: str) -> str:
+    try:
+        with path.open("rb") as handle:
+            value = tomllib.load(handle).get(key, "")
+    except (OSError, tomllib.TOMLDecodeError):
+        return ""
+    return value if isinstance(value, str) else ""
+
+
+def markdown_table_cells(line: str) -> list[str]:
+    if not line.startswith("|") or not line.endswith("|"):
+        return []
+    return [cell.strip() for cell in line.strip("|").split("|")]
+
+
+def validate_controlled_document_source(
+    value: str, number: int, errors: list[str]
+) -> None:
+    """Require a project-controlled source below docs/ or baseline/."""
+
+    parts = Path(value).parts
+    if not parts or parts[0] not in {"docs", "baseline"}:
+        errors.append(
+            f"traceability.csv:{number}: source_reference must be a controlled "
+            "docs/ or baseline/ file"
+        )
+        return
+    source_path = (ROOT / value).resolve()
+    controlled_root = (ROOT / parts[0]).resolve()
+    try:
+        source_path.relative_to(controlled_root)
+    except ValueError:
+        errors.append(
+            f"traceability.csv:{number}: source path escapes {parts[0]}/ "
+            f"{value!r}"
+        )
+        return
+    if not source_path.is_file():
+        errors.append(
+            f"traceability.csv:{number}: missing controlled source file {value!r}"
+        )
+
+
+def validate_artifact_uri(
+    value: str,
+    field: str,
+    number: int,
+    errors: list[str],
+    *,
+    require_file: bool,
+) -> None:
+    """Validate a repository-relative or explicitly allowed artefact URI."""
+
+    if value == "PENDING" or any(char.isspace() for char in value):
+        errors.append(f"traceability.csv:{number}: invalid {field}")
+        return
+
+    parsed = urlsplit(value)
+    scheme = parsed.scheme.lower()
+    if not scheme:
+        if parsed.netloc or not parsed.path:
+            errors.append(f"traceability.csv:{number}: invalid repository {field}")
+            return
+        artifact_path = (ROOT / unquote(parsed.path)).resolve()
+        try:
+            artifact_path.relative_to(ROOT)
+        except ValueError:
+            errors.append(f"traceability.csv:{number}: {field} escapes repository")
+            return
+        exists = artifact_path.is_file() if require_file else artifact_path.exists()
+        if not exists:
+            errors.append(
+                f"traceability.csv:{number}: missing repository artefact {value!r}"
+            )
+        return
+
+    if scheme not in SAFE_ARTIFACT_URI_SCHEMES:
+        errors.append(
+            f"traceability.csv:{number}: unsafe {field} scheme {scheme!r}"
+        )
+        return
+    if scheme == "https":
+        if not parsed.hostname or parsed.username or parsed.password:
+            errors.append(f"traceability.csv:{number}: malformed HTTPS {field}")
+            return
+        immutable_https = any(
+            (
+                re.search(r"/commit/[0-9a-fA-F]{40}(?:/|$)", parsed.path),
+                re.search(r"/(?:runs|artifacts)/[0-9]+(?:/|$)", parsed.path),
+                re.search(
+                    r"(?:sha256[:=/]|@sha256:)[0-9a-fA-F]{64}(?:[^0-9a-fA-F]|$)",
+                    value,
+                ),
+            )
+        )
+        if not immutable_https:
+            errors.append(
+                f"traceability.csv:{number}: HTTPS {field} lacks an immutable "
+                "commit, digest, run ID, or artifact ID"
+            )
+    elif scheme == "urn":
+        if not re.fullmatch(r"urn:sha256:[0-9a-fA-F]{64}", value):
+            errors.append(
+                f"traceability.csv:{number}: {field} URN must be urn:sha256:<digest>"
+            )
+    elif scheme == "oci":
+        if (
+            not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or not re.search(r"@sha256:[0-9a-fA-F]{64}$", parsed.path)
+        ):
+            errors.append(
+                f"traceability.csv:{number}: {field} OCI reference must be digest-pinned"
+            )
+
+
 def validate_controlled_baseline(errors: list[str]) -> None:
     lock_path = ROOT / "baseline/versions.lock"
     try:
@@ -235,6 +492,9 @@ def validate_controlled_baseline(errors: list[str]) -> None:
         errors.append("baseline/versions.lock: catalog digest is stale")
 
     repositories = catalog.get("repositories", [])
+    if not isinstance(repositories, list):
+        errors.append(f"{catalog_relative}: repositories must be a JSON array")
+        return
     declared_count = catalog.get("repository_count")
     locked_count = workspace.get("catalog_repository_count")
     if declared_count != len(repositories) or locked_count != len(repositories):
@@ -242,21 +502,490 @@ def validate_controlled_baseline(errors: list[str]) -> None:
             "baseline catalog count mismatch: "
             f"json={declared_count!r}, lock={locked_count!r}, actual={len(repositories)}"
         )
-    catalog_paths = {item.get("path") for item in repositories}
+    discovered_at = catalog.get("discovered_at")
+    if not isinstance(discovered_at, str) or not discovered_at:
+        errors.append(f"{catalog_relative}: discovered_at is missing")
+    if workspace.get("catalog_discovered_at") != discovered_at:
+        errors.append(
+            "baseline/versions.lock: catalog_discovered_at does not match catalog"
+        )
+    catalog_by_path: dict[str, dict[str, object]] = {}
+    catalog_names: Counter[str] = Counter()
+    organization = catalog.get("organization")
+    if organization != "eu-digital-identity-wallet":
+        errors.append(f"{catalog_relative}: unexpected organization {organization!r}")
+    for index, item in enumerate(repositories, 1):
+        prefix = f"{catalog_relative} repositories[{index}]"
+        if not isinstance(item, dict):
+            errors.append(f"{prefix}: entry must be a JSON object")
+            continue
+        for field in ("name", "path", "url", "html_url", "default_branch"):
+            if not isinstance(item.get(field), str) or not item[field].strip():
+                errors.append(f"{prefix}: missing {field}")
+        path = item.get("path")
+        name = item.get("name")
+        if isinstance(name, str):
+            catalog_names[name] += 1
+        if not isinstance(path, str) or not path:
+            continue
+        expected_path = f"upstream/eu-digital-identity-wallet/{name}"
+        expected_html_url = f"https://github.com/eu-digital-identity-wallet/{name}"
+        if path != expected_path:
+            errors.append(f"{prefix}: path does not match repository name")
+        if item.get("html_url") != expected_html_url:
+            errors.append(f"{prefix}: html_url is outside the controlled organization")
+        if item.get("url") != f"{expected_html_url}.git":
+            errors.append(f"{prefix}: clone URL is outside the controlled organization")
+        if path in catalog_by_path:
+            errors.append(f"{prefix}: duplicate path {path!r}")
+        else:
+            catalog_by_path[path] = item
+        resolved = (ROOT / path).resolve()
+        try:
+            resolved.relative_to(ROOT / "upstream/eu-digital-identity-wallet")
+        except ValueError:
+            errors.append(f"{prefix}: path is outside the controlled upstream directory")
+    for name, count in sorted(catalog_names.items()):
+        if count > 1:
+            errors.append(f"{catalog_relative}: duplicate repository name {name!r}")
+
+    upstream_text = UPSTREAM_INDEX.read_text(encoding="utf-8")
+    expected_count_statements = (
+        f"> **Публични repositories:** {len(repositories)}",
+        f"root(({len(repositories)} repositories))",
+        f"# Проверява всички {len(repositories)} URL/branch/gitlink/worktree записи",
+    )
+    for statement in expected_count_statements:
+        if statement not in upstream_text:
+            errors.append(
+                "docs/upstream-repositories.md: missing or stale catalog count "
+                f"statement {statement!r}"
+            )
+    expected_snapshot_statement = f"> **Catalog snapshot:** `{discovered_at}`"
+    if expected_snapshot_statement not in upstream_text:
+        errors.append(
+            "docs/upstream-repositories.md: catalog snapshot timestamp is stale"
+        )
+    baseline_text = BASELINE_INDEX.read_text(encoding="utf-8")
+    expected_baseline_snapshot = (
+        f"Catalog snapshot на {len(repositories)} публични upstream repositories "
+        f"към `{discovered_at}`"
+    )
+    if expected_baseline_snapshot not in baseline_text:
+        errors.append("baseline/README.md: catalog count or timestamp is stale")
+
+    catalog_start = "<!-- catalog:start -->"
+    catalog_end = "<!-- catalog:end -->"
+    if upstream_text.count(catalog_start) != 1 or upstream_text.count(catalog_end) != 1:
+        errors.append(
+            "docs/upstream-repositories.md: catalog markers must occur exactly once"
+        )
+    elif all(isinstance(item, dict) for item in repositories):
+        def catalog_cell(value: object) -> str:
+            if value is None:
+                return "—"
+            return str(value).replace("\n", " ").replace("|", r"\|")
+
+        expected_table = [
+            "| Repository | Purpose | Language | Branch | Status | Size (KiB) | Local |",
+            "|---|---|---|---|---|---:|---|",
+        ]
+        for item in repositories:
+            if item.get("archived") is True:
+                repository_status = "archived"
+            elif item.get("fork") is True:
+                repository_status = f"fork of `{catalog_cell(item.get('parent'))}`"
+            else:
+                repository_status = "active"
+            expected_table.append(
+                f"| [{catalog_cell(item.get('name'))}]"
+                f"({catalog_cell(item.get('html_url'))}) | "
+                f"{catalog_cell(item.get('description'))} | "
+                f"{catalog_cell(item.get('language'))} | "
+                f"`{catalog_cell(item.get('default_branch'))}` | "
+                f"{repository_status} | {catalog_cell(item.get('size_kib'))} | "
+                f"[code](../{catalog_cell(item.get('path'))}) |"
+            )
+        rendered_table = (
+            upstream_text.split(catalog_start, 1)[1]
+            .split(catalog_end, 1)[0]
+            .strip("\n")
+            .splitlines()
+        )
+        if rendered_table != expected_table:
+            mismatch = next(
+                (
+                    index
+                    for index, (actual, expected) in enumerate(
+                        zip(rendered_table, expected_table, strict=False), 1
+                    )
+                    if actual != expected
+                ),
+                min(len(rendered_table), len(expected_table)) + 1,
+            )
+            errors.append(
+                "docs/upstream-repositories.md: rendered catalog differs from JSON "
+                f"at table line {mismatch}"
+            )
+
+    gitmodules_output = git_output(
+        [
+            "config",
+            "--file",
+            str(ROOT / ".gitmodules"),
+            "--get-regexp",
+            r"^submodule\..*\.(path|url|branch|shallow|update)$",
+        ],
+        errors,
+        ".gitmodules cannot be read",
+    )
+    modules_by_name: dict[str, dict[str, str]] = {}
+    if gitmodules_output is not None:
+        for line in gitmodules_output.splitlines():
+            try:
+                key, value = line.split(maxsplit=1)
+            except ValueError:
+                errors.append(f".gitmodules: malformed git-config output {line!r}")
+                continue
+            match = re.fullmatch(
+                r"submodule\.(.+)\.(path|url|branch|shallow|update)", key
+            )
+            if not match:
+                errors.append(f".gitmodules: unexpected key {key!r}")
+                continue
+            name, field = match.groups()
+            module = modules_by_name.setdefault(name, {})
+            if field in module:
+                errors.append(f".gitmodules: duplicate {field} for submodule {name!r}")
+            module[field] = value
+
+    modules_by_path: dict[str, dict[str, str]] = {}
+    for name, module in modules_by_name.items():
+        for field in ("path", "url", "branch", "shallow", "update"):
+            if not module.get(field):
+                errors.append(f".gitmodules: submodule {name!r} is missing {field}")
+        path = module.get("path")
+        if path:
+            if name != path:
+                errors.append(
+                    f".gitmodules: section name {name!r} must equal path {path!r}"
+                )
+            if path in modules_by_path:
+                errors.append(f".gitmodules: duplicate path {path!r}")
+            modules_by_path[path] = module
+
+    catalog_paths = set(catalog_by_path)
+    module_paths = set(modules_by_path)
+    for path in sorted(catalog_paths - module_paths):
+        errors.append(f".gitmodules: missing catalog path {path!r}")
+    for path in sorted(module_paths - catalog_paths):
+        errors.append(f".gitmodules: path is absent from catalog: {path!r}")
+    for path in sorted(catalog_paths & module_paths):
+        item = catalog_by_path[path]
+        module = modules_by_path[path]
+        if module.get("url") != item.get("url"):
+            errors.append(f".gitmodules: URL mismatch for {path}")
+        if module.get("branch") != item.get("default_branch"):
+            errors.append(f".gitmodules: branch mismatch for {path}")
+        if module.get("shallow") != "true":
+            errors.append(f".gitmodules: shallow must be true for {path}")
+        if module.get("update") != "checkout":
+            errors.append(f".gitmodules: update must be checkout for {path}")
+
+    index_output = git_output(
+        ["ls-files", "--stage"], errors, "Git index cannot be read"
+    )
+    gitlinks: dict[str, str] = {}
+    if index_output is not None:
+        for line in index_output.splitlines():
+            match = re.match(r"^(\d{6}) ([0-9a-f]{40}) \d+\t(.+)$", line)
+            if not match:
+                continue
+            mode, commit, path = match.groups()
+            if mode == "160000":
+                gitlinks[path] = commit
+        gitlink_paths = set(gitlinks)
+        for path in sorted(catalog_paths - gitlink_paths):
+            errors.append(f"Git index: catalog path is not a gitlink: {path!r}")
+        for path in sorted(gitlink_paths - catalog_paths):
+            errors.append(f"Git index: unregistered gitlink: {path!r}")
+
+    upstream_ids: Counter[str] = Counter()
+    upstream_paths: Counter[str] = Counter()
     for index, upstream in enumerate(lock.get("upstream", []), 1):
         prefix = f"baseline/versions.lock upstream[{index}]"
-        for field in ("id", "path", "source_class", "observed_commit", "usage"):
+        for field in (
+            "id",
+            "repository",
+            "path",
+            "source_class",
+            "observed_commit",
+            "observed_commit_url",
+            "usage",
+        ):
             if not upstream.get(field):
                 errors.append(f"{prefix}: missing {field}")
-        if upstream.get("path") not in catalog_paths:
+        upstream_ids[upstream.get("id", "")] += 1
+        upstream_paths[upstream.get("path", "")] += 1
+        path = upstream.get("path")
+        if path not in catalog_paths:
             errors.append(f"{prefix}: path is not in the controlled catalog")
-        if not re.fullmatch(r"[0-9a-f]{40}", upstream.get("observed_commit", "")):
+        observed_commit = upstream.get("observed_commit", "")
+        if not re.fullmatch(r"[0-9a-f]{40}", observed_commit):
             errors.append(f"{prefix}: observed_commit is not a full Git SHA")
+        elif path in gitlinks and observed_commit != gitlinks[path]:
+            errors.append(f"{prefix}: observed_commit does not match the Git gitlink")
+        repository_value = upstream.get("repository", "")
+        repository = repository_value if isinstance(repository_value, str) else ""
+        repository_url = normalized_repository_url(repository)
+        if path in catalog_by_path:
+            catalog_repository = str(catalog_by_path[path].get("html_url", ""))
+            if repository_url != normalized_repository_url(catalog_repository):
+                errors.append(f"{prefix}: repository URL does not match the catalog")
+        observed_url = upstream.get("observed_commit_url", "")
+        expected_observed_url = f"{repository_url}/commit/{observed_commit}"
+        if observed_url != expected_observed_url:
+            errors.append(
+                f"{prefix}: observed_commit_url must be the exact repository commit URL"
+            )
+        candidate_commit = upstream.get("candidate_release_commit")
+        if candidate_commit:
+            if not re.fullmatch(r"[0-9a-f]{40}", candidate_commit):
+                errors.append(f"{prefix}: candidate_release_commit is not a full Git SHA")
+            candidate_url = upstream.get("candidate_release_commit_url", "")
+            expected_candidate_url = f"{repository_url}/commit/{candidate_commit}"
+            if candidate_url != expected_candidate_url:
+                errors.append(
+                    f"{prefix}: candidate_release_commit_url must be the exact "
+                    "repository commit URL"
+                )
         if upstream.get("candidate_commit_available_locally") is False:
             if upstream.get("candidate_verification") != "PENDING":
                 errors.append(
                     f"{prefix}: unavailable candidate commit must remain PENDING"
                 )
+        worktree = ROOT / str(path)
+        if (worktree / ".git").exists() and re.fullmatch(
+            r"[0-9a-f]{40}", observed_commit
+        ):
+            date_output = subprocess.run(
+                ["git", "-C", str(worktree), "show", "-s", "--format=%cI", observed_commit],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if date_output.returncode:
+                errors.append(f"{prefix}: observed commit is unavailable in local checkout")
+            elif upstream.get("observed_commit_date") != date_output.stdout.strip():
+                errors.append(f"{prefix}: observed_commit_date is stale")
+        if candidate_commit and (worktree / ".git").exists():
+            candidate_exists = subprocess.run(
+                ["git", "-C", str(worktree), "cat-file", "-e", f"{candidate_commit}^{{commit}}"],
+                check=False,
+                capture_output=True,
+                text=True,
+            ).returncode == 0
+            declared_available = upstream.get("candidate_commit_available_locally")
+            if declared_available is not candidate_exists:
+                errors.append(
+                    f"{prefix}: candidate_commit_available_locally is stale"
+                )
+    for upstream_id, count in sorted(upstream_ids.items()):
+        if upstream_id and count > 1:
+            errors.append(f"baseline/versions.lock: duplicate upstream id {upstream_id!r}")
+    for path, count in sorted(upstream_paths.items()):
+        if path and count > 1:
+            errors.append(f"baseline/versions.lock: duplicate selected path {path!r}")
+
+    standard_ids = [item.get("id", "") for item in lock.get("standard", [])]
+    for standard_id, count in sorted(Counter(standard_ids).items()):
+        if not standard_id:
+            errors.append("baseline/versions.lock: standard is missing id")
+        elif count > 1:
+            errors.append(f"baseline/versions.lock: duplicate standard id {standard_id!r}")
+
+    observed_parent = workspace.get("observed_parent_commit", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", observed_parent):
+        errors.append("baseline/versions.lock: observed_parent_commit is not a full Git SHA")
+    else:
+        parent_exists = subprocess.run(
+            ["git", "-C", str(ROOT), "cat-file", "-e", f"{observed_parent}^{{commit}}"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if parent_exists.returncode:
+            errors.append("baseline/versions.lock: observed_parent_commit is unavailable")
+        else:
+            parent_tree = git_output(
+                ["ls-tree", "-r", observed_parent],
+                errors,
+                "baseline/versions.lock observed parent tree cannot be read",
+            )
+            parent_gitlinks: dict[str, str] = {}
+            if parent_tree is not None:
+                for line in parent_tree.splitlines():
+                    match = re.match(r"^160000 commit ([0-9a-f]{40})\t(.+)$", line)
+                    if match:
+                        commit, path = match.groups()
+                        parent_gitlinks[path] = commit
+                if parent_gitlinks != gitlinks:
+                    errors.append(
+                        "baseline/versions.lock: current gitlinks differ from "
+                        "observed_parent_commit snapshot"
+                    )
+
+    tooling = lock.get("tooling", [])
+    if not isinstance(tooling, list) or not all(
+        isinstance(item, dict) for item in tooling
+    ):
+        errors.append("baseline/versions.lock: tooling must be an array of tables")
+        tooling = []
+    tooling_ids = Counter(item.get("id", "") for item in tooling)
+    tooling_repositories = Counter(item.get("repository", "") for item in tooling)
+    for tooling_id, count in sorted(tooling_ids.items()):
+        if not tooling_id:
+            errors.append("baseline/versions.lock: tooling entry is missing id")
+        elif count > 1:
+            errors.append(f"baseline/versions.lock: duplicate tooling id {tooling_id!r}")
+    for repository, count in sorted(tooling_repositories.items()):
+        if not repository:
+            errors.append("baseline/versions.lock: tooling entry is missing repository")
+        elif count > 1:
+            errors.append(
+                f"baseline/versions.lock: duplicate tooling repository {repository!r}"
+            )
+    tooling_by_repository: dict[str, dict[str, object]] = {}
+    for index, item in enumerate(tooling, 1):
+        prefix = f"baseline/versions.lock tooling[{index}]"
+        repository_value = item.get("repository", "")
+        repository = repository_value if isinstance(repository_value, str) else ""
+        normalized = normalized_repository_url(repository)
+        if not normalized.startswith("https://github.com/"):
+            errors.append(f"{prefix}: repository must be an HTTPS GitHub URL")
+            continue
+        action_name = normalized.removeprefix("https://github.com/")
+        if not re.fullmatch(r"[^/\s]+/[^/\s]+", action_name):
+            errors.append(f"{prefix}: repository must identify one GitHub action")
+            continue
+        commit = item.get("commit", "")
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            errors.append(f"{prefix}: commit must be a full lowercase Git SHA")
+        tooling_by_repository[action_name] = item
+
+    workflow_text = (ROOT / ".github/workflows/docs.yml").read_text(encoding="utf-8")
+    workflow_uses = re.findall(
+        r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", workflow_text, re.MULTILINE
+    )
+    used_actions: Counter[str] = Counter()
+    for token in workflow_uses:
+        token = token.strip('"\'')
+        match = re.fullmatch(r"([^@\s]+)@([^@\s]+)", token)
+        if not match:
+            errors.append(
+                ".github/workflows/docs.yml: every uses entry must be a registered "
+                f"action pinned by full Git SHA: {token!r}"
+            )
+            continue
+        repository, commit = match.groups()
+        action = tooling_by_repository.get(repository)
+        if action is None:
+            errors.append(
+                f"baseline/versions.lock: workflow action {repository!r} is not controlled"
+            )
+            continue
+        used_actions[repository] += 1
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            errors.append(
+                f".github/workflows/docs.yml: {repository!r} is not pinned by full SHA"
+            )
+        if commit != action.get("commit"):
+            errors.append(
+                f".github/workflows/docs.yml: action pin for {repository!r} "
+                "does not match baseline/versions.lock"
+            )
+    for repository in sorted(set(tooling_by_repository) - set(used_actions)):
+        errors.append(
+            f".github/workflows/docs.yml: controlled action {repository!r} is unused"
+        )
+
+
+def approved_exception_ids(errors: list[str]) -> set[str]:
+    operative: set[str] = set()
+    lines = EXCEPTIONS.read_text(encoding="utf-8").splitlines()
+    header_line = next(
+        (
+            number
+            for number, line in enumerate(lines, 1)
+            if tuple(markdown_table_cells(line)) == EXCEPTION_FIELDS
+        ),
+        None,
+    )
+    if header_line is None:
+        errors.append(
+            "baseline/exceptions.md: approved-exception table must have the "
+            "controlled 13-column header"
+        )
+    elif header_line >= len(lines):
+        errors.append(
+            "baseline/exceptions.md: approved-exception table separator is missing"
+        )
+    else:
+        separator = markdown_table_cells(lines[header_line])
+        if len(separator) != len(EXCEPTION_FIELDS) or not all(
+            re.fullmatch(r":?-{3,}:?", cell) for cell in separator
+        ):
+            errors.append(
+                "baseline/exceptions.md: approved-exception table separator is invalid"
+            )
+
+    exception_counts: Counter[str] = Counter()
+    for number, line in enumerate(lines, 1):
+        cells = [cell.strip("`") for cell in markdown_table_cells(line)]
+        if not cells or not re.fullmatch(r"EX-\d{4}-\d{3}", cells[0]):
+            continue
+        exception_id = cells[0]
+        exception_counts[exception_id] += 1
+        if len(cells) != len(EXCEPTION_FIELDS):
+            errors.append(
+                f"baseline/exceptions.md:{number}: exception row must have "
+                f"{len(EXCEPTION_FIELDS)} columns"
+            )
+            continue
+        expires, status = cells[4], cells[12]
+        if status != "APPROVED":
+            continue
+        substantive_fields = cells[1:7]
+        if any(value in {"", "—", "PENDING"} for value in substantive_fields):
+            errors.append(
+                f"baseline/exceptions.md:{number}: APPROVED exception has "
+                "incomplete scope, owner, control, or evidence"
+            )
+            continue
+        approvals = cells[7:12]
+        if approvals != ["APPROVED"] * 5:
+            errors.append(
+                f"baseline/exceptions.md:{number}: APPROVED exception requires "
+                "Architecture, Security, Privacy/DPO, Legal, and Certification approval"
+            )
+            continue
+        try:
+            expiry = date.fromisoformat(expires)
+        except ValueError:
+            errors.append(
+                f"baseline/exceptions.md:{number}: approved exception has invalid expiry"
+            )
+            continue
+        if expiry < date.today():
+            errors.append(f"baseline/exceptions.md:{number}: approved exception has expired")
+            continue
+        operative.add(exception_id)
+    for exception_id, count in sorted(exception_counts.items()):
+        if count > 1:
+            errors.append(
+                f"baseline/exceptions.md: duplicate exception ID {exception_id!r}"
+            )
+    return operative
 
 
 def validate_traceability(errors: list[str]) -> None:
@@ -271,14 +1000,59 @@ def validate_traceability(errors: list[str]) -> None:
             return
         rows = list(reader)
 
+    for number, row in enumerate(rows, 2):
+        if None in row:
+            errors.append(f"traceability.csv:{number}: unexpected extra CSV fields")
+        for field in TRACEABILITY_FIELDS:
+            if row.get(field) is None:
+                errors.append(f"traceability.csv:{number}: missing CSV field {field}")
+                row[field] = ""
+
     spec_text = SPEC.read_text(encoding="utf-8")
-    spec_ids = set(REQUIREMENT_RE.findall(spec_text))
-    acceptance_ids = set(ACCEPTANCE_RE.findall(spec_text))
-    source_ids = set(
-        SOURCE_RE.findall((ROOT / "baseline/legal-sources.md").read_text(encoding="utf-8"))
-    )
-    source_labels = dict(SOURCE_LABEL_RE.findall(spec_text))
-    source_labels.update(INC_SOURCE_LABEL_RE.findall(spec_text))
+    definition_pairs = SOURCE_LABEL_RE.findall(spec_text)
+    definition_pairs.extend(INC_SOURCE_LABEL_RE.findall(spec_text))
+    definition_counts = Counter(requirement_id for requirement_id, _ in definition_pairs)
+    for requirement_id, count in sorted(definition_counts.items()):
+        if count > 1:
+            errors.append(
+                f"specification: requirement {requirement_id} is defined {count} times"
+            )
+    spec_ids = set(definition_counts)
+    mentioned_ids = set(REQUIREMENT_RE.findall(spec_text))
+    for requirement_id in sorted(mentioned_ids - spec_ids):
+        errors.append(
+            f"specification: requirement {requirement_id} is referenced but not defined"
+        )
+
+    acceptance_mentions = ACCEPTANCE_RE.findall(spec_text)
+    acceptance_counts = Counter(acceptance_mentions)
+    for acceptance_id, count in sorted(acceptance_counts.items()):
+        if count > 1:
+            errors.append(
+                f"specification: acceptance test {acceptance_id} is defined {count} times"
+            )
+    acceptance_ids = set(acceptance_counts)
+
+    legal_source_text = (ROOT / "baseline/legal-sources.md").read_text(encoding="utf-8")
+    source_mentions = SOURCE_RE.findall(legal_source_text)
+    source_counts = Counter(source_mentions)
+    for source_id, count in sorted(source_counts.items()):
+        if count > 1:
+            errors.append(
+                f"baseline/legal-sources.md: source {source_id} is defined {count} times"
+            )
+    source_ids = set(source_counts)
+    try:
+        with (ROOT / "baseline/versions.lock").open("rb") as handle:
+            trace_lock = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError):
+        trace_lock = {}
+    standard_ids = {
+        item.get("id")
+        for item in trace_lock.get("standard", [])
+        if isinstance(item, dict) and isinstance(item.get("id"), str)
+    }
+    source_labels = dict(definition_pairs)
     traced_ids = {row["requirement_id"] for row in rows}
     for requirement_id in sorted(spec_ids - traced_ids):
         errors.append(f"traceability.csv: missing requirement {requirement_id}")
@@ -303,8 +1077,19 @@ def validate_traceability(errors: list[str]) -> None:
                     f"{requirement_id} lacks provenance row for {token}"
                 )
 
+    row_roles: list[str] = []
+    for number, row in enumerate(rows, 2):
+        role = row["notes"].strip().lower().split(maxsplit=1)[0] if row["notes"].strip() else ""
+        if role not in {"primary", "secondary"}:
+            errors.append(
+                f"traceability.csv:{number}: notes must begin with primary or secondary"
+            )
+        row_roles.append(role)
+
     primary_counts = Counter(
-        row["requirement_id"] for row in rows if "primary" in row["notes"].lower()
+        row["requirement_id"]
+        for row, role in zip(rows, row_roles, strict=True)
+        if role == "primary"
     )
     for requirement_id in sorted(spec_ids):
         if primary_counts[requirement_id] != 1:
@@ -323,6 +1108,42 @@ def validate_traceability(errors: list[str]) -> None:
                 f"{requirement_id}/{source_reference}"
             )
 
+    mapping_count = len(rows)
+    declared_requirement_match = re.search(r"Тези (\d+) ID са coarse", spec_text)
+    if not declared_requirement_match:
+        errors.append("specification: controlled requirement count statement is missing")
+    elif int(declared_requirement_match.group(1)) != len(spec_ids):
+        errors.append(
+            "specification: controlled requirement count statement is stale "
+            f"({declared_requirement_match.group(1)} != {len(spec_ids)})"
+        )
+
+    gap_text = GAP_ASSESSMENT.read_text(encoding="utf-8")
+    count_statements = (
+        f"Всички {len(spec_ids)} controlled requirement groups и {mapping_count} "
+        "candidate source mappings",
+        f"{len(spec_ids)} controlled requirement groups / {mapping_count} source mappings",
+        f"{len(spec_ids)}-те primary реда и всички {mapping_count} source-mapping реда",
+    )
+    for statement in count_statements:
+        if statement not in gap_text:
+            errors.append(
+                "docs/compliance/gap-assessment-2026-07-17.md: missing or stale "
+                f"controlled count statement {statement!r}"
+            )
+
+    gap_ids = GAP_RE.findall(gap_text)
+    gap_counts = Counter(gap_ids)
+    for gap_id, count in sorted(gap_counts.items()):
+        if count > 1:
+            errors.append(f"gap assessment: blocker {gap_id} is defined {count} times")
+    expected_gap_ids = {f"GAP-{number:02d}" for number in range(1, len(gap_ids) + 1)}
+    if set(gap_ids) != expected_gap_ids:
+        errors.append("gap assessment: blocker IDs must be unique and contiguous from GAP-01")
+    compliance_index = COMPLIANCE_INDEX.read_text(encoding="utf-8")
+    if f"от {len(gap_ids)}-те оставащи" not in compliance_index:
+        errors.append("docs/compliance/README.md: blocker count is stale")
+
     required_candidate_fields = (
         "requirement_id",
         "norm_class",
@@ -336,6 +1157,17 @@ def validate_traceability(errors: list[str]) -> None:
         "owner",
         "status",
     )
+    compliant_claim_gates = {
+        "baseline/versions.lock baseline_status": toml_top_level_value(
+            ROOT / "baseline/versions.lock", "baseline_status"
+        ),
+        "baseline/legal-sources.md approval_status": front_matter_value(
+            ROOT / "baseline/legal-sources.md", "approval_status"
+        ),
+        "baseline/conformance-profile.md approval_status": front_matter_value(
+            ROOT / "baseline/conformance-profile.md", "approval_status"
+        ),
+    }
     for number, row in enumerate(rows, 2):
         for field in required_candidate_fields:
             if not row[field].strip():
@@ -344,6 +1176,13 @@ def validate_traceability(errors: list[str]) -> None:
             errors.append(f"traceability.csv:{number}: invalid norm_class {row['norm_class']!r}")
         if row["status"] not in STATUSES:
             errors.append(f"traceability.csv:{number}: invalid status {row['status']!r}")
+        if row["status"] in OWNED_CONTROL_STATUSES:
+            for field in ("owner", "control_id"):
+                if row[field].strip() in {"", "PENDING"}:
+                    errors.append(
+                        f"traceability.csv:{number}: {row['status']} requires "
+                        f"non-PENDING {field}"
+                    )
         if row["norm_class"] in {
             "EU-LAW",
             "BG-LAW",
@@ -356,6 +1195,14 @@ def validate_traceability(errors: list[str]) -> None:
                     f"traceability.csv:{number}: unknown controlled source "
                     f"{row['source_reference']!r}"
                 )
+        if (
+            row["norm_class"] == "STANDARD"
+            and row["source_reference"] not in standard_ids
+        ):
+            errors.append(
+                f"traceability.csv:{number}: unknown versions.lock standard "
+                f"{row['source_reference']!r}"
+            )
         controlled_source_class: str | None = None
         if row["source_reference"].startswith("LAW-EU-"):
             controlled_source_class = "EU-LAW"
@@ -372,41 +1219,118 @@ def validate_traceability(errors: list[str]) -> None:
                 f"traceability.csv:{number}: source {row['source_reference']} "
                 f"cannot be classified as {row['norm_class']}"
             )
-        if row["source_reference"].startswith(("docs/", "baseline/")):
-            if not (ROOT / row["source_reference"]).is_file():
+        source_reference = row["source_reference"]
+        norm_class = row["norm_class"]
+        if norm_class == "PROJECT-POLICY":
+            validate_controlled_document_source(source_reference, number, errors)
+        elif norm_class == "OPEN-ASSUMPTION":
+            if source_reference.startswith("BG-DRAFT-"):
+                if source_reference not in source_ids:
+                    errors.append(
+                        f"traceability.csv:{number}: unknown national draft source "
+                        f"{source_reference!r}"
+                    )
+            else:
+                validate_controlled_document_source(source_reference, number, errors)
+        elif norm_class == "CONTRACT":
+            if not re.fullmatch(r"CONTRACT-[A-Z0-9-]+", source_reference):
                 errors.append(
-                    f"traceability.csv:{number}: missing source path "
-                    f"{row['source_reference']!r}"
+                    f"traceability.csv:{number}: invalid contract source identifier "
+                    f"{source_reference!r}"
                 )
-            if row["norm_class"] not in {"PROJECT-POLICY", "OPEN-ASSUMPTION"}:
-                errors.append(
-                    f"traceability.csv:{number}: repository document source cannot be "
-                    f"classified as {row['norm_class']}"
-                )
+            elif source_reference == "CONTRACT-PENDING":
+                if row["status"] not in {"NOT_ASSESSED", "PLANNED"}:
+                    errors.append(
+                        f"traceability.csv:{number}: CONTRACT-PENDING cannot support "
+                        f"status {row['status']}"
+                    )
+        elif source_reference.startswith(("docs/", "baseline/")):
+            errors.append(
+                f"traceability.csv:{number}: repository document source cannot be "
+                f"classified as {norm_class}"
+            )
         referenced_tests = set(re.findall(r"ACC-\d{3}", row["test_id"]))
         if not referenced_tests:
             errors.append(f"traceability.csv:{number}: test_id has no ACC identifier")
         for test_id in sorted(referenced_tests - acceptance_ids):
             errors.append(f"traceability.csv:{number}: unknown acceptance test {test_id}")
+        implementation_uri = row["implementation_uri"].strip()
+        if row["status"] in IMPLEMENTATION_STATUSES and not implementation_uri:
+            errors.append(
+                f"traceability.csv:{number}: {row['status']} requires implementation_uri"
+            )
+        if implementation_uri:
+            validate_artifact_uri(
+                implementation_uri,
+                "implementation_uri",
+                number,
+                errors,
+                require_file=False,
+            )
         if row["status"] in {"COMPLIANT", "NOT_APPLICABLE"}:
-            if not row["reviewer"] or not row["reviewed_at"]:
+            if row["reviewer"].strip() in {"", "PENDING"} or not row["reviewed_at"]:
                 errors.append(
                     f"traceability.csv:{number}: {row['status']} requires reviewer and reviewed_at"
                 )
+            if row["reviewed_at"]:
+                try:
+                    reviewed_date = date.fromisoformat(row["reviewed_at"][:10])
+                except ValueError:
+                    errors.append(
+                        f"traceability.csv:{number}: reviewed_at must start with ISO date"
+                    )
+                else:
+                    if reviewed_date > date.today():
+                        errors.append(
+                            f"traceability.csv:{number}: reviewed_at cannot be in the future"
+                        )
             if not (row["test_result_uri"] or row["manual_evidence_uri"]):
                 errors.append(
                     f"traceability.csv:{number}: {row['status']} requires evidence URI"
                 )
+        if row["status"] == "COMPLIANT":
+            for gate, value in compliant_claim_gates.items():
+                if value != "APPROVED":
+                    errors.append(
+                        f"traceability.csv:{number}: COMPLIANT requires {gate}=APPROVED"
+                    )
         if row["status"] == "VERIFIED" and not (
             row["test_result_uri"] or row["manual_evidence_uri"]
         ):
             errors.append(f"traceability.csv:{number}: VERIFIED requires evidence URI")
+        for field in ("test_result_uri", "manual_evidence_uri"):
+            value = row[field].strip()
+            if not value:
+                continue
+            validate_artifact_uri(
+                value, field, number, errors, require_file=True
+            )
         if row["norm_class"] == "OPEN-ASSUMPTION" and row["status"] == "COMPLIANT":
             errors.append(
                 f"traceability.csv:{number}: OPEN-ASSUMPTION cannot be COMPLIANT"
             )
         if row["status"] == "DEVIATION" and not row["deviation_id"]:
             errors.append(f"traceability.csv:{number}: DEVIATION requires deviation_id")
+
+    used_acceptance_ids = set().union(
+        *(set(re.findall(r"ACC-\d{3}", row["test_id"])) for row in rows)
+    )
+    for test_id in sorted(acceptance_ids - used_acceptance_ids):
+        errors.append(f"traceability.csv: acceptance test {test_id} has no requirement mapping")
+
+    operative_exceptions = approved_exception_ids(errors)
+    for number, row in enumerate(rows, 2):
+        if row["status"] != "DEVIATION":
+            continue
+        if row["deviation_id"] not in operative_exceptions:
+            errors.append(
+                f"traceability.csv:{number}: deviation_id is not an approved, "
+                "non-expired exception"
+            )
+        if row["norm_class"] in {"EU-LAW", "BG-LAW"}:
+            errors.append(
+                f"traceability.csv:{number}: a legal obligation cannot be waived by deviation"
+            )
 
 
 def main() -> int:
@@ -418,7 +1342,21 @@ def main() -> int:
     validate_controlled_baseline(errors)
     validate_links(errors)
     validate_fences(errors)
+    validate_mermaid(errors)
+    validate_text_format(errors)
     validate_traceability(errors)
+
+    shell_check = subprocess.run(
+        ["bash", "-n", str(ROOT / "scripts/upstreams")],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if shell_check.returncode:
+        errors.append(
+            "scripts/upstreams: shell syntax check failed: "
+            + (shell_check.stderr.strip() or "unknown Bash error")
+        )
 
     diff_check = subprocess.run(
         ["git", "-C", str(ROOT), "diff", "--check"],
@@ -428,6 +1366,15 @@ def main() -> int:
     )
     if diff_check.returncode:
         errors.extend(line for line in diff_check.stdout.splitlines() if line)
+
+    cached_diff_check = subprocess.run(
+        ["git", "-C", str(ROOT), "diff", "--cached", "--check"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if cached_diff_check.returncode:
+        errors.extend(line for line in cached_diff_check.stdout.splitlines() if line)
 
     if errors:
         for error in errors:

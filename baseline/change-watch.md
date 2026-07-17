@@ -9,6 +9,8 @@ owner: PENDING
 
 # Change watch
 
+[← Conformance profile](conformance-profile.md) · [Baseline index](README.md) · [Exceptions →](exceptions.md)
+
 Този register следи промени, които могат да обезсилят правна, техническа или
 evidence baseline. Наличието на watch item не го прави production requirement.
 Draft или moving branch се прилага само след официално приемане/pin и impact

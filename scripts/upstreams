@@ -2,7 +2,8 @@
 
 set -euo pipefail
 
-repo_root="$(git rev-parse --show-toplevel)"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(git -C "$script_dir/.." rev-parse --show-toplevel)"
 manifest="$repo_root/baseline/eu-digital-identity-wallet-repositories.json"
 org_path="upstream/eu-digital-identity-wallet"
 jobs="${UPSTREAM_JOBS:-8}"
@@ -46,10 +47,17 @@ command_init() {
 command_update() {
   git -C "$repo_root" submodule sync --recursive
   GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" submodule update \
-    --init --remote --recursive --depth 1 --jobs "$jobs"
+    --init --remote --depth 1 --jobs "$jobs"
+
+  # Materialize nested dependencies at the commits recorded by each updated
+  # top-level repository. Do not propagate --remote into third-party submodules.
+  export BGOW_UPSTREAM_JOBS="$jobs"
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" submodule foreach --quiet \
+    'GIT_LFS_SKIP_SMUDGE=1 git submodule update --init --recursive --depth 1 --jobs "$BGOW_UPSTREAM_JOBS"'
+  unset BGOW_UPSTREAM_JOBS
 
   printf '\nUpdated local checkouts. Review them before recording new gitlinks:\n'
-  git -C "$repo_root" status --short --ignore-submodules=dirty -- .gitmodules "$org_path"
+  git -C "$repo_root" status --short --ignore-submodules=none -- .gitmodules "$org_path"
   git -C "$repo_root" diff --submodule=log -- .gitmodules "$org_path"
   printf '\nTo record reviewed pins: git add %s\n' "$org_path"
 }
@@ -58,7 +66,7 @@ command_status() {
   git -C "$repo_root" submodule status --recursive
 
   printf '\nSuperproject changes:\n'
-  git -C "$repo_root" status --short --ignore-submodules=dirty -- .gitmodules "$org_path"
+  git -C "$repo_root" status --short --ignore-submodules=none -- .gitmodules "$org_path"
   git -C "$repo_root" diff --submodule=short -- .gitmodules "$org_path"
   git -C "$repo_root" diff --cached --submodule=short -- .gitmodules "$org_path"
 }

@@ -15,7 +15,7 @@ flowchart LR
     A --> C[Q-10..12<br/>RP, QTSP, certification]
     B --> D[Q-08, Q-09, Q-20<br/>transparency, TEE, AER]
     C --> D
-    D --> E[Q-13..18, Q-21, Q-23..25<br/>lifecycle, privacy, operations]
+    D --> E[Q-13..18, Q-21, Q-23..25, Q-27<br/>lifecycle, privacy, operations, migration]
     E --> F[Q-19, Q-22<br/>NFC и QEAA след MVP]
 ```
 
@@ -91,6 +91,7 @@ threat model и traceability.
 | [Q-23](reference/open-questions-v0.2.md#q-23--ios-assurance-и-компенсаторни-мерки) | iOS compensating controls | source/dependency/provenance + binary transparency |
 | [Q-24](reference/open-questions-v0.2.md#q-24--смърт-настойничество-корекция-на-идентичност-и-недееспособност) | exceptional legal lifecycle | manual institutional workflow |
 | [Q-25](reference/open-questions-v0.2.md#q-25--production-hosting-sovereignty-и-disaster-recovery) | hosting, sovereignty и DR | portable Kubernetes-compatible design; deployment unset |
+| [Q-27](reference/open-questions-v0.2.md#q-27--ts10-migration-representability) | ARF Mig_03a metadata fallback in exact TS10 schema | migration disabled; no proprietary field before approved profile |
 
 ## P2 след core MVP
 

@@ -43,15 +43,19 @@ mindmap
 - ISO/IEC 18013-5 mdoc и SD-JWT VC по пинования ARF/PID Rulebook profile;
   съответствието на втория profile с правната W3C VCDM 1.1 референция остава
   неустановено до пинован clause-level mapping и независим review;
-- OpenID4VP online и ISO 18013-5 proximity presentation;
+- remote presentation по OpenID4VP + пинован ISO/IEC 18013-7 profile и
+  proximity presentation по ISO/IEC 18013-5;
 - wallet-to-wallet presentation по approved immutable TS9 profile; Q-26 блокира
   M5, а capability остава disabled преди решението;
+- TS10 migration/export, disabled до Q-27/DEC-027; final ACC-022 pass изисква
+  approved immutable profile, който reconcile-ва ARF Mig_03a с exact TS10
+  schema;
 - един RP registry и поне два RP use cases;
 - Wallet Solution suspension/withdrawal, Wallet Unit terminal revocation,
   отделен project hold, replacement relation и multiple-unit model;
 - един real/pre-production QTSP integration path;
 - generic validation API;
-- binary transparency и request-correlated issuance commitments;
+- binary transparency и request-correlated issuance/signing commitments;
 - пълен operations и evidence пакет.
 
 > [!IMPORTANT]
@@ -112,7 +116,7 @@ flowchart TB
     Wallet --> QTSP[QTSP / rQES provider]
     CAB[CAB] -. оценява .-> WP
     Supervisor[Supervisory body] -. надзирава .-> WP
-    Witness[Independent witness] -. проверява checkpoints .-> WP
+    Witness[Independent witness] -. проверява checkpoints .-> TLOG[Transparency Service]
 ```
 
 Дори една институция да изпълнява няколко роли, ключовете, policies,

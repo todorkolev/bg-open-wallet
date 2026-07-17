@@ -18,7 +18,11 @@ flowchart LR
         WP[Wallet Provider Service]
         PID[PID Provider]
         RPREG[RP Registry]
-        RPCERT[RP certificate providers]
+        REGADP[Authentic Source Adapter]
+        ACCESSADP[RP Access-CA Adapter]
+        REGCERTADP[RP Registration-CA Adapter]
+        QTSPADP[QTSP Adapter]
+        NOTIFADP[Notification Adapter]
         TRUST[Trust Publication]
         STATUS[Status Service]
         VAL[Validation Service]
@@ -33,25 +37,37 @@ flowchart LR
     subgraph External[Външни системи]
         SRC[Автентични източници]
         RP[Relying Parties]
+        ACCESSCA[RP Access-Certificate Provider]
+        REGCERTCA[RP Registration-Certificate Provider]
         QTSP[QTSP / rQES]
+        NOTIFY[Independent notification provider]
         EU[EU trust / test ecosystem]
     end
 
     Wallet -->|lifecycle и attestations| WP
     Wallet -->|OpenID4VCI| PID
-    PID -->|authoritative lookup| SRC
-    Wallet -->|OpenID4VP / ISO 18013-5| RP
+    PID -->|authoritative lookup contract| REGADP
+    REGADP --> SRC
+    Wallet -->|"remote: OpenID4VP + ISO 18013-7<br/>proximity: ISO 18013-5"| RP
     RP -->|registration и intended use| RPREG
-    RPCERT -->|access / optional registration certificates| RP
-    RPCERT -. registration status .-> RPREG
+    RPREG --> ACCESSADP
+    RPREG --> REGCERTADP
+    ACCESSADP --> ACCESSCA
+    REGCERTADP --> REGCERTCA
+    ACCESSCA -->|access certificate| RP
+    REGCERTCA -->|optional registration certificate| RP
     Wallet -->|trust и revocation checks| TRUST
     Wallet --> STATUS
-    Wallet -->|CSC + mapped authorization evidence| QTSP
+    Wallet -->|CSC + mapped authorization evidence| QTSPADP
+    QTSPADP --> QTSP
+    WP -->|unit-revocation notice| NOTIFADP
+    NOTIFADP --> NOTIFY
     RP --> VAL
-    TRUST --> EU
+    EU -->|Commission trust artefacts / history| TRUST
     PID --> TLOG
     WP --> TLOG
     RPREG --> TLOG
+    QTSPADP -->|signing commitment| TLOG
     TLOG --> WIT
     CI -. release evidence .-> WP
     CI -. release evidence .-> PID
@@ -64,17 +80,20 @@ flowchart LR
 | APP-AND / APP-IOS | Mobile wallets | ключове, credentials, consent, presentation, QES UX | криптирани credentials и history само на устройството |
 | SVC-PID | PID Provider | canonical mapping и issuance | минимални issuance metadata; без presentation history |
 | SVC-WP | Wallet Provider | ARF Wallet Unit states, project hold, user account association и WIA/KA issuance по пинования TS3 profile | `INSTALLED`/`OPERATIONAL`/`VALID`/`REVOKED`; hold и opaque replacement relation; attestation/status metadata |
-| SVC-RPREG | RP Registry | RP legal identity, intended use, attribute policy и registry lifecycle | публични/регулаторни registration records; access/optional registration certificate providers са отделни роли |
-| SVC-TRUST | Trust Publication | подписани trust artefacts | trust entries и версии |
+| SVC-RPREG | RP Registry | RP legal identity, intended use, attribute policy и registry lifecycle | публични/регулаторни registration records; не държи certificate-provider signing keys |
+| SVC-TRUST | Trust Publication | валидира Commission trust artefacts и публикува само actor-scoped national/project mirror artefacts | trust entries, versions и signatures без приписване на Commission publication duties |
 | SVC-STATUS | Status Service | privacy-preserving validity/revocation status по конкретния credential/unit profile | compact status без subject lookup API |
 | SVC-VAL | Validation Service | signature/attestation validation API | policies; report retention само по заявена политика |
 | SVC-TLOG | Transparency Service | append-only commitments/checkpoints | без raw PID attributes и low-entropy identity identifier; linkability и personal-data classification остават Q-08/Q-14/DPIA |
 | SVC-WIT | Witness/Gossip | consistency и split-view evidence | checkpoints и consistency proofs |
 | ADP-REG | Authentic Source Adapter | RegiX/ГРАО/МВР contract boundary | transient data само ако е разрешено |
+| ADP-RP-ACCESS-CA | RP Access-CA Adapter | contract/status boundary към отделния access-certificate provider | certificate references и минимални status metadata |
+| ADP-RP-REGCERT-CA | RP Registration-CA Adapter | contract/status boundary към optional registration-certificate provider | certificate references и минимални status metadata |
 | ADP-QTSP | QTSP Adapter | CSC/ETSI provider boundary | provider config, transaction refs, evidence hashes |
-| ADP-NOTIF | Second-channel Notification | provider-neutral notification boundary | destination token/consent; без document payload |
+| ADP-NOTIF | Notification Adapter | mandatory independent Wallet Unit revocation notices и optional separately consented QES second channel | destination token/consent; без document payload |
 | PKG-CONTRACTS | Shared Contracts | OpenAPI, JSON Schema, AsyncAPI | няма runtime data |
 | PKG-TESTKIT | Conformance/Test Kit | fixtures, simulators, negative tests | само synthetic data |
+| PKG-POLICY | Shared Policy Models | versioned intended-use, retention, risk и lifecycle schemas | няма runtime data |
 | OPS-PLATFORM | Platform | deployment, telemetry и evidence collection | operational metadata без business payload |
 
 Пълният каталог е в
@@ -128,7 +147,7 @@ flowchart TB
 | Състояние | Директории | Значение |
 |---|---|---|
 | Текущо | `docs/`, `baseline/`, `scripts/`, `upstream/` | спецификация, baseline/change-control инструменти и отделно linked upstream submodules; product компонентите още не са scaffold-нати |
-| Целево след одобрен baseline | `apps/`, `services/`, `adapters/`, `packages/`, `infra/` | project-owned component repositories/workspaces с отделни contracts, tests и release boundaries |
+| Целево след одобрен baseline | `apps/`, `services/`, `adapters/`, `packages/`, `infra/`, `integration/`, `tools/` | project-owned components, cross-component tests/orchestration и release-tooling boundaries |
 
 Непромененият upstream код остава под
 [`upstream/eu-digital-identity-wallet/`](upstream-repositories.md). Целевите

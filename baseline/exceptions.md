@@ -8,6 +8,8 @@ owner: PENDING
 
 # Exceptions register
 
+[← Change watch](change-watch.md) · [Baseline index](README.md) · [Compliance workspace](../docs/compliance/README.md)
+
 > [!IMPORTANT]
 > Към 17.07.2026 г. **няма одобрени изключения**. Празният register не означава
 > съответствие. Неяснота, липсваща функция или отложено решение е blocker, а не
@@ -23,14 +25,15 @@ owner: PENDING
 - `PENDING` или `DRAFT` exception не е разрешение за implementation/release.
 - След изтичане exception-ът автоматично блокира release, докато не бъде
   `CLOSED` или повторно одобрен с нова дата.
-- Legal, Security и Privacy/DPO approval са задължителни, когато съответният
-  домейн е засегнат; certification lead участва при промяна в assessment scope.
+- Всеки operative exception изисква отделни `APPROVED` решения от Architecture,
+  Security, Privacy/DPO, Legal и Certification. `N/A`, мълчаливо одобрение или
+  общ project sign-off не заместват нито едно от петте решения.
 
 ## Approved exceptions
 
-| ID | Requirement/source | Scope | Owner | Expires | Compensating control | Evidence | Status |
-|---|---|---|---|---|---|---|---|
-| — | Няма одобрени записи | — | — | — | — | — | — |
+| ID | Requirement/source | Scope | Owner | Expires | Compensating control | Evidence | Architecture approval | Security approval | Privacy/DPO approval | Legal approval | Certification approval | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| — | Няма одобрени записи | — | — | — | — | — | — | — | — | — | — | — |
 
 ## Entry template
 
@@ -67,5 +70,5 @@ superseded_by: null
 ```
 
 Allowed lifecycle: `PENDING` → `APPROVED` or `REJECTED`; an approved entry later
-becomes `CLOSED` or `EXPIRED`. Only an `APPROVED`, non-expired record with all
-required approvals is operative.
+becomes `CLOSED` or `EXPIRED`. Only an `APPROVED`, non-expired 13-column record
+with all five approvals set to `APPROVED` is operative.

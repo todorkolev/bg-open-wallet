@@ -28,7 +28,8 @@ compliance verdict.
 flowchart LR
     Source[Official source + clause] --> Req[Controlled requirement / child control ID]
     Req --> Design[Component / interface / data rule]
-    Design --> Test[Test or review procedure]
+    Design --> Implementation[Versioned implementation_uri]
+    Implementation --> Test[Test or review procedure]
     Test --> Evidence[Immutable evidence]
     Evidence --> Review[Named reviewer decision]
     Review --> Claim[Bounded claim]
@@ -41,10 +42,13 @@ flowchart LR
 
 ```text
 requirement_id,norm_class,source_reference,source_clause,applicability,
-interpretation,component_id,control_id,test_id,test_result_uri,
+interpretation,component_id,control_id,implementation_uri,test_id,test_result_uri,
 manual_evidence_uri,owner,reviewer,reviewed_at,status,deviation_id,notes
 ```
 
 Редовете са seed-нати като `NOT_ASSESSED`; source, clause, component и test са
 candidate mappings до human legal/technical review. Agent-generated текст не
-може сам да повиши status до `COMPLIANT`.
+може сам да повиши status до `COMPLIANT`. `IMPLEMENTED`, `VERIFIED` и
+`COMPLIANT` изискват проверим `implementation_uri`; външни implementation и
+evidence URI минават през същия safe-scheme allowlist, описан в
+[evidence workspace](../evidence/README.md).

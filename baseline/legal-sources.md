@@ -8,6 +8,8 @@ owner: PENDING
 
 # Legal source register
 
+[← Baseline index](README.md) · [Compliance workspace](../docs/compliance/README.md) · [Conformance profile →](conformance-profile.md)
+
 > [!WARNING]
 > Това е контролиран source register, не правно становище, certification report
 > или декларация за съответствие. `Registered` означава само, че източникът е

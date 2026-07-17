@@ -31,7 +31,7 @@ flowchart TB
 | Android RI | candidate `2026.06.38-Demo`; observed `5657268…` | demo release е reference-only; dependency lock и adoption review са pending |
 | iOS RI | candidate `2026.06.38-Demo`; observed `2bce046…` | demo release е reference-only; dependency resolution и adoption review са pending |
 | Server и библиотеки | observed local gitlinks; component selection pending | без плаващ `main` в одобрен build; избраните commit-и и locks се записват в baseline |
-| OpenID/HAIP/ISO/ETSI | профилът на пинования RI и приложимите актове | отклонение само чрез ADR |
+| OpenID/HAIP/ISO/ETSI | candidate profile от observed RI/ARF/TS и приложимите актове; selection е `PENDING` | legal/trust/public cryptographic profile се одобрява с `DEC`; зависимата реализация се записва в ADR и не може да override-не DEC |
 | WUA = WIA + KA | TS3 candidate profile; exact version pending | двата артефакта и revocation chaining се профилират заедно; WIA не е самостоятелен feature flag |
 | Transparency engine | заменяем | стабилен проектен интерфейс, без vendor coupling |
 

@@ -7,21 +7,26 @@
 > [!IMPORTANT]
 > Проектът е технически пилот. Той не е сертифициран или нотифициран национален
 > портфейл и не представя временните институционални допускания като окончателни
-> решения.
+> решения. Текущото repository съдържа документация, candidate baseline и
+> upstream gitlinks; product implementation още не е започнала, evidence липсва
+> и всички controlled requirements са `NOT_ASSESSED`.
 
 ```mermaid
 flowchart LR
     Citizen[Гражданин] --> Wallet[Android / iOS Wallet]
     Wallet -->|OpenID4VCI| PID[PID Provider]
-    Wallet -->|OpenID4VP / ISO 18013-5| RP[Relying Party]
-    Wallet -->|CSC API / authorization evidence| QTSP[QTSP / rQES]
+    Wallet -->|"remote: OpenID4VP + ISO 18013-7<br/>proximity: ISO 18013-5"| RP[Relying Party]
+    Wallet -->|CSC API / authorization evidence| QESAdapter[QTSP Adapter]
+    QESAdapter --> QTSP[QTSP / rQES]
     Wallet --> WP[Wallet Provider]
-    PID --> Sources[Автентични източници]
+    PID --> SourceAdapter[Authentic Source Adapter]
+    SourceAdapter --> Sources[Автентични източници]
     RP --> Registry[RP Registry]
     Wallet --> Trust[Trust & Status]
     PID --> Evidence[Transparency & Evidence]
     WP --> Evidence
     Registry --> Evidence
+    QESAdapter --> Evidence
 ```
 
 ## Откъде да започна

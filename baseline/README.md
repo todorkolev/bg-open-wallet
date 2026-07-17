@@ -15,7 +15,7 @@
 | [`conformance-profile.md`](conformance-profile.md) | Формати, протоколи, криптографски избори и feature gates | `PENDING` |
 | [`change-watch.md`](change-watch.md) | Нормативни и interoperability промени, които изискват impact analysis | `PENDING` |
 | [`exceptions.md`](exceptions.md) | Контролиран регистър на одобрени отклонения; в момента няма одобрени изключения | `NOT_ASSESSED` |
-| [`eu-digital-identity-wallet-repositories.json`](eu-digital-identity-wallet-repositories.json) | Catalog snapshot на 85 публични upstream repositories към 16.07.2026 г. | inventory only |
+| [`eu-digital-identity-wallet-repositories.json`](eu-digital-identity-wallet-repositories.json) | Catalog snapshot на 85 публични upstream repositories към `2026-07-16T22:55:15Z` (17.07.2026 г., Europe/Sofia) | inventory only |
 
 Exact upstream commit-ите в текущото repository са Git gitlinks под
 [`upstream/eu-digital-identity-wallet/`](../upstream/README.md). Catalog

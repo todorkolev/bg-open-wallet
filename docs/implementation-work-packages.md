@@ -26,7 +26,7 @@ flowchart LR
     WP50[WP-50 RP registry and verifier]
     WP60[WP-60 Presentation, trust and status]
     WP70[WP-70 QES and validation]
-    WP80[WP-80 Recovery, support and incidents]
+    WP80[WP-80 Recovery, migration, support and incidents]
     WP90[WP-90 Evidence, security and operations]
     WP99[WP-99 Integrated pilot release]
 
@@ -41,6 +41,8 @@ flowchart LR
     WP21 --> WP60
     WP30 --> WP40
     WP30 --> WP80
+    WP20 --> WP80
+    WP21 --> WP80
     WP40 --> WP60
     WP50 --> WP60
     WP20 --> WP70
@@ -55,22 +57,29 @@ flowchart LR
 
 | ID | Резултат | Primary ownership | Основни gates |
 |---|---|---|---|
-| `WP-00` | exact-pinned baseline, decomposition на coarse requirement groups, shared schemas, simulators и negative fixtures | `baseline/`, `packages/contracts/`, `packages/testkit/`, `tools/conformance/` | M0; child-control traceability; contract review |
-| `WP-10` | възпроизводими build, CI, SBOM, provenance и staging foundation | `infra/`, `tools/sbom/`, `tools/provenance/` | V1; ACC-014; clean bootstrap |
+| `WP-00` | exact-pinned baseline, decomposition на coarse requirement groups, shared schemas, simulators и negative fixtures | `baseline/`, `packages/contracts/`, `packages/testkit/`, `packages/policy-model/`, `tools/conformance/` | M0; child-control traceability; contract review |
+| `WP-10` | възпроизводими build, CI, SBOM, provenance и staging foundation | `infra/local/`, `infra/staging/`, `infra/pilot/`, `tools/sbom/`, `tools/provenance/` | V1; ACC-014; clean bootstrap |
 | `WP-20` | Android wallet shell, secure storage и общ wallet-domain contract | `apps/android-wallet/` | WAL requirements; platform security tests |
 | `WP-21` | iOS wallet shell, secure storage и общ wallet-domain contract | `apps/ios-wallet/` | WAL requirements; platform security tests |
-| `WP-30` | onboarding, wallet-unit activation, WUA/WIA/KA, lifecycle и validation mechanisms | `services/wallet-provider/` | ACC-001/008/044; LoA/WSCA/WSCD evidence; lifecycle and notice tests |
-| `WP-40` | canonical PID, authoritative-source mapping, issuance, activation и revocation | `services/pid-provider/`, `adapters/authentic-sources/` | ACC-002/011/016/039; PID Rulebook; issuer policy |
-| `WP-50` | RP registration, signed registry data, certificates и verifier policy | `services/rp-registry/` | ACC-003/004/005/020/025; 2025/848 mapping |
-| `WP-60` | online/proximity/W2W presentation, local history, trust/status и pseudonyms | `services/trust-publication/`, `services/status-service/` | ACC-003–007/017/018/024/027/028/030/032/036; Q-26 blocks W2W completion and M5 |
-| `WP-70` | explicit QES enrollment, transaction-bound authorization, QTSP adapter и validation report | `adapters/qtsp/`, `services/validation-service/` | ACC-009/010/032/034/037/038; ACC-031 only if enabled; pinned CSC/ETSI profile |
-| `WP-80` | lost-device recovery, support, optional second channel и regulatory incident workflows | `adapters/notifications/`, lifecycle integration | ACC-008/019/022/023/044; ACC-031 only if enabled; notification-deadline exercises |
-| `WP-90` | threat models, privacy controls, resilience, evidence store и operational runbooks | `docs/evidence/`, `docs/threat-models/`, `docs/data-inventories/`, `infra/observability/` | ACC-012–015/021/026/029/032/033/035/040–043; DPIA inputs; V7–V9 |
-| `WP-99` | интегриран release candidate и handoff pack | integration environment; без component ownership | всички P0 acceptance scenarios; independent review |
+| `WP-30` | onboarding, wallet-unit activation, WUA/WIA/KA, lifecycle и validation mechanisms | `services/wallet-provider/` | ACC-001/008/011/039/044; LoA/WSCA/WSCD evidence; lifecycle, log-gated WUA issuance, TS3 privacy/status and independent-channel notice tests |
+| `WP-40` | canonical PID, authoritative-source mapping, issuance, activation и revocation | `services/pid-provider/`, `adapters/authentic-sources/` | ACC-002/011/016/019/039; PID Rulebook; issuer policy |
+| `WP-50` | RP registration, signed registry data, separate certificate-provider contracts и verifier policy | `services/rp-registry/`, `adapters/rp-access-ca/`, `adapters/rp-registration-ca/` | ACC-003/004/005/020/025/040; 2025/848 mapping; provider keys remain outside registry custody |
+| `WP-60` | online/proximity/W2W presentation, local history, trust/status и pseudonyms | `services/trust-publication/`, `services/status-service/`, `integration/presentation/` | ACC-003–007/017/018/024/027/028/030/032/036/039; Q-26 blocks W2W completion and M5 |
+| `WP-70` | explicit QES enrollment, transaction-bound authorization, log-gated QTSP adapter и validation report | `adapters/qtsp/`, `services/validation-service/`, `integration/qes/` | ACC-009/010/011/032/034/037/038; ACC-031 only if enabled; pinned CSC/ETSI profile |
+| `WP-80` | lost-device recovery, TS10 migration/export, mandatory independent Wallet Unit revocation notice, support, optional QES second channel и regulatory incident workflows | `adapters/notifications/`, `integration/recovery-migration-incidents/` | ACC-008/019/022/023/044; ACC-031 only if enabled; notification-deadline exercises; Q-27 blocks migration enablement |
+| `WP-90` | transparency/witness services, threat models, privacy controls, resilience, evidence store и operational runbooks | `services/transparency-service/`, `services/witness-service/`, `docs/evidence/`, `docs/threat-models/`, `docs/data-inventories/`, `infra/observability/` | ACC-011–015/021/026/029/032/033/035/040–043; DPIA inputs; V7–V9 |
+| `WP-99` | интегриран release candidate и handoff pack | `integration/release/`; без component ownership | всички P0 acceptance scenarios; independent review |
 
 Таблицата описва бъдещи target paths. Текущото repository съдържа документация
 и upstream gitlinks; създаването на implementation repositories/directories се
 управлява от M0 workspace decision.
+
+`integration/` директориите съдържат orchestration, cross-component contracts и
+tests, а не втори owner на component code. Consumer commits в mobile apps за
+`WP-60`, `WP-70` и `WP-80` остават собственост на `WP-20`/`WP-21`; consumer
+промените в Wallet Provider остават собственост на `WP-30`. Coordinator-ът ги
+разделя в последователни commits, за да няма едновременно ownership върху един
+path.
 
 ## Task contract за агент
 

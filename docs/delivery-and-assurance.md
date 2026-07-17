@@ -80,10 +80,10 @@ flowchart LR
     A["ACC-001–007<br/>activation, PID, disclosure, RP, offline"]
     B["ACC-008–015<br/>recovery, QES, transparency, supply chain, restore"]
     C["ACC-016–020<br/>PID activation, wallet-to-wallet, history, incident, RP lifecycle"]
-    D["ACC-021–026<br/>Trust Mark, export, support, policies, alternative, certification boundary"]
+    D["ACC-021–026<br/>Trust Mark, Q-27-gated migration/export,<br/>support, policies, alternative, certification boundary"]
     E["ACC-027–031<br/>pseudonyms, local privacy, accessibility, freshness UX, second channel"]
     F["ACC-032–035<br/>trust/status/validation, API/admin controls, QES entitlement, security exit"]
-    G["ACC-036–039<br/>protocol split, WYSIWYS, key boundaries, PID revocation"]
+    G["ACC-036–039<br/>protocol split, WYSIWYS, key boundaries,<br/>TS3 privacy/horizon/polling + PID revocation"]
     H["ACC-040–044<br/>role separation, manifests, real-data gate, resilience, unit notice"]
 
     A --> B --> C --> D --> E --> F --> G --> H
@@ -108,7 +108,8 @@ paths, old/new compatible versions и Bulgarian/English accessibility paths.
 ```mermaid
 flowchart TB
     Req[Legal / ARF / project requirement] --> Control[Component control]
-    Control --> Test[Automated or manual test]
+    Control --> Implementation[Versioned implementation_uri]
+    Implementation --> Test[Automated or manual test]
     Test --> Result[Immutable result URI]
     Result --> Review[Independent review]
     Review --> Pack[Evidence pack]
@@ -120,9 +121,11 @@ flowchart TB
     Deviations[Open deviations + institutional dependencies] --> Pack
 ```
 
-Няма ред `COMPLIANT` без test/evidence URI и reviewer. Traceability се пази в
-машинно четим формат с requirement, source clause, component, control, test,
-result, owner, status и deviation.
+Няма ред `IMPLEMENTED`, `VERIFIED` или `COMPLIANT` без проверим
+`implementation_uri`; `COMPLIANT` изисква и test/evidence URI, reviewer и
+одобрени baseline gates. Traceability се пази в машинно четим формат с
+requirement, source clause, component, control, implementation, test, result,
+owner, reviewer, status и deviation.
 
 Evidence pack-ът е **certification-relevant**, но не е сертификат и не определя
 сам certification scope. До одобрена DPIA и изрично institutional permission

@@ -6,7 +6,7 @@
 >
 > **Публични repositories:** 85
 >
-> **Catalog snapshot:** 17.07.2026 г. (`2026-07-16T22:55:15Z`)
+> **Catalog snapshot:** `2026-07-16T22:55:15Z` (17.07.2026 г., Europe/Sofia)
 >
 > **Machine-readable manifest:** [`baseline/eu-digital-identity-wallet-repositories.json`](../baseline/eu-digital-identity-wallet-repositories.json)
 
@@ -47,6 +47,9 @@ snapshot на upstream metadata; думи като `compliant` в него не 
 
 ## Клониране и обновяване
 
+Локални prerequisites: Python 3.11+ за `./scripts/check-docs`, Git и `jq` за
+`./scripts/upstreams verify`/`add-all`.
+
 ```bash
 # Възпроизвежда commit-ите, пиновани от главното repository
 ./scripts/upstreams init
@@ -64,7 +67,9 @@ snapshot на upstream metadata; думи като `compliant` в него не 
 След `update` прегледайте release notes, compatibility, security и submodule
 diff. `git add upstream/eu-digital-identity-wallet` записва прегледаните commits
 като нови gitlinks. Commit на тази промяна означава, че споделената baseline
-вече сочи новите upstream commits.
+вече сочи новите upstream commits. `update` обновява само вече catalogued
+repositories; нови organization repositories се добавят чрез контролирания
+процес в края на страницата.
 
 ## Специални случаи
 

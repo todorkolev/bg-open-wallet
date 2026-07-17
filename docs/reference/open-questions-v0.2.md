@@ -48,7 +48,8 @@ Expiry/review date:
 3. **Паралелно:** Q-10–Q-12 — RP, QTSP и certification evidence.
 4. **Преди M3:** Q-08, Q-09, Q-20 — transparency, TEE и QES authorization evidence.
 5. **Преди M4:** Q-13–Q-18, Q-21, Q-23–Q-25 — lifecycle, privacy, operations и договори.
-6. **След core MVP:** Q-19 и Q-22 — NFC и QEAA пилоти.
+6. **Преди migration release:** Q-27 — ARF/TS10 representability profile.
+7. **След core MVP:** Q-19 и Q-22 — NFC и QEAA пилоти.
 
 ---
 
@@ -802,6 +803,48 @@ proprietary mechanism, SD-JWT/remote W2W, различни limits или да п
 Pinned local TS9 artefact, пълна STS9 conformance mapping, trust/status design,
 privacy review, threat model, cross-wallet QR/BLE mdoc interop results,
 sliding-rate-limit tests и transaction-log schema.
+
+---
+
+<a id="q-27--ts10-migration-representability"></a>
+
+## Q-27 — TS10 Migration Object representability
+
+**Приоритет:** P1
+
+**Blocker:** WAL-023, ACC-022, migration capability
+
+### Решение, което е нужно
+
+- exact immutable TS10 и ARF pins;
+- как ARF Mig_03/Mig_03a metadata-only reissuance path за всяка
+  non-device-bound attestation се представя в exact TS10 schema;
+- дали се приема нова upstream TS10 версия, стандартизирано extension поле или
+  друг одобрен interop profile;
+- как user choice между metadata fallback и full transferable credential се
+  кодира без silent attribute disclosure;
+- import/reissuance behavior, downgrade rejection и cross-wallet fixtures.
+
+Observed local TS10 `MigrationData` има `listOfCredentials` за device-bound
+credential metadata и `nonDeviceBoundCredentials`, чийто element съдържа full
+credential. В observed schema няма очевиден field за ARF Mig_03a metadata-only
+fallback при non-device-bound attestation. Това е profile conflict за решение,
+не разрешение агент да добави proprietary field.
+
+### Предложена стойност по подразбиране
+
+Migration capability е `disabled`. Може да се разработват само isolated
+schema/negative fixtures; не се export-ва object, който пропуска ARF fallback,
+не се добавя непиновано extension поле и не се съхранява full credential без
+изричния user choice. Enable става само с `DEC-027`, approved immutable pins и
+cross-wallet tests за двата ARF пътя.
+
+### Необходими доказателства
+
+Pinned ARF и TS10 artefacts, clause/schema diff, approved decision, privacy
+review, JSON/JWE fixtures за metadata/full-credential choices, negative
+downgrade/tamper tests и interop result с поне една независима wallet
+implementation.
 
 ---
 

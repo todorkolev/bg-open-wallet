@@ -10,6 +10,8 @@ owner: PENDING
 
 # Candidate conformance profile
 
+[← Legal sources](legal-sources.md) · [Baseline index](README.md) · [Change watch →](change-watch.md)
+
 > [!CAUTION]
 > Това е **candidate pilot profile**. Няма одобрен production profile, избрана
 > certification scheme или доказано съответствие. `PENDING` стойност не е
@@ -102,6 +104,7 @@ or release”, not that the underlying legal obligation disappears.
 | Remote presentation | `PENDING` | disabled | Exact OpenID profile, RP authentication and transaction-log mapping |
 | Proximity/offline presentation | `PENDING` | disabled | ISO profiles, reader authentication and device matrix |
 | Wallet-to-wallet | `PENDING` | disabled | Accepted EUDI TS, reciprocal roles and log/dashboard behavior |
+| Migration Object | disabled | disabled | `DEC-027`: reconcile ARF Mig_03a metadata-only fallback with an exact immutable TS10 schema; no proprietary representation by default |
 | Trust Mark display | `PENDING` | disabled | Official asset/interface and validation rules |
 | Dashboard, erasure and DPA report | `PENDING` | disabled | Complete Article 5a / Regulations 2024/2979 and 2024/2982 mapping |
 | RP registration and certificates | `PENDING` | disabled | National registrar/CA and Regulation 2025/848 profile |
