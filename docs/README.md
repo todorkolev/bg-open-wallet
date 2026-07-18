@@ -67,6 +67,7 @@ flowchart TD
 | `compliance/` | source applicability, conformance status и gap assessment | [Compliance workspace](compliance/README.md) |
 | `evidence/` | traceability schema, mappings и бъдещи evidence artefacts | [Evidence workspace](evidence/README.md) |
 | `upstream/` | catalog, pins и update workflow за linked EUDI repositories | [Upstream repositories](upstream/README.md) |
+| `drafts/` | неканонични проучвания и предложения преди формално решение | [Работни драфтове](drafts/README.md) |
 
 ## Препоръчани маршрути
 
