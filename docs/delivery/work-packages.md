@@ -7,9 +7,11 @@
 > Feature task или independently owned work-package slice не се стартира, ако
 > приложимият domain-specific readiness projection по-долу не е изпълнен. Един
 > package може да движи готовите си slices, докато отделен decision-gated final
-> pass остава unassigned. `WP-00` е единственият bootstrap package: той приема
+> pass остава unassigned. `WP-00` е semantic bootstrap package: той приема
 > изрично регистрирани gaps като вход и завършва само когато създаде reviewed
-> baseline/contracts/testkit за следващите WPs.
+> baseline/contracts/testkit. След приемането му `WP-10` изпълнява отделния
+> build/automation bootstrap; двата owner-а не пишат едновременно по shared
+> root paths.
 
 Тази страница разделя целевото решение на независимо притежавани промени.
 Първият pilot release profile е интеграционен етап, а не граница на target
@@ -37,6 +39,7 @@
 flowchart LR
     WP00[WP-00 Baseline, contracts, testkit]
     WP10[WP-10 Build and platform]
+    B10{"WP-10 build-foundation READY"}
     WP20[WP-20 Android wallet]
     WP21[WP-21 iOS wallet]
     WP30[WP-30 Wallet activation and lifecycle]
@@ -49,11 +52,12 @@ flowchart LR
     WP99[WP-99 Integrated pilot release]
 
     WP00 --> WP10
-    WP00 --> WP20
-    WP00 --> WP21
-    WP00 --> WP30
-    WP00 --> WP40
-    WP00 --> WP50
+    WP10 --> B10
+    B10 --> WP20
+    B10 --> WP21
+    B10 --> WP30
+    B10 --> WP40
+    B10 --> WP50
     WP10 --> WP90
     WP20 --> WP60
     WP21 --> WP60
@@ -75,12 +79,20 @@ flowchart LR
     WP90 --> WP99
 ```
 
+`WP-10 build-foundation READY` е междинен, independently verified milestone,
+не завършване на целия `WP-10`. Той изисква root Gradle/npm/Go workspaces,
+`Makefile`, agent task/run schemas, clean bootstrap, baseline lock consumption,
+минималния GitHub Actions workflow и passing local/CI verification върху empty
+component skeleton. Едва тогава scheduler-ът може да dispatch-не `WP-20`–`WP-50`.
+Production hosting, edge, backup/DR и Q-25-gated slices на `WP-10` продължават
+отделно и не блокират feature development след този milestone.
+
 ## Work package catalog
 
 | ID | Резултат | Primary ownership | Основни gates |
 |---|---|---|---|
 | <a id="wp-00"></a>`WP-00` | exact-pinned baseline, linked-upstream governance, decomposition на coarse requirement groups, shared schemas, simulators и negative fixtures | `baseline/`, `scripts/`, `upstream/`, `packages/contracts/`, `packages/testkit/`, `packages/policy-model/`, `tools/conformance/` | M0; child-control traceability; contract review; `GOV-004` exact enabled-profile suites and executable disabled-profile gates |
-| <a id="wp-10"></a>`WP-10` | възпроизводими build, CI, SBOM/licence/provenance, release-controller candidate inputs, runtime/edge foundation и platform backup/DR mechanics | `.github/`, `infra/platform/local/`, `infra/platform/staging/`, `infra/platform/pilot/`, `infra/platform/production/`, `infra/platform/edge/`, `infra/platform/backup-dr/`, `tools/sbom/`, `tools/provenance/` | V1; `GOV-001`/`ACC-026` source-and-licence disposition; producer-side `SUP-001` inputs and `ACC-015`/`ACC-043`/`ACC-058`; clean bootstrap and exercised restore; full ACC-014 release inclusion/checkpoint/witness verdict remains WP-90/WP-99; production zones remain blocked until Q-25 |
+| <a id="wp-10"></a>`WP-10` | възпроизводими build, CI, SBOM/licence/provenance, release-controller candidate inputs, runtime/edge foundation и platform backup/DR mechanics | root `AGENTS.md`, `Makefile`, Gradle wrapper/settings/version catalog and `gradle/`, npm workspace/lock, Go workspace; `automation/`, `.agents/`, `.codex/`, `.github/`, `infra/platform/local/`, `infra/platform/staging/`, `infra/platform/pilot/`, `infra/platform/production/`, `infra/platform/edge/`, `infra/platform/backup-dr/`, `tools/sbom/`, `tools/provenance/` | V1; `GOV-001`/`ACC-026` source-and-licence disposition; producer-side `SUP-001` inputs and `ACC-015`/`ACC-043`/`ACC-058`; clean bootstrap and exercised restore; full ACC-014 release inclusion/checkpoint/witness verdict remains WP-90/WP-99; production zones remain blocked until Q-25 |
 | <a id="wp-20"></a>`WP-20` | Android wallet shell, secure storage и общ wallet-domain contract | `apps/android-wallet/` | WAL requirements; platform security tests |
 | <a id="wp-21"></a>`WP-21` | iOS wallet shell, secure storage и общ wallet-domain contract | `apps/ios-wallet/` | WAL requirements; platform security tests |
 | <a id="wp-30"></a>`WP-30` | onboarding, optional Wallet Unit Service, wallet-unit activation, WUA/WIA/KA, lifecycle и validation mechanisms | `services/wallet-provider/`, `services/wallet-unit-services/` | ACC-001/008/039/044/056; ACC-011 only when the matching disabled-by-default `CAP-050` WUA type is enabled; Q-13/DEC-013 blocks the final multiple-unit pass; SVC-WUS remains disabled until its privacy/certification/degraded-mode gate; independent recovery authentication, LoA-High-certified WSCA/WSCD evidence and per-keystore KA/key-control matrix |
@@ -100,6 +112,13 @@ the `SVC-TLOG`/`SVC-WIT` inclusion, checkpoint and witness gate required by
 outcomes and performs the integrated distribution/handoff decision. Likewise,
 `WP-30`, `WP-40` and `WP-70` do not depend on transparency unless their
 separately gated `CAP-050` event type is enabled.
+
+Shared-root ownership е изчерпателно: `WP-00` притежава `baseline/`, shared
+contract/testkit/policy source и `tools/conformance/`; `WP-10` притежава root
+build/workspace/verification files, agent-delivery automation и GitHub
+configuration. Feature WP не редактира тези paths директно: предлага отделен
+commit към съответния owner, след което променя своя consumer path. Няма
+bootstrap handoff на един и същ path и няма паралелен owner.
 
 Таблицата описва бъдещи target paths. Текущото repository съдържа документация
 и upstream gitlinks; създаването на implementation repositories/directories се
@@ -163,7 +182,8 @@ Interface artefact-ът е **kind-specific**, а не фиктивен унив�
 
 | Component kind | Задължителен interface/source artefact, когато е приложим |
 |---|---|
-| HTTP/gRPC service или adapter | reviewed `api/openapi.yaml`, protobuf/service definition или exact external-profile binding |
+| Project-owned business HTTP service или adapter | reviewed OpenAPI 3.1 `api/openapi.yaml` over HTTPS/JSON; gRPC/protobuf не е допустим project transport |
+| External-protocol adapter | exact official binding; protobuf/service definition се допуска само когато външният договор го изисква изрично или accepted ADR pin-ва binding-а |
 | event producer/consumer | `api/asyncapi.yaml` и/или versioned event JSON Schema |
 | mobile/web application | protocol/client bindings, deep-link/intent/reader and OS/WSCA/WSCD manifest; не се изисква несъществуващ server OpenAPI |
 | shared package/SDK | package manifest, exported API/type/schema sources, compatibility and consumer fixtures |
@@ -174,9 +194,15 @@ Interface artefact-ът е **kind-specific**, а не фиктивен унив�
 ако component няма network/event interface, `COMPONENT.yaml` записва `none` с
 обосновка вместо празен `openapi.yaml`/`asyncapi.yaml`.
 
-Целевите component paths и default stacks са в
-[Architecture](../architecture/README.md#целева-workspace-структура), а shared interface
-contracts са в [Interfaces and contracts](../architecture/interfaces.md).
+Целевите component paths са в
+[Architecture](../architecture/README.md#целева-workspace-структура), а shared
+interface contracts са в
+[Interfaces and contracts](../architecture/interfaces.md).
+[Technology selection-ът](../drafts/implementation-technology-stack.md) е
+завършен без A/B избори, но остава неканоничен до governance adoption. До
+атомичната промяна на този contract, component dossiers и
+`baseline/versions.lock` никоя implementation задача не е `READY` и агент не
+може да замества generic canonical поле със собствен технологичен избор.
 
 ## Task contract за агент
 
@@ -270,7 +296,10 @@ make verify
 8. integration CI е зелен на Android и iOS consumers, когато contract-ът ги
    засяга;
 9. няма secrets, PII fixtures или debug endpoints;
-10. change е review-нат от различен owner за security-critical код.
+10. change е review-нат от различен owner за security-critical код;
+11. deployable OCI digest минава contract suite върху adopted production
+    runtime/units; текущият concrete draft изисква Rocky Linux 10, Podman 5.8 и
+    rendered Quadlet, а Moby/Compose green не е production-runtime evidence.
 
 ## Agent execution protocol
 
@@ -357,8 +386,10 @@ feature code не се смесват, освен ако reproducible build из
 
 ## Integration order
 
-Първо се изпълнява bootstrap `WP-00`. След reviewed baseline и замразяване на
-shared contracts `WP-10`, `WP-20`, `WP-21`, `WP-30`, `WP-40` и `WP-50` могат да
-се изпълняват в паралелни worktrees според graph-а. `WP-60`, `WP-70` и `WP-80`
-интегрират тези вертикали; `WP-90` проверява целия result, преди `WP-99` да
-създаде release candidate.
+Първо се изпълнява semantic bootstrap `WP-00`, след това build bootstrap
+slice-ът на `WP-10`. Само след independently verified
+`WP-10 build-foundation READY` `WP-20`, `WP-21`, `WP-30`, `WP-40` и `WP-50`
+могат да се изпълняват в паралелни worktrees; останалите platform slices на
+`WP-10` продължават независимо. `WP-60`, `WP-70` и `WP-80` интегрират тези
+вертикали; `WP-90` проверява целия result, преди `WP-99` да създаде release
+candidate.

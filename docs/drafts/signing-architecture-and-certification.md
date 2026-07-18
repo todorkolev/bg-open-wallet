@@ -2,13 +2,13 @@
 
 > **Статус:** WORKING DRAFT, неканоничен и не е решение за имплементация
 >
-> **Версия:** 0.2
+> **Версия:** 0.3
 >
 > **Snapshot:** 18.07.2026 г.
 >
 > **Обхват:** production профил за усъвършенстван електронен подпис (УЕП),
 > отделен production профил за квалифициран електронен подпис (КЕП), общи
-> компоненти, 2-of-2 threshold/MPC, TEE, собствен QTSP, SAM/HSM remote QSCD,
+> компоненти, mobile secure hardware, собствен QTSP, SAM/HSM remote QSCD,
 > сертификация, разходи и roadmap
 
 [← Работни драфтове](README.md)
@@ -57,7 +57,7 @@ operations tooling, но не и signing keys или твърденията за
 
 ### 2.1 Избран подход за цел A — УЕП
 
-Production baseline е **hardware-backed device signature**, не threshold:
+Production baseline е **hardware-backed device signature**:
 
 - P-256 signing key се генерира като non-exportable в Apple Secure Enclave или
   Android Keystore с доказано `TrustedEnvironment`/StrongBox security level;
@@ -71,10 +71,6 @@ Production baseline е **hardware-backed device signature**, не threshold:
   evidence и не компенсират липсващо условие;
 - server-only recovery, key escrow и silent software-key fallback са забранени.
 
-Истинският **2-of-2 ECDSA P-256** остава паралелен R&D/pilot за УЕП. Той се
-промотира само ако независимо докаже по-добър общ риск профил и operational
-устойчивост. Threshold не е изискване на чл. 26 и не дава автоматично AdES.
-
 ### 2.2 Избран подход за цел B — КЕП
 
 Production baseline е **собствен QTSP върху закупена exact Article
@@ -84,7 +80,7 @@ Production baseline е **собствен QTSP върху закупена exact
 - ние оперираме infrastructure, CA/RA, certificate lifecycle, OCSP/CRL,
   remote-QSCD management, validation, audit, incident response и two-DC DR;
   TSA/QTSA е отделен изрично избран service workstream;
-- не пишем собствен HSM firmware, SAM или threshold QSCD за първото излизане;
+- не пишем собствен HSM firmware или SAM за първото излизане;
 - wallet използва отделен non-exportable activation key, не УЕП signing key;
 - wallet authorization обвързва DTBS/R, QES key/qualified certificate, format,
   transaction, RP/audience, nonce, срок и policy;
@@ -92,9 +88,6 @@ Production baseline е **собствен QTSP върху закупена exact
   SAM/SAD path; backend-generated bearer token, OTP или AS-only JWT не е
   достатъчен за желаната гаранция;
 - QES success се показва само след отделна пълна validation проверка.
-
-Custom threshold QSCD и естонският SplitKey/Smart-ID модел остават отделна
-18–36+ месечна R&D и certification програма. Те не блокират QES v1.
 
 ### 2.3 Общи задължителни свойства
 
@@ -145,7 +138,6 @@ CA/RA/recovery и remote-QSCD/SAM/HSM са отделни adversary domains и �
 | SAD | Signature Activation Data, приемано от remote-QSCD/SAM според точния сертифициран protocol |
 | SCAL2 | Активационен профил с обвързване към конкретните data to be signed |
 | TEE | Изолирана execution среда с измерване и обикновено remote attestation |
-| MPC/threshold | Протокол, при който частни shares съвместно създават стандартен подпис без събиране на целия ключ |
 | Device signature | Подпис от non-exportable ключ в Secure Enclave или attested Android TrustedEnvironment/StrongBox |
 | Operator receipt | Отделен HSM-protected подпис на оператора върху гражданския подпис и transaction evidence; не е подписът на гражданина |
 
@@ -183,7 +175,7 @@ assertion, подписано единствено от backend Authorization Se
 В момента [QTSP integration boundary](../integrations/ext-qtsp.md) приема, че
 външен provider притежава certificate lifecycle, SAM, rQSCD/HSM ключовете и
 qualified-status obligations. [Foundation scope](../foundation/README.md)
-изрично не твърди собствен QTSP/HSM/threshold implementation, а
+изрично не твърди собствен QTSP/HSM implementation, а
 [upstream assessment](../upstream/README.md) класифицира EU QTSP server като
 reference, не като production implementation.
 
@@ -229,12 +221,6 @@ public-sector recognition, но не доказва само по себе си 
 чл. 26. По същия начин timestamp, LTV material или operator seal/receipt не
 променят автоматично правната категория на citizen signature.
 
-Technology-neutral definitions не изключват изрично threshold конструкции.
-Това не прави всяка MPC реализация допустима: правният статус и QSCD
-съответствието трябва да бъдат доказани за exact composition. Силният MPC
-протокол не заменя qualified certificate, QSCD product certification, QTSP
-assessment и Trusted List status.
-
 ### 5.2 Българско използване на УЕП
 
 Работната интерпретация на чл. 13, ал. 4 ЗЕДЕУУ е, че страните могат да
@@ -254,13 +240,11 @@ case се поддържа правна матрица:
 | Процедура със законово изискване за КЕП | QES | Не | Не е достатъчно | Според процедурата |
 | Нискорисково потвърждение/receipt | Electronic signature/other evidence | Възможно | Според profile | Pending |
 
-Ако операторът издава certificates, създава или участва в създаването на
-подписи и предоставя evidence като организирана услуга, трябва отделно да се
-оцени дали е non-qualified trust service provider. При 2-of-2 backend share
-операторът фактически участва в creation of electronic signatures и може да
-попадне и в management of remote signature creation devices по eIDAS
-чл. 3(16)(c)/(f). Безплатният за гражданина модел не е достатъчно основание да
-приемем, че режимът не се прилага. Чл. 19a и
+Ако операторът издава certificates или предоставя signature-creation,
+validation, status или evidence като организирана услуга, трябва отделно да
+се оцени дали е non-qualified trust service provider. Безплатният за
+гражданина модел не е достатъчно основание да приемем, че режимът не се
+прилага. Чл. 19a и
 [2025/2160](https://eur-lex.europa.eu/eli/reg_impl/2025/2160/oj/eng) трябва да
 влязат в изричен legal/compliance анализ за УЕП профила.
 
@@ -344,15 +328,13 @@ EUCC/TEE сертификат не е автоматично QSCD сертифи
 |---|---:|---|
 | Device-only hardware key | Не | Компрометиран wallet може да поиска операция; CA може да издаде нов ключ |
 | Device signature + operator receipt/seal | Не | Два отделни signatures/evidence; operator policy и CA/recovery остават рискове |
-| Истински 2-of-2 MPC | Не | Mobile share е в app memory по време на MPC; lifecycle сложност |
 | Server HSM + bearer/OAuth/OTP | Потенциално да | Backend/AS може да фабрикува authorization |
 | Article 30-certified remote-QSCD configuration, която налага wallet-originated evidence/SAD | Не за app/backend-only compromise | Компромис на remote-QSCD boundary или bypass в exact evaluated configuration |
-| TEE-held server share | Не без phone share при истински 2-of-2 | Allowlist/update/recovery и TEE supply-chain |
 
 ### 6.3 CA и recovery са отделна критична граница
 
-Нито device signature, нито threshold предотвратяват сами злонамерен оператор
-да издаде паралелен сертификат с нов ключ на същата идентичност. Затова са
+Самата device protection не предотвратява злонамерен оператор да издаде
+паралелен сертификат с нов ключ на същата идентичност. Затова са
 нужни:
 
 - proof of possession при enrollment;
@@ -362,8 +344,9 @@ EUCC/TEE сертификат не е автоматично QSCD сертифи
 - four-eyes и cooldown за високорисков recovery;
 - независими witnesses върху Merkle commitments;
 - достъпен за гражданина self-care изглед и бърза suspend/revoke операция;
-- правило, че загубен threshold share води до revoke, нов DKG, нов key и нов
-  certificate, а не до server reconstruction;
+- правило, че загубен телефон води до revoke на device key/certificate, ново
+  enrollment и нов ключ, без server-side backup/escrow или възстановяване на
+  стария private key;
 - separation of duties между identity proofing, certificate issuance,
   recovery approval и signing operations.
 
@@ -401,10 +384,6 @@ Wallet-ът първо определя какви подписи приема �
 КЕП, УЕП action е disabled с обяснение. Ако и двата са допустими, wallet-ът
 показва различния правен ефект преди избора.
 
-Threshold variant не е трети правен режим и първоначално не е production
-бутон. Той е R&D алтернатива за вътрешната реализация на УЕП, която трябва
-отново да покрие същия Article 26 assurance case.
-
 Общите компоненти са:
 
 - WYSIWYS и локално изчисляване на document hash;
@@ -419,10 +398,9 @@ Threshold variant не е трети правен режим и първонач
 - privacy-preserving transparency log;
 - incident, suspension и revocation flows.
 
-Криптографските signing boundaries остават отделни. УЕП key никога не активира
-директно HSM QES key, QES activation key не се представя като граждански УЕП,
-а MPC TEE не държи QES ключ и не е част от първоначалния QSCD Target of
-Evaluation.
+Криптографските signing boundaries остават отделни. УЕП device key никога не
+активира директно HSM QES key, а QES activation key не се представя като
+граждански УЕП.
 
 ## 8. Цел A — production портфейлен УЕП
 
@@ -480,9 +458,8 @@ scalar не се дава на wallet процеса.
 StrongBox е optional Android capability. Production policy трябва да различава
 StrongBox, TEE-backed Keystore и software-backed key, да проверява attestation
 и никога тихо да не заменя изискван hardware-backed profile със software key.
-Unsupported device не получава УЕП claim. Отделен обикновен electronic
-signature profile е възможен само след legal/security решение, с различен
-label, policy и validation result; няма silent downgrade.
+Unsupported device не получава УЕП signing capability; wallet отказва
+операцията без silent downgrade.
 
 Android Key Attestation може да удостоверява свойства на конкретния key.
 Enrollment policy трябва да проверява поне security level
@@ -506,10 +483,10 @@ key, App Attest instance, wallet unit и enrollment challenge. Не трябва
 - може да се опита да издаде нов certificate/key чрез CA/recovery, затова тези
   операции трябва да са independently visible и строго контролирани.
 
-Operator receipt не прави гражданския подпис threshold. Това са два отделни
-подписа. Политиката на online relying party може да изисква receipt-а като
-условие за приемане на transaction, но УЕП статусът се оценява върху citizen
-signature самостоятелно.
+Operator receipt е отделен операторски подпис и не участва в създаването на
+гражданския подпис. Политиката на online relying party може да изисква
+receipt-а като условие за приемане на transaction, но УЕП статусът се оценява
+върху citizen signature самостоятелно.
 
 ### 8.3 Article 26 assurance case
 
@@ -588,130 +565,14 @@ downgрадена app/OS версия. Събитието води до step-up,
 - operator receipt не е УЕП или КЕП на гражданина;
 - offline citizen signing не е част от v1 и изисква отделни freshness,
   revocation, time, replay и evidence правила;
-- няма математически един signature value, който изисква и phone, и server;
 - compromised wallet runtime може да злоупотреби с разрешена platform signing
   операция, макар да не може да извлече key scalar-а;
 - Android key attestation и Apple App Attest са различни risk/evidence
   сигнали; нито едното не е доказателство за user intent или правен статус.
 
-## 9. Цел A — optional 2-of-2 threshold R&D
+## 9. Цел B — production КЕП чрез собствен QTSP и exact certified/notified remote QSCD
 
-### 9.1 Как работи
-
-При enrollment phone и server изпълняват distributed key generation:
-
-- phone получава share A;
-- server получава share B;
-- публичният P-256 key се изчислява общо;
-- пълният private key никога не се сглобява;
-- certificate се издава за общия public key.
-
-При всяко подписване:
-
-1. Wallet локално проверява и показва документа.
-2. Wallet и server договарят unique session ID и freshness.
-3. Phone участва със share A и server участва със share B.
-4. Malicious-secure MPC протоколът създава един стандартен ECDSA P-256
-   signature.
-5. Нито една страна сама не може да създаде нов валиден подпис под общия
-   public key.
-
-P-256 ECDSA е най-практичният първи избор заради X.509/PAdES/CAdES/XAdES и
-deployed validator екосистеми. [RFC 9591 FROST](https://www.rfc-editor.org/rfc/rfc9591.html)
-е Schnorr threshold protocol: FROST(P-256) не произвежда ECDSA signature, а
-FROST(Ed25519) може да произведе стандартно проверим Ed25519 signature. EdDSA
-вече присъства в ETSI algorithm guidance, но deployed document-signature
-interoperability трябва да се докаже. [Zcash Foundation FROST](https://github.com/ZcashFoundation/frost)
-остава research кандидат за контролиран future profile, не първият external
-PAdES default.
-
-### 9.2 Защо да не го приемем сляпо като default от ден първи
-
-Главният практически проблем е mobile hardware API. Secure Enclave и StrongBox
-излагат sign операция, но не позволяват произволният MPC код да използва
-вътрешен scalar share. Обичайният модел е:
-
-~~~text
-share, encrypted at rest with hardware-backed wrapping key
-    -> explicit user authentication
-    -> decrypt briefly into wallet process memory
-    -> execute MPC
-    -> zeroize best-effort and close session
-~~~
-
-Това запазва гаранцията, че server не може да подпише сам, но по време на MPC
-phone share е изложен на по-голям собствен mobile TCB от истинския
-non-exportable device signing key. При компрометиран runtime attacker може да
-копира share-а трайно; zeroization и memory locking са best-effort
-hardening, не security boundary.
-
-Допълнителните рискове са:
-
-- nonce/precomputation reuse;
-- abort, retry и rollback след crash;
-- session mix-up и replay;
-- protocol downgrade;
-- untrusted peer messages и malicious inputs;
-- share backup и recovery;
-- едновременно използване на няколко телефона;
-- app/OS update и crypto-library compatibility;
-- online-only availability;
-- side channels и memory extraction на компрометиран телефон;
-- много по-тежък external cryptographic audit.
-
-Следователно въпросът не е дали 2-of-2 е добра криптографска идея. Той е добра
-идея, когато изискването е **един стандартен подпис, който математически не
-може да бъде създаден от нито една страна сама**. Не е задължително най-сигурният
-real-world mobile default, ако основното изискване е само server да не може да
-имитира гражданина — device signature вече изпълнява това с по-малък TCB.
-
-### 9.3 Задължителни design правила
-
-- malicious-secure, не honest-but-curious протокол;
-- DKG без trusted dealer;
-- domain-separated, unique session identifiers;
-- transcript binding към точния authorization object;
-- authenticated transport и pinned peer roles;
-- crash-safe monotonic state за nonce/precomputation;
-- никакъв generic signing oracle;
-- server share като encrypted envelope, освободен в attested TEE; стандартен
-  PKCS#11 HSM/KMS може да wrap/unwrap-ва share-а, но не се приема, че изпълнява
-  произволен MPC scalar protocol. HSM execution е отделен вариант само при
-  custom/evaluated MPC capability;
-- phone share hardware-wrapped at rest, обработван в audited native buffer с
-  минимални копия, без crash/core logs и с best-effort zeroization;
-- никакъв server-readable backup на phone share;
-- lost phone води до revoke, нов DKG, нов certificate и re-enrollment;
-- share refresh не се използва като скрит identity recovery;
-- независим crypto, mobile, protocol-composition и side-channel review;
-- negative tests при phone-only, server-only, replay, rollback и malicious
-  messages.
-
-За v1 е по-чисто **един device = един key = един certificate**. Конструкция
-server AND (phone A OR phone B) е възможна, но усложнява access structure,
-revocation и certification evidence. Multi-device започва с отделни ключове и
-сертификати.
-
-### 9.4 Кога threshold може да замени device-key имплементацията
-
-Go decision се взема само ако:
-
-- има business/legal use cases, които изискват един joint signature;
-- mobile prototype работи на поддържаните iOS/Android версии;
-- external audit не намира high/critical issue;
-- crash/retry/recovery тестовете са зелени;
-- interoperability е потвърдена с EU DSS, Adobe и националните валидатори;
-- latency и availability са приемливи при national scale;
-- operational team може да поддържа attestation, TEE, crypto releases и
-  incident response;
-- legal review потвърди точните AdES твърдения и policy.
-
-До тогава hardware-backed device-key УЕП е production recommendation, а
-2-of-2 е parallel pilot без production AdES claim.
-
-## 10. Цел B — production КЕП чрез собствен QTSP и exact certified/notified remote QSCD
-
-### 10.1 Какво реално купуваме и какво изграждаме
+### 9.1 Какво реално купуваме и какво изграждаме
 
 Ние не купуваме външна per-signature услуга. Купуваме или лицензираме exact
 Article 30-certified и Article 31-notified remote-QSCD product configuration и
@@ -749,7 +610,7 @@ infrastructure keys са в отделни HSM partitions или clusters, ро�
 пътища. SAM/no-bypass policy се отнася до citizen QES keys и не превръща SAM в
 общ CA/TSA signer.
 
-### 10.2 Enrollment, activation key и recovery
+### 9.2 Enrollment, activation key и recovery
 
 Production enrollment sequence е:
 
@@ -793,7 +654,7 @@ vendor-evaluated SCA/SAD profile и wallet certification; не се наслед
 Multi-wallet activation на един QES credential е future profile с отделни
 SAD semantics, revoke model и certification review, не implicit v1 feature.
 
-### 10.3 Launch service и format catalogue
+### 9.3 Launch service и format catalogue
 
 Минималният qualified launch scope включва:
 
@@ -822,7 +683,7 @@ Algorithm matrix се пинова преди RFI/PoC. Приоритетът е
 Нито wallet, нито backend може динамично да избере алгоритъм, key size или hash
 извън exact certificate/QSCD/policy profile.
 
-### 10.4 Може ли компрометиран server да подпише сам
+### 9.4 Може ли компрометиран server да подпише сам
 
 Отговорът зависи от SAD enforcement:
 
@@ -848,12 +709,11 @@ Mandatory acceptance test е:
 архитектурна диаграма или vendor assertion.
 
 При пълен компромис на SAM + HSM + enrollment/CA границите системата може да
-бъде компрометирана. Класическият remote QSCD не е mathematical threshold:
-пълният QES private key обичайно е в HSM. Сигурността идва от certified
-composition, role separation, audited policy, tamper resistance и SAM
-enforcement.
+бъде компрометирана. QES private key остава в сертифицирания HSM, а гаранцията
+идва от certified composition, role separation, audited policy, tamper
+resistance и SAM enforcement.
 
-### 10.5 Проектен SCAL2/SAD security profile
+### 9.5 Проектен SCAL2/SAD security profile
 
 Следващият списък е нашият желан security profile, а не твърдение за
 универсален минимален набор, предписан дословно от eIDAS/ETSI. SCAL2 изисква
@@ -897,7 +757,7 @@ vendor flow използва собствено mobile приложение, RFI
 как нашият wallet създава device authorization, как то се преобразува/обвързва
 към SAD и дали целият path остава в сертифицирания scope.
 
-### 10.6 Кандидати за проверка, не предварително одобрени композиции
+### 9.6 Кандидати за проверка, не предварително одобрени композиции
 
 | Кандидат | Какво представлява | Силна страна | Критичен въпрос |
 |---|---|---|---|
@@ -905,7 +765,6 @@ vendor flow използва собствено mobile приложение, RFI
 | Entrust SAM 1.1.2 + nShield5s | SAM + актуално nShield HSM поколение | Article 30 certificate 10.03.2026–09.03.2031 за точна конфигурация | Certificate оставя SIC, user-session integrity и authorization transport извън scope и допуска IdP/AS/OTP; не доказва сам cryptographic wallet participation |
 | Cryptomathic Signer 4.8 FP8 Update 1 | Национална remote-signing platform | Модулна SCA/SSA/rQSCD архитектура; certificate 05.03.2025–04.03.2030 | След 31.12.2025 exact profile е RSA 3072/4096 върху nShield Connect XC 12.72.1/12.72.3; XC lifecycle прави нов procurement нереалистичен без certified migration |
 | Monet+/ProID Remote Sign | On-prem remote-sign platform | Реален SAM/HSM deployment кандидат | SAD е JWS/JWT от trusted AS, а exact HSM е nShield Solo/Connect XC 12.60.15; AS fabrication и hardware sunset са blockers |
-| Cybernetica SplitKey | Distributed/threshold signing technology | Най-близо до желаната cryptographic architecture | Proprietary; отделен licensing и certification path |
 
 Таблицата не приравнява Common Criteria/EN report, Article 30 conformity
 certificate, Article 31 notification и vendor product claim. Кандидат се
@@ -920,7 +779,6 @@ certificate, Article 31 notification и vendor product claim. Кандидат �
 - [Cryptomathic QSCD certificate](https://www.a-sit.at/wp-content/uploads/2025/12/VIG-25-033_QSCD-Certificate_Cryptomathic_Signer-v48-FP8-Update-1_Finalv2_sig_HL.pdf);
 - [Cryptomathic product overview](https://www.cryptomathic.com/products/signer-remote-digital-signatures);
 - [Monet+/ProID QSCD certificate](https://www.a-sit.at/wp-content/uploads/2023/01/VIG-21-092_Certificate_QSCD_Monetplus_ProID-SAM-1-0-Update-1_Final_signed.pdf);
-- [Cybernetica SplitKey](https://cyber.ee/products/splitkey/);
 - [EU QSCD dashboard](https://eidas.ec.europa.eu/efda/browse/notification/qscd-sscd).
 
 Работното класиране е:
@@ -932,187 +790,23 @@ certificate, Article 31 notification и vendor product claim. Кандидат �
    configuration и CAB приеме модела.
 3. Cryptomathic само с доказан current certified migration path към
    поддържан HSM.
-4. Cybernetica като отделен strategic threshold-QSCD track.
 
 Това не е procurement решение. Сертификатът на общ продукт не е достатъчен;
 изисква се exact Article 31 notification, certification report, Security
 Target, evaluated configuration, hardware/firmware/software versions и
 assurance-continuity roadmap.
 
-## 11. Future R&D track — threshold QSCD и естонският Smart-ID
-
-### 11.1 Какво са направили естонците
-
-[RIA описанието на Smart-ID](https://www.ria.ee/sites/default/files/documents/2024-12/Smart-ID-skeemi-kirjeldus-2024.pdf)
-потвърждава split-key RSA схема с threshold свойства:
-
-- server сам не може да създаде валиден подпис;
-- client share сам също не е достатъчен;
-- резултатът изглежда като обикновен RSA signature и се валидира със
-  стандартни crypto libraries;
-- има control/verification code, свързан с DTBS/R;
-- има clone detection и online защита срещу guessing;
-- backend SecureZone и mobile Threshold Signature Engine са отделно оценени
-  компоненти.
-
-Публикуваният технически модел е опростено:
-
-1. Mobile side генерира RSA component.
-2. Неговата secret част се разделя на client share и server-side protected
-   share.
-3. HSM генерира допълнителен RSA component.
-4. Общият public modulus комбинира компонентите.
-5. Phone и SecureZone/HSM пресмятат partial values.
-6. Крайният signature е стандартен RSA signature; пълният private key не се
-   сглобява.
-
-Съществената иновация не е само формулата. Публикуваната текуща композиция
-включва:
-
-- Smart-ID SecureZone 11.5.23, с посочена валидност 26.09.2023–26.09.2028;
-- HSM configurations;
-- mobile Threshold Signature Engine Android 11.5.59 и iOS 11.5.51, EAL2, с
-  посочена валидност до 22.11.2029;
-- protocol, clone detection и state management;
-- enrollment, PIN handling, account lifecycle и operational environment.
-
-При смяна или загуба на устройство правилният модел е нов account/key/certificate,
-не backend recovery на client share. Старият account/certificate не се
-прекратява автоматично само от регистрацията на новия; трябва изрично да бъде
-изтрит, suspended или revoked според lifecycle policy.
-
-Версиите и периодите трябва да се проверят отново в
-[SecureZone QSCD certificate](https://www.skidsolutions.eu/wp-content/uploads/2025/03/9803UE.pdf)
-и [mobile TSE certification report](https://www.skidsolutions.eu/wp-content/uploads/2024/11/9266BE.pdf)
-преди formal comparison.
-
-### 11.2 Можем ли да го използваме
-
-Можем да използваме публичното описание като:
-
-- precedent, че една конкретна threshold composition е била сертифицирана;
-- reference threat model;
-- пример за recovery без server-restorable share;
-- аргумент пред CAB/certification body за distributed TOE.
-
-Не можем:
-
-- да копираме proprietary implementation;
-- да наследим Smart-ID QSCD certificate;
-- да приемем, че друг algorithm или друга mobile platform е покрита;
-- да наречем Coinbase/Fireblocks integration еквивалентна на Smart-ID.
-
-Практическата стъпка е RFI към Cybernetica за:
-
-- national self-hosted licensing;
-- source access или source escrow;
-- право за независим security audit;
-- exact current certification scope;
-- mobile TSE и SecureZone delivery model;
-- HSM compatibility;
-- unlimited citizen/signature pricing;
-- assurance continuity и vulnerability handling;
-- възможност нашият wallet да носи evaluated mobile component.
-
-### 11.3 Собствен threshold QSCD
-
-Собствена конструкция е възможна, но вероятният Target of Evaluation включва:
-
-- mobile MPC/TSE library и integration;
-- share storage и runtime protection;
-- server MPC service;
-- HSM/TEE binding;
-- DKG, signing, refresh и state protocols;
-- transport и peer authentication;
-- document-bound authorization;
-- enrollment, recovery, revoke и re-key;
-- mobile/server release signing и update process;
-- operational environment, administrator roles и audit.
-
-Това е причината custom threshold QSCD да е отделна 18–36+ месечна R&D и
-certification програма, а не dependency за първия QES launch.
-
-## 12. Компонентен избор и open source по пътеки
+## 10. Компонентен избор и open source по пътеки
 
 | Пътека | Подходящ open source | Какво остава специализирано/оценено |
 |---|---|---|
 | УЕП production | Native Secure Enclave/Android Keystore APIs, standard crypto/CMS/PAdES libraries, EU DSS validation, собствен wallet/evidence код | Mobile platform secure hardware, issuer/seal HSM и независим audit |
-| УЕП threshold R&D | cb-mpc като research starting point; Fireblocks само след license review като reference/oracle | Независим crypto audit, protocol hardening, TEE/operations и евентуален нов Article 26 review |
 | КЕП production | EU wallet/QTSP reference code за interop, DSS за formats/validation, open platform around the core | Exact Article 30-certified/Article 31-notified remote-QSCD configuration и qualified QTSP processes |
 
 Open-source компонент може да намали lock-in и да улесни review, но не
 наследява правен статус от repository, алгоритъм или upstream deployment.
 
-### 12.1 Coinbase cb-mpc
-
-[Coinbase cb-mpc](https://github.com/coinbase/cb-mpc) е най-подходящият от
-обсъдените кандидати за ECDSA research prototype и source-level reference:
-
-- MIT license;
-- DKG, signing, refresh/derivation и backup primitives;
-- high-level public API с по-безопасни validation defaults;
-- C/C++ core и wrappers;
-- публикувани protocol/specification материали;
-- latest GitHub release при snapshot-а е v0.2.1 от 31.03.2026 г.
-
-Репозиторито изрично не предоставя:
-
-- signing service;
-- peer authentication и transport;
-- secret storage;
-- access-control/policy engine;
-- backup/recovery operations;
-- incident handling;
-- mobile platform support.
-
-Share blobs са secret key material, за чийто lifecycle отговаря интеграторът.
-Custom OpenSSL/toolchain и constant-time assumptions също стават част от
-нашата supply chain.
-
-Публичният README документира ECDSA-2PC/ECDSA-MPC, но не е достатъчно
-доказателство, че exact P-256 profile, от който се нуждаем, е production-ready.
-Curve support, protocol variant и interoperability се приемат за
-непотвърдени, докато не ги докажат source review, test vectors и prototype.
-
-Изводът е: може да се използва в isolated research branch и audited pilot, но
-не се вгражда директно в production wallet и не се представя като QSCD.
-Нужни са mobile port/FFI review, protocol-composition audit, deterministic
-build, fuzzing, side-channel анализ и собствен lifecycle layer.
-
-За pilot се използва само одобреният high-level public signing API.
-Low-level/full APIs увеличават composition риска. Отделно трябва да се
-прегледат и заключат следните library-specific предупреждения:
-
-- sign-with-global-abort вариантът може при повторни malicious aborts да
-  допуска bit leakage и изисква глобална incident реакция; не е default;
-- библиотеката не е inherently thread-safe;
-- constant-time свойствата не са гарантирани за непроверен mobile
-  toolchain/platform;
-- EdDSA вариантите имат отделни probabilistic/repeated-message ограничения и
-  не се приемат по аналогия с ECDSA;
-- opaque share blobs, backup и restore APIs не определят нашата recovery
-  policy.
-
-### 12.2 Fireblocks mpc-lib
-
-[Fireblocks mpc-lib](https://github.com/fireblocks/mpc-lib) съдържа C++
-implementation на CMP ECDSA и EdDSA variants и extensive tests. При snapshot-а:
-
-- license е GPL-3.0;
-- target-ът, описан от проекта, е Ubuntu Linux 20.04;
-- няма публикуван GitHub release;
-- не е готов mobile SDK, QTSP или QSCD.
-
-Подходящо използване:
-
-- differential test oracle;
-- algorithm и test-vector reference;
-- performance/security comparison;
-- отделен research prototype при изчистена GPL стратегия.
-
-Не трябва да смесваме GPL code в product core преди formal license review.
-
-### 12.3 EU repositories и DSS
+### 10.1 EU repositories и DSS
 
 [EUDI wallet-driven QTSP repository](https://github.com/eu-digital-identity-wallet/eudi-srv-web-walletdriven-rpcentric-signer-qtsp-java)
 е полезен reference за:
@@ -1126,8 +820,7 @@ implementation на CMP ECDSA и EdDSA variants и extensive tests. При snaps
 Неговият README изрично го определя като initial development release с
 намалени security, privacy, availability и reliability свойства и препоръчва
 да не се използва production. Той не съдържа Article 30-certified remote-QSCD
-core, threshold engine,
-secure recovery или готов QTSP operational system.
+core, secure recovery или готов QTSP operational system.
 
 [EU DSS](https://github.com/esig/dss) е зрял LGPL-2.1 кандидат за:
 
@@ -1139,7 +832,7 @@ secure recovery или готов QTSP operational system.
 DSS е част от formatting/validation layer, не е QSCD, SAM или sole-control
 boundary.
 
-### 12.4 Open source не премахва сертификацията
+### 10.2 Open source не премахва сертификацията
 
 Open source е полезен за:
 
@@ -1152,34 +845,28 @@ Open source е полезен за:
 Но certification оценява exact source version, build, binary, configuration,
 dependencies, platform, lifecycle и operational environment. Няма
 общодостъпно open-source repository, което да клонираме и автоматично да
-получим threshold QSCD/QTSP status.
+получим QSCD/QTSP status.
 
-## 13. TEE по двете пътеки
+## 11. TEE по двете пътеки
 
-### 13.1 Препоръчана употреба
+### 11.1 Препоръчана употреба
 
 Разпределението е:
 
 | Пътека | Роля на TEE | Роля на HSM/SAM |
 |---|---|---|
 | УЕП production | Mobile Secure Enclave/Android TEE пази citizen key; server TEE не е необходим | HSM защитава issuer/seal keys, но не създава citizen signature |
-| УЕП threshold R&D | Mobile hardware wrapping + attested server TEE за server share; MPC share влиза в RAM по време на protocol | Не е QSCD и няма qualified claim |
 | КЕП production | Optional defense-in-depth за околни services, извън първия TOE | Exact Article 30-certified remote-QSCD configuration е signing trust boundary |
 
-TEE е defense-in-depth за УЕП MPC research server share:
-
-- server share се пази като encrypted envelope; отделен key-release service
-  го освобождава само към attested ephemeral key, обвързан с позволен
-  measurement, verifier nonce и anti-rollback state;
-- wallet проверява remote attestation преди MPC session;
-- host/root/operator не трябва да вижда plaintext share или session secrets;
-- release measurement и minimum TCB се управляват чрез отделно подписан
-  allowlist.
+За УЕП mobile Secure Enclave или Android TEE/StrongBox пази non-exportable
+гражданския ключ и налага explicit auth-per-sign. Server TEE не е необходим
+за production профила и не участва в създаването на гражданския подпис.
 
 За първия QES profile:
 
 - QES key остава в certified HSM;
-- wallet-signed AER е криптографски обвързан към SAD;
+- wallet-originated device evidence се обвързва криптографски към SAD; AER
+  mapping се използва само ако е изрично включено в evaluated scope;
 - evaluated remote-QSCD activation component проверява SAD и необходимото
   device participation;
 - TEE може да защитава околни services, но не е trust anchor и не е в QSCD TOE.
@@ -1188,75 +875,7 @@ TEE е defense-in-depth за УЕП MPC research server share:
 attestation, sealing, update, platform lifecycle и cloud/on-prem зависимостите
 също влизат в оценката.
 
-### 13.2 Platform избор
-
-| Platform | Deployment | Attestation root | Препоръчана роля |
-|---|---|---|---|
-| AWS Nitro Enclaves | Само AWS | AWS Nitro PKI | Бърз PoC, ако cloud е допустим |
-| AMD SEV-SNP | On-prem или cloud | AMD ARK/ASK/VCEK chain | Първи on-prem evaluation кандидат |
-| Intel TDX | On-prem или cloud | Intel quote/TCB verification | Втора платформа за vendor diversity |
-
-[AWS Nitro Enclaves](https://docs.aws.amazon.com/enclaves/latest/user/nitro-enclave-concepts.html)
-няма persistent storage, interactive access или директна външна network
-връзка; attestation document може да носи PCR measurements, timestamp, nonce
-и public-key binding. Verification се опира на
-[AWS attestation root](https://docs.aws.amazon.com/enclaves/latest/user/verify-root.html).
-Това е добър prototype, но не е физически собствена инфраструктура и
-attestation root остава AWS.
-
-[AMD SEV-SNP](https://www.amd.com/en/developer/sev.html) защитава confidential
-VM memory confidentiality/integrity спрямо host/hypervisor и позволява
-on-prem EPYC deployment. Това е първият evaluation кандидат, не одобрена
-production платформа, докато не бъдат приети guest TCB, firmware lifecycle,
-key-release design и verifier stack.
-
-[Intel TDX](https://www.intel.com/content/www/us/en/developer/tools/trust-domain-extensions/documentation.html)
-е разумен втори target за избягване на single-vendor platform risk.
-
-### 13.3 Wallet-to-TEE remote attestation
-
-Препоръчаният protocol е:
-
-1. Wallet генерира fresh nonce.
-2. TEE генерира ephemeral channel public key.
-3. Hash на ephemeral key, nonce и deployment/profile ID се включва в
-   attestation report или report-data field.
-4. Wallet проверява vendor certificate chain.
-5. Wallet проверява verifier nonce и key binding; freshness никога не се
-   извежда само от platform clock.
-6. Wallet прилага platform-specific проверки: Nitro PCR/timestamp fields;
-   AMD SNP measurement, policy и TCB/VCEK collateral; Intel TDX
-   measurements, attributes, SVN/TCB и quote collateral.
-7. Wallet проверява signed release manifest чрез независим trust root.
-8. Едва тогава wallet установява channel към attested ephemeral key и започва
-   MPC.
-
-AMD SNP и Intel TDX нямат универсален еквивалент на Nitro authenticated
-wall-clock timestamp. PCR, debug/attributes, SVN/TCB и revocation collateral
-не трябва да се моделират като еднакви полета за всички платформи.
-
-Allowlist не трябва да идва единствено от същия backend, който може да е
-компрометиран. Подходящ модел е threshold-signed release manifest, публикуван
-чрез transparency log и наблюдаван от независими witnesses.
-
-### 13.4 Какво attestation не доказва
-
-Remote attestation не доказва:
-
-- че enclave кодът е логически правилен;
-- че гражданинът е видял документа;
-- user intent или sole control;
-- че няма опасен, но официално позволен recovery/admin API;
-- че системата е QSCD;
-- че операторът е QTSP;
-- липса на CPU/firmware vulnerability;
-- runtime integrity след launch във всички модели;
-- availability или защита от DoS.
-
-Следователно TEE е силна техническа контрола, но не замества cryptographic
-two-party protocol, SAM, HSM, CAB assessment или legal status.
-
-### 13.5 Може ли телефонът да атестира HSM като TEE
+### 11.2 Може ли телефонът да атестира HSM като TEE
 
 Обичайно не директно и не по същия универсален начин. Enterprise HSM може да
 има manufacturer attestation, signed audit, secure-channel authentication и
@@ -1276,9 +895,9 @@ measurement report за всяка транзакция не е стандарт
 Ако vendor предоставя HSM attestation, тя може да се добави като
 defense-in-depth, но не трябва да замества горните доказателства.
 
-## 14. Двупистов assurance и сертификационен план
+## 12. Двупистов assurance и сертификационен план
 
-### 14.1 Четири независими assurance слоя
+### 12.1 Четири независими assurance слоя
 
 **УЕП Article 26 assurance**
 
@@ -1291,8 +910,7 @@ defense-in-depth, но не трябва да замества горните д
 - ако предоставяме non-qualified trust service, отделно се доказва
   съответствието на организацията и услугата с приложимите изисквания;
 - production label „УЕП“ се разрешава само за versioned profile с пълен
-  assurance case; останалите конфигурации са отделен basic-signature profile
-  или се отказват.
+  assurance case; останалите конфигурации се отказват.
 
 **QSCD product certification**
 
@@ -1336,8 +954,9 @@ qualified trust service.
 - wallet-ът има отделен certification layer по eIDAS чл. 5c;
 - wallet certification не заменя QSCD product certification;
 - QSCD/QTSP qualification не заменят wallet certification;
-- exact mobile AER integration трябва да бъде съгласувана и с wallet
-  certification boundary.
+- exact mobile authorization/SCA-to-SAD integration, включително AER mapping
+  когато се използва, трябва да бъде съгласувана и с wallet certification
+  boundary.
 
 Всеки QES компонент получава една, не смесена assurance класификация:
 
@@ -1348,13 +967,13 @@ qualified trust service.
 | Custom AER-to-SAD adapter | Certification-critical exception със същата explicit classification | Съответните body/lab/CAB само в собствената им компетентност |
 | CA/RA, identity proofing, OCSP/CRL, IAM, operations, DR | Обичайно outside product TOE, inside QTSP conformity boundary | Акредитиран CAB и supervisory process |
 | EUDI Wallet app/release | Separate wallet certification boundary | Wallet certification scheme/body |
-| УЕП device-signing service и MPC research | Outside first QES TOE | Article 26 assurance/legal/security review |
+| УЕП device-signing service | Outside first QES TOE | Article 26 assurance/legal/security review |
 
 Certified QSCD продукт не прави оператора автоматично QTSP. QTSP status за
 certificate issuance не означава автоматично qualified remote-QSCD management.
 Преходният срок по eIDAS чл. 51(3) е приключил на 21.05.2026 г.
 
-### 14.2 Най-нискорисковият КЕП вариант
+### 12.2 Най-нискорисковият КЕП вариант
 
 Най-лесният за сертифициране вариант с достатъчно силна server-compromise
 гаранция е:
@@ -1362,19 +981,19 @@ certificate issuance не означава автоматично qualified remo
 1. собствено опериран QTSP;
 2. купена exact Article 30-certified и Article 31-notified remote-QSCD
    configuration с позволените SAM/HSM/software/firmware версии;
-3. SCAL2, при който wallet подписва AER/device authorization и то е
-   сертифицирано обвързано към SAD;
+3. SCAL2, при който native wallet device authorization или изрично scoped AER
+   mapping е сертифицирано обвързано към SAD;
 4. SAM независимо проверява device participation, SAD и DTBS/R;
 5. няма direct HSM или trusted-AS bypass;
 6. TEE е извън QSCD TOE;
 7. стандартни PAdES/CAdES/XAdES/JAdES profiles и EU DSS validation;
 8. собствена transparency и recovery защита около certified core.
 
-Това не е „лесна“ сертификация. То е най-предвидимата, защото не кара
-evaluation lab да оценява нов MPC protocol, две mobile OS платформи и TEE
-supply chain като част от QSCD още в първата версия.
+Това не е „лесна“ сертификация. То е най-предвидимата, защото използва вече
+сертифициран signing product вместо нов custom cryptographic core в първата
+версия.
 
-### 14.3 Assurance deliverables преди implementation
+### 12.3 Assurance deliverables преди implementation
 
 За УЕП преди production implementation са нужни:
 
@@ -1412,7 +1031,7 @@ supply chain като част от QSCD още в първата версия.
 - validation/evidence profile;
 - CAB/QSCD certification body/КРС meeting minutes с потвърдени assumptions.
 
-### 14.4 Roadmap
+### 12.4 Roadmap
 
 Сроковете са planning estimates, не обещание от CAB, regulator или vendor.
 
@@ -1420,11 +1039,10 @@ supply chain като част от QSCD още в първата версия.
 |---|---|
 | 0–2 месеца | Formal two-service decision; actor/service map; legal/use-case matrix; отделни УЕП/КЕП policy, key, certificate и validation profiles; canonical-doc impact plan |
 | 0–3 месеца | Joint workshop с legal, CAB, QSCD body/lab и КРС; УЕП Article 26 assurance plan; QES certification concept; RFI до поне два COTS кандидата |
-| 3–6 месеца | Adversarial PoC A: device-key PAdES УЕП; adversarial PoC B: wallet-to-SAM/HSM activation; 2-of-2 P-256 остава отделен research PoC |
+| 3–6 месеца | Adversarial PoC A: device-key PAdES УЕП; adversarial PoC B: wallet-to-SAM/HSM activation |
 | 3–9 месеца | УЕП production hardening: non-qualified CA/TSP policy, attestation tiers, recovery/revocation, interop corpus, mobile/security audit и formal Article 26 gate |
 | 6–15 месеца | QES build/pre-assessment: exact two-DC certified composition, qualified CA/RA/rQSCD management, OCSP/CRL, ceremonies, SAD/SAM integration, DR и evidence |
 | 12–24 месеца | CAB assessment, corrective actions, qualified-status process, active Trusted List entry и controlled QES launch |
-| 18–36+ месеца | Отделен custom threshold-QSCD prototype, certification concept, evaluation и евентуална бъдеща migration decision |
 
 Critical path не е само hardware delivery. Най-рискови са:
 
@@ -1437,7 +1055,7 @@ Critical path не е само hardware delivery. Най-рискови са:
 - evidence, procedures и operational staffing;
 - correction cycles след CAB/lab findings.
 
-## 15. Procurement и cost model по пътеки
+## 13. Procurement и cost model по пътеки
 
 УЕП production не изисква специализиран хардуер при гражданина извън
 съществуващия Secure Enclave/Android TEE и не изисква SAM/QSCD. Нужни са обаче
@@ -1447,8 +1065,7 @@ monitoring и support. Това е отделен budget workstream, дори к
 е готов.
 
 КЕП production носи специализирания SAM/HSM procurement и значително по-тежкия
-QTSP operational/certification разход. Threshold R&D има отделен бюджет и не
-трябва да се скрива в нито една production estimate.
+QTSP operational/certification разход.
 
 Почти всички SAM/QSCD решения са quote-only. Следващите числа са груби
 planning ranges, не оферти и не включват всички данъци/обществени поръчки.
@@ -1461,7 +1078,6 @@ CAPEX от годишен OPEX:
 | SAM software/appliances, production license и support | €150k–€600k |
 | Signing cryptographic core и интеграция | €300k–€1.2m |
 | Пълен QTSP launch: CA/RA/TSA/OCSP, CAB, facilities, processes, operations | €1m–€5m+ |
-| Custom threshold-QSCD R&D и certification | Отделна многогодишна програма; изисква vendor/lab estimate |
 
 HSM обикновено не е основният total-cost driver. По-големият постоянен разход
 е:
@@ -1480,7 +1096,7 @@ HSM обикновено не е основният total-cost driver. По-го
 Безплатният граждански режим изисква централизирано финансиране и capacity
 model, а не per-signature външна услуга.
 
-### 15.1 Mandatory RFI въпроси
+### 13.1 Mandatory RFI въпроси
 
 Всеки кандидат трябва да предостави отделно:
 
@@ -1505,9 +1121,9 @@ model, а не per-signature външна услуга.
 - migration plan без загуба на qualified status;
 - exit/export plan за certificates, evidence и audit material.
 
-## 16. Verification и go/no-go критерии
+## 14. Verification и go/no-go критерии
 
-### 16.1 Цел A — production УЕП gate
+### 14.1 Цел A — production УЕП gate
 
 Преди техническите тестове трябва да са одобрени:
 
@@ -1573,38 +1189,7 @@ notification/detection SLA и fail behavior при липсващ transparency
 commitment. `Low-S` generation/validation semantics също се пиноват и се
 проверяват срещу външните PAdES validators.
 
-### 16.2 Цел A — threshold research gate
-
-Освен горните:
-
-- phone-only signing fails;
-- server-only signing fails;
-- malicious peer messages;
-- DKG participant substitution;
-- nonce/precomputation reuse;
-- crash във всеки protocol round;
-- retry и rollback към snapshot;
-- concurrent sessions;
-- transcript/session mix-up;
-- attestation nonce/key mismatch;
-- old measurement/firmware;
-- debug TEE;
-- revoked attestation chain;
-- server backup не може да възстанови phone share;
-- iCloud/Android backup restore и клониране на MPC share;
-- revoke при активни sessions и неизползвани precomputations;
-- repeated malicious-abort leakage и global-abort incident response;
-- atomic consume на nonce/precomputation при crash и HA failover;
-- memory/side-channel review на iOS и Android;
-- protocol differential tests срещу независима implementation;
-- load, latency, regional failover и total server outage.
-
-Тези тестове не разрешават автоматично production migration. Нужни са нов
-Article 26 assurance review, отделен mobile cryptographic audit, operational
-SLO доказателства и формално решение, че threshold намалява общия, а не само
-server-side риска.
-
-### 16.3 Цел B — production КЕП/remote-QSCD gate
+### 14.2 Цел B — production КЕП/remote-QSCD gate
 
 - direct citizen-key HSM sign извън evaluated activation/SAM path трябва да
   fail-не;
@@ -1665,7 +1250,7 @@ HA/DR design доказва consistent replay store, idempotency, in-flight sess
 fencing, certified key replication/backup и migration за всяка HSM единица.
 Нито failover, нито restore създават втори accepted SAD или signing operation.
 
-### 16.4 Общ two-service go/no-go
+### 14.3 Общ two-service go/no-go
 
 Пътеките имат независими release gates: забавяне на QES certification не
 блокира УЕП, ако УЕП assurance case е затворен; ранният УЕП launch не разрешава
@@ -1703,26 +1288,21 @@ QES label. И за двете няма production claim, ако:
 - ако бъдещо одобрение се опитва ретроактивно да промени статуса на вече
   създадени подписи.
 
-## 17. Основни рискове и решения
+## 15. Основни рискове и решения
 
 | Риск | Влияние | Основна мярка |
 |---|---|---|
 | Backend може да фабрикува SAD | QES без реално user участие | Native wallet/SCA device authorization или explicitly scoped AER mapping, плюс remote-QSCD adversarial test |
 | Targeted malicious wallet release | Злоупотреба с device key или фалшиво QES activation | Reproducible/signed builds, release transparency, independent approvals, anti-rollback и incident revoke |
-| CA издава паралелен certificate | Threshold/device protection се заобикаля | Issuance transparency, notification, four-eyes, external witnesses |
-| MPC share е достъпен в phone memory | Key extraction/runtime abuse | Hardware wrapping, short lifetime, audit; device-key default |
-| Nonce/rollback defect | Private-key compromise | Malicious-secure library, monotonic state, crash testing |
-| TEE allowlist е контролиран от backend | Fake/old enclave се приема | Independently signed manifest и transparency witnesses |
+| CA издава паралелен certificate | Device protection се заобикаля | Issuance transparency, notification, four-eyes, external witnesses |
 | Vendor certificate не покрива нашия wallet | Qualified claim отпада | Written scope confirmation и CAB/lab pre-assessment преди contract |
 | HSM generation излиза от support | Recertification и outage | Exact five-year roadmap и certified migration clause |
 | EU reference code се приема за production | Security/certification gap | Reference-only classification и independent hardening |
-| GPL contamination от mpc-lib | Product licensing risk | License review; differential oracle извън distributed artifact |
-| Single TEE vendor | National-scale systemic risk | Evaluate AMD first, plan Intel diversity и portable protocol boundary |
 | УЕП и КЕП evidence се смесват | Подвеждащ legal claim | Separate policy OIDs, UI labels, validators и evidence schemas |
-| Всичко влиза в TOE | Неподдържаема certification boundary | Exact COTS remote-QSCD core; TEE и УЕП MPC research извън първия QES TOE |
+| Всичко влиза в TOE | Неподдържаема certification boundary | Exact COTS remote-QSCD core; околните services и УЕП са извън първия QES TOE според оценения scope |
 | Free service няма устойчив бюджет | Capacity/availability failure | National funding, capacity model и multi-year operations budget |
 
-## 18. Решения, които още не са взети
+## 16. Решения, които още не са взети
 
 Следните въпроси трябва да останат explicit, докато няма одобрен DEC/ADR:
 
@@ -1740,17 +1320,13 @@ QES label. И за двете няма production claim, ако:
 8. Кои CA/RA/TSA/validation услуги ще бъдат qualified и кои вътрешни?
 9. Какъв е exact certificate/recovery transparency design без personal-data
    leakage?
-10. AMD SEV-SNP достатъчен ли е за УЕП MPC research и при какви evidence gates
-    би могъл да стане production dependency?
-11. Има ли strategic procurement към Cybernetica/SplitKey?
-12. Кой certification body, CAB и legal counsel участват в pre-assessment?
-13. Какво е дългосрочното финансиране на безплатната услуга?
-14. Кога започва custom threshold-QSCD program и какъв е go/no-go budget?
-15. Формализира ли се един active QES activation key, как работи secure rebind
+10. Кой certification body, CAB и legal counsel участват в pre-assessment?
+11. Какво е дългосрочното финансиране на безплатната услуга?
+12. Формализира ли се един active QES activation key, как работи secure rebind
     и кога се изисква нов QES key/qualified certificate?
-16. Кои QES algorithm/hash profiles се допускат в RFI и production?
+13. Кои QES algorithm/hash profiles се допускат в RFI и production?
 
-## 19. Препоръчани непосредствени действия
+## 17. Препоръчани непосредствени действия
 
 Без да променяме още каноничната архитектура:
 
@@ -1759,23 +1335,18 @@ QES label. И за двете няма production claim, ако:
 2. Изготвяме transaction/legal matrix за първите десет use cases.
 3. Фиксираме УЕП Signature Policy/OID, non-qualified certificate/CA profile,
    Article 26 assurance matrix и анализ на non-qualified trust-service scope.
-4. Изпращаме RFI до Ascertia, Entrust, Cryptomathic и Monet+ за QES v1, а до
-   Cybernetica отделен R&D/strategy RFI.
+4. Изпращаме RFI до Ascertia, Entrust, Cryptomathic и Monet+ за QES v1.
 5. Изискваме пряк vendor-supported evaluated wallet/SCA-to-SAD path; custom
    AER mapping се допуска само с писмено lab/CAB scope confirmation и
    adversarial no-fabrication tests.
-6. Правим production-oriented УЕП device-signature PoC и отделен research
-   2-of-2 P-256 PoC върху еднакъв PAdES/evidence слой.
-7. Използваме cb-mpc само в research prototype; Fireblocks като independent
-   reference/test oracle след license review.
-8. Прототипираме server MPC share в on-prem AMD SEV-SNP и verified
-   wallet-to-TEE channel.
-9. Проектираме issuance/recovery transparency преди certificate lifecycle.
-10. Избираме два COTS финалиста и изпълняваме compromised-backend/AS PoC.
-11. След evidence review вземаме формални решения и чак тогава обновяваме
+6. Правим production-oriented УЕП device-signature PoC върху общия
+   PAdES/evidence слой.
+7. Проектираме issuance/recovery transparency преди certificate lifecycle.
+8. Избираме два COTS финалиста и изпълняваме compromised-backend/AS PoC.
+9. След evidence review вземаме формални решения и чак тогава обновяваме
     architecture, requirements, risks, delivery и traceability.
 
-## 20. Работна препоръка за решение
+## 18. Работна препоръка за решение
 
 Ако трябва да изберем посока днес:
 
@@ -1783,29 +1354,24 @@ QES label. И за двете няма production claim, ако:
   TrustedEnvironment/StrongBox P-256 citizen signature + отделен
   operator-signed receipt + timestamp + Merkle transparency; software-backed
   fallback не получава УЕП claim.
-- **УЕП R&D:** истински 2-of-2 ECDSA P-256 с server share в on-prem TEE
-  evaluation, започвайки със SEV-SNP, без recoverable phone share.
 - **КЕП production:** собствен QTSP + exact Article 30-certified и Article
   31-notified COTS remote-QSCD configuration +
   vendor-supported evaluated wallet/SCA-to-SAD device-participation path;
   custom AER mapping само ако е изрично приет в exact evaluated scope;
   independent validation.
-- **TEE:** извън първия QES QSCD TOE; задължително attested за УЕП MPC pilot.
-- **Open source:** DSS за formats/validation; cb-mpc като research starting
-  point, subject to independent audit; Fireblocks като comparison oracle; EU
-  QTSP code като interop reference.
-- **Future:** Cybernetica RFI и/или собствен threshold-QSCD certification
-  track след стабилен УЕП MPC pilot.
+- **TEE:** mobile TEE/Secure Enclave е signing boundary за УЕП; server TEE не е
+  необходим; TEE остава извън първия QES QSCD TOE.
+- **Open source:** DSS за formats/validation и EU QTSP code като interop
+  reference.
 
 Това минимизира тежкия специализиран хардуер до малък qualified core. При
 компромис, ограничен до application backend/API/database и техните роли,
 съществуващият УЕП key не може да бъде използван, а QES activation трябва да
 остане невъзможно без wallet participation. App-release, CA/RA/recovery и
 remote-QSCD/SAM/HSM остават отделни adversary domains. Получаваме предвидим
-път към QES, без да се отказваме от future dual-control threshold архитектура
-там, където общият риск и цената я оправдават.
+път към УЕП и КЕП с две ясно разграничени signing boundaries.
 
-## 21. Източници за следващ review
+## 19. Източници за следващ review
 
 ### Право, надзор и сертификация
 
@@ -1830,41 +1396,30 @@ remote-QSCD/SAM/HSM остават отделни adversary domains. Получ�
 - [ETSI TS 119 431-1](https://www.etsi.org/deliver/etsi_ts/119400_119499/11943101/01.03.01_60/ts_11943101v010301p.pdf)
 - [ETSI TS 119 432](https://www.etsi.org/deliver/etsi_ts/119400_119499/119432/01.03.01_60/ts_119432v010301p.pdf)
 
-### Mobile hardware и TEE
+### Mobile secure hardware
 
 - [Apple Secure Enclave P-256 signing](https://developer.apple.com/documentation/cryptokit/secureenclave/p256/signing/privatekey)
 - [Android Keystore и StrongBox](https://developer.android.com/privacy-and-security/keystore)
-- [AWS Nitro concepts](https://docs.aws.amazon.com/enclaves/latest/user/nitro-enclave-concepts.html)
-- [AWS Nitro attestation root](https://docs.aws.amazon.com/enclaves/latest/user/verify-root.html)
-- [AMD SEV-SNP](https://www.amd.com/en/developer/sev.html)
-- [Intel TDX](https://www.intel.com/content/www/us/en/developer/tools/trust-domain-extensions/documentation.html)
 
-### Threshold, EU code и продукти
+### Open source и QES продукти
 
-- [Coinbase cb-mpc](https://github.com/coinbase/cb-mpc)
-- [Fireblocks mpc-lib](https://github.com/fireblocks/mpc-lib)
-- [RFC 9591 FROST](https://www.rfc-editor.org/rfc/rfc9591.html)
-- [Zcash Foundation FROST](https://github.com/ZcashFoundation/frost)
 - [EU DSS](https://github.com/esig/dss)
 - [EUDI wallet-driven QTSP reference](https://github.com/eu-digital-identity-wallet/eudi-srv-web-walletdriven-rpcentric-signer-qtsp-java)
-- [RIA Smart-ID scheme](https://www.ria.ee/sites/default/files/documents/2024-12/Smart-ID-skeemi-kirjeldus-2024.pdf)
-- [Smart-ID as QSCD](https://www.smart-id.com/e-service-providers/smart-id-as-a-qscd/)
-- [Smart-ID SecureZone certificate](https://www.skidsolutions.eu/wp-content/uploads/2025/03/9803UE.pdf)
-- [Smart-ID mobile TSE report](https://www.skidsolutions.eu/wp-content/uploads/2024/11/9266BE.pdf)
-- [Cybernetica SplitKey](https://cyber.ee/products/splitkey/)
 - [Ascertia certification report](https://www.commoncriteriaportal.org/files/epfiles/cr_adss_sam_702_v1.0_en.pdf)
 - [Ascertia Security Target v12](https://www.commoncriteriaportal.org/files/epfiles/st_mnt_adss-sam-v.7.0.2_v12.pdf)
 - [Entrust QSCD certificate](https://www.a-sit.at/wp-content/uploads/2026/03/VIG-25-090_QSCD-Certificate_Entrust-Final_sig_HL.pdf)
 - [Cryptomathic QSCD certificate](https://www.a-sit.at/wp-content/uploads/2025/12/VIG-25-033_QSCD-Certificate_Cryptomathic_Signer-v48-FP8-Update-1_Finalv2_sig_HL.pdf)
 - [Monet+/ProID QSCD certificate](https://www.a-sit.at/wp-content/uploads/2023/01/VIG-21-092_Certificate_QSCD_Monetplus_ProID-SAM-1-0-Update-1_Final_signed.pdf)
 
-## 22. Review бележки
+## 20. Review бележки
 
 - Всички дати, сертификати и evaluated configurations се re-check-ват преди
   RFI shortlisting и преди contract award.
 - Legal section минава през Bulgarian counsel.
 - Product classification минава през CAB и QSCD certification body.
-- Cryptographic recommendation минава през независим MPC expert.
-- TEE recommendation минава през platform/firmware threat review.
+- Cryptographic recommendation минава през независим cryptographic/security
+  reviewer.
+- Mobile secure-hardware recommendation минава през platform/firmware threat
+  review.
 - След одобрение материалът се разделя на DEC/ADR, requirements, risks,
   acceptance tests, procurement specification и certification plan.

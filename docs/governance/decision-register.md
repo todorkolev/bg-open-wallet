@@ -1049,7 +1049,11 @@ Legal process map, data-owner events, appeal/remediation procedure, QTSP/issuer 
 
 ### Предложена стойност по подразбиране
 
-Cloud-portable Kubernetes-compatible deployment, EU data location, external managed dependencies behind adapters, infrastructure-as-code и tested export/restore. Реалният provider не се пинова в application architecture.
+Provider-neutral OCI deployment, EU data location, external managed
+dependencies behind standard adapters, reviewed configuration-as-code и tested
+export/restore. Конкретната engineering препоръка е Podman/Quadlet/systemd с
+Ansible върху approved Linux host fleet; provider, sites/zones и SLO/RTO/RPO
+остават предмет на това решение и не се пинват в application contracts.
 
 ### Необходими доказателства
 

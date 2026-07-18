@@ -9,6 +9,13 @@
 | Specification status | `DRAFT` |
 | Primary contracts | `CTR-021`, release commitment `CTR-013`, release verification `CTR-014`; supporting `CTR-035`–`CTR-038` |
 
+Този dossier остава technology-neutral до governance adoption, за да не
+дублира все още неприет stack. Единственият завършен technology proposal е
+[implementation technology selection](../drafts/implementation-technology-stack.md);
+докато той не бъде приет атомично тук, в work packages и в
+`baseline/versions.lock`, autonomous implementation е блокирана и агент няма
+право да избира runtime/gateway/data plane сам.
+
 ## Purpose and boundary
 
 `OPS-PLATFORM` supplies compute, networking, ingress/egress, deployment and
@@ -23,17 +30,17 @@ components with explicit contracts.
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
 | `CAP-OPS-PLATFORM-001` | approved environment definition | isolated local, staging, pilot or production environment is reproducibly provisioned | `OPS-001`, `SRV-030` | `ACC-043`, `ACC-058` |
-| `CAP-OPS-PLATFORM-002` | approved workload manifest | workload, service and network policies reach a declared healthy state | `OPS-001`, `SRV-030` | `ACC-043`, `ACC-058` |
+| `CAP-OPS-PLATFORM-002` | approved workload manifest | workload, service and network controls reach a declared healthy state | `OPS-001`, `SRV-030` | `ACC-043`, `ACC-058` |
 | `CAP-OPS-PLATFORM-003` | approved exposure/egress policy | gateway, WAF, rate, DDoS/CDN and egress controls enforce the policy | `OPS-001`, `SRV-030` | `ACC-043`, `ACC-058` |
-| `CAP-OPS-PLATFORM-004` | component data-service declaration | relational, object, cache or queue service is bound to a classification-aware profile | `OPS-001`, `SRV-030` | `ACC-043`, `ACC-058` |
+| `CAP-OPS-PLATFORM-004` | component data-service declaration | relational, object or approved durable-job service is bound to a classification-aware profile | `OPS-001`, `SRV-030` | `ACC-043`, `ACC-058` |
 | `CAP-OPS-PLATFORM-005` | approved source/build inputs, release request or continuity action | source/licence disposition, reproducible build inputs, SBOM/licence/provenance, signed release/update manifest, transparency finalization and distribution/deploy/rollback/backup/DR outcome remain linked to the exact candidate | `GOV-001`, `OPS-001`, `SUP-001`, `SRV-030` | `ACC-014`, `ACC-015`, `ACC-026`, `ACC-043`, `ACC-058` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
 | `ELM-OPS-PLATFORM-001` | Environment provisioner | creates isolated accounts/projects, regions and baseline policies | infrastructure-as-code state |
-| `ELM-OPS-PLATFORM-002` | Runtime fabric | schedules workloads and applies service/network policy | Kubernetes-compatible control plane |
-| `ELM-OPS-PLATFORM-003` | Edge and egress controls | enforces ingress, WAF, rate, DDoS/CDN and outbound policy | gateway/network tier |
-| `ELM-OPS-PLATFORM-004` | Managed data plane | provides classification-aware databases, object, cache and queue profiles | isolated platform services |
+| `ELM-OPS-PLATFORM-002` | Runtime fabric | runs and supervises workloads and applies service/network controls | provider-neutral OCI runtime and host supervisor until atomic technology adoption |
+| `ELM-OPS-PLATFORM-003` | Edge and egress controls | enforces ingress, WAF, rate, DDoS/CDN and outbound policy | project gateway/network tier plus external volumetric-DDoS/scrubbing contract under Q-25 |
+| `ELM-OPS-PLATFORM-004` | Managed data plane | provides classification-aware relational, object and durable-job profiles | isolated platform services |
 | `ELM-OPS-PLATFORM-005` | Build, release and continuity controller | orchestrates isolated builds; assembles the exact manifest; obtains approved signing through `OPS-KEYS`; records evidence through `OPS-EVIDENCE`; finalizes `CTR-013` and verifies required `CTR-014` material; then controls distribution, deployment, rollback, backup and recovery | CI/release and recovery control plane |
 
 ## Interfaces and dependencies
@@ -54,8 +61,8 @@ infrastructure administrators by default.
 
 ## State, data and trust
 
-Stores only data declared by each component inventory. Environment, namespace,
-service identity and network policy are hard isolation boundaries. Control-plane
+Stores only data declared by each component inventory. Environment, workload
+identity, process/host and network policy are hard isolation boundaries. Platform
 administrators are not automatically business-data or key custodians. Release
 source/digests, dependency lock, SBOM/licence inventory, provenance, approval,
 manifest and distribution outcome are D0–D2 supply-chain records; private
@@ -89,8 +96,8 @@ Primary coverage: `GOV-001`, `OPS-001`, `SUP-001`, `SRV-030`, `ACC-014`,
 ## Decisions, risks and deviations
 
 - `OPEN`: production provider, regional topology, component SLO/RTO/RPO values,
-  data-service profiles, external distribution contract/profile and break-glass
-  continuity design require approval.
+  data-service profiles, external volumetric-DDoS/scrubbing and distribution
+  contracts/profiles, and break-glass continuity design require approval.
 - Risk: shared control-plane failure or privilege can cross component boundaries;
   isolation, recovery and administrative separation require independent evidence.
 

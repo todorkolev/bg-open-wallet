@@ -42,6 +42,7 @@ COMPONENT_INDEX = ROOT / "docs/components/README.md"
 COMPONENT_DIRECTORY = ROOT / "docs/components"
 INTEGRATION_INDEX = ROOT / "docs/integrations/README.md"
 INTEGRATION_DIRECTORY = ROOT / "docs/integrations"
+TECHNOLOGY_STACK = ROOT / "docs/drafts/implementation-technology-stack.md"
 INTERFACES = ROOT / "docs/architecture/interfaces.md"
 OVERVIEW = ROOT / "docs/foundation/README.md"
 RISKS = ROOT / "docs/governance/risks.md"
@@ -1506,6 +1507,9 @@ def validate_document_model(errors: list[str]) -> None:
     package_text = required_text(WORK_PACKAGES, errors, "work-package catalog")
     component_text = required_text(COMPONENT_INDEX, errors, "component catalog")
     integration_text = required_text(INTEGRATION_INDEX, errors, "integration catalog")
+    technology_text = required_text(
+        TECHNOLOGY_STACK, errors, "implementation technology stack"
+    )
     capability_text = required_text(CAPABILITIES, errors, "capability catalog")
     crosswalk_text = required_text(
         CAPABILITY_CROSSWALK, errors, "capability crosswalk"
@@ -1525,6 +1529,7 @@ def validate_document_model(errors: list[str]) -> None:
         or package_text is None
         or component_text is None
         or integration_text is None
+        or technology_text is None
         or capability_text is None
         or crosswalk_text is None
         or release_profile_text is None
@@ -1556,6 +1561,63 @@ def validate_document_model(errors: list[str]) -> None:
         errors.append(f"architecture component catalog: duplicate IDs {sorted(duplicates)}")
     if not architecture_components:
         errors.append("architecture component catalog is missing or empty")
+
+    technology_components = re.findall(
+        r"^\| \[((?:APP|SVC|ADP|PKG|OPS)-[A-Z0-9-]+)\]"
+        r"\(\.\./components/[^)]+\) \|",
+        technology_text,
+        re.MULTILINE,
+    )
+    technology_component_counts = Counter(technology_components)
+    duplicate_technology_components = sorted(
+        identifier
+        for identifier, count in technology_component_counts.items()
+        if count > 1
+    )
+    if duplicate_technology_components:
+        errors.append(
+            "implementation technology stack: duplicate component rows "
+            f"{duplicate_technology_components}"
+        )
+    if (
+        len(technology_components) != EXPECTED_COMPONENT_COUNT
+        or set(technology_components) != set(architecture_components)
+    ):
+        errors.append(
+            "implementation technology stack: component matrix must contain exactly "
+            f"the {EXPECTED_COMPONENT_COUNT} canonical component IDs; missing="
+            f"{sorted(set(architecture_components) - set(technology_components))}, "
+            f"unexpected={sorted(set(technology_components) - set(architecture_components))}"
+        )
+
+    canonical_integration_ids = catalog_integration_ids(integration_text)
+    technology_integrations = re.findall(
+        r"^\| \[(EXT-[A-Z0-9-]+)\]"
+        r"\(\.\./integrations/[^)]+\) \|",
+        technology_text,
+        re.MULTILINE,
+    )
+    technology_integration_counts = Counter(technology_integrations)
+    duplicate_technology_integrations = sorted(
+        identifier
+        for identifier, count in technology_integration_counts.items()
+        if count > 1
+    )
+    if duplicate_technology_integrations:
+        errors.append(
+            "implementation technology stack: duplicate external-boundary rows "
+            f"{duplicate_technology_integrations}"
+        )
+    if (
+        len(technology_integrations) != EXPECTED_INTEGRATION_COUNT
+        or set(technology_integrations) != set(canonical_integration_ids)
+    ):
+        errors.append(
+            "implementation technology stack: external-boundary matrix must contain "
+            f"exactly the {EXPECTED_INTEGRATION_COUNT} canonical integration IDs; missing="
+            f"{sorted(set(canonical_integration_ids) - set(technology_integrations))}, "
+            f"unexpected={sorted(set(technology_integrations) - set(canonical_integration_ids))}"
+        )
 
     contract_ids = CONTRACT_RE.findall(interfaces_text)
     expected_contracts = {

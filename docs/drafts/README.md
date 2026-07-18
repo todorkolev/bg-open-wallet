@@ -29,21 +29,31 @@
 
 | Документ | Статус | Snapshot | Предмет |
 |---|---|---|---|
-| [Agent-driven имплементация и автоматизация](agent-implementation-and-automation-plan.md) | WORKING DRAFT — NOT ADOPTED | 18.07.2026 | Candidate operating model, инструменти, repository организация, agent delivery orchestration, human gates и поетапно приемане |
-| [Две имплементации за УЕП и КЕП](signing-architecture-and-certification.md) | WORKING DRAFT | 18.07.2026 | Production УЕП с device-held key; production КЕП със собствен QTSP и exact certified/notified remote-QSCD; общи компоненти, threshold R&D, TEE, сертификация и план |
+| [Agent-driven имплементация и автоматизация](agent-implementation-and-automation-plan.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 18.07.2026 | GitHub/Codex/Temporal operating model, repository организация, agent delivery orchestration, human gates и поетапно приемане |
+| [Development среда и изолация на агенти](development-environment-and-agent-isolation.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 18.07.2026 | Rocky-hosted SSH container, Ubuntu userspace, Moby/Compose/gVisor baseline, trust boundaries, preflight, recovery и external verification |
+| [Implementation technology stack](implementation-technology-stack.md) | TECHNOLOGY SELECTION COMPLETE — GOVERNANCE ADOPTION PENDING | 18.07.2026 | Финализиран минимален OSS stack без отворени A/B избори, EU reuse ядро, 38-component matrix, 20 external boundaries и assurance gates |
+| [Две имплементации за УЕП и КЕП](signing-architecture-and-certification.md) | WORKING DRAFT | 18.07.2026 | Production УЕП с device-held key; production КЕП със собствен QTSP и exact certified/notified remote-QSCD; общи компоненти, TEE, сертификация и план |
 
 ## Преминаване към каноничната документация
 
 Преди промотиране на решение:
 
 1. затваряме приложимите въпроси в
-   [регистъра на решенията](../governance/decision-register.md);
-2. потвърждаваме legal и certification interpretation с български counsel,
-   CAB, QSCD certification body и КРС;
-3. одобряваме threat model, cryptographic profile и recovery модела;
-4. обновяваме едновременно
-   [QES архитектурата](../architecture/qes.md),
-   [QTSP границата](../integrations/ext-qtsp.md), requirements, risks,
-   acceptance criteria, delivery plan и traceability;
-5. пазим този документ само като историческа обосновка или го заменяме с
-   конкретните ADR/DEC записи.
+   [регистъра на решенията](../governance/decision-register.md) и записваме
+   точния ADR/DEC;
+2. изпълняваме приложимите product, architecture, security, privacy, legal,
+   licence, operations и certification reviews;
+3. одобряваме bounded scope, threat/data model, owner, version pins,
+   verification, recovery/rollback и exit strategy;
+4. обновяваме атомарно засегнатите canonical architecture, component,
+   integration, requirements, risks, acceptance, delivery, evidence и
+   traceability artefacts;
+5. добавяме machine-checkable configuration или runtime artefact едва след
+   тази canonical промяна;
+6. маркираме драфта като `SUPERSEDED`, `ADOPTED BY <DEC>` или го запазваме
+   само като историческа обосновка.
+
+Domain-specific promotion условията остават в съответния драфт. Например QES
+предложението продължава да изисква приложимите counsel, CAB, QSCD
+certification-body и КРС проверки; те не са общо условие за всеки development
+или tooling draft.

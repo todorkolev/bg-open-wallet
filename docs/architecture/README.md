@@ -181,12 +181,26 @@ authorization profile-ът е в [QES](qes.md).
 | Състояние | Директории | Значение |
 |---|---|---|
 | Текущо | `.github/`, `docs/`, `baseline/`, `scripts/`, `upstream/` | CI, wiki, baseline/change-control инструменти и отделно linked upstream submodules; product компонентите още не са scaffold-нати |
-| Целево след одобрен baseline | `apps/`, `services/`, `adapters/`, `packages/`, `infra/`, `integration/`, `tools/` | project-owned components, cross-component tests/orchestration и release-tooling boundaries |
+| Целево след одобрен baseline | root build files, `.agents/`, `.codex/`, `automation/`, `apps/`, `services/`, `adapters/`, `packages/`, `infra/`, `integration/`, `tools/` | shared workspace/agent-delivery foundation, project-owned components, cross-component tests/orchestration и release-tooling boundaries |
 
 ```text
 /
+├── AGENTS.md
+├── Makefile
+├── settings.gradle.kts
+├── build.gradle.kts
+├── gradlew
+├── gradlew.bat
+├── package.json
+├── package-lock.json
+├── go.work
+├── go.work.sum
+├── .agents/
+├── .codex/
 ├── .github/
+├── automation/
 ├── baseline/
+├── gradle/
 ├── docs/
 │   ├── architecture/
 │   │   └── adr/
