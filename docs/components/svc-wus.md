@@ -29,7 +29,7 @@ flowchart LR
     Wallet[APP-AND / APP-IOS] -->|CTR-025| WUS[SVC-WUS]
     WUS -->|CTR-025 result| WP[SVC-WP]
     WP -->|CTR-010| STATUS[SVC-STATUS]
-    WUS -->|CTR-013| TLOG[SVC-TLOG]
+    WUS -. CTR-013 only for enabled CAP-050 WUA type .-> TLOG[SVC-TLOG]
     WUS -->|CTR-035/036| Platform[OPS-IAM / OPS-KEYS]
 ```
 
@@ -38,7 +38,7 @@ flowchart LR
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
 | `CAP-SVC-WUS-001` | approved activation command and device proof | mutually authenticated idempotent activation transaction | `SRV-004`, `SRV-023`, `WAL-001` | `ACC-001`, `ACC-033`, `ACC-038`, `ACC-056` |
-| `CAP-SVC-WUS-002` | approved WUA/WIA/KA request | bounded attestation artefact and status metadata under exact profile | `SRV-004`, `SRV-020`, `SRV-023` | `ACC-001`, `ACC-011`, `ACC-039`, `ACC-056` |
+| `CAP-SVC-WUS-002` | exact WUA/WIA/KA transaction delegated by `SVC-WP` | bounded attestation artefact and status metadata under exact profile; if `CAP-050` is enabled, WUS is the sole prepare/finalize producer for that delegated transaction | `SRV-004`, `SRV-018`, `SRV-020`, `SRV-023` | `ACC-001`, `ACC-011`, `ACC-039`, `ACC-056` |
 | `CAP-SVC-WUS-003` | hold/revoke/status command from `SVC-WP` | technical work is executed once and a versioned result is returned without advancing authoritative state | `SRV-005`, `SRV-017`, `SRV-023` | `ACC-008`, `ACC-044`, `ACC-056` |
 | `CAP-SVC-WUS-004` | retry, migration hand-off, outage or recovery after partial failure | exact prior transaction or approved migration hand-off resumes, or the local degraded profile applies, without duplicate artefact | `SRV-013`, `SRV-018`, `SRV-023`, `WAL-023` | `ACC-011`, `ACC-022`, `ACC-033`, `ACC-056` |
 
@@ -53,8 +53,8 @@ flowchart LR
 
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
-| `CTR-025` | bidirectional | wallet apps and `SVC-WP` | all | missing/ambiguous WP authority or version prevents work; only WP commits lifecycle state |
-| `CTR-013` | outbound | `SVC-TLOG` | `002`, `004` | exact-hash finalization gate applies |
+| `CTR-025` | bidirectional | wallet apps and `SVC-WP` | all | missing/ambiguous WP authority, transaction ID, exclusive-producer delegation or version prevents work; only WP commits lifecycle state |
+| `CTR-013` | conditional outbound | `SVC-TLOG` | `002`, `004` | WUS calls the log only for an exact `CTR-025` transaction delegated to it as sole producer and only when `CAP-050` WUA is enabled; WP must not duplicate the call, and disabled/non-delegated transactions cause no WUS log call/wait |
 | `CTR-035`, `CTR-036` | bidirectional | `OPS-IAM`, `OPS-KEYS` | all | identity/key failure denies operation; no software fallback |
 
 ## State, data and trust
@@ -75,6 +75,9 @@ flowchart LR
 - Partial transparency/status failures remain recoverable and never produce false success.
 - `SRV-023` defines `SVC-WUS` as optional and disabled until its deployment,
   certification, privacy and degraded-mode gates are approved.
+- `CAP-SVC-WUS-004` is a migration/retry/reconciliation capability only. It is
+  not a wallet-to-wallet implementation, and no W2W contract or runtime role is
+  allocated to `SVC-WUS` before Q-26 is decided.
 
 ## Deployment and operations
 
@@ -95,3 +98,5 @@ controls remain `OPEN` until the profile is reviewed.
   internal `ELM-SVC-WP-*` instead of a standalone component. State authority
   is not open: it remains with `SVC-WP`.
 - Q-13 continues to block final multiple-unit behavior.
+- Q-26 cannot be satisfied by reusing `CTR-025`, WIA/KA or the recovery
+  reconciler; a future W2W allocation requires its own approved profile and contract.

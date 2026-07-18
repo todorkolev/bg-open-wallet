@@ -1,6 +1,6 @@
 ---
 schema: bg-open-wallet.baseline.change-watch/v1
-checked_at: 2026-07-17
+checked_at: 2026-07-18
 next_scheduled_check: 2026-07-24
 approval_status: PENDING
 assessment_status: NOT_ASSESSED
@@ -28,7 +28,7 @@ analysis.
 
 | ID | Class | Източник/сигнал | Какво се следи | Trigger за промяна | Owner | Last checked | Status |
 |---|---|---|---|---|---|---|---|
-| `CW-001` | `C1/C2` | [Commission EUDI implementing-acts page](https://ec.europa.eu/digital-building-blocks/sites/spaces/EUDIGITALIDENTITYWALLET/pages/915931811/The%2BEuropean%2BDigital%2BIdentity%2BRegulation) — `PLAN/2025/2856` | Изменения на 2024/2977, /2979, /2980 и /2982, включително WUA/WIA and interface changes | Adopted act published in OJ or an official final text is available | Legal + Architecture `PENDING` | 2026-07-17 | `PENDING` |
+| `CW-001` | `C1/C2` | [Commission EUDI implementing-acts page](https://ec.europa.eu/digital-building-blocks/sites/spaces/EUDIGITALIDENTITYWALLET/pages/915931811/The%2BEuropean%2BDigital%2BIdentity%2BRegulation) — `PLAN/2025/2856`; local PID Rulebook 1.6 candidate | Изменения на 2024/2977, /2979, /2980 и /2982, включително WUA/WIA and interface changes. Rulebook 1.6 твърди alignment с updated 2024/2977 и задава portrait gate 24 месеца след entry into force, но final act number, ELI/OJ и дата не са налични локално | Adopted act published in OJ or official final text with immutable identifier, amended clauses and temporal provisions is available | Legal + Architecture `PENDING` | 2026-07-18 | `PENDING` |
 | `CW-002` | `C1/C2` | Same Commission page — `PLAN/2025/2854` | Update of RP registration Regulation 2025/848 and evolving registration-certificate profile | Adopted act published in OJ | Legal + RP Registry `PENDING` | 2026-07-17 | `PENDING` |
 | `CW-003` | `C1/C2` | Same Commission page — `PLAN/2025/2863` | Update of Regulation 2025/1569 for QEAA/public-source EAA | Adopted act published in OJ or QEAA enters project scope | Legal + Credential `PENDING` | 2026-07-17 | `PENDING` |
 | `CW-004` | `C2` | [ARF releases](https://github.com/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework/releases) | Release after candidate `v2.9.0`, corrections and normative/high-level requirement changes | New release/tag or security correction | Architecture `PENDING` | 2026-07-17 | `PENDING` |

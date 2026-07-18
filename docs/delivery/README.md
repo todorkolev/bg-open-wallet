@@ -11,8 +11,8 @@ flowchart LR
     Shells --> Slice[Integrated PID + presentation slice]
     Lifecycle --> Slice
     Slice --> Trust[RP + trust/status + recovery]
-    Trust --> QES[QES + validation + evidence]
-    QES --> Hardening[Security, privacy, resilience hardening]
+    Trust --> Validation[Validation + selected QES profile + evidence]
+    Validation --> Hardening[Security, privacy, resilience hardening]
     Hardening --> RC[Pilot release candidate]
 
     Decisions[P0 decisions] -. unblock .-> Base
@@ -21,7 +21,7 @@ flowchart LR
     Tests[Conformance + negative tests] --> Shells
     Tests --> Lifecycle
     Tests --> Trust
-    Tests --> QES
+    Tests --> Validation
     Evidence[Traceability + SBOM + provenance] --> RC
     Compliance --> Evidence
 ```
@@ -39,8 +39,8 @@ gantt
     M1 Wallet PID presentation   :milestone, m1, 2026-08-31, 0d
     section Trust lifecycle
     M2 RP status offline         :milestone, m2, 2026-09-30, 0d
-    section QES evidence
-    M3 QES validation freeze     :milestone, m3, 2026-10-31, 0d
+    section Validation / QES evidence
+    M3 Validation profile freeze :milestone, m3, 2026-10-31, 0d
     section Hardening
     M4 Security operations       :milestone, m4, 2026-11-30, 0d
     section Handoff
@@ -57,13 +57,18 @@ Wallet Unit lifecycle/WIA/KA gate. TEE/attestation implementation започва
 
 | Milestone | Краен срок | Резултат |
 |---|---:|---|
-| M0 — Baseline freeze | 31.07.2026 | Q-01/Q-02 working assumptions; pinned source commits; contracts; repo manifests; synthetic test data |
+| M0 — Baseline readiness gate | 31.07.2026 | accepted Q-01/Q-02 decisions; locally verified and approved immutable source pins; reviewed contracts; repo manifests; synthetic test data |
 | M1 — Contract/simulator slice | 31.08.2026 | Android+iOS build; synthetic onboarding; PID/verifier adapters against reviewed contracts or simulators; CI; no claim of full WIA/KA-conformant issuance |
 | M2 — Trust and lifecycle | 30.09.2026 | `SVC-WP`, WIA+KA по TS3 WUA профила, RP registry/certificates, status/revocation, lost-device flow, offline presentation |
-| M3 — Validation and conditional evidence profiles | 31.10.2026 | `SVC-VAL` reports and protocol freeze; QTSP/AER and transparency integrations only when their conditional capabilities are selected, otherwise reviewed simulators plus disabled/gate evidence |
+| M3 — Validation and conditional evidence profiles | 31.10.2026 | `SVC-VAL` reports and protocol freeze; core release-manifest transparency/inclusion/checkpoint/witness slice; QTSP/AER and identity-transaction transparency only when their conditional capabilities are selected, otherwise reviewed simulators plus disabled/gate evidence |
 | M4 — Hardening | 30.11.2026 | mobile/backend hardening, TEE/HSM profile where available, negative interop, resilience, DPIA inputs, runbooks |
 | M5 — Pilot release candidate | 18.12.2026 | all applicable `ACC-001`–`ACC-061`; excluded conditional/future capabilities have green disabled/gate tests, including Q-13/Q-26/Q-27 and conditional seal/preservation; independent review closure, evidence pack, clean staging deployment, handoff |
 | Institutional deadline | 24.12.2026 | извън инженерния контрол: certification/notification/official provision |
+
+Ако decision, version или contract gate-ът за M0 не е затворен, наличният
+artefact остава **candidate baseline** и не отключва post-`WP-00` feature
+packages. Календарната дата сама по себе си никога не превръща working
+assumption в approved baseline.
 
 ## Component delivery contract
 
@@ -80,8 +85,8 @@ Definition of Ready и Definition of Done се поддържат еднокра
 | V2 Unit/property | parsers, policy evaluation, state machines, crypto-library integration |
 | V3 Contract | OpenAPI/AsyncAPI/schema compatibility, consumer-driven contracts |
 | V4 Component integration | DB, HSM/KMS simulator, status/trust, adapters |
-| V5 Protocol conformance | OpenID4VCI/VP, mdoc, SD-JWT VC, CSC, signature validation |
-| V6 End-to-end | Android/iOS × issuer × RP × QTSP flows |
+| V5 Protocol conformance | OpenID4VCI/VP, mdoc, SD-JWT VC and, when selected, CSC/signature or TS12 payment profiles |
+| V6 End-to-end | Android/iOS × issuer × RP core flows plus selected conditional QTSP/payment/attestation profiles |
 | V7 Security/privacy | abuse cases, penetration, mobile hardening, fuzzing, traffic/log inspection |
 | V8 Resilience | outage, replay, clock skew, partial commit, restore, key rotation |
 | V9 Independent assessment | external review/CAB-preparation evidence |
@@ -100,8 +105,9 @@ flowchart LR
     H["ACC-040–045<br/>role separation, manifests, real-data gate,<br/>resilience, unit notice, RP erasure"]
     I["ACC-046–052<br/>attestations, verifier, browser/combined,<br/>ZKP, payments, representation, TS2"]
     J["ACC-053–058<br/>catalogues, matching, self-care, WUS,<br/>incidents and production control plane"]
+    K["ACC-059–061<br/>LoA High negative/remediation,<br/>qualified seal and preservation"]
 
-    A --> B --> C --> D --> E --> F --> G --> H --> I --> J
+    A --> B --> C --> D --> E --> F --> G --> H --> I --> J --> K
 ```
 
 Това е coverage order, не разрешение за паралелно пропускане на dependency или
@@ -120,7 +126,9 @@ graph са в [implementation work packages](work-packages.md).
 - online и proximity presentation;
 - issuer-valid/expired/revoked и unknown-status cases, плюс отделни Wallet Solution suspension, Wallet Unit revocation и project-hold cases;
 - registered, suspended, cancelled и overasking RP;
-- CSC/QES happy path, user cancel, replay, expired AER, wrong DTBS/R и provider outage;
+- ако `CAP-034`/`CAP-035` са избрани: CSC/QES happy path, user cancel,
+  replay, expired AER, wrong DTBS/R и provider outage; иначе — отрицателен
+  disabled/gate test без QTSP enrollment, signing или qualified claim;
 - old/new compatible client-server version pair;
 - Bulgarian/English rendering и accessibility path.
 
@@ -178,7 +186,8 @@ production migration, нова analytics platform и всяка feature без r
 ID и acceptance test. Това не ги изтрива от full target architecture:
 applicable capability/component records остават `CONDITIONAL`/`FUTURE` и
 disabled, докато decision, requirement, contract и test gates не са готови.
-Q-22 започва едва след стабилен PID/RP/QES vertical slice.
+Q-22 започва едва след стабилен PID/RP vertical slice и, само ако QES е избран,
+след стабилен conditional QES slice или неговия одобрен disabled/gate result.
 
 ## Release profile checklist
 

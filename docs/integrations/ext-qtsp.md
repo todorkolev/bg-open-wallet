@@ -7,6 +7,10 @@
 > **Runtime boundaries:** [`CTR-012`](../architecture/interfaces.md#ctr-012)
 > for typed signature/seal creation and
 > [`CTR-041`](../architecture/interfaces.md#ctr-041) for qualified preservation.
+> Only `ADP-QTSP` crosses the external provider boundary or holds provider
+> credentials. `SVC-VAL` and `OPS-EVIDENCE` use the internal side of `CTR-041`
+> for independent validation and bounded evidence references; neither calls the
+> qualified service directly.
 
 ## Authority and ownership
 

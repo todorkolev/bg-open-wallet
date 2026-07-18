@@ -29,7 +29,7 @@ flowchart LR
     Apps[Wallet / Self-care] -->|CTR-001/024| WP[SVC-WP]
     WP -->|CTR-025| WUS[SVC-WUS]
     WP -->|CTR-010| STATUS[SVC-STATUS]
-    WP -->|CTR-013| TLOG[SVC-TLOG]
+    WP -. CTR-013 only for enabled CAP-050 WUA type .-> TLOG[SVC-TLOG]
     WP -->|CTR-015| NOTIF[ADP-NOTIF]
     WP -->|CTR-034| INC[SVC-INCIDENT]
 ```
@@ -43,7 +43,7 @@ flowchart LR
 | `CAP-SVC-WP-003` | unit status change | privacy-preserving status projection and independent-channel user notice | `SRV-017`, `SRV-020` | `ACC-039`, `ACC-044` |
 | `CAP-SVC-WP-004` | validation artefact request | public, free artefact/endpoint without user tracking | `SRV-006` | `ACC-013`, `ACC-032` |
 | `CAP-SVC-WP-005` | regulated solution incident decision | provision/activation controls and recipient workflow are applied exactly as authorized | `INC-001`–`INC-007`, `SRV-028` | `ACC-019`, `ACC-057` |
-| `CAP-SVC-WP-006` | attestation or release finalization | exact artefact is returned only after required transparency finalization | `SRV-018`, `SUP-001` | `ACC-011`, `ACC-014` |
+| `CAP-SVC-WP-006` | separately enabled non-delegated WUA transparency commitment | as the default producer, returns the exact WUA artefact only after `CAP-050` finalization; when the exact transaction is delegated to `SVC-WUS`, WP remains semantic owner but makes no duplicate log call | `SRV-018` | `ACC-011` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
@@ -60,7 +60,7 @@ flowchart LR
 | `CTR-001` | bidirectional | `APP-AND`, `APP-IOS` | `001`, `002` | invalid prerequisite leaves unit unactivated; idempotent retry |
 | `CTR-025` | bidirectional | `SVC-WUS` | `001`–`003` | ambiguous delegation cannot advance authoritative state |
 | `CTR-010` | publish | `SVC-STATUS` | `003` | status publication failure blocks claims requiring fresh status |
-| `CTR-013` | outbound | `SVC-TLOG` | `006` | no success before exact-hash `LOG_FINALIZED` |
+| `CTR-013` | conditional outbound | `SVC-TLOG` | `006` | WP is the default WUA producer; an explicit exact-transaction `CTR-025` delegation makes `SVC-WUS` the sole producer and WP does not prepare/finalize again. When the type is disabled no WUA log call is made; the core release producer is `OPS-PLATFORM` |
 | `CTR-015` | outbound | `ADP-NOTIF` | `003` | delivery status is separate from revocation result |
 | `CTR-022`, `CTR-034` | bidirectional | `SVC-INCIDENT`, `ADP-INCIDENT-NOTIF` | `005` | deadlines remain visible; adapter/service never invents authority decision |
 | `CTR-024` | inbound | `APP-SELFCARE` | `002`, `003` | unauthenticated or replayed command rejected |

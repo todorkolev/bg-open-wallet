@@ -10,6 +10,19 @@ The European Commission, Member-State Trusted List/LoTE providers and relevant
 issuer/status authorities own their published trust/status artefacts. Project
 mirrors or caches do not assume those publication duties.
 
+## Contract boundary
+
+The separately deployed `SVC-TRUST` source-ingestion worker crosses this boundary
+through `CTR-009` for authoritative trust and service-status artefacts. The
+corresponding `SVC-CATALOG` source-ingestion worker crosses it through `CTR-031`
+only where an authoritative catalogue source is hosted in this ecosystem. Their
+validator, archive, admin and read workloads do not inherit external egress or
+source credentials. `CTR-010` is not an
+external-source contract: it publishes project-owned Wallet Unit, PID,
+attestation and provider lifecycle status through `SVC-STATUS`. Internal status
+consumers therefore obtain external trust material from the validated
+`SVC-TRUST` projection rather than calling this integration as `SVC-STATUS`.
+
 ## Onboarding
 
 Pin authoritative discovery locations, actor-scoped LoTL/TL/LoTE/status profiles,

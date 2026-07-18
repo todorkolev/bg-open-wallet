@@ -11,9 +11,13 @@ engineering targets, не production SLO или правно одобрени re
   [Q-03](../governance/decision-register.md#q-03);
 - 1 000 едновременни активни сесии;
 - burst 100 API requests/s на public services;
-- 1 000 000 transparency entries;
+- 1 000 000 identity-transaction transparency entries само ако `CAP-050` е
+  избран; binary release-manifest commitments по `CAP-052` остават enabled,
+  а неизбраните PID/QES event types имат disabled/gate evidence;
 - поне 20 регистрирани RPs;
-- поне 2 credential formats и 1 QTSP integration.
+- поне 2 PID credential formats;
+- 1 QTSP integration само ако `CAP-034`/`CAP-035` са избрани; иначе QES
+  adapter-ът и enrollment/signing routes остават доказано изключени.
 
 Това е тестова цел, не production forecast.
 
@@ -26,7 +30,7 @@ engineering targets, не production SLO или правно одобрени re
 | p95 internal API latency | < 500 ms без външна dependency |
 | p95 PID issuance | < 10 s след наличен authoritative response |
 | p95 online presentation wallet processing | < 2 s без user think time |
-| p95 QES transaction | < 30 s без user think time и външен outage |
+| p95 QES transaction, когато `CAP-034`/`CAP-035` са избрани | < 30 s без user think time и външен outage |
 | RTO | 4 часа |
 | RPO | 15 минути за registry/state data; 0 загубени finalized security-audit records |
 
@@ -40,7 +44,9 @@ Production SLO, penalties и operator model са Q-16.
 - security audit отделно от operational logs;
 - synthetic transactions със synthetic identities;
 - privacy budget/review за всяка нова метрика;
-- dashboards за issuance failure, status freshness, RP certificate failures, log consistency и QTSP errors.
+- dashboards за issuance failure, status freshness, RP certificate failures и
+  core release-log consistency; QTSP и identity-event dashboards само когато
+  съответните conditional profiles са избрани.
 
 Забранено е trace/log sampling на request/response body за credential,
 presentation, onboarding и QES операции.
@@ -56,8 +62,8 @@ reports се поддържат само в [Q-14](../governance/decision-regist
 |---|---|
 | RP registration, certificate issuance и последващи промени | 10 години по 2025/848, чл. 10; не се заменя от общите pilot defaults |
 | transient issuance cache | максимум 15 минути или до transaction completion |
-| binary transparency | безсрочно, защото съдържа само public build data |
-| issuance/QES commitments | retention не се фиксира преди DPIA; pilot environment може да се reset-ва с архивиран test evidence |
+| binary release-manifest transparency по `CAP-052` | безсрочно само за allowlisted public build data; identity/issuance/signing commitments не наследяват този срок |
+| conditional issuance/QES commitments | retention не се фиксира преди DPIA; pilot environment може да се reset-ва с архивиран test evidence |
 
 Нито едно pilot правило не се пренася автоматично в production.
 
@@ -126,8 +132,9 @@ unauthorized-signing evidence.
 - RP CA or registry incident;
 - authoritative-source outage;
 - status/trust outage;
-- QTSP outage/unauthorized transaction report;
-- transparency inconsistency;
+- QTSP outage/unauthorized transaction report, ако QES capability е избрана;
+- binary release-transparency inconsistency; допълнителни identity-transaction
+  event types само ако `CAP-050` е избран;
 - 2025/847 Commission/SPOC/CIRAS and affected-user/RP notification deadlines, retry and dispatch evidence;
 - failed deployment/rollback;
 - data-subject request;

@@ -96,7 +96,7 @@ test flows използват synthetic identities и synthetic source records.
 
 | Данни | Място |
 |---|---|
-| PID/EAA credentials | само в wallet secure storage, освен transient issuance processing |
+| PID/EAA credentials | само в wallet secure storage, освен transient issuance processing и изрично поискан от потребителя, end-to-end encrypted TS10 export package по одобрен migration profile; export не съдържа или прави exportable wallet/QES private keys |
 | Transaction history | само локално в wallet по подразбиране |
 | RP registration | `SVC-RPREG`; mandatory records се пазят 10 години |
 | Wallet unit lifecycle | `SVC-WP`, минимален state record |
@@ -137,6 +137,15 @@ Type-specific payload-ът пази целия минимален набор, а
 | `DataDeletionRequest` | RP identifier/name и claim identifiers, за които се иска изтриване; destination channel/contact и local dispatch state се пазят само в одобрения TS7 mapping. Hand-off state не е RP acknowledgement или completed erasure. |
 | `DPAReport` | DPA name/country, channel (`web`, `email` или `phone`) и точния URL/e-mail/phone, използван за initiation; machine-readable excerpt за RP/intermediary identity и requested claim identifiers; local dispatch state и optional recipient acknowledgement/evidence reference. |
 | `OtherTransaction` | Human-readable description и само одобрени project fields; не се използва за заобикаляне на пинован type. |
+
+За enabled TS12 SCA profile, `Presentation` payload-ът добавя точно
+изисканите attestation-specific local fields за всеки успешен или неуспешен
+опит: `transaction_data.payload.transaction_id` и transaction-type name; за
+payment — `payee.name` и optional `pisp.legal_name`; за login/risk — optional
+`service`; за account access — optional `aisp.legal_name`; за e-mandate —
+optional nested payment `payee.name`/`pisp.legal_name`. Това е device-local
+transaction record по пинования TS12/TS10 mapping, не разрешение за central
+account/payment history, factor secrets или допълнителни transaction values.
 
 Когато ARF semantic field няма еднозначно място в избраната TS10
 schema, capability-то остава disabled до изричен profile pin; agent не

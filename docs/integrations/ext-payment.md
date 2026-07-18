@@ -6,39 +6,52 @@
 
 ## Authority and ownership
 
-The payment service provider, account-servicing provider and payment RP own the
-payment transaction, account, fraud controls and sectoral obligations. The wallet
-may perform approved SCA interaction but never executes or settles the payment.
+The ASPSP/PSP Attestation Provider owns SCA Attestation issuance and lifecycle;
+the payment RP owns the OID4VP authentication request; the applicable PSP owns
+the account, fraud controls, SCA applicability/exemption decision and payment
+outcome. The Wallet Unit performs approved SCA interaction but never initiates,
+accepts or settles the payment merely by returning a presentation.
 
 ## Onboarding
 
-Requires provider/RP registration and trust, sectoral mandate/contract, TS12 and
-payment profile, dynamic-linking fields, endpoint/client credentials, consent and
-data-controller map, fraud/incident contacts, SLA and test scheme.
+Requires separate registration/trust for the ASPSP Attestation Provider and
+payment RP, a pinned TS12 version and SCA Attestation Rulebook, attestation
+type/status and external OpenID4VCI issuance profile, OID4VP/HAIP/JAR request and
+response profile, transaction schemas/rendering rules, endpoint credentials,
+controller map, fraud/incident contacts, SLA and conformance suite.
 
 ## Trust
 
-Trust binds registered RP/provider identity, signed transaction data, amount,
-currency, payee, nonce/audience/expiry and approved wallet authentication proof.
-A valid wallet credential does not by itself authorise a payment.
+Trust binds the external issuer, payment RP, SCA Attestation category/type and
+status, embedded disclosure policy, request signing/encryption keys, declared
+transaction type/schema, `aud`/`nonce`/expiry and holder-bound response. A valid
+SCA Attestation does not by itself authenticate or authorise a transaction, and
+a valid OID4VP response does not by itself prove later PSP/payment acceptance.
 
 ## Exchanged data
 
-Transaction/challenge identifiers, amount/currency/payee, purpose/context,
-authentication request/result and bounded evidence. Account credentials and
-unrelated wallet data remain in their respective owner boundaries.
+SCA Attestation/type metadata, minimised presentation fields, exact schema-valid
+transaction payload, request signature/encryption context and bounded response
+evidence. The wallet response includes KB-JWT `jti`, `response_mode`, `amr`,
+`aud`, `nonce` and transaction-data binding. Account credentials, factor secrets,
+raw authentication data, account history and unrelated wallet data remain in
+their respective owner boundaries.
 
 ## Outage behavior
 
-Outage, changed transaction data, status uncertainty or expired challenge fails
-closed. User cancellation is not converted to retry/success, and no offline
-queue can later authorise a changed payment silently.
+Unknown issuer/RP/status/rulebook, category/type/schema or disclosure-policy
+failure, invalid signature/encryption, replay, changed transaction data, wrong
+audience/nonce/mode or expired request fails closed. Unsigned request follows the
+explicit warning/confirmation branch; it is not silently accepted as signed.
+User cancellation is not converted to retry/success, and no offline queue can
+later authorise a changed transaction.
 
 ## Evidence
 
-Profile/contract, registration/certificates, exact displayed and signed
-transaction data, authentication result, replay/substitution tests, incident and
-data-retention approvals.
+Actor/rulebook/profile, registration/certificates/status, external issuance,
+exact request and displayed transaction data, OID4VP/KB-JWT verification,
+distinct-factor/profile evidence, replay/substitution tests, separate PSP
+acknowledgement state, incident and retention approvals.
 
 ## Exit strategy
 
@@ -48,5 +61,6 @@ contract, profile and conformance approval.
 
 ## Upstream references
 
-- [ARF technical-specification index (TS12)](https://github.com/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework/blob/c03dc5a5b185d4f7582cec550d3797cdd3d3023a/docs/technical-specifications/README.md)
-- [Transaction-data E2E tests](../../upstream/eu-digital-identity-wallet/eudi-doc-testing-application)
+- [TS12 at the locally recorded gitlink](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/b53874f1477a76f00a91c87cfd3f18abea572e65/docs/technical-specifications/ts12-electronic-payments-SCA-implementation-with-wallet.md)
+- [ARF technical-specification index at the locally recorded gitlink](https://github.com/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework/blob/c03dc5a5b185d4f7582cec550d3797cdd3d3023a/docs/technical-specifications/README.md)
+- [Transaction-data test application at the locally recorded gitlink](https://github.com/eu-digital-identity-wallet/eudi-doc-testing-application/tree/142ffed5d41f57fc42d6ab245c208e58df76eaa2)

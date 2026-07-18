@@ -28,6 +28,7 @@ flowchart LR
     VAL --> TRUST[SVC-TRUST]
     VAL --> STATUS[SVC-STATUS]
     VAL --> CAT[SVC-CATALOG]
+    VAL -->|CTR-041| QTSP[ADP-QTSP]
     VAL --> OBS[OPS-OBS]
 ```
 
@@ -52,16 +53,16 @@ flowchart LR
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
 | `CTR-011` | inbound/outbound | wallet/RP consumers | all | unsupported/timeout/unknown is a report finding, never valid |
-| `CTR-028` | inbound/outbound | `SVC-VERIFIER` | `002`, `003` | dependency policy/version preserved in aggregate result |
+| `CTR-028` | inbound/outbound | `SVC-VERIFIER`; `APP-VERIFIER` only for approved exact-version signed validation-policy/report cache | `002`, `003` | dependency policy/version/freshness is preserved; a cached result is never silently reused for another artefact or claimed online-fresh |
 | `CTR-009`, `CTR-010`, `CTR-031` | read | trust, status and catalogue services | all | stale/invalid dependency blocks or reports per exact policy |
-| `CTR-041` | bidirectional | `ADP-QTSP`, external qualified preservation service | `001`, `004` | failed qualification, proof, renewal or export validation cannot produce preserved success |
+| `CTR-041` | bidirectional | `ADP-QTSP` only; the adapter owns the external QTSP boundary | `001`, `004` | failed qualification, proof, renewal or export validation cannot produce preserved success; no direct provider fallback |
 | `CTR-037` | outbound | `OPS-OBS` | `004` | no document/credential/evidence body in telemetry |
 
 ## State, data and trust
 
 | Asset/state | Data class | Location | Retention reference | Protection/key owner |
 |---|---|---|---|---|
-| validation request/evidence | D3–D4 possible | process memory/transient buffer | no retention by default | caller/service secure channel |
+| validation request/evidence | D2–D3, minimised | process memory/transient buffer | no retention by default | caller/service secure channel; D4 private keys, recovery secrets and provider credentials are prohibited |
 | validation policy | D1–D2 | signed configuration | baseline/profile lifecycle | policy signer |
 | machine-readable report | D2–D3 | returned to caller; optional approved store | policy-specific `OPEN` | service signature optional/profile-bound |
 
@@ -70,6 +71,8 @@ flowchart LR
 - Sandbox untrusted documents/credentials; enforce size/time/format limits and
   prevent parser, SSRF, signature-wrapping and algorithm-downgrade attacks.
 - Telemetry and errors never contain document, credential, PID or evidence payload.
+- D4 secrets never cross the validation API or worker boundary; a payload that
+  contains private-key material or provider credentials is rejected before parsing.
 - Validation success is not a legal/business decision or certification verdict.
 
 ## Deployment and operations

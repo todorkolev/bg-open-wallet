@@ -22,7 +22,7 @@
 | <a id="j-14"></a>J-14 | Generic attestation issuance | Wallet избира approved issuer/rulebook, proofing и catalogue snapshot; immediate/deferred/batch/reissuance result се валидира и пази с отделен qualification/status provenance, без PID policy conflation. |
 | <a id="j-15"></a>J-15 | Browser, combined и intermediary presentation | Digital Credentials API/native request се активира изрично; requester/intermediary, purpose и attribute sets се показват отделно; всяка част има собствен validation/consent/result и partial failure не става full success. |
 | <a id="j-16"></a>J-16 | Reference verifier | RP създава session през PKG-RP-SDK/SVC-VERIFIER или APP-VERIFIER; request и response bindings, trust, status, schema, device proof и policy се валидират преди minimised result. |
-| <a id="j-17"></a>J-17 | Payment SCA | Wallet показва payee/amount/currency/context, обвързва ги еднократно към transaction authorization и приема само provider result за същата transaction data; capability остава disabled без approved TS12 contract. |
+| <a id="j-17"></a>J-17 | Payment SCA | External ASPSP/PSP издава SCA Attestation; Wallet валидира и render-ва TS12 OID4VP request, прилага два независими factor categories и връща holder/request/transaction-bound KB-JWT response, отделен от последващото PSP/payment outcome; capability остава disabled без approved TS12/Rulebook/actor contract. |
 | <a id="j-18"></a>J-18 | Provider registration, TS2 и TS11 | Provider record и qualification evidence се одобряват; само TS2-allowlisted actor type получава authority-approved package/receipt (PubEAA след 2025/1569 Article 5/Annex III gate, никога QTSP/QEAA/non-qualified-EAA trust route), а exact authoritative TS11 catalogue/rulebook snapshot се mirror-ва към consumers без adapter-ът да взема authority решение. |
 | <a id="j-19"></a>J-19 | Cross-border identity matching | Authorised minimum attributes се match-ват с provenance; `AMBIGUOUS` спира issuance и отваря отделна authenticated remediation, без silent identity merge или RP-visible stable identifier. |
 | <a id="j-20"></a>J-20 | Incident orchestration | Finding, assessment, affected scope, competent decision, containment/status actions, portability и recipient notices образуват една immutable deadline-aware timeline; delivery status не се представя като authority decision. |
@@ -104,6 +104,7 @@ sequenceDiagram
     participant W as Wallet
     participant Id as PID identification / LoA High
     participant WP as Wallet Provider
+    participant WUS as Optional Wallet Unit Service
     participant PID as PID Provider
     participant Act as Approved activation endpoint
     participant A as Authentic Source Adapter
@@ -117,12 +118,30 @@ sequenceDiagram
     W->>WP: Mutual authentication + minimised WSCA/WSCD and key-control evidence
     WP->>WP: Validate the approved device / certification profile
     WP-->>W: Pseudonymous account association + device-independent authentication setup
-    WP->>Log: Prepare WUA issuance commitment
-    Log-->>WP: LOG_COMMITMENT_ACCEPTED
-    WP->>WP: Issue WUA artefacts WIA + KA
-    WP->>Log: Finalize exact WUA artifact hash
-    Log-->>WP: LOG_FINALIZED signed receipt
-    WP-->>W: WUA artefacts WIA + KA + receipt
+    alt WUA transaction executed directly by Wallet Provider
+        opt CAP-050 WUA event type enabled
+            WP->>Log: Prepare WUA issuance commitment
+            Log-->>WP: LOG_COMMITMENT_ACCEPTED
+        end
+        WP->>WP: Issue WUA artefacts WIA + KA
+        opt CAP-050 WUA event type enabled
+            WP->>Log: Finalize exact WUA artifact hash
+            Log-->>WP: LOG_FINALIZED signed receipt
+        end
+    else exact transaction delegated to enabled SVC-WUS
+        WP->>WUS: CTR-025 exclusive producer delegation + transaction ID
+        opt CAP-050 WUA event type enabled
+            WUS->>Log: Prepare the same WUA transaction commitment
+            Log-->>WUS: LOG_COMMITMENT_ACCEPTED
+        end
+        WUS->>WUS: Issue delegated WUA artefacts WIA + KA
+        opt CAP-050 WUA event type enabled
+            WUS->>Log: Finalize exact WUA artifact hash
+            Log-->>WUS: LOG_FINALIZED signed receipt
+        end
+        WUS-->>WP: CTR-025 artefact/result + optional receipt
+    end
+    WP-->>W: WUA artefacts WIA + KA + optional transparency receipt
     W->>W: Verify token time, bindings and status; unit OPERATIONAL
     U->>W: Заявява PID
     W->>PID: OpenID4VCI + proof + WIA/KA
@@ -132,13 +151,17 @@ sequenceDiagram
     A->>Src: Authorised source query
     Src-->>A: Authoritative attributes + provenance
     A-->>PID: Validated canonical response
-    PID->>Log: Prepare request-correlated PID commitment
-    Log-->>PID: LOG_COMMITMENT_ACCEPTED
+    opt CAP-050 PID event type enabled
+        PID->>Log: Prepare request-correlated PID commitment
+        Log-->>PID: LOG_COMMITMENT_ACCEPTED
+    end
     PID->>PID: Issue mdoc / SD-JWT VC
-    PID->>Log: Finalize exact credential hash
-    Log-->>PID: LOG_FINALIZED signed receipt
-    PID-->>W: mdoc / SD-JWT VC + issuer state + receipt reference
-    Note over WP,PID,Log: Post-accept pre-artifact failure → ABORTED_AFTER_COMMIT; post-artifact outage → FINALIZATION_PENDING/no success; hash conflict → SECURITY_INCIDENT
+    opt CAP-050 PID event type enabled
+        PID->>Log: Finalize exact credential hash
+        Log-->>PID: LOG_FINALIZED signed receipt
+    end
+    PID-->>W: mdoc / SD-JWT VC + issuer state + optional receipt reference
+    Note over WP,PID,Log: Only for enabled event types: post-accept pre-artifact failure → ABORTED_AFTER_COMMIT; post-artifact outage → FINALIZATION_PENDING/no success; hash conflict → SECURITY_INCIDENT
     Note over PID,WP: PID and Wallet Unit lifecycles transition at issuance under the pinned contract
     W->>W: Validate cross-format data, signatures, status and receipt
     W->>U: Issuer, type, attributes, validity and storage approval
@@ -149,12 +172,14 @@ sequenceDiagram
     W->>W: Local issuance / activation result history entry
 ```
 
-Приетият log commitment е необходим, но не е достатъчен: успешен отговор се
-връща само след `LOG_FINALIZED` с exact artifact hash. Failure path-овете след
-acceptance следват [каноничната transparency state
-machine](transparency.md#log-gated-издаване). Това доказва request-correlated
-събитие; не доказва, че никъде не е издадена друга идентичност — Q-08 остава
-отворен.
+Само когато съответният WUA/PID event type е активиран чрез conditional
+`CAP-050`, приетият log commitment е необходим, но не е достатъчен: успешен
+отговор се връща след `LOG_FINALIZED` с exact artifact hash, а failure path-овете
+следват [каноничната transparency state
+machine](transparency.md#log-gated-издаване). При disabled type producer-ът не
+извиква и не чака log, а основният activation/issuance flow продължава без
+receipt. Enabled receipt доказва request-correlated събитие; не доказва, че
+никъде не е издадена друга идентичност — Q-08 остава отворен.
 
 Неуспешният issuance/activation path също създава local result entry с failure
 reason; отказаното storage approval не персистира credential.
@@ -335,8 +360,10 @@ sequenceDiagram
     W->>W: Sign single-use, audience- and DTBS/R-bound project AER
     W->>A: CSC request + DEC-020-approved AER evidence + pinned SAD/SCAL inputs
     A->>A: Reject expired, replayed, altered or wrong-bound AER
-    A->>Log: Prepare request-correlated signing commitment
-    Log-->>A: LOG_COMMITMENT_ACCEPTED
+    opt CAP-050 qes event type enabled
+        A->>Log: Prepare request-correlated signing commitment
+        Log-->>A: LOG_COMMITMENT_ACCEPTED
+    end
     alt Approved production contract + pinned, testable AER-to-SAM mapping
         A->>Q: Verify mapped SAD/authorization evidence
         Q-->>A: QES + timestamp data
@@ -344,9 +371,11 @@ sequenceDiagram
         A->>Q: Exercise contract/simulator authorization mapping
         Q-->>A: Simulator result + evidence; no production-enforcement claim
     end
-    A->>Log: Finalize artifact hash
-    Log-->>A: Signed receipt
-    A-->>W: Signature + applicable evidence + log receipt
+    opt CAP-050 qes event type enabled
+        A->>Log: Finalize artifact hash
+        Log-->>A: Signed receipt
+    end
+    A-->>W: Signature + applicable evidence + optional transparency receipt
     W->>V: Mandatory independent final validation of signature, certificate, timestamp and evidence
     V-->>W: Validation report
     alt Final validation succeeds
@@ -374,6 +403,7 @@ sequenceDiagram
     participant W as Wallet
     participant A as ADP-QTSP
     participant Q as Qualified seal / preservation service
+    participant Log as SVC-TLOG
     participant V as SVC-VAL
     participant E as OPS-EVIDENCE
 
@@ -382,26 +412,41 @@ sequenceDiagram
     W-->>R: Show exact DTBS/R, entity, capacity, provider and legal effect
     R->>W: One-time explicit authorisation
     W->>A: CTR-012 typed seal request + bound evidence
+    opt CAP-050 qseal event type enabled
+        A->>Log: Prepare request-correlated qseal commitment
+        Log-->>A: LOG_COMMITMENT_ACCEPTED
+    end
     A->>Q: Provider-specific qualified-seal operation
     Q-->>A: Seal, certificate/service evidence and receipt
-    A-->>W: Typed result; never substitute holder QES credential
+    opt CAP-050 qseal event type enabled
+        A->>Log: Finalize exact seal artifact hash
+        Log-->>A: LOG_FINALIZED signed receipt
+    end
+    A-->>W: Typed result + optional transparency receipt; never substitute holder QES credential
     W->>V: Independent seal/certificate/status/mandate validation
     V-->>W: Machine-readable validation report
-    alt seal validation succeeds and preservation is approved
-        W->>A: CTR-041 preservation package + policy/version
-        A->>Q: Qualified-preservation submission or renewal
-        Q-->>A: Preservation proof, status and export reference
-        A->>V: Proof and current validation material
-        V-->>A: Independent preservation-validation result
-        A->>E: Bounded evidence refs and report, not an unbounded document archive
-        A-->>W: Verified preserved result
-    else any gate or validation fails
-        W-->>R: Stable failure; no qualified-seal or preservation success claim
+    alt seal validation succeeds
+        W-->>R: Qualified-seal success with validation report
+        opt CAP-038 preservation approved by initiating client/operator policy
+            V->>A: CTR-041 validated package + policy/version
+            A->>Q: Qualified-preservation submission or renewal
+            Q-->>A: Preservation proof, status and export reference
+            A->>V: Proof and current validation material
+            V-->>A: Independent preservation-validation result
+            A->>E: Bounded evidence refs and report, not an unbounded document archive
+            A-->>V: Verified preserved result or stable preservation failure
+        end
+    else seal validation fails
+        W-->>R: Stable failure; no qualified-seal success claim
     end
 ```
 
 `J-25` е отделен от natural-person QES и не създава legal-person Wallet Unit.
-`J-26` е conditional external qualified-service flow: `OPS-EVIDENCE` пази
+Успешният seal result се съобщава независимо от optional preservation: по-късна
+preservation грешка не инвалидира вече валидния seal и не се представя като seal
+failure. `J-26` е conditional external qualified-service flow с канонична
+посока `SVC-VAL/OPS-EVIDENCE ↔ ADP-QTSP ↔ EXT-QTSP`; exact initiating client/UX
+и ownership на retention policy остават `OPEN`. `OPS-EVIDENCE` пази bounded
 assurance artefacts, но не получава qualified-service status по архитектурна
 декларация. Controlled behavior е в
 [WAL-035](../requirements/wallet.md#wal-035),
@@ -489,27 +534,37 @@ sequenceDiagram
     actor U as Holder
     participant W as APP-AND / APP-IOS
     participant C as SVC-CATALOG
-    participant A as SVC-ATTEST or EXT-ATTEST-ISSUER
+    participant A as SVC-ATTEST
+    participant E as EXT-ATTEST-ISSUER
     participant P as ADP-IDPROOF / ADP-REG
     participant X as Approved proofing / authentic source
     participant S as SVC-STATUS
 
     W->>C: CTR-031 resolve exact rulebook/schema snapshot
     C-->>W: Signed version + provenance
-    W->>A: CTR-026 project issuer or CTR-039 external issuer request
-    opt project-operated SVC-ATTEST issuer
+    alt project-operated SVC-ATTEST issuer
+        W->>A: CTR-026 issuance request
         A->>P: CTR-004 proofing request or CTR-003 source request
         P->>X: CTR-029 proofing ceremony or approved source-specific lookup
         X-->>P: Provider/source result + provenance
         P-->>A: Normalized result or remediation-required
-    end
-    alt approved actor, rulebook and proofing
-        A->>S: Publish credential status
-        A-->>W: Immediate/deferred/batch result + provenance
-        W->>W: Validate issuer, qualification, schema, status and consent
-        W-->>U: Store as PID/EAA/PuB-EAA/QEAA with distinct policy state
-    else any gate fails
-        A-->>W: Stable failure; no partial credential success
+        alt approved actor, rulebook and proofing
+            A->>S: CTR-010 project credential-status publication
+            A-->>W: Immediate/deferred/batch result + provenance
+            W->>W: Validate issuer, qualification, schema, project status and consent
+            W-->>U: Store EAA/PuB-EAA/QEAA with distinct policy state
+        else any project-issuer gate fails
+            A-->>W: Stable failure; no partial credential success
+        end
+    else external attestation issuer
+        W->>E: CTR-039 external issuance request
+        alt approved external actor, rulebook and issuer-owned lifecycle/status
+            E-->>W: Immediate/deferred/batch result + issuer status/provenance
+            W->>W: Validate issuer, qualification, schema, issuer status and consent
+            W-->>U: Store EAA/PuB-EAA/QEAA with distinct policy state
+        else any external-issuer gate fails
+            E-->>W: Stable failure; no partial credential success
+        end
     end
 ```
 
@@ -524,9 +579,10 @@ successful issuance.
 
 ```mermaid
 flowchart LR
-    RP[RP application] -->|CTR-027| V[SVC-VERIFIER]
-    Reader[APP-VERIFIER] --> V
-    V -->|CTR-008 remote / proximity / browser request| W[Wallet]
+    RP[RP application / APP-VERIFIER online mode] --> SDK[Embedded PKG-RP-SDK]
+    SDK -->|CTR-027| V[SVC-VERIFIER]
+    Reader[APP-VERIFIER proximity reader] -->|CTR-008 local proximity request| W[Wallet]
+    V -->|CTR-008 remote / browser request| W
     W --> Choice{Requested capability}
     Choice --> Native[Native disclosure]
     Choice --> Browser[Digital Credentials API]
@@ -534,7 +590,11 @@ flowchart LR
     Choice --> ZKP[ZKP / derived attribute]
     W --> Consent[Actor, purpose, attributes and role-specific consent]
     Consent --> Response[Request-bound response]
-    Response -->|CTR-028| Validate[Trust + status + schema + policy validation]
+    Response --> Route{Online or device-local verifier}
+    Route -->|CTR-008 response| V
+    Route -->|CTR-008 proximity response| Reader
+    V -->|CTR-028 online dependencies| Validate
+    Reader -->|CTR-028 pinned cached artefacts| Validate
     Validate --> Result[Minimised RP result]
     Validate --> Reject[Stable failure / no partial-success upgrade]
 ```
@@ -549,23 +609,37 @@ remain in [interfaces](interfaces.md), а controlled behavior е в
 ```mermaid
 sequenceDiagram
     actor U as Payer
+    participant I as ASPSP Attestation Provider
     participant W as Wallet
-    participant SCA as ADP-SCA
-    participant PSP as Payment provider
+    participant RP as Payment RP
+    participant A as ADP-SCA / RP SDK
+    participant V as SVC-VERIFIER
 
-    PSP->>SCA: Signed transaction data
-    SCA->>W: CTR-033 validated payee/amount/currency/context
-    W-->>U: WYSIWYS transaction authorization
-    U->>W: Explicit one-time approval
-    W->>SCA: Request-bound authorization evidence
-    SCA->>PSP: Same transaction hash and audience
-    PSP-->>SCA: Bound result
-    SCA-->>W: Verifiable result or stable rejection
-    W->>W: Record local payment-SCA outcome without account-history telemetry
+    I->>W: CTR-039 external issuance of SCA Attestation
+    RP->>A: Signed and preferably JAR-encrypted OID4VP request + transaction_data
+    A->>V: CTR-033 RP/rulebook/category/type/schema context
+    V->>W: OID4VP presentation request
+    W->>W: Validate SCA category, type metadata, disclosure policy, signature/encryption and schema
+    W-->>U: Render exact transaction payload and requesting actor
+    U->>W: Explicit one-time consent
+    W->>W: Apply at least two independent factor categories
+    W-->>V: SD-JWT VC + KB-JWT(jti,response_mode,amr,aud,nonce,transaction hash)
+    V->>V: Verify holder/request/transaction binding and distinct amr categories
+    V-->>A: SCA authentication result or stable rejection
+    A-->>RP: Result; no inferred payment acceptance
+    opt Separate external payment-network/PSP processing
+        RP-->>A: Payment acknowledgement/outcome
+    end
+    W->>W: Record TS12-required local fields for success/failure; no account-history telemetry
 ```
 
-Capability остава disabled, докато exact TS12/provider profile и actor scope не
-са независимо прегледани; диаграмата не е compliance claim.
+Wallet поддържа четирите TS12 basic transaction types: payment,
+login-risk transaction, account access и e-mandate. При unsigned request
+прилага изричния warning + separate confirmation branch; invalid signature не
+се downgrade-ва към него. Capability остава disabled, докато exact TS12/SCA
+Attestation Rulebook, external issuer/payment-RP actors, trust/status и
+conformance profile не са независимо прегледани; диаграмата не е compliance
+claim и не приписва issuer role на `SVC-ATTEST` или `ADP-SCA`.
 
 ## Incident и privileged-control orchestration
 

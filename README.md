@@ -88,7 +88,7 @@ release-profile страниците по-долу.
 | проследите основните потребителски потоци | [Потоци и жизнени цикли](docs/architecture/journeys.md) |
 | разберете security/privacy модела | [Сигурност и поверителност](docs/architecture/security-and-privacy.md) |
 | проверите controlled legal/version baseline | [Compliance workspace](docs/compliance/README.md) |
-| видите текущите регулаторни и assurance gaps | [Compliance gap assessment](docs/compliance/gap-assessment-2026-07-17.md) |
+| видите текущите регулаторни и assurance gaps | [Compliance gap assessment](docs/compliance/gap-assessment.md) |
 | видите roadmap, тестове и evidence gates | [Изпълнение и assurance](docs/delivery/README.md) |
 | разделите работата между implementation agents | [Implementation work packages](docs/delivery/work-packages.md) |
 | решите блокиращите въпроси | [Решения](docs/governance/decision-register.md) |

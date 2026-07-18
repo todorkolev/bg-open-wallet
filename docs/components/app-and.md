@@ -34,7 +34,7 @@ flowchart LR
     AND -->|CTR-026| ATT[SVC-ATTEST]
     AND -->|CTR-008| RP[APP/SVC-VERIFIER]
     AND -->|CTR-012| QTSP[ADP-QTSP]
-    AND -->|CTR-017/023/024| Rights[Reporting and self-service boundaries]
+    AND -->|CTR-017/023| Rights[Reporting and RP rights boundaries]
 ```
 
 ## Capabilities and internal elements
@@ -47,7 +47,7 @@ flowchart LR
 | `CAP-APP-AND-004` | qualified signature or conditional seal request | typed credential/role, transaction-bound authorization, WYSIWYS and final validation gate the result | `WAL-011`, `WAL-012`, `WAL-015`, `WAL-021`, `WAL-027`, `WAL-035` | `ACC-009`, `ACC-010`, `ACC-031`, `ACC-034`, `ACC-037`, `ACC-060` |
 | `CAP-APP-AND-005` | completed/failed operation, local credential deletion or user rights action | protected local history records the operation/deletion, export and truthful external hand-off state | `WAL-009`, `WAL-019`, `WAL-020`, `WAL-024`, `WAL-028`, `WAL-034` | `ACC-018`, `ACC-023`, `ACC-028`, `ACC-045`, `ACC-046` |
 | `CAP-APP-AND-006` | startup/update and critical UX | privacy-safe telemetry, bilingual accessible UX, freshness explanation and safe upgrade | `WAL-013`, `WAL-014`, `WAL-016`, `SUP-001`, `OPS-001` | `ACC-013`, `ACC-014`, `ACC-029`, `ACC-030`, `ACC-042`, `ACC-043` |
-| `CAP-APP-AND-007` | approved electronic-payment SCA request | one user authorization is bound to the displayed transaction data and exact provider result | `WAL-032`, `SRV-031` | `ACC-050` |
+| `CAP-APP-AND-007` | approved TS12 SCA Attestation presentation request | category/type metadata, disclosure policy, request signature/encryption and transaction schema validate; exact payload is rendered, two independent factor categories are applied and a holder-bound OID4VP/KB-JWT response is returned | `WAL-032`, `SRV-031` | `ACC-050` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
@@ -66,7 +66,7 @@ flowchart LR
 | `CTR-002`, `CTR-026`, `CTR-031`, `CTR-039` | bidirectional/read | `SVC-PID`, `SVC-ATTEST`, external attestation issuers, `SVC-CATALOG` | `002` | invalid issuer/status/schema/catalogue or activation blocks use |
 | `CTR-006`–`CTR-011` | bidirectional/local-read | RP request plus signed registry, CA, trust, status and validation artefacts | `003` | unknown, stale, revoked or policy mismatch blocks/risk-gates accurately; no per-use CA/registry lookup |
 | `CTR-012`, `CTR-015` | bidirectional | `ADP-QTSP`, notification boundary | `004` | no signature/seal success before typed authorization and final validation |
-| `CTR-033` | bidirectional | `ADP-SCA` | `007` | altered, replayed, downgraded or unbound transaction result is rejected |
+| `CTR-033` | bidirectional | `ADP-SCA`, `SVC-VERIFIER` and authorised payment RP boundary | `007` | wrong category/type/schema/disclosure/signature/encryption, altered payload, duplicate `jti`, wrong binding or factor-category evidence is rejected |
 | `CTR-016`, `CTR-017`, `CTR-023` | outbound/user hand-off | support, DPA and RP boundaries | `005` | hand-off is never displayed as delivery or completed authority/RP action |
 
 ## State, data and trust

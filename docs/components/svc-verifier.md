@@ -29,7 +29,8 @@ retention, RP policy, availability and validation-decision profile.
 
 ```mermaid
 flowchart LR
-    APP[APP-VERIFIER / RP SDK] -->|CTR-027| VER[SVC-VERIFIER]
+    APP[APP-VERIFIER / approved RP] --> SDK[Embedded PKG-RP-SDK]
+    SDK -->|CTR-027| VER[SVC-VERIFIER]
     VER -->|CTR-008| Wallet[Wallet apps]
     VER -->|CTR-005/006/007| RPREG[SVC-RPREG]
     VER -->|CTR-028| Assurance[SVC-TRUST / SVC-STATUS / SVC-VAL]
@@ -39,10 +40,10 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-SVC-VERIFIER-001` | registered native/browser/combined/intermediary or payment-SCA use case | policy-constrained signed presentation/SCA request and short-lived session | `SRV-007`, `SRV-022`, `SRV-031`, `WAL-005`–`WAL-008`, `WAL-029`, `WAL-030`, `WAL-032` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-027`, `ACC-047`, `ACC-048`, `ACC-050` |
-| `CAP-SVC-VERIFIER-002` | wallet response | holder/protocol/credential and request/response bindings are validated in the initiating session | `SRV-022`, `WAL-004` | `ACC-005`, `ACC-036`, `ACC-047` |
+| `CAP-SVC-VERIFIER-001` | registered native/browser/combined/intermediary or payment-SCA use case | policy-constrained signed presentation request and short-lived session; TS12 branch preserves SCA category/type/disclosure/schema and JAR encryption context | `SRV-007`, `SRV-022`, `SRV-031`, `WAL-005`–`WAL-008`, `WAL-029`, `WAL-030`, `WAL-032` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-027`, `ACC-047`, `ACC-048`, `ACC-050` |
+| `CAP-SVC-VERIFIER-002` | wallet response | holder/protocol/credential and request/response bindings validate in the initiating session; TS12 branch verifies KB-JWT `jti`, `response_mode`, `amr`, `aud`, `nonce` and transaction hash without treating SCA as payment acceptance | `SRV-022`, `SRV-031`, `WAL-004`, `WAL-032` | `ACC-005`, `ACC-036`, `ACC-047`, `ACC-050` |
 | `CAP-SVC-VERIFIER-003` | trust/status/validation/catalogue reports | typed aggregate decision preserves source policy/version/freshness | `SRV-009`–`SRV-011`, `SRV-022`, `SRV-025` | `ACC-006`, `ACC-007`, `ACC-030`, `ACC-032`, `ACC-047`, `ACC-053` |
-| `CAP-SVC-VERIFIER-004` | W2W verifier-wallet path | capability remains disabled until genuine verifier-unit profile is approved | `WAL-018` | `ACC-017` |
+| `CAP-SVC-VERIFIER-004` | approved future W2W verifier-wallet profile | gated placeholder remains disabled and exposes no runtime behavior until genuine verifier-unit authentication and a dedicated contract are approved | `WAL-018` | `ACC-017` |
 | `CAP-SVC-VERIFIER-005` | conformance request | synthetic positive/negative report with no production personal fixture | `SEC-001`, `DAT-001` | `ACC-035`, `ACC-042` |
 | `CAP-SVC-VERIFIER-006` | ZKP or representation response | proof/mandate issuer, scope, request binding and represented context are validated separately | `SRV-022`, `WAL-031`, `WAL-033` | `ACC-049`, `ACC-051` |
 
@@ -57,11 +58,12 @@ flowchart LR
 
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
-| `CTR-027` | bidirectional | `APP-VERIFIER`, `PKG-RP-SDK` | all | invalid client/policy/schema fails closed |
+| `CTR-027` | bidirectional | `PKG-RP-SDK` embedded in `APP-VERIFIER` or an approved RP | all | direct app bypass is unsupported; invalid client/session/policy/schema/replay fails closed |
 | `CTR-008` | bidirectional | wallet apps | `001`, `002` | replay, downgrade or binding mismatch rejected |
 | `CTR-005`–`CTR-007` | read | `SVC-RPREG` and CA adapters | `001`, `003` | unregistered/suspended/cancelled/invalid certificate blocks |
 | `CTR-028` | bidirectional | `SVC-TRUST`, `SVC-STATUS`, `SVC-VAL` | `003` | timeout/unknown/stale remains explicit non-success |
 | `CTR-031` | read | `SVC-CATALOG` | `001`, `003`, `006` | missing/stale/conflicting schema or rulebook blocks the policy decision |
+| `CTR-033` | bidirectional | `ADP-SCA`, `PKG-RP-SDK`, wallet apps and authorised payment RP | `001`, `002`, `003` | invalid TS12 actor/rulebook/category/schema/request/response binding is a typed non-success; provider acknowledgement remains separate |
 
 ## State, data and trust
 
@@ -98,3 +100,5 @@ are `J-15`, `J-16`, `J-23` and `J-24`; profile child controls remain `OPEN`.
 - `OPEN`: reference versus production scope, controller/processor role,
   retention, offline architecture and validation-decision policy.
 - Q-26 blocks W2W enablement and final acceptance.
+- No current `CTR-*` is allocated to `CAP-SVC-VERIFIER-004`; generic
+  presentation or conformance paths cannot be reported as W2W support.

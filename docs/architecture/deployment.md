@@ -24,9 +24,10 @@ flowchart TB
         AND[APP-AND]
         IOS[APP-IOS]
         VAPP[APP-VERIFIER]
-        WSCD["OS / WSCD / secure hardware"]
-        AND --- WSCD
-        IOS --- WSCD
+        DEVICESEC["OS / WSCA / WSCD / reader secure keystore"]
+        AND --- DEVICESEC
+        IOS --- DEVICESEC
+        VAPP --- DEVICESEC
     end
 
     subgraph Edge["Public edge and application zone"]
@@ -51,7 +52,9 @@ flowchart TB
     end
 
     subgraph Integration["Restricted egress and integration zone"]
-        EXT["ADP-* provider-neutral adapters"]
+        ADAPTERS["ADP-* provider-neutral adapters"]
+        TRUSTINGEST["SVC-TRUST source-ingestion worker"]
+        CATINGEST["SVC-CATALOG source-ingestion worker"]
     end
 
     subgraph Assurance["Assurance and public-verification zone"]
@@ -67,17 +70,36 @@ flowchart TB
         PLATFORM[OPS-PLATFORM]
     end
 
+    subgraph SupplyChain["Build and release supply-chain zone"]
+        SOURCE["Reviewed source, dependency locks and toolchains"]
+        BUILD["Isolated CI/build runners"]
+        RELEASE["OPS-PLATFORM release controller"]
+        ARTEFACT["Immutable signed artefact/release repository"]
+        SOURCE --> BUILD --> RELEASE --> ARTEFACT
+    end
+
     External["Authoritative sources, EU systems, CAs, QTSP, SCA, CIRAS, DPA, notification/support providers"]
+    Distribution["EXT-DISTRIBUTION mobile/package channels"]
 
     Device --> EDGE
     EDGE --> Core
-    Core --> EXT
-    EXT --> External
+    Core --> ADAPTERS
+    ADAPTERS --> External
+    TRUSTINGEST <--> External
+    CATINGEST <--> External
+    TRUSTINGEST --> TRUST
+    CATINGEST --> CAT
     Core --> Assurance
     Control --> Edge
     Control --> Core
     Control --> Integration
     Control --> Assurance
+    Control --> SupplyChain
+    RELEASE --> KEYS
+    RELEASE --> EVID
+    RELEASE --> TLOG
+    WIT --> RELEASE
+    ARTEFACT --> Distribution --> Device
     TLOG --> WIT
     OBS --> EVID
 ```
@@ -85,6 +107,8 @@ flowchart TB
 Стрелките са network/trust directions, не API contracts. Всеки concrete flow
 трябва да сочи `CTR-*` artefact. `ADP-*` е family label само в диаграмата; всеки
 adapter запазва отделния canonical component ID и deployment identity.
+`TRUSTINGEST`/`CATINGEST` са отделно deployable елементи на съответния
+`SVC-TRUST`/`SVC-CATALOG`, не нови component или contract owners.
 
 ## Deployment zones and boundaries
 
@@ -94,8 +118,9 @@ adapter запазва отделния canonical component ID и deployment ide
 | Verifier device | `APP-VERIFIER`, reader hardware/OS, optional local cache | Proximity verification и cached trust/status са отделени от central RP telemetry; offline result не се представя като online freshness. |
 | Public edge | `OPS-PLATFORM` ingress/WAF/DDoS/rate limiting, public routes към `APP-SELFCARE` и разрешени service APIs | Няма direct service/DB exposure; TLS termination policy, request limits и egress са profile-controlled; payload logging е забранено. |
 | Application/API | `APP-SELFCARE`, `SVC-VERIFIER`, static/client assets and RP SDK distribution | Browser session, RP session и workforce session са различни trust domains; frontend няма service credentials или direct DB access. |
-| Private core | `SVC-WP`, `SVC-WUS`, `SVC-PID`, `SVC-ATTEST`, `SVC-RPREG`, `SVC-PREG`, `SVC-CATALOG`, `SVC-TRUST`, `SVC-STATUS`, `SVC-VAL`, `SVC-INCIDENT` | Default-deny east/west policy, workload identity, explicit service contracts, per-service data ownership and no shared database. |
-| Restricted integration | `ADP-REG`, `ADP-IDPROOF`, `ADP-MATCH`, `ADP-RP-ACCESS-CA`, `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF`, `ADP-INCIDENT-NOTIF`, `ADP-PROVIDER-NOTIF`, `ADP-SUPPORT`, `ADP-SCA` | Egress allowlist, provider-specific credentials isolated per adapter, bounded retries/circuit breakers and no fallback that changes legal/trust semantics. |
+| Private core | `SVC-WP`, `SVC-WUS`, `SVC-PID`, `SVC-ATTEST`, `SVC-RPREG`, `SVC-PREG`, egressless validation/store/read units of `SVC-CATALOG` and `SVC-TRUST`, `SVC-STATUS`, `SVC-VAL`, `SVC-INCIDENT` | Default-deny east/west policy, workload identity, explicit service contracts, per-service data ownership and no shared database. |
+| Restricted integration | `ADP-REG`, `ADP-IDPROOF`, `ADP-MATCH`, `ADP-RP-ACCESS-CA`, `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF`, `ADP-INCIDENT-NOTIF`, `ADP-PROVIDER-NOTIF`, `ADP-SUPPORT`, `ADP-SCA`; only the source-ingestion workers of `SVC-TRUST` and `SVC-CATALOG` | Egress allowlist and credentials isolated per adapter/ingestion-worker identity, bounded retries/circuit breakers and no fallback that changes legal/trust semantics. Core read/admin workloads cannot inherit these egress identities. |
+| Build and release supply chain | `OPS-PLATFORM` `ELM-OPS-PLATFORM-005`, isolated build runners, immutable signed artefact/release repository and controlled source/dependency/toolchain inputs | Reproducible build, dependency lock, SBOM/licence/provenance, four-eyes signing/promotion, `OPS-EVIDENCE` record and exact-manifest `CTR-013` inclusion/checkpoint/witness gate precede distribution. CI has no production runtime or signing-key custody. |
 | Build-time/shared packages | `PKG-CONTRACTS`, `PKG-TESTKIT`, `PKG-POLICY`, `PKG-RP-SDK` | Packages are digest-pinned inputs, not independently network-reachable runtime services. Testkit is excluded from production; RP SDK executes inside the approved RP/application boundary. |
 | Data | Per-component databases, queues/outboxes, encrypted object stores and caches operated through `OPS-PLATFORM`/`OPS-KEYS` | No shared schema, no natural-person identifier as cross-service key, encryption and backup policy by data class, audited privileged access. |
 | Administrative control | `OPS-IAM`, `OPS-KEYS`, `OPS-PLATFORM`; controlled policy artefacts from `PKG-POLICY` | Separate workforce/workload identities, PAM, four-eyes for privileged changes, short-lived credentials and no hidden support override. |
@@ -120,6 +145,9 @@ containment. It MUST:
 - enforce reviewed change, four-eyes and break-glass records for privileged
   operations;
 - publish deployment/configuration provenance to `OPS-EVIDENCE`;
+- bind every release candidate to source, dependency/toolchain locks, SBOM,
+  licence inventory, provenance and binary digests, then complete the
+  `CTR-013` release-transparency gate before distribution;
 - use the same public/internal contracts and audit policy as automated callers;
 - never read wallet credential contents or create an operator issuance/signing
   bypass.
@@ -128,6 +156,11 @@ containment. It MUST:
 Workforce consoles or GitOps controllers are logical elements of the control
 plane owned by `OPS-PLATFORM`/`OPS-IAM`; they become separate components only if
 their trust, release or data boundary diverges.
+
+The `OPS-PLATFORM` release controller orchestrates, but does not collapse, the
+build runner, `OPS-KEYS`, `OPS-EVIDENCE`, `SVC-TLOG`/`SVC-WIT`, artefact
+repository and external distribution trust boundaries. A CI success or stored
+binary alone is not a releasable candidate.
 
 ## Availability, scaling and disaster recovery
 
@@ -177,6 +210,8 @@ shared business ownership:
 - durable queue plus transactional outbox/inbox for cross-component workflows;
 - append-only security audit store owned by `OPS-OBS`;
 - immutable, digest-addressed evidence/object store owned by `OPS-EVIDENCE`;
+- immutable, digest-addressed signed artefact and release-manifest repository
+  owned by the `OPS-PLATFORM` release controller;
 - append-only transparency/checkpoint stores for `SVC-TLOG`/`SVC-WIT`;
 - backup vault and clean-room restore environment;
 - schema migration runner bound to the exact release and component identity.
@@ -198,6 +233,12 @@ must bind:
 - independent evidence for Android and the bounded iOS reproducibility claim;
 - verifier application/SDK compatibility and deprecation window.
 
+The mandatory route is reviewed source and pinned dependencies/toolchain →
+isolated build runner → `OPS-PLATFORM` release controller → approved signing in
+`OPS-KEYS` → immutable evidence plus `SVC-TLOG`/`SVC-WIT` verification → signed
+artefact repository → external distribution channel. Promotion stops on any
+digest, provenance, signing, inclusion/checkpoint, witness or channel mismatch.
+
 Push delivery is supplementary. Revocation, status and recovery semantics never
 depend exclusively on an unavailable or revoked Wallet Unit.
 
@@ -209,6 +250,9 @@ depend exclusively on an unavailable or revoked Wallet Unit.
   by the conformance profile; a network location is not authorization.
 - Each adapter has an independent egress policy, provider credential set,
   circuit breaker and audit scope.
+- The `SVC-TRUST` and `SVC-CATALOG` source-ingestion workers follow the same
+  isolated-egress rule; their validator, archive, admin and read workloads have
+  no direct authoritative-source route or source credentials.
 - Administrative access uses a separate identity/approval plane and controlled
   session recording without business payload.
 - Service, issuer, CA, trust, release, transparency and TLS keys have distinct

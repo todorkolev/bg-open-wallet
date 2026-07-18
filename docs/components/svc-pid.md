@@ -30,7 +30,7 @@ flowchart LR
     PID -->|CTR-003| REG[ADP-REG]
     PID -->|CTR-032| MATCH[ADP-MATCH]
     PID -->|CTR-010| STATUS[SVC-STATUS]
-    PID -->|CTR-013| TLOG[SVC-TLOG]
+    PID -. CTR-013 only for enabled CAP-050 PID type .-> TLOG[SVC-TLOG]
 ```
 
 ## Capabilities and internal elements
@@ -42,7 +42,7 @@ flowchart LR
 | `CAP-SVC-PID-003` | canonical record, catalogue snapshot and new/replacement wallet key | idempotent mdoc and SD-JWT VC issuance or migration-driven reissuance with equivalent subject data | `SRV-002`, `SRV-003`, `SRV-025`, `WAL-003`, `WAL-023` | `ACC-002`, `ACC-011`, `ACC-022`, `ACC-033`, `ACC-053` |
 | `CAP-SVC-PID-004` | issuance/activation completion | issuer/unit states remain orthogonal and local activation gate is supported | `WAL-017` | `ACC-016` |
 | `CAP-SVC-PID-005` | issuer/user/underlying-status event | terminal PID revocation and privacy-preserving public status | `SRV-016`, `SRV-020` | `ACC-030`, `ACC-032`, `ACC-039` |
-| `CAP-SVC-PID-006` | prepared credential artefact | final result only after exact-hash transparency finalization | `SRV-018` | `ACC-011`, `ACC-012` |
+| `CAP-SVC-PID-006` | prepared credential artefact while the PID `CAP-050` event type is enabled | final result only after exact-hash transparency finalization; no log call when the type is disabled | `SRV-018` | `ACC-011`, `ACC-012` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
@@ -61,7 +61,7 @@ flowchart LR
 | `CTR-003`, `CTR-032` | bidirectional | `ADP-REG`, `ADP-MATCH` | `002` | partial/ambiguous/stale result fails closed |
 | `CTR-031` | read | `SVC-CATALOG` | `003` | missing/stale/conflicting catalogue snapshot blocks issuance |
 | `CTR-010` | publish/read | `SVC-STATUS` | `001`, `005` | unknown underlying status blocks/revokes per profile |
-| `CTR-013` | outbound | `SVC-TLOG` | `003`, `006` | no successful issue result before finalization |
+| `CTR-013` | outbound | `SVC-TLOG` | `003`, `006` | when PID transparency is enabled, no successful issue result precedes finalization; when disabled, the issuer neither calls nor waits for the log |
 | `CTR-036` | bidirectional | `OPS-KEYS` | `003` | key/algorithm/policy failure prevents signing |
 
 ## State, data and trust

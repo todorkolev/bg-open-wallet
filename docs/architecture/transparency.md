@@ -6,23 +6,32 @@
 не заменя wallet transaction history, status/revocation, правната оценка или
 идентифицирането на всяко издаване за едно лице.
 
+Pilot scope-ът е разделен: `release` commitments, inclusion/checkpoint и
+witness evidence са enabled supply-chain gate по `CAP-052`, `SUP-001` и
+`ACC-014`. `wallet_attestation`, `pid_issuance_commit` и
+`qes_event_commit` са disabled по подразбиране и могат да се включат само чрез
+conditional `CAP-050`, заедно с приложимия domain capability и Q-08/Q-17
+privacy/governance gates. Общата услуга и schema не дават implicit enablement
+на identity-adjacent event type.
+
 ## Разделени гаранции
 
 | Цел | Какво доказва | Какво не доказва |
 |---|---|---|
 | T-A Binary transparency | кой source/build/measurement е одобрен и публикуван | че самият одобрен код няма vulnerability или че artefact-ът е разпространен през release channel |
-| T-B Request-correlated issuance/signing | че очаквана issuance/signing операция има immutable commitment | всички паралелни издавания за същото физическо лице или операции извън наблюдавания flow |
+| T-B Request-correlated issuance/signing | че очаквана issuance/signing операция има immutable commitment, само когато conditional `CAP-050` е избран | всички паралелни издавания за същото физическо лице или операции извън наблюдавания flow |
 | T-C Ecosystem accountability | че issuer/QTSP е публикувал договорения тип събитие и checkpoint | правната валидност на събитието или липсата на извънсистемен канал |
 
 ## Публичен event commitment
 
-За пилота публичният запис съдържа само:
+За всеки enabled пилотен event type публичният запис съдържа само:
 
 ```text
 log_entry_version
 log_id
 entry_id
-entry_type                 # release, wallet_attestation, pid_issuance_commit, qes_event_commit
+entry_type                 # release, wallet_attestation, pid_issuance_commit,
+                           # qes_event_commit or qseal_event_commit
 issuer_or_service_id
 opaque_correlation_handle  # random, wallet/request scoped
 artifact_hash              # credential/signature/evidence или release-manifest hash; не identity hash
@@ -33,7 +42,10 @@ previous/checkpoint reference
 optional qualified timestamp reference
 ```
 
-`opaque_correlation_handle` е задължителен за wallet/request-scoped event и се
+`qes_event_commit` означава natural-person QES, а `qseal_event_commit` —
+legal-entity qualified seal; schema/validator никога не приема единия type или
+credential role като другия. `opaque_correlation_handle` е задължителен за
+wallet/request-scoped event и се
 създава от този контекст, без да е derive-нат от идентичността. За `release`
 той се пропуска: `artifact_hash` е hash на exact release manifest, а
 `provenance_reference` сочи immutable provenance artefact. Това доказва
@@ -49,6 +61,10 @@ issuance.
 > самоличност.
 
 ## Log-gated издаване
+
+Тази state machine важи за issuance/signing event type само след enablement на
+`CAP-050`; binary release gate-ът използва същите exact-hash/idempotency
+инварианти, но няма credential/signature business state.
 
 ```mermaid
 stateDiagram-v2

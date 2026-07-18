@@ -38,7 +38,7 @@ owner: PENDING
 
 | Клас | Употреба в profile-а |
 |---|---|
-| `EU_REGULATION`, `EU_IMPLEMENTING_REGULATION`, `EU_DIRECTIVE`, `NATIONAL_LAW` | Правен източник; задължението се прилага само в определения actor, material и temporal scope, а directive изисква проверка на националното транспониране |
+| `EU_REGULATION`, `EU_IMPLEMENTING_REGULATION`, `EU_DIRECTIVE`, `EU_IMPLEMENTING_DECISION`, `NATIONAL_LAW` | Правен източник; задължението се прилага само в определения actor, material и temporal scope; directive изисква проверка на националното транспониране, а implementing decision — на exact addressee и binding effect |
 | `NATIONAL_DRAFT` | Watch input без сила на действащ закон; не е production source of norm |
 | `STANDARD_INCORPORATED_BY_LAW` | Нормативен технически избор само в обхвата на включващия акт |
 | `OFFICIAL_GUIDANCE` | ARF/EUDI guidance; изисква точен pin и не се представя като закон |

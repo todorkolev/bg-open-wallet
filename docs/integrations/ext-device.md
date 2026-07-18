@@ -8,37 +8,56 @@
 
 Device manufacturers, OS/platform vendors, secure-element/eSIM/TEE providers and
 their certification ecosystems own this boundary. The Wallet Provider selects a
-supported device profile but cannot redefine vendor hardware guarantees.
+supported wallet-device profile and each RP selects its approved verifier-reader
+profile, but neither can redefine vendor hardware guarantees or certification.
+
+## Contract boundary
+
+The concrete `APP-AND`/`APP-IOS`↔OS/WSCA/WSCD and
+`APP-VERIFIER`↔reader-OS/secure-keystore contracts are `OPEN`. `CTR-001` and
+`CTR-025` carry bounded device evidence through project services but do not
+define or cross this external client-to-device API boundary. Until the missing
+contract pins operations, error states, API versions and assurance evidence,
+production code must not infer permission to call an arbitrary platform API.
 
 ## Onboarding
 
-Each device/OS/WSCA/WSCD/keystore combination requires an approved support
-matrix, certification/assurance mapping, API version, patch baseline, attestation
-roots and end-of-support policy. Hardware-backed marketing labels alone are not
-approval evidence.
+Each wallet device/OS/WSCA/WSCD/keystore and verifier reader/OS/secure-keystore
+combination requires an approved support matrix, certification/assurance
+mapping, API version, patch baseline, attestation roots, supported signing and
+verification operations, and end-of-support policy. Hardware-backed marketing
+labels alone are not approval evidence.
 
 ## Trust
 
 Trust is anchored in validated platform/WSCA/WSCD attestations, certified profile,
-secure boot/integrity signals and vendor status/revocation material. Signals are
-bounded evidence, not proof of user intent or uncompromised application logic.
+secure boot/integrity signals and vendor status/revocation material. A verifier
+reader additionally binds its RP instance certificate/reference to a
+non-exportable signing operation in the approved reader or RP-controlled secure
+keystore. Signals are bounded evidence, not proof of user intent, RP authority or
+uncompromised application logic.
 
 ## Exchanged data
 
 Public keys, platform/key attestations, device capability/security class,
-integrity verdict and opaque status references may cross the boundary. Hardware
-identifiers and telemetry are minimised and not used to build a user/device graph.
+integrity verdict, reader-instance certificate/reference, signed request/result
+and opaque status references may cross the boundary. Wallet and verifier private
+keys remain inside the selected secure subsystem. Hardware identifiers and
+telemetry are minimised and not used to build a user/device graph.
 
 ## Outage behavior
 
 Missing secure capability, stale status, failed attestation or unsupported OS
 blocks the affected sensitive operation. Local non-sensitive/support functions
-remain available where safe; no silent software-key fallback is allowed.
+remain available where safe; no silent software-key fallback is allowed. A
+reader-key or certificate failure blocks signed/proximity verification and is not
+converted into an unsigned or test-key request.
 
 ## Evidence
 
 Support-matrix version, certification references, negative tests, attestation
-chain/status, patch level, key non-export tests and vendor incident advisories.
+chain/status, patch level, wallet and reader key non-export tests, reader
+certificate/key binding and rotation tests, and vendor incident advisories.
 
 ## Exit strategy
 

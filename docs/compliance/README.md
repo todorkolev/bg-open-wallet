@@ -17,7 +17,7 @@
 
 ## Current assessment
 
-[Documentation and compliance gap assessment — 17.07.2026](gap-assessment-2026-07-17.md)
+[Current documentation and compliance gap assessment](gap-assessment.md)
 отделя коригираните inconsistencies от 15-те оставащи legal, technical,
 privacy, certification и evidence blockers. Заключението е `NOT_ASSESSED`, не
 compliance verdict.

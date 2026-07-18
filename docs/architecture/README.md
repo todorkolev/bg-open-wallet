@@ -52,6 +52,7 @@ flowchart LR
     end
 
     subgraph Platform[Production control plane]
+        Release["CI / release controller"]
         Runtime[OPS-PLATFORM]
         IAM[OPS-IAM]
         Keys[OPS-KEYS]
@@ -82,8 +83,10 @@ flowchart LR
     Trust --> Verifier
     Status --> Verifier
     Verifier --> Validate
-    WP --> TLog
-    PID --> TLog
+    WP -. CAP-050 conditional .-> TLog
+    PID -. CAP-050 conditional .-> TLog
+    Release -->|CAP-052 release manifest| TLog
+    TLog --> Evidence
     Incident --> Status
     Runtime --> Obs --> Incident
     IAM --> Runtime
@@ -99,6 +102,11 @@ flowchart LR
 Външната кутия е декомпозирана с stable `EXT-*` IDs в
 [integration catalog](../integrations/README.md). Точните edges са само в
 [contract register](interfaces.md); diagram-ът не създава неописан API.
+
+Пунктираните Wallet Provider/PID edges към transparency log съществуват само
+за identity-adjacent event types, изрично включени чрез conditional `CAP-050`.
+Независимият CI/release-manifest edge е core `CAP-052`/`SUP-001` и остава
+enabled дори когато всички identity event types са disabled.
 
 Presentation-time RP certificate validation е локална или verifier-local върху
 подписани/cacheable trust/status artefacts. Wallet не прави central per-use CA

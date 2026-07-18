@@ -1,19 +1,22 @@
 # OPS-PLATFORM — Runtime Platform
 
-[← Component catalog](README.md) · [Operations](../delivery/operations.md)
+[← Component catalog](README.md) · [Operations](../delivery/operations.md) · [Distribution](../integrations/ext-distribution.md)
 
 | Field | Value |
 |---|---|
 | Kind / ownership | platform / project-owned |
 | Target path / work package | `infra/platform/` / `WP-10` |
 | Specification status | `DRAFT` |
-| Primary contract | `CTR-021`; supporting `CTR-035`–`CTR-038` |
+| Primary contracts | `CTR-021`, release commitment `CTR-013`, release verification `CTR-014`; supporting `CTR-035`–`CTR-038` |
 
 ## Purpose and boundary
 
 `OPS-PLATFORM` supplies compute, networking, ingress/egress, deployment and
-runtime foundations. It is not a single trust shortcut: IAM, keys, observability
-and evidence remain separate controlled components with explicit contracts.
+runtime foundations and owns the project release controller. It assembles and
+promotes an exact release candidate only from approved source/build inputs, but
+does not own signing keys, transparency/witness assurance or evidence-review
+verdicts. IAM, keys, observability and evidence remain separate controlled
+components with explicit contracts.
 
 ## Capabilities and internal elements
 
@@ -23,7 +26,7 @@ and evidence remain separate controlled components with explicit contracts.
 | `CAP-OPS-PLATFORM-002` | approved workload manifest | workload, service and network policies reach a declared healthy state | `OPS-001`, `SRV-030` | `ACC-043`, `ACC-058` |
 | `CAP-OPS-PLATFORM-003` | approved exposure/egress policy | gateway, WAF, rate, DDoS/CDN and egress controls enforce the policy | `OPS-001`, `SRV-030` | `ACC-043`, `ACC-058` |
 | `CAP-OPS-PLATFORM-004` | component data-service declaration | relational, object, cache or queue service is bound to a classification-aware profile | `OPS-001`, `SRV-030` | `ACC-043`, `ACC-058` |
-| `CAP-OPS-PLATFORM-005` | signed release or continuity action | configuration, feature gate, deploy, rollback, backup or DR action has an explicit outcome | `OPS-001`, `SRV-030` | `ACC-043`, `ACC-058` |
+| `CAP-OPS-PLATFORM-005` | approved source/build inputs, release request or continuity action | reproducible build inputs, SBOM/licence/provenance, signed release/update manifest, transparency finalization and distribution/deploy/rollback/backup/DR outcome remain linked to the exact candidate | `OPS-001`, `SUP-001`, `SRV-030` | `ACC-014`, `ACC-043`, `ACC-058` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
@@ -31,17 +34,20 @@ and evidence remain separate controlled components with explicit contracts.
 | `ELM-OPS-PLATFORM-002` | Runtime fabric | schedules workloads and applies service/network policy | Kubernetes-compatible control plane |
 | `ELM-OPS-PLATFORM-003` | Edge and egress controls | enforces ingress, WAF, rate, DDoS/CDN and outbound policy | gateway/network tier |
 | `ELM-OPS-PLATFORM-004` | Managed data plane | provides classification-aware databases, object, cache and queue profiles | isolated platform services |
-| `ELM-OPS-PLATFORM-005` | Delivery and continuity controller | executes deployment, rollback, backup and recovery workflows | CI/CD and recovery control plane |
+| `ELM-OPS-PLATFORM-005` | Build, release and continuity controller | orchestrates isolated builds; assembles the exact manifest; obtains approved signing through `OPS-KEYS`; records evidence through `OPS-EVIDENCE`; finalizes `CTR-013` and verifies required `CTR-014` material; then controls distribution, deployment, rollback, backup and recovery | CI/release and recovery control plane |
 
 ## Interfaces and dependencies
 
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
 | `CTR-021` | bidirectional | all deployed components | `001`–`005` | unhealthy, incompatible or policy-rejected workload does not become ready |
+| `CTR-013` | publish/finalize | `SVC-TLOG` | `005` | release is not distributable when exact manifest-hash finalization, inclusion/checkpoint or required witness evidence is missing/conflicting |
+| `CTR-014` | read/verify | `SVC-TLOG`, `SVC-WIT` | `005` | invalid, inconsistent, unavailable or untrusted proof/checkpoint/witness material blocks distribution and remains an explicit release outcome |
 | `CTR-035` | read | `OPS-IAM` | `001`–`005` | missing or unauthorised workload/operator identity blocks the action |
 | `CTR-036` | read | `OPS-KEYS` | `002`–`005` | unavailable/unapproved secret or key operation blocks the dependent action |
 | `CTR-037` | publish | `OPS-OBS` | `001`–`005` | telemetry loss is visible and follows bounded buffering/safe-degradation policy |
 | `CTR-038` | publish | `OPS-EVIDENCE` | `001`, `003`, `005` | rejected provenance/integrity leaves the action without accepted evidence |
+| distribution boundary `OPEN` | publish/promote | `EXT-DISTRIBUTION` | `005` | unavailable/rejected/mismatched channel or receipt remains an explicit non-release outcome; no direct CI bypass |
 
 Platform APIs never expose application payloads to unrelated workloads or
 infrastructure administrators by default.
@@ -50,7 +56,10 @@ infrastructure administrators by default.
 
 Stores only data declared by each component inventory. Environment, namespace,
 service identity and network policy are hard isolation boundaries. Control-plane
-administrators are not automatically business-data or key custodians.
+administrators are not automatically business-data or key custodians. Release
+source/digests, dependency lock, SBOM/licence inventory, provenance, approval,
+manifest and distribution outcome are D0–D2 supply-chain records; private
+signing keys remain D4 inside `OPS-KEYS` and never enter CI or release storage.
 
 ## Security, privacy and failure handling
 
@@ -67,17 +76,21 @@ component/data-class specific rather than blanket claims.
 
 ## Verification and traceability
 
-Clean bootstrap, policy-as-code, network isolation, load/soak, chaos/failover,
-backup/restore, incompatible rollback, secret scanning and regional recovery
-tests produce evidence.
+Clean bootstrap, reproducible-build comparison, dependency/SBOM/licence and
+provenance verification, manifest-signing authorization, exact-hash
+transparency finalization, distribution gate, policy-as-code, network isolation,
+load/soak, chaos/failover, backup/restore, incompatible rollback, secret
+scanning and regional recovery tests produce evidence.
 
-Primary coverage: `OPS-001`, `SRV-030`, `ACC-043`, `ACC-058`, `J-22`,
-`CTR-021` and the supporting `CTR-035`–`CTR-038` boundaries.
+Primary coverage: `OPS-001`, `SUP-001`, `SRV-030`, `ACC-014`, `ACC-043`,
+`ACC-058`, `J-22`, `CTR-013`, `CTR-014`, `CTR-021` and the supporting
+`CTR-035`–`CTR-038` boundaries.
 
 ## Decisions, risks and deviations
 
 - `OPEN`: production provider, regional topology, component SLO/RTO/RPO values,
-  data-service profiles and break-glass continuity design require approval.
+  data-service profiles, external distribution contract/profile and break-glass
+  continuity design require approval.
 - Risk: shared control-plane failure or privilege can cross component boundaries;
   isolation, recovery and administrative separation require independent evidence.
 

@@ -8,6 +8,12 @@
 нормативни и protocol pins се управляват от
 [controlled baseline](../../baseline/conformance-profile.md).
 
+Това е target specification, не декларация, че QES е включен във всеки pilot
+release. `CAP-034`/`CAP-035` са conditional: flow-ът по-долу се изпълнява само
+при избран QES profile и одобрени Q-11/Q-18/Q-20 gates. Ако profile-ът не е
+избран, adapter, provider credentials и user entry points остават disabled и
+acceptance evidence доказва липса на qualified claim.
+
 ```mermaid
 sequenceDiagram
     participant U as User
@@ -40,19 +46,20 @@ validator не е signing adapter-ът и връща доклад по
 [SRV-011](../requirements/services.md#srv-011); exact pass/fail outcome е
 [ACC-009](../requirements/acceptance-criteria.md#acc-009).
 
-## Фиксиран пилотен път
+## Пилотен път при избран QES profile
 
-Основният път е **remote QES чрез съществуващ QTSP/rQSCD**, интегриран през CSC
-API v2 и приложим ETSI profile. Портфейлът не генерира и не държи
-квалифицирания signing key; той осигурява user authentication, intent
-confirmation и signature activation evidence.
+Когато QES profile-ът е избран, основният път е **remote QES чрез съществуващ
+QTSP/rQSCD**, интегриран през CSC API v2 и приложим ETSI profile. Портфейлът не
+генерира и не държи квалифицирания signing key; той осигурява user
+authentication, intent confirmation и signature activation evidence.
 
 Production EUDI Wallet за физически лица трябва да предоставя възможност за QES
 по подразбиране и безплатно. Държавата членка може да определи пропорционално
 ограничение за безплатната употреба до непрофесионални цели. Q-11/Q-13 определят
 funding, entitlement и евентуалната граница; те не отменят production
-задължението. Sandbox/pre-production QES е достатъчен за техническия пилот, но
-не е evidence за изпълнено production entitlement.
+задължението. При избран технически QES pilot sandbox/pre-production endpoint е
+допустим само като ясно означена integration evidence; той не е evidence за
+изпълнено production entitlement или qualified production service.
 
 QES enrollment:
 
@@ -95,9 +102,11 @@ Wallet използва capability-driven provider catalog. Не се hardcode-�
 - pricing/entitlement category, когато е разрешено да се показва;
 - availability и incident endpoint.
 
-Пилотът трябва да има един реално интегриран provider и втори simulator/adapter
-conformance target. Production profile изисква договорно решение по Q-11 и
-Q-18.
+Ако QES е избран за pilot release-а, integration slice трябва да има един реален
+или qualified pre-production provider endpoint и втори simulator/adapter
+conformance target. Ако не е избран, зеленото evidence е disabled/gate test, а
+не фиктивна provider интеграция. Production profile изисква договорно решение
+по Q-11 и Q-18.
 
 ## Силен SCAL2 профил
 

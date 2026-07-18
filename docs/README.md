@@ -104,7 +104,7 @@ flowchart TD
 3. [Candidate conformance profile](../baseline/conformance-profile.md)
 4. [Решения](governance/decision-register.md)
 5. [Risk register](governance/risks.md)
-6. [Compliance gap assessment](compliance/gap-assessment-2026-07-17.md)
+6. [Compliance gap assessment](compliance/gap-assessment.md)
 7. [Traceability и evidence](evidence/README.md)
 
 ## Канонични страници

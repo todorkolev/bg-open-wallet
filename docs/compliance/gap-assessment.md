@@ -1,14 +1,14 @@
-# Documentation and compliance gap assessment — 17.07.2026
+# Current documentation and compliance gap assessment
 
-**Assessment date:** 17.07.2026 · **Last revised:** 18.07.2026 · **Status:**
-current working assessment; Git history is the change record.
+**Assessment opened:** 17.07.2026 · **Last revised:** 18.07.2026 · **Status:**
+current living assessment; Git history is the dated change record.
 
 [← Compliance workspace](README.md) · [Wiki начало](../README.md) ·
 [Traceability](../evidence/README.md)
 
 > **Заключение:** документацията е по-добре структурирана за бъдеща оценка, но
 > проектът **не е оценен като compliant, certified или production-ready**.
-> Всички 81 controlled requirement groups и 200 candidate source mappings са
+> Всички 82 controlled requirement groups и 204 candidate source mappings са
 > `NOT_ASSESSED`, техническият profile е
 > `PENDING`, 14 регистрирани sources без trace row са управлявани като
 > `PENDING_REVIEW`, а implementation и evidence още липсват. Това е engineering
@@ -18,7 +18,7 @@ current working assessment; Git history is the change record.
 
 ```mermaid
 flowchart LR
-    Sources["Official-source register<br/>наличен"] --> Mapping["81 controlled requirement groups / 200 source mappings<br/>NOT_ASSESSED"]
+    Sources["Official-source register<br/>наличен"] --> Mapping["82 controlled requirement groups / 204 source mappings<br/>NOT_ASSESSED"]
     Mapping --> Profile["Conformance profile<br/>PENDING"]
     Profile --> Build["Implementation<br/>not started"]
     Build --> Evidence["Test evidence<br/>missing"]
@@ -40,29 +40,30 @@ flowchart LR
 | PID lifecycle | Issuer state, Wallet Unit transition и activation се сливаха | ARF issuer/unit lifecycle-ите са отделни; local `ACTIVATION_PENDING` блокира употребата, но не променя issuer/unit state; pre-provisioned `ISSUED` edge остава explicit profile decision |
 | RP governance | Access и optional registration certificates се смесваха; terminal state се различаваше | Ролите са разделени и каноничният registry terminal state е `CANCELLED` |
 | RP implementation boundary | Registry можеше да изглежда като signer и custodian на двата certificate типа | Отделни access-CA/registration-CA adapters и ownership paths пазят provider keys извън `SVC-RPREG` |
-| Credential formats | SD-JWT VC можеше да се чете като автоматично изпълнение на W3C VCDM 1.1 референцията, а moved PID Rulebook се приписваше на ARF repository pin-а | Съответствието остава неустановено до exact standard/Rulebook pin, clause mapping и independent review; `GUIDE-EU-004` и отделният observed Rulebook 1.6 lock пазят provenance-а отделен |
+| Credential formats | SD-JWT VC можеше да се чете като автоматично изпълнение на W3C VCDM 1.1 референцията, а moved PID Rulebook се приписваше на ARF repository pin-а | Съответствието остава неустановено до exact standard/Rulebook pin, clause mapping и independent review; `GUIDE-EU-004` и отделният observed Rulebook 1.6 lock пазят provenance-а отделен. Rulebook claim-ът за updated CIR 2024/2977 и portrait gate-ът 24 месеца след неизвестната entry-into-force дата остават `CW-001` blocker и не се приписват на `LAW-EU-003` |
 | rQES authorization | Project AER и SAD можеха да изглеждат еквивалентни, а detached evidence — като доказано QTSP enforcement | `WAL-027`/`ACC-009`/`ACC-010` държат AER като отделен project artefact; production остава blocked до contractually testable AER-to-SAM/SAD mapping, докато pilot detached evidence не носи sole-control claim |
 | Recovery | Lost-device flow обещаваше безусловно reissuance | Нови keys/attestations са задължителни; credential reissuance следва policy на конкретния issuer |
 | Migration object | Generic data/configuration беше смесено с TS10 `MigrationData`, а ARF Mig_03a fallback изглеждаше representable без доказателство | `WAL-023`/`ACC-022` запазват ARF metadata-or-transfer semantics и mandatory JWE algorithms, но capability-то е disabled до Q-27/DEC-027, защото observed TS10 няма очевидно поле за non-device-bound metadata fallback |
-| Transparency trace | `SVC-TLOG`/`SVC-WIT`, binary release publication и `ACC-012` нямаха complete controlled requirement ownership | `SRV-018`/`SRV-019`, `SUP-001` и `ACC-014` дават explicit issuance/signing/release log-gating, inclusion/checkpoint и witness/gossip trace rows; reverse acceptance coverage се валидира |
+| Transparency trace | Binary release transparency и identity-transaction transparency бяха смесени в един безусловен gate | `CAP-052`/`SUP-001`/`ACC-014` държат core release manifest, inclusion, checkpoint и witness gate; `CAP-050`/`ACC-011` държат WUA/PID/QES/qseal event types отделно conditional и забраняват log call/wait, когато type-ът е disabled |
 | Trust publication | Commission-owned TLPub duties бяха приписани на national `SVC-TRUST` | Commission artefacts са external validated inputs; national/project mirror behavior е отделна project policy |
 | Privacy/evidence | „Opaque“ и успешен тест можеха да се приемат за достатъчни | Linkability/personal-data classification, DPIA, reviewer и immutable evidence са отделни gates |
 | Dashboard deletion | Minimum retention беше описан като забрана за user deletion | User може да изтрие всеки transaction след warning; non-user/capacity deletion има отделни ограничения и export guidance |
 | Certification wording | Evidence pack можеше да изглежда като certification result | Pack-ът е само certification-relevant; TOE и verdict се определят от приложимата схема/CAB |
-| Full-target decomposition | Pilot-focused pages не даваха проверима спецификация на всеки system/component/external boundary | 57 system capabilities, 38 component dossiers, 20 integration dossiers, 41 contracts, 26 journeys и system-to-component crosswalk описват target-а; release profile отделя pilot intent от readiness/compliance |
+| Full-target decomposition | Pilot-focused pages не даваха проверима спецификация на всеки system/component/external boundary | 82 controlled requirement groups, 57 system capabilities, 38 component dossiers, 20 integration dossiers, 41 contracts, 26 journeys и system-to-component crosswalk описват target-а; release profile отделя pilot intent от readiness/compliance |
 | Provider/catalogue authority | Provider registry, TS2 notification и TS11 catalogue можеха да се четат като една authority функция | `CTR-030`, `CTR-040` и `CTR-031` разделят registry/admin/discovery, allowlisted TS2 dispatch и externally governed catalogue mirror; local record не създава qualification/certification |
-| Payment SCA legal boundary | TS12 transaction binding можеше да изглежда като достатъчно PSD2 compliance доказателство | `WAL-032`/`SRV-031`/`ACC-050` покриват factor independence/confidentiality/dynamic linking и map-ват PSD2/RTS като `NOT_ASSESSED`; PSP запазва applicability, exemption и compliance решението |
-| Qualified signature/seal/preservation | Holder QES, legal-entity seal и evidence retention не бяха достатъчно разделени | `WAL-035`/`ACC-060` забраняват credential-role substitution; `SRV-032`/`ACC-061`/`CTR-041` държат preservation като отделна external qualified service и не приписват статуса на `OPS-EVIDENCE` |
+| Payment SCA legal boundary | Bespoke factor/provider-result flow можеше да замести TS12 SCA Attestation/OID4VP модела и да изглежда като PSD2 compliance доказателство | `WAL-032`/`SRV-031`/`ACC-050` вече изискват external ASPSP/PSP-issued SCA Attestation, category/type/schema/disclosure/JAR validation и HAIP KB-JWT response; PSP запазва applicability, exemption, payment outcome и compliance решението |
+| Qualified signature/seal/preservation | Holder QES, legal-entity seal и evidence retention не бяха достатъчно разделени, а optional preservation failure можеше да скрие валиден seal success | `WAL-035`/`ACC-060` забраняват credential-role substitution; `SRV-032`/`ACC-061`/`CTR-041` държат preservation като отделна external qualified service, не приписват статуса на `OPS-EVIDENCE` и отчитат seal и preservation резултатите независимо |
 | Pilot readiness applicability | Readiness rollups и M5 можеха да изискват QES, W2W или migration, въпреки че release matrix ги държи conditional/disabled | `SUC-001`–`SUC-012`, `ACC-017`/`ACC-022`, decision priorities и roadmap вече следват `ENABLED`/`CONDITIONAL`/`DISABLED`: неизбрана capability изисква disabled/gate evidence, а не скрито scope разширение |
 | Capability ownership and contracts | Някои system collaborators нямаха component-capability allocation; credential deletion сочеше само history, а verifier registry read се приписваше на несъвместими contracts | Crosswalk-ът покрива всеки деклариран component; wallet credential lifecycle и history съвместно покриват `CAP-014`; `CTR-005` е единственият signed/cacheable RP registry read boundary, а validator-ът проверява component allocation и reverse index |
 | PubEAA TS2 provenance | PubEAA notification gate беше погрешно свързан с отложените Articles 6–9 на 2025/1569 | `SRV-024`/`CTR-030` и traceability сочат Article 5/Annex III; Articles 6–9 остават отделно при `SRV-025` catalogue/authentic-source branch |
+| QSCD/QTSP/trusted-list source provenance | 2025/1570, 2025/1572 и 2025/2164 липсваха от controlled register-а, а ETSI TS 119 612 можеше да се приложи без точен legal/list-type scope | `LAW-EU-038`–`LAW-EU-040` регистрират само локално потвърдените titles/ELI/adoption dates; authentic-OJ dates/clauses, actor scope и преходът остават `PENDING`, а traceability не прехвърля TS 119 612 към TS 119 602 LoTEs или всеки EUDI list |
 
 ## Отворени compliance blockers
 
 | ID | Blocker | Защо блокира | Необходим резултат | Required owner/reviewer role |
 |---|---|---|---|---|
 | <a id="gap-01"></a>`GAP-01` | Български роли и действаща национална рамка | Draft текст не определя production mandate, registrar, supervisor или controllers/processors | Official national source + Q-01 decision + actor/data-controller map | Legal / institution / DPO |
-| <a id="gap-02"></a>`GAP-02` | Clause-level legal review | Seed mapping-ът е candidate interpretation от агенти; actor/effective date и specialist reviews още не са структурирано приключени | Всеки приложим ред да има resolved actor/effective date, отделни legal и technical reviewers с дати и approved interpretation; всеки unmapped source да има reviewed disposition | Legal + technical reviewer |
+| <a id="gap-02"></a>`GAP-02` | Clause-level legal review | Seed mapping-ът е candidate interpretation от агенти; actor/effective date и specialist reviews още не са структурирано приключени. За `LAW-EU-038`–`LAW-EU-040` липсва локален authentic-OJ текст, а final amendment към 2024/2977 не е идентифициран локално | Всеки приложим ред да има resolved actor/effective date, exact authentic-act clauses, отделни legal и technical reviewers с дати и approved interpretation; всеки unmapped source да има reviewed disposition | Legal + technical reviewer |
 | <a id="gap-03"></a>`GAP-03` | Exact technical profile | OpenID, HAIP, PID Rulebook, SD-JWT VC, TS1/TS3/TS9/TS10, ISO, ETSI, status, crypto options, W2W authentication и ARF Mig_03a representability са pending | Одобрен immutable version set, Q-26/Q-27 decisions и conformance profile | Architecture / security / interop |
 | <a id="gap-04"></a>`GAP-04` | Local verification на candidate releases | Трите recorded candidate commit objects не са в shallow local clones | Controlled fetch/update, local object/tag verification, dependency locks and diff review | Baseline owner |
 | <a id="gap-05"></a>`GAP-05` | Certification scheme и TOE | Evidence scope не може да се самодефинира от проекта | National scheme, CAB liaison, TOE boundary и evidence-format decision | Certification lead / CAB |
@@ -91,7 +92,7 @@ national legal authority.
 
 1. `WP-00` decomposition на coarse parent groups до независимо оценими child
    controls, без промяна на source meaning.
-2. Human legal и technical review на 81-те primary реда и всички 200 source-mapping реда в
+2. Human legal и technical review на 82-те primary реда и всички 204 source-mapping реда в
    [`traceability.csv`](../evidence/traceability.csv),
    както и на 14-те `PENDING_REVIEW` source dispositions от
    [`legal-sources.md`](../../baseline/legal-sources.md) в [evidence

@@ -27,7 +27,7 @@ REQUIREMENT_CATALOGS = (
 ACCEPTANCE_CRITERIA = ROOT / "docs/requirements/acceptance-criteria.md"
 TRACEABILITY = ROOT / "docs/evidence/traceability.csv"
 EVIDENCE_INDEX = ROOT / "docs/evidence/README.md"
-GAP_ASSESSMENT = ROOT / "docs/compliance/gap-assessment-2026-07-17.md"
+GAP_ASSESSMENT = ROOT / "docs/compliance/gap-assessment.md"
 COMPLIANCE_INDEX = ROOT / "docs/compliance/README.md"
 EXCEPTIONS = ROOT / "baseline/exceptions.md"
 UPSTREAM_INDEX = ROOT / "docs/upstream/README.md"
@@ -52,7 +52,7 @@ EXPECTED_REQUIREMENT_IDS = (
     {f"WAL-{number:03d}" for number in range(1, 36)}
     | {f"SRV-{number:03d}" for number in range(1, 33)}
     | {f"INC-{number:03d}" for number in range(1, 8)}
-    | {f"GOV-{number:03d}" for number in range(1, 4)}
+    | {f"GOV-{number:03d}" for number in range(1, 5)}
     | {"DAT-001", "SEC-001", "SUP-001", "OPS-001"}
 )
 EXPECTED_REQUIREMENT_COUNT = len(EXPECTED_REQUIREMENT_IDS)
@@ -1665,6 +1665,84 @@ def validate_document_model(errors: list[str]) -> None:
                 f"extra={sorted(package_acceptance - acceptance_ids)})"
             )
 
+    # Guard the architecture refinements that are easy to regress through prose-only edits.
+    ambiguous_app_files = []
+    for path in [INTERFACES, *(ROOT / "docs/components").glob("*.md")]:
+        if "APP-*" in path.read_text(encoding="utf-8"):
+            ambiguous_app_files.append(str(path.relative_to(ROOT)))
+    if ambiguous_app_files:
+        errors.append(
+            "sensitive contract participants must use explicit APP IDs, not APP-* in "
+            f"{sorted(ambiguous_app_files)}"
+        )
+
+    sca_contract = requirements_text + interfaces_text + journeys_text
+    required_sca_tokens = {
+        "urn:eu:europa:ec:eudi:sua:sca",
+        "urn:eudi:sca:payment:1",
+        "urn:eudi:sca:login_risk_transaction:1",
+        "urn:eudi:sca:account_access:1",
+        "urn:eudi:sca:emandate:1",
+        "KB-JWT",
+        "response_mode",
+        "transaction_data.payload.transaction_id",
+        "CTR-039",
+    }
+    missing_sca_tokens = sorted(required_sca_tokens - set(
+        token for token in required_sca_tokens if token in sca_contract
+    ))
+    if missing_sca_tokens:
+        errors.append(
+            "TS12 SCA architecture lost mandatory attestation/request/response tokens "
+            f"{missing_sca_tokens}"
+        )
+
+    for event_type in ("WUA", "PID", "qes", "qseal"):
+        if f"opt CAP-050 {event_type} event type enabled" not in journeys_text:
+            errors.append(
+                "journey transparency gating: missing conditional CAP-050 branch for "
+                f"{event_type}"
+            )
+    if "CAP-052 release manifest" not in architecture_text:
+        errors.append(
+            "architecture context must retain the core CAP-052 release-manifest path"
+        )
+
+    cap052_line = next(
+        (line for line in capability_text.splitlines() if 'id="cap-052"' in line),
+        "",
+    )
+    if not {"SRV-018", "SRV-019"} <= set(re.findall(r"SRV-\d{3}", cap052_line)):
+        errors.append(
+            "CAP-052 must retain the core release transparency and witness branches "
+            "SRV-018/SRV-019"
+        )
+    cap052_profile_line = next(
+        (line for line in release_profile_text.splitlines() if "CAP-052" in line),
+        "",
+    )
+    if "Q-17" not in cap052_profile_line:
+        errors.append("CAP-052 release profile must retain the Q-17 witness gate")
+
+    if "participant A as SVC-ATTEST or EXT-ATTEST-ISSUER" in journeys_text:
+        errors.append(
+            "generic attestation journey must separate project and external issuer "
+            "status ownership"
+        )
+
+    if "SVC-VAL/OPS-EVIDENCE ↔ ADP-QTSP ↔ EXT-QTSP" not in interfaces_text:
+        errors.append(
+            "CTR-041 must preserve the validation/evidence to adapter to QTSP boundary"
+        )
+    if "W->>A: CTR-041" in journeys_text:
+        errors.append(
+            "qualified-preservation journey must not make the Wallet the CTR-041 caller"
+        )
+    if "CAP-038 preservation approved" not in journeys_text:
+        errors.append(
+            "qualified-seal journey must keep optional preservation as a separate branch"
+        )
+
 
 def validate_fences(errors: list[str]) -> None:
     for path in markdown_files():
@@ -2982,7 +3060,7 @@ def validate_traceability(errors: list[str]) -> None:
         for statement in count_statements:
             if statement not in gap_text:
                 errors.append(
-                    "docs/compliance/gap-assessment-2026-07-17.md: missing or stale "
+                    "docs/compliance/gap-assessment.md: missing or stale "
                     f"controlled count statement {statement!r}"
                 )
 

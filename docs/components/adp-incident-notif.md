@@ -1,6 +1,6 @@
 # ADP-INCIDENT-NOTIF — Regulatory Incident Notification Adapter
 
-[← Component catalog](README.md) · [Authority integration](../integrations/ext-ciras-spoc.md)
+[← Component catalog](README.md) · [Authority integration](../integrations/ext-ciras-spoc.md) · [RP integration](../integrations/ext-rp.md)
 
 | Field | Value |
 |---|---|
@@ -35,7 +35,7 @@ determine severity, affected scope, suspension, withdrawal or revocation.
 
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
-| `CTR-022` | `SVC-INCIDENT/SVC-WP → ADP-INCIDENT-NOTIF ↔ EXT-CIRAS-SPOC/EXT-NOTIFY` | `001`–`005` | Rejected, queued, delivered, failed and expired are distinct recipient-specific states. |
+| `CTR-022` | `SVC-INCIDENT/SVC-WP → ADP-INCIDENT-NOTIF ↔ EXT-CIRAS-SPOC/EXT-NOTIFY/EXT-RP` | `001`–`005` | Rejected, queued, delivered, failed and expired are distinct recipient-specific states. |
 | `CTR-034` | `SVC-INCIDENT` orchestration → approved `CTR-022` package | upstream dependency | The adapter consumes an authority-approved package; it never assesses severity or infers suspension/revocation. |
 | `CTR-038` | adapter → `OPS-EVIDENCE` | `002`–`005` | Evidence failure is visible and cannot be replaced by a claimed successful dispatch. |
 
@@ -44,7 +44,9 @@ determine severity, affected scope, suspension, withdrawal or revocation.
 Protected incident facts, affected-scope estimates, contacts, deadlines and
 recipient/channel status are processed. Credential payloads are excluded.
 Packages are bound to named decision authority, schema version and approval
-record; each recipient has an independently verified endpoint and key.
+record; each recipient has an independently verified endpoint and key. An RP
+package is bound to the registered RP identity/version and incident scope; it is
+not sent through the presentation-session channel or inferred from RP activity.
 
 ## Security, privacy and failure handling
 
@@ -62,16 +64,18 @@ calculations are monitored and independently reconciled.
 ## Verification and traceability
 
 Exercises cover 24h/72h deadlines, partial recipient failure, corrected notices,
-key rollover, CIRAS outage, duplicate dispatch, evidence integrity and proof that
-the adapter cannot trigger a lifecycle decision.
+key rollover, CIRAS or RP-channel outage, duplicate dispatch, wrong-RP routing,
+evidence integrity and proof that the adapter cannot trigger a lifecycle
+decision.
 
 Primary coverage: `SRV-028`, `INC-001`–`INC-007`, `ACC-057`, `J-20`,
 `CTR-022` and `CTR-034`.
 
 ## Decisions, risks and deviations
 
-- `OPEN`: pin the CIRAS/Commission/national SPOC routes, national authority,
-  RACI, keys, schemas, 24h/72h clock rules and approved alternates.
+- `OPEN`: pin the CIRAS/Commission/national SPOC and registered-RP routes,
+  national authority, RACI, keys, schemas, 24h/72h clock rules and approved
+  alternates.
 - A queued or attempted notice must never be represented as accepted, delivered
   or compliant notification evidence.
 

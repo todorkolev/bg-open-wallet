@@ -8,7 +8,7 @@
 | Target path / work package | `services/provider-registry/` / `WP-50` |
 | Specification status | `DRAFT` |
 | Governing decisions | `Q-01`, `Q-02`, `Q-09`, `Q-11`, `Q-12`, `Q-22` |
-| Candidate contracts | `CTR-030` notification, `CTR-040` registry/admin/discovery |
+| Candidate contracts | `CTR-010` provider status, `CTR-030` notification, `CTR-031` catalogue input, `CTR-040` registry/admin/discovery |
 
 ## Purpose and boundary
 
@@ -17,7 +17,8 @@ providers and their service endpoints/roles: Wallet Providers, PID/attestation
 issuers, QTSP integrations and other nationally governed participants.
 
 - **Owns:** project/national provider onboarding record and lifecycle only after
-  the competent actor and scope are approved.
+  the competent actor and scope are approved, including the authoritative
+  provider-lifecycle input to its dedicated `CTR-010` namespace.
 - **Does not own:** RP registration, Commission trust publication, qualified
   status, certificates, catalogue schemas or supervisory decisions.
 - **Invariant:** a local provider record is never presented as an EU trust-list,
@@ -29,11 +30,12 @@ issuers, QTSP integrations and other nationally governed participants.
 
 ```mermaid
 flowchart LR
-    Admin[Authorized registrar] --> PREG[SVC-PREG]
+    Admin[Authorized registrar] -->|CTR-040| PREG[SVC-PREG]
+    TS11[SVC-CATALOG exact snapshot] -->|CTR-031| PREG
     PREG -->|CTR-040 discovery projection| CAT[SVC-CATALOG]
+    PREG -->|CTR-010 provider status| STATUS[SVC-STATUS]
     PREG -->|CTR-030| PNOTIF[ADP-PROVIDER-NOTIF]
-    PREG --> TRUST[SVC-TRUST]
-    Providers[WP / issuer / QTSP integrations] --> PREG
+    Providers[Approved provider clients] -->|CTR-040| PREG
 ```
 
 ## Capabilities and internal elements
@@ -41,9 +43,9 @@ flowchart LR
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
 | `CAP-SVC-PREG-001` | approved provider application | versioned provider, role, endpoint and authority record | `SRV-024` | `ACC-033`, `ACC-040`, `ACC-041`, `ACC-052` |
-| `CAP-SVC-PREG-002` | role/status change | auditable renewal/suspension/withdrawal record without qualification claim | `SRV-024` | `ACC-019`, `ACC-033`, `ACC-052` |
+| `CAP-SVC-PREG-002` | authorised role/status change | auditable renewal/suspension/withdrawal record and typed provider-status update without qualification claim | `SRV-010`, `SRV-024` | `ACC-032`, `ACC-033`, `ACC-052` |
 | `CAP-SVC-PREG-003` | approved record/version | constrained discovery/catalogue projection for authorized consumers | `SRV-015`, `SRV-024`, `SRV-025` | `ACC-032`, `ACC-042`, `ACC-052`, `ACC-053` |
-| `CAP-SVC-PREG-004` | authority-approved provider package | versioned notification request and immutable receipt reference without adapter authority | `SRV-024` | `ACC-019`, `ACC-052` |
+| `CAP-SVC-PREG-004` | authority-approved provider package | versioned notification request and immutable receipt reference without adapter authority | `SRV-024` | `ACC-052` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
@@ -56,8 +58,10 @@ flowchart LR
 
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
+| `CTR-010` | outbound/publish | `SVC-STATUS` | `002` | owner/profile mismatch or rejected publication is explicit and never mutates the provider lifecycle record |
 | `CTR-030` | outbound | `ADP-PROVIDER-NOTIF` | `004` | delivery failure remains distinct from provider lifecycle state |
-| `CTR-040` | inbound/read | authorised providers, admins and consumers | `001`–`003` | unauthorised, conflicting, stale or withdrawn record fails closed |
+| `CTR-031` | inbound/read | `SVC-CATALOG` | `001`, `003` | missing, stale, conflicting or unknown provider-role/profile snapshot blocks activation or projection |
+| `CTR-040` | bidirectional/admin and read | authorised providers, admins and consumers, including `SVC-CATALOG` | `001`–`003` | unauthorised, conflicting, stale or withdrawn record fails closed |
 | `CTR-035` | bidirectional | `OPS-IAM` | `001`, `002` | unauthorized registrar action denied |
 
 ## State, data and trust
@@ -66,6 +70,7 @@ flowchart LR
 |---|---|---|---|---|
 | provider registration/evidence refs | D2–D3 | registry DB/evidence links | authority policy `OPEN` | registrar identity; evidence stored separately |
 | provider discovery view | D1–D2 | signed projection | provider lifecycle | publication key via `OPS-KEYS` |
+| provider-status update/version | D2 | outbox/audit boundary | provider lifecycle | `SVC-PREG` semantic owner; `SVC-STATUS` publication owner |
 | dispatch reference | D2 | audit/evidence boundary | notification policy `OPEN` | workload identity |
 
 ## Security, privacy and failure handling
@@ -84,13 +89,15 @@ flowchart LR
 
 ## Verification and traceability
 
-Controlled coverage includes `SRV-024`, `CTR-030`, `CTR-040`, cross-cutting
+Controlled coverage includes `SRV-010`, `SRV-024`, `CTR-010`, `CTR-030`,
+`CTR-031`, `CTR-040`, cross-cutting
 `GOV-002`, `GOV-003`, `DAT-001`, `SEC-001`, `SRV-013`, `SRV-015` and
-`ACC-033`, `ACC-035`, `ACC-040`–`ACC-043`, `ACC-052`, `ACC-053`.
+`ACC-032`, `ACC-033`, `ACC-035`, `ACC-040`–`ACC-043`, `ACC-052`, `ACC-053`.
 The end-to-end provider/catalogue flow is `J-18`.
 
 ## Decisions, risks and deviations
 
 - `OPEN`: competent registrar, exact provider-type allowlist, lifecycle,
-  discovery exposure, retention and accepted `CTR-040` artifact/profile.
+  discovery exposure, retention, provider-status namespace/profile and accepted
+  `CTR-031`/`CTR-040` artifacts.
 - No record may imply qualified/certified/trusted status beyond its evidence.

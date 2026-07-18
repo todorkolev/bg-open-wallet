@@ -79,36 +79,51 @@ flowchart LR
         EVID[OPS-EVIDENCE]
     end
 
-    AND -->|CTR-025| WUS
-    IOS -->|CTR-025| WUS
+    AND -->|CTR-001| WP
+    IOS -->|CTR-001| WP
+    AND -->|CTR-025 optional| WUS
+    IOS -->|CTR-025 optional| WUS
     WP -->|CTR-025| WUS
+    WP -->|CTR-010| STATUS
     AND -->|CTR-002| PID
     IOS -->|CTR-002| PID
-    AND -->|CTR-008| VER
-    IOS -->|CTR-008| VER
+    AND -->|CTR-008 / CTR-033| VER
+    IOS -->|CTR-008 / CTR-033| VER
     AND -->|CTR-012| QTSP
     IOS -->|CTR-012| QTSP
     SELF -->|CTR-024| WP
-    VAPP -->|CTR-027| VER
-    WUS -->|CTR-013| TLOG
+    VAPP --> RPSDK
+    RPSDK -->|CTR-027| VER
+    WP -. CTR-013 CAP-050 optional .-> TLOG
+    WUS -. CTR-013 CAP-050 optional .-> TLOG
     PID -->|CTR-003| REG
     PID -->|CTR-004| IDP
     PID -->|CTR-032| MATCH
     PID -->|CTR-010| STATUS
-    PID --> TLOG
+    PID -. CTR-013 CAP-050 optional .-> TLOG
     AND -->|CTR-026| ATT
     IOS -->|CTR-026| ATT
     CAT -->|CTR-031| ATT
     CAT -->|CTR-031| PID
     CAT -->|CTR-031| VER
     CAT -->|CTR-031| RPREG
+    CAT -->|CTR-031| PREG
+    CAT -->|CTR-031| TRUST
+    CAT -->|CTR-031| VAL
+    CAT -->|CTR-031| AND
+    CAT -->|CTR-031| IOS
     ATT -->|CTR-010| STATUS
+    TRUST -->|CTR-009 authority profile| STATUS
     VER -->|CTR-028| TRUST
     VER -->|CTR-028| STATUS
     VER -->|CTR-028| VAL
+    VAPP -->|CTR-028 approved cache| TRUST
+    VAPP -->|CTR-028 approved cache| STATUS
+    VAPP -->|CTR-028 approved cache| VAL
     RPREG -->|CTR-006| ACA
     RPREG -->|CTR-007| RCA
     PREG -->|CTR-040| CAT
+    PREG -->|CTR-010| STATUS
     PREG -->|CTR-030| PNOTIF
     INC -->|CTR-034| WP
     INC -->|CTR-022| INOTIF
@@ -116,21 +131,28 @@ flowchart LR
     AND -->|CTR-016| SUPPORT
     IOS -->|CTR-016| SUPPORT
     SELF -->|CTR-016| SUPPORT
-    AND -->|CTR-033| SCA
-    IOS -->|CTR-033| SCA
-    TLOG --> WIT
+    RPSDK -->|CTR-033| SCA
+    SCA -->|CTR-033| VER
+    TLOG -->|CTR-014| WIT
+    WIT -->|CTR-014 split-view finding| INC
     CONTRACTS --> AND
     CONTRACTS --> WP
     POLICY --> WP
-    RPSDK --> VAPP
     TESTKIT --> VER
     TESTKIT --> ATT
     PLAT --> WP
+    PLAT -->|CTR-013 release| TLOG
+    WIT -->|CTR-014 release verification| PLAT
     IAM --> WP
     KEYS --> PID
     OBS --> INC
-    EVID --> INC
+    INC -->|CTR-038| EVID
 ```
+
+За WUA `CTR-013` стрелките към `SVC-WP` и `SVC-WUS` са взаимно изключващи
+се за конкретен transaction ID: `SVC-WP` е producer по подразбиране, а
+`SVC-WUS` става единствен producer само чрез explicit `CTR-025` delegation.
+`SVC-WP` запазва lifecycle semantic ownership и не прави втори commitment.
 
 ## Каноничен каталог
 

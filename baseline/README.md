@@ -48,9 +48,11 @@ flowchart LR
 
 ## Контролни правила
 
-- `EU_REGULATION`, `EU_IMPLEMENTING_REGULATION`, `EU_DIRECTIVE` и
-  `NATIONAL_LAW` са класове правни източници; ARF, reference implementations и
-  project policy не се представят като закон.
+- `EU_REGULATION`, `EU_IMPLEMENTING_REGULATION`, `EU_DIRECTIVE`,
+  `EU_IMPLEMENTING_DECISION` и `NATIONAL_LAW` са класове правни източници; за
+  implementing decision изрично се проверяват addressee, binding effect,
+  material и temporal scope. ARF, reference implementations и project policy
+  не се представят като закон.
 - Консолидираният EUR-Lex текст е удобен за четене, но автентичните актове в
   Official Journal остават правният източник.
 - `PENDING` означава, че липсва одобрено решение или pin.

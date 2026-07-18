@@ -22,6 +22,7 @@ owner: PENDING
 |---|---|
 | `EU_REGULATION` | Пряко приложим акт на ЕС. Автентичният Official Journal текст е правният източник. |
 | `EU_IMPLEMENTING_REGULATION` | Пряко приложим акт за изпълнение на ЕС в неговия материален и времеви обхват. |
+| `EU_IMPLEMENTING_DECISION` | Решение за изпълнение на ЕС; адресати, правен ефект, преход и приложимост се определят от автентичния акт. |
 | `EU_DIRECTIVE` | Изисква национално транспониране; конкретните задължения се проверяват и срещу действащото българско право. |
 | `NATIONAL_LAW` | Приет и обнародван национален акт. В този register все още няма потвърден такъв за българския EUDI Wallet. |
 | `NATIONAL_DRAFT` | Консултационен или проектен текст без сила на действащ закон. |
@@ -87,6 +88,12 @@ qualified timestamp и optional preservation. Actor mapping е `PENDING`: час
 задълженията могат да принадлежат на външен QTSP, а не на wallet provider или
 project-operated validator.
 
+Metadata за `LAW-EU-038`–`LAW-EU-040` е потвърдено само от reference list-а в
+локално пинования `GUIDE-EU-001` checkout. Пълният автентичен OJ текст не е
+наличен локално: посочената дата е датата в официалното заглавие на акта, а OJ
+publication, entry into force, application, transition, exact Articles/Annex и
+actor scope остават `PENDING` до authentic-OJ review.
+
 | ID | Официален източник | Клас | Влизане в сила / прилагане | Candidate scope | Статус |
 |---|---|---|---|---|---|
 | `LAW-EU-030` | [Implementing Regulation (EU) 2025/1566](https://eur-lex.europa.eu/eli/reg_impl/2025/1566/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force 19.08.2025; applies from 19.08.2027 | Identity/attribute verification for qualified certificates and QEAAs | `NOT_ASSESSED` |
@@ -97,6 +104,9 @@ project-operated validator.
 | `LAW-EU-035` | [Implementing Regulation (EU) 2025/1946](https://eur-lex.europa.eu/eli/reg_impl/2025/1946/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 30.09.2025; in force and applicable 20.10.2025 | Qualified preservation services | `NOT_ASSESSED` |
 | `LAW-EU-036` | [Implementing Regulation (EU) 2025/2162](https://eur-lex.europa.eu/eli/reg_impl/2025/2162/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force and applicable 17.11.2025; specific grandfathering to 17.05.2027 | CAB accreditation and QTSP conformity assessment | `NOT_ASSESSED` |
 | `LAW-EU-037` | [Implementing Regulation (EU) 2025/2530](https://eur-lex.europa.eu/eli/reg_impl/2025/2530/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 17.12.2025; in force and applicable 06.01.2026 | General requirements for QTSPs providing qualified trust services | `NOT_ASSESSED` |
+| `LAW-EU-038` | [Commission Implementing Regulation (EU) 2025/1570 of 29 July 2025 — notification of information on certified qualified electronic signature and seal creation devices](http://data.europa.eu/eli/reg_impl/2025/1570/oj) | `EU_IMPLEMENTING_REGULATION` | Adopted 29.07.2025; OJ publication, entry into force and application date `PENDING` authentic-OJ review | Candidate national certified-QSCD notification source for downstream trust consumption; exact notifying authority, information fields, transition and project-consumer scope are not assessed | `NOT_ASSESSED` |
+| `LAW-EU-039` | [Commission Implementing Regulation (EU) 2025/1572 of 29 July 2025 — notification of intention and verification for initiation of qualified trust services](http://data.europa.eu/eli/reg_impl/2025/1572/oj) | `EU_IMPLEMENTING_REGULATION` | Adopted 29.07.2025; OJ publication, entry into force and application date `PENDING` authentic-OJ review | Candidate external-QTSP/supervisory onboarding and qualification-notification source; exact service types, actors, procedure, transition and project-consumer scope are not assessed | `NOT_ASSESSED` |
+| `LAW-EU-040` | [Commission Implementing Decision (EU) 2025/2164 of 27 October 2025 — standard version for the common trusted-list template](http://data.europa.eu/eli/dec_impl/2025/2164/oj) | `EU_IMPLEMENTING_DECISION` | Adopted 27.10.2025; OJ publication, entry into force, transition and application date `PENDING` authentic-OJ review | Amends Decision (EU) 2015/1505; the local EUDI matrix associates it with ETSI TS 119 612 V2.4.1 (2025-08), but exact list-type scope is not assessed and is not silently extended to ETSI TS 119 602 LoTEs or every EUDI list | `NOT_ASSESSED` |
 
 ## Official technical guidance
 
@@ -105,7 +115,7 @@ project-operated validator.
 | `GUIDE-EU-001` | [EUDI Wallet Architecture and Reference Framework](https://github.com/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework) | `OFFICIAL_GUIDANCE` | Release `v2.9.0` is the candidate design baseline; exact observed checkout is in [`versions.lock`](versions.lock) | ARF informs architecture and test coverage but does not replace EU or national law | `NOT_ASSESSED` |
 | `GUIDE-EU-002` | [EUDI standards and technical specifications repository](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications) | `OFFICIAL_GUIDANCE` | Exact observed commit in [`versions.lock`](versions.lock) | Draft/in-progress specifications do not become production requirements without an approved profile and source classification | `NOT_ASSESSED` |
 | `GUIDE-EU-003` | [EUDI Functional Conformance Assessment repository](https://github.com/eu-digital-identity-wallet/eudi-doc-functional-conformance-assessment) | `OFFICIAL_GUIDANCE` | Exact observed commit in [`versions.lock`](versions.lock) | Test material is evidence support, not a legal or certification verdict | `NOT_ASSESSED` |
-| `GUIDE-EU-004` | [EUDI Attestation Rulebooks Catalog — PID Rulebook](https://github.com/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog/tree/main/rulebooks/pid) | `OFFICIAL_GUIDANCE_CANDIDATE` | Observed PID Rulebook 1.6 at exact catalog commit in [`versions.lock`](versions.lock); release/tag approval is `PENDING` | Separate source for PID attributes, ISO/IEC 18013-5 and SD-JWT VC encoding, trust and revocation guidance; it is not silently included in the ARF-repository pin and is not a production profile until approved | `NOT_ASSESSED` |
+| `GUIDE-EU-004` | [EUDI Attestation Rulebooks Catalog — PID Rulebook](https://github.com/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog/tree/main/rulebooks/pid) | `OFFICIAL_GUIDANCE_CANDIDATE` | Observed PID Rulebook 1.6 at exact catalog commit in [`versions.lock`](versions.lock); release/tag approval is `PENDING` | Separate source for PID attributes, ISO/IEC 18013-5 and SD-JWT VC encoding, trust and revocation guidance. Its claim of alignment with an updated CIR 2024/2977 and the portrait gate 24 months after the unidentified amending act's entry into force remain a temporal legal-review blocker under `CW-001`; the Rulebook does not amend `LAW-EU-003` and is not a production profile until approved | `NOT_ASSESSED` |
 
 ## Bulgarian national source
 

@@ -58,15 +58,15 @@ capabilities whose mapping cell contains the system capability.
 |---|---:|---|---|
 | [CAP-001](capabilities.md#cap-001) | 7 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [OPS-EVIDENCE](../components/ops-evidence.md), [OPS-KEYS](../components/ops-keys.md), [OPS-PLATFORM](../components/ops-platform.md) | Allocated |
 | [CAP-002](capabilities.md#cap-002) | 8 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [SVC-STATUS](../components/svc-status.md), [SVC-VAL](../components/svc-val.md), [SVC-WP](../components/svc-wp.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
-| [CAP-003](capabilities.md#cap-003) | 6 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-SELFCARE](../components/app-selfcare.md), [SVC-WP](../components/svc-wp.md) | Allocated |
-| [CAP-004](capabilities.md#cap-004) | 6 | [ADP-SCA](../components/adp-sca.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [SVC-VAL](../components/svc-val.md), [SVC-WP](../components/svc-wp.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
-| [CAP-005](capabilities.md#cap-005) | 13 | [ADP-NOTIF](../components/adp-notif.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-SELFCARE](../components/app-selfcare.md), [PKG-POLICY](../components/pkg-policy.md), [SVC-INCIDENT](../components/svc-incident.md), [SVC-STATUS](../components/svc-status.md), [SVC-WP](../components/svc-wp.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
+| [CAP-003](capabilities.md#cap-003) | 15 | [ADP-NOTIF](../components/adp-notif.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-SELFCARE](../components/app-selfcare.md), [SVC-STATUS](../components/svc-status.md), [SVC-WP](../components/svc-wp.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
+| [CAP-004](capabilities.md#cap-004) | 5 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [SVC-VAL](../components/svc-val.md), [SVC-WP](../components/svc-wp.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
+| [CAP-005](capabilities.md#cap-005) | 7 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-SELFCARE](../components/app-selfcare.md), [PKG-POLICY](../components/pkg-policy.md), [SVC-WP](../components/svc-wp.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
 | [CAP-006](capabilities.md#cap-006) | 10 | [ADP-IDPROOF](../components/adp-idproof.md), [ADP-REG](../components/adp-reg.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [SVC-PID](../components/svc-pid.md) | Allocated |
 | [CAP-007](capabilities.md#cap-007) | 8 | [ADP-MATCH](../components/adp-match.md), [ADP-REG](../components/adp-reg.md), [SVC-PID](../components/svc-pid.md) | Allocated |
 | [CAP-008](capabilities.md#cap-008) | 9 | [ADP-REG](../components/adp-reg.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [SVC-PID](../components/svc-pid.md) | Allocated |
 | [CAP-009](capabilities.md#cap-009) | 10 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [PKG-POLICY](../components/pkg-policy.md), [SVC-PID](../components/svc-pid.md), [SVC-STATUS](../components/svc-status.md) | Allocated |
 | [CAP-010](capabilities.md#cap-010) | 8 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [SVC-ATTEST](../components/svc-attest.md), [SVC-CATALOG](../components/svc-catalog.md), [SVC-STATUS](../components/svc-status.md), [SVC-TRUST](../components/svc-trust.md), [SVC-VAL](../components/svc-val.md) | Allocated |
-| [CAP-011](capabilities.md#cap-011) | 10 | [ADP-REG](../components/adp-reg.md), [SVC-ATTEST](../components/svc-attest.md), [SVC-STATUS](../components/svc-status.md), [SVC-TLOG](../components/svc-tlog.md) | Allocated |
+| [CAP-011](capabilities.md#cap-011) | 9 | [ADP-REG](../components/adp-reg.md), [SVC-ATTEST](../components/svc-attest.md), [SVC-STATUS](../components/svc-status.md) | Allocated |
 | [CAP-012](capabilities.md#cap-012) | 5 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [PKG-CONTRACTS](../components/pkg-contracts.md), [SVC-ATTEST](../components/svc-attest.md), [SVC-PID](../components/svc-pid.md) | Allocated |
 | [CAP-013](capabilities.md#cap-013) | 7 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [PKG-POLICY](../components/pkg-policy.md), [SVC-ATTEST](../components/svc-attest.md), [SVC-CATALOG](../components/svc-catalog.md), [SVC-PID](../components/svc-pid.md) | Allocated |
 | [CAP-014](capabilities.md#cap-014) | 4 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md) | Allocated |
@@ -84,30 +84,30 @@ capabilities whose mapping cell contains the system capability.
 | [CAP-026](capabilities.md#cap-026) | 2 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md) | Allocated |
 | [CAP-027](capabilities.md#cap-027) | 3 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [SVC-RPREG](../components/svc-rpreg.md) | Allocated |
 | [CAP-028](capabilities.md#cap-028) | 3 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [SVC-RPREG](../components/svc-rpreg.md) | Allocated |
-| [CAP-029](capabilities.md#cap-029) | 7 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-VERIFIER](../components/app-verifier.md), [SVC-STATUS](../components/svc-status.md), [SVC-TRUST](../components/svc-trust.md), [SVC-VERIFIER](../components/svc-verifier.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
+| [CAP-029](capabilities.md#cap-029) | 5 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [SVC-STATUS](../components/svc-status.md), [SVC-TRUST](../components/svc-trust.md), [SVC-VERIFIER](../components/svc-verifier.md) | Allocated |
 | [CAP-030](capabilities.md#cap-030) | 10 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-SELFCARE](../components/app-selfcare.md), [OPS-PLATFORM](../components/ops-platform.md), [SVC-ATTEST](../components/svc-attest.md), [SVC-PID](../components/svc-pid.md), [SVC-WP](../components/svc-wp.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
 | [CAP-031](capabilities.md#cap-031) | 8 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-VERIFIER](../components/app-verifier.md), [PKG-RP-SDK](../components/pkg-rp-sdk.md), [PKG-TESTKIT](../components/pkg-testkit.md), [SVC-ATTEST](../components/svc-attest.md), [SVC-VAL](../components/svc-val.md), [SVC-VERIFIER](../components/svc-verifier.md) | Allocated |
 | [CAP-032](capabilities.md#cap-032) | 9 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-VERIFIER](../components/app-verifier.md), [PKG-RP-SDK](../components/pkg-rp-sdk.md), [SVC-ATTEST](../components/svc-attest.md), [SVC-CATALOG](../components/svc-catalog.md), [SVC-VAL](../components/svc-val.md), [SVC-VERIFIER](../components/svc-verifier.md) | Allocated |
-| [CAP-033](capabilities.md#cap-033) | 9 | [ADP-SCA](../components/adp-sca.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [PKG-RP-SDK](../components/pkg-rp-sdk.md), [SVC-VERIFIER](../components/svc-verifier.md) | Allocated |
+| [CAP-033](capabilities.md#cap-033) | 12 | [ADP-SCA](../components/adp-sca.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [PKG-CONTRACTS](../components/pkg-contracts.md), [PKG-RP-SDK](../components/pkg-rp-sdk.md), [SVC-VERIFIER](../components/svc-verifier.md) | Allocated |
 | [CAP-034](capabilities.md#cap-034) | 7 | [ADP-QTSP](../components/adp-qtsp.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [OPS-KEYS](../components/ops-keys.md), [SVC-WP](../components/svc-wp.md) | Allocated |
-| [CAP-035](capabilities.md#cap-035) | 9 | [ADP-QTSP](../components/adp-qtsp.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [SVC-TLOG](../components/svc-tlog.md), [SVC-VAL](../components/svc-val.md) | Allocated |
-| [CAP-036](capabilities.md#cap-036) | 19 | [ADP-QTSP](../components/adp-qtsp.md), [ADP-SCA](../components/adp-sca.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-VERIFIER](../components/app-verifier.md), [PKG-RP-SDK](../components/pkg-rp-sdk.md), [SVC-STATUS](../components/svc-status.md), [SVC-TRUST](../components/svc-trust.md), [SVC-VAL](../components/svc-val.md), [SVC-VERIFIER](../components/svc-verifier.md), [SVC-WP](../components/svc-wp.md) | Allocated |
+| [CAP-035](capabilities.md#cap-035) | 7 | [ADP-QTSP](../components/adp-qtsp.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [SVC-VAL](../components/svc-val.md) | Allocated |
+| [CAP-036](capabilities.md#cap-036) | 18 | [ADP-QTSP](../components/adp-qtsp.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-VERIFIER](../components/app-verifier.md), [PKG-RP-SDK](../components/pkg-rp-sdk.md), [SVC-STATUS](../components/svc-status.md), [SVC-TRUST](../components/svc-trust.md), [SVC-VAL](../components/svc-val.md), [SVC-VERIFIER](../components/svc-verifier.md), [SVC-WP](../components/svc-wp.md) | Allocated |
 | [CAP-037](capabilities.md#cap-037) | 6 | [ADP-QTSP](../components/adp-qtsp.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [OPS-EVIDENCE](../components/ops-evidence.md), [OPS-PLATFORM](../components/ops-platform.md), [SVC-VAL](../components/svc-val.md) | Allocated |
 | [CAP-038](capabilities.md#cap-038) | 6 | [ADP-QTSP](../components/adp-qtsp.md), [OPS-EVIDENCE](../components/ops-evidence.md), [SVC-VAL](../components/svc-val.md) | Allocated; external qualified-service/profile gates remain OPEN |
 | [CAP-039](capabilities.md#cap-039) | 10 | [ADP-PROVIDER-NOTIF](../components/adp-provider-notif.md), [PKG-POLICY](../components/pkg-policy.md), [SVC-PREG](../components/svc-preg.md), [SVC-TRUST](../components/svc-trust.md) | Allocated |
 | [CAP-040](capabilities.md#cap-040) | 15 | [ADP-REG](../components/adp-reg.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [PKG-POLICY](../components/pkg-policy.md), [SVC-ATTEST](../components/svc-attest.md), [SVC-CATALOG](../components/svc-catalog.md), [SVC-PID](../components/svc-pid.md), [SVC-PREG](../components/svc-preg.md), [SVC-RPREG](../components/svc-rpreg.md), [SVC-TRUST](../components/svc-trust.md), [SVC-VERIFIER](../components/svc-verifier.md) | Allocated |
 | [CAP-041](capabilities.md#cap-041) | 30 | [ADP-PROVIDER-NOTIF](../components/adp-provider-notif.md), [ADP-REG](../components/adp-reg.md), [ADP-RP-ACCESS-CA](../components/adp-rp-access-ca.md), [ADP-RP-REGCERT-CA](../components/adp-rp-regcert-ca.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-VERIFIER](../components/app-verifier.md), [OPS-KEYS](../components/ops-keys.md), [SVC-ATTEST](../components/svc-attest.md), [SVC-CATALOG](../components/svc-catalog.md), [SVC-PREG](../components/svc-preg.md), [SVC-RPREG](../components/svc-rpreg.md), [SVC-STATUS](../components/svc-status.md), [SVC-TRUST](../components/svc-trust.md), [SVC-VERIFIER](../components/svc-verifier.md) | Allocated |
-| [CAP-042](capabilities.md#cap-042) | 21 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-VERIFIER](../components/app-verifier.md), [PKG-POLICY](../components/pkg-policy.md), [SVC-ATTEST](../components/svc-attest.md), [SVC-PID](../components/svc-pid.md), [SVC-STATUS](../components/svc-status.md), [SVC-TRUST](../components/svc-trust.md), [SVC-VAL](../components/svc-val.md), [SVC-VERIFIER](../components/svc-verifier.md), [SVC-WP](../components/svc-wp.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
+| [CAP-042](capabilities.md#cap-042) | 22 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-VERIFIER](../components/app-verifier.md), [PKG-POLICY](../components/pkg-policy.md), [SVC-ATTEST](../components/svc-attest.md), [SVC-PID](../components/svc-pid.md), [SVC-PREG](../components/svc-preg.md), [SVC-STATUS](../components/svc-status.md), [SVC-TRUST](../components/svc-trust.md), [SVC-VAL](../components/svc-val.md), [SVC-VERIFIER](../components/svc-verifier.md), [SVC-WP](../components/svc-wp.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
 | [CAP-043](capabilities.md#cap-043) | 9 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [OPS-EVIDENCE](../components/ops-evidence.md), [SVC-TRUST](../components/svc-trust.md), [SVC-VAL](../components/svc-val.md), [SVC-WP](../components/svc-wp.md) | Allocated |
-| [CAP-044](capabilities.md#cap-044) | 12 | [ADP-NOTIF](../components/adp-notif.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-SELFCARE](../components/app-selfcare.md), [SVC-INCIDENT](../components/svc-incident.md), [SVC-WP](../components/svc-wp.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
+| [CAP-044](capabilities.md#cap-044) | 10 | [ADP-NOTIF](../components/adp-notif.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-SELFCARE](../components/app-selfcare.md), [SVC-WP](../components/svc-wp.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
 | [CAP-045](capabilities.md#cap-045) | 10 | [ADP-SUPPORT](../components/adp-support.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-SELFCARE](../components/app-selfcare.md), [PKG-TESTKIT](../components/pkg-testkit.md), [SVC-INCIDENT](../components/svc-incident.md) | Allocated |
-| [CAP-046](capabilities.md#cap-046) | 20 | [ADP-INCIDENT-NOTIF](../components/adp-incident-notif.md), [ADP-SUPPORT](../components/adp-support.md), [OPS-EVIDENCE](../components/ops-evidence.md), [OPS-OBS](../components/ops-obs.md), [SVC-INCIDENT](../components/svc-incident.md), [SVC-PREG](../components/svc-preg.md), [SVC-RPREG](../components/svc-rpreg.md), [SVC-TRUST](../components/svc-trust.md), [SVC-WIT](../components/svc-wit.md), [SVC-WP](../components/svc-wp.md) | Allocated |
+| [CAP-046](capabilities.md#cap-046) | 19 | [ADP-INCIDENT-NOTIF](../components/adp-incident-notif.md), [ADP-SUPPORT](../components/adp-support.md), [OPS-EVIDENCE](../components/ops-evidence.md), [OPS-OBS](../components/ops-obs.md), [SVC-INCIDENT](../components/svc-incident.md), [SVC-RPREG](../components/svc-rpreg.md), [SVC-TRUST](../components/svc-trust.md), [SVC-WIT](../components/svc-wit.md), [SVC-WP](../components/svc-wp.md) | Allocated |
 | [CAP-047](capabilities.md#cap-047) | 8 | [OPS-IAM](../components/ops-iam.md), [OPS-KEYS](../components/ops-keys.md), [OPS-PLATFORM](../components/ops-platform.md), [PKG-POLICY](../components/pkg-policy.md) | Allocated |
 | [CAP-048](capabilities.md#cap-048) | 13 | [ADP-INCIDENT-NOTIF](../components/adp-incident-notif.md), [ADP-QTSP](../components/adp-qtsp.md), [ADP-RP-ACCESS-CA](../components/adp-rp-access-ca.md), [ADP-RP-REGCERT-CA](../components/adp-rp-regcert-ca.md), [OPS-IAM](../components/ops-iam.md), [OPS-KEYS](../components/ops-keys.md), [OPS-PLATFORM](../components/ops-platform.md) | Allocated |
 | [CAP-049](capabilities.md#cap-049) | 12 | [ADP-MATCH](../components/adp-match.md), [OPS-EVIDENCE](../components/ops-evidence.md), [OPS-IAM](../components/ops-iam.md), [OPS-KEYS](../components/ops-keys.md), [OPS-OBS](../components/ops-obs.md), [PKG-TESTKIT](../components/pkg-testkit.md), [SVC-STATUS](../components/svc-status.md), [SVC-TRUST](../components/svc-trust.md) | Allocated |
-| [CAP-050](capabilities.md#cap-050) | 13 | [OPS-EVIDENCE](../components/ops-evidence.md), [SVC-PID](../components/svc-pid.md), [SVC-TLOG](../components/svc-tlog.md), [SVC-WIT](../components/svc-wit.md), [SVC-WP](../components/svc-wp.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
-| [CAP-051](capabilities.md#cap-051) | 27 | [ADP-INCIDENT-NOTIF](../components/adp-incident-notif.md), [ADP-PROVIDER-NOTIF](../components/adp-provider-notif.md), [ADP-QTSP](../components/adp-qtsp.md), [ADP-REG](../components/adp-reg.md), [ADP-SCA](../components/adp-sca.md), [ADP-SUPPORT](../components/adp-support.md), [APP-VERIFIER](../components/app-verifier.md), [OPS-EVIDENCE](../components/ops-evidence.md), [OPS-IAM](../components/ops-iam.md), [OPS-KEYS](../components/ops-keys.md), [OPS-OBS](../components/ops-obs.md), [PKG-POLICY](../components/pkg-policy.md), [PKG-TESTKIT](../components/pkg-testkit.md), [SVC-INCIDENT](../components/svc-incident.md), [SVC-PREG](../components/svc-preg.md), [SVC-TRUST](../components/svc-trust.md), [SVC-VERIFIER](../components/svc-verifier.md), [SVC-WIT](../components/svc-wit.md) | Allocated |
-| [CAP-052](capabilities.md#cap-052) | 9 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [OPS-EVIDENCE](../components/ops-evidence.md), [OPS-KEYS](../components/ops-keys.md), [OPS-PLATFORM](../components/ops-platform.md), [SVC-CATALOG](../components/svc-catalog.md), [SVC-TLOG](../components/svc-tlog.md), [SVC-WP](../components/svc-wp.md) | Allocated |
+| [CAP-050](capabilities.md#cap-050) | 15 | [ADP-QTSP](../components/adp-qtsp.md), [OPS-EVIDENCE](../components/ops-evidence.md), [SVC-PID](../components/svc-pid.md), [SVC-TLOG](../components/svc-tlog.md), [SVC-WIT](../components/svc-wit.md), [SVC-WP](../components/svc-wp.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
+| [CAP-051](capabilities.md#cap-051) | 26 | [ADP-INCIDENT-NOTIF](../components/adp-incident-notif.md), [ADP-PROVIDER-NOTIF](../components/adp-provider-notif.md), [ADP-QTSP](../components/adp-qtsp.md), [ADP-REG](../components/adp-reg.md), [ADP-SUPPORT](../components/adp-support.md), [APP-VERIFIER](../components/app-verifier.md), [OPS-EVIDENCE](../components/ops-evidence.md), [OPS-IAM](../components/ops-iam.md), [OPS-KEYS](../components/ops-keys.md), [OPS-OBS](../components/ops-obs.md), [PKG-POLICY](../components/pkg-policy.md), [PKG-TESTKIT](../components/pkg-testkit.md), [SVC-INCIDENT](../components/svc-incident.md), [SVC-PREG](../components/svc-preg.md), [SVC-TRUST](../components/svc-trust.md), [SVC-VERIFIER](../components/svc-verifier.md), [SVC-WIT](../components/svc-wit.md) | Allocated |
+| [CAP-052](capabilities.md#cap-052) | 16 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [OPS-EVIDENCE](../components/ops-evidence.md), [OPS-KEYS](../components/ops-keys.md), [OPS-PLATFORM](../components/ops-platform.md), [SVC-CATALOG](../components/svc-catalog.md), [SVC-TLOG](../components/svc-tlog.md), [SVC-WIT](../components/svc-wit.md) | Allocated |
 | [CAP-053](capabilities.md#cap-053) | 19 | [ADP-NOTIF](../components/adp-notif.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-SELFCARE](../components/app-selfcare.md), [OPS-EVIDENCE](../components/ops-evidence.md), [OPS-IAM](../components/ops-iam.md), [OPS-KEYS](../components/ops-keys.md), [OPS-OBS](../components/ops-obs.md), [OPS-PLATFORM](../components/ops-platform.md), [PKG-TESTKIT](../components/pkg-testkit.md), [SVC-INCIDENT](../components/svc-incident.md), [SVC-TLOG](../components/svc-tlog.md), [SVC-WUS](../components/svc-wus.md) | Allocated |
 | [CAP-054](capabilities.md#cap-054) | 9 | [ADP-NOTIF](../components/adp-notif.md), [ADP-SUPPORT](../components/adp-support.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-SELFCARE](../components/app-selfcare.md), [APP-VERIFIER](../components/app-verifier.md), [PKG-RP-SDK](../components/pkg-rp-sdk.md) | Allocated |
 | [CAP-055](capabilities.md#cap-055) | 18 | [ADP-MATCH](../components/adp-match.md), [ADP-QTSP](../components/adp-qtsp.md), [ADP-REG](../components/adp-reg.md), [APP-VERIFIER](../components/app-verifier.md), [OPS-EVIDENCE](../components/ops-evidence.md), [PKG-CONTRACTS](../components/pkg-contracts.md), [PKG-POLICY](../components/pkg-policy.md), [PKG-RP-SDK](../components/pkg-rp-sdk.md), [PKG-TESTKIT](../components/pkg-testkit.md), [SVC-CATALOG](../components/svc-catalog.md), [SVC-INCIDENT](../components/svc-incident.md), [SVC-VAL](../components/svc-val.md), [SVC-VERIFIER](../components/svc-verifier.md) | Allocated |
@@ -152,11 +152,11 @@ capabilities whose mapping cell contains the system capability.
 
 | Component capability | System capability allocation |
 |---|---|
-| [CAP-ADP-NOTIF-001](../components/adp-notif.md) | [CAP-005](capabilities.md#cap-005), [CAP-044](capabilities.md#cap-044), [CAP-057](capabilities.md#cap-057) |
-| [CAP-ADP-NOTIF-002](../components/adp-notif.md) | [CAP-044](capabilities.md#cap-044), [CAP-054](capabilities.md#cap-054) |
-| [CAP-ADP-NOTIF-003](../components/adp-notif.md) | [CAP-005](capabilities.md#cap-005), [CAP-044](capabilities.md#cap-044), [CAP-053](capabilities.md#cap-053) |
-| [CAP-ADP-NOTIF-004](../components/adp-notif.md) | [CAP-005](capabilities.md#cap-005), [CAP-044](capabilities.md#cap-044), [CAP-053](capabilities.md#cap-053) |
-| [CAP-ADP-NOTIF-005](../components/adp-notif.md) | [CAP-044](capabilities.md#cap-044), [CAP-054](capabilities.md#cap-054), [CAP-057](capabilities.md#cap-057) |
+| [CAP-ADP-NOTIF-001](../components/adp-notif.md) | [CAP-003](capabilities.md#cap-003), [CAP-044](capabilities.md#cap-044), [CAP-057](capabilities.md#cap-057) |
+| [CAP-ADP-NOTIF-002](../components/adp-notif.md) | [CAP-003](capabilities.md#cap-003), [CAP-044](capabilities.md#cap-044), [CAP-054](capabilities.md#cap-054) |
+| [CAP-ADP-NOTIF-003](../components/adp-notif.md) | [CAP-003](capabilities.md#cap-003), [CAP-044](capabilities.md#cap-044), [CAP-053](capabilities.md#cap-053) |
+| [CAP-ADP-NOTIF-004](../components/adp-notif.md) | [CAP-003](capabilities.md#cap-003), [CAP-044](capabilities.md#cap-044), [CAP-053](capabilities.md#cap-053) |
+| [CAP-ADP-NOTIF-005](../components/adp-notif.md) | [CAP-003](capabilities.md#cap-003), [CAP-044](capabilities.md#cap-044), [CAP-054](capabilities.md#cap-054), [CAP-057](capabilities.md#cap-057) |
 
 #### [ADP-PROVIDER-NOTIF — Ecosystem Provider Notification Adapter](../components/adp-provider-notif.md)
 
@@ -174,8 +174,8 @@ capabilities whose mapping cell contains the system capability.
 |---|---|
 | [CAP-ADP-QTSP-001](../components/adp-qtsp.md) | [CAP-034](capabilities.md#cap-034), [CAP-035](capabilities.md#cap-035), [CAP-038](capabilities.md#cap-038), [CAP-055](capabilities.md#cap-055) |
 | [CAP-ADP-QTSP-002](../components/adp-qtsp.md) | [CAP-034](capabilities.md#cap-034) |
-| [CAP-ADP-QTSP-003](../components/adp-qtsp.md) | [CAP-035](capabilities.md#cap-035) |
-| [CAP-ADP-QTSP-004](../components/adp-qtsp.md) | [CAP-035](capabilities.md#cap-035), [CAP-036](capabilities.md#cap-036), [CAP-037](capabilities.md#cap-037), [CAP-038](capabilities.md#cap-038), [CAP-051](capabilities.md#cap-051) |
+| [CAP-ADP-QTSP-003](../components/adp-qtsp.md) | [CAP-035](capabilities.md#cap-035), [CAP-050](capabilities.md#cap-050) |
+| [CAP-ADP-QTSP-004](../components/adp-qtsp.md) | [CAP-035](capabilities.md#cap-035), [CAP-036](capabilities.md#cap-036), [CAP-037](capabilities.md#cap-037), [CAP-038](capabilities.md#cap-038), [CAP-050](capabilities.md#cap-050), [CAP-051](capabilities.md#cap-051) |
 | [CAP-ADP-QTSP-005](../components/adp-qtsp.md) | [CAP-034](capabilities.md#cap-034), [CAP-035](capabilities.md#cap-035), [CAP-038](capabilities.md#cap-038), [CAP-048](capabilities.md#cap-048) |
 
 #### [ADP-REG — Authentic Source Adapter](../components/adp-reg.md)
@@ -214,8 +214,8 @@ capabilities whose mapping cell contains the system capability.
 |---|---|
 | [CAP-ADP-SCA-001](../components/adp-sca.md) | [CAP-033](capabilities.md#cap-033) |
 | [CAP-ADP-SCA-002](../components/adp-sca.md) | [CAP-033](capabilities.md#cap-033) |
-| [CAP-ADP-SCA-003](../components/adp-sca.md) | [CAP-004](capabilities.md#cap-004), [CAP-033](capabilities.md#cap-033) |
-| [CAP-ADP-SCA-004](../components/adp-sca.md) | [CAP-033](capabilities.md#cap-033), [CAP-036](capabilities.md#cap-036), [CAP-051](capabilities.md#cap-051) |
+| [CAP-ADP-SCA-003](../components/adp-sca.md) | [CAP-033](capabilities.md#cap-033) |
+| [CAP-ADP-SCA-004](../components/adp-sca.md) | [CAP-033](capabilities.md#cap-033) |
 | [CAP-ADP-SCA-005](../components/adp-sca.md) | [CAP-033](capabilities.md#cap-033) |
 
 #### [ADP-SUPPORT — Support and Security Reporting Adapter](../components/adp-support.md)
@@ -271,7 +271,7 @@ capabilities whose mapping cell contains the system capability.
 | [CAP-APP-VERIFIER-002](../components/app-verifier.md) | [CAP-018](capabilities.md#cap-018), [CAP-019](capabilities.md#cap-019), [CAP-036](capabilities.md#cap-036), [CAP-041](capabilities.md#cap-041), [CAP-042](capabilities.md#cap-042), [CAP-057](capabilities.md#cap-057) |
 | [CAP-APP-VERIFIER-003](../components/app-verifier.md) | [CAP-018](capabilities.md#cap-018), [CAP-019](capabilities.md#cap-019), [CAP-042](capabilities.md#cap-042) |
 | [CAP-APP-VERIFIER-004](../components/app-verifier.md) | [CAP-019](capabilities.md#cap-019), [CAP-054](capabilities.md#cap-054) |
-| [CAP-APP-VERIFIER-005](../components/app-verifier.md) | [CAP-019](capabilities.md#cap-019), [CAP-024](capabilities.md#cap-024), [CAP-025](capabilities.md#cap-025), [CAP-029](capabilities.md#cap-029), [CAP-051](capabilities.md#cap-051), [CAP-055](capabilities.md#cap-055), [CAP-057](capabilities.md#cap-057) |
+| [CAP-APP-VERIFIER-005](../components/app-verifier.md) | [CAP-019](capabilities.md#cap-019), [CAP-024](capabilities.md#cap-024), [CAP-025](capabilities.md#cap-025), [CAP-051](capabilities.md#cap-051), [CAP-055](capabilities.md#cap-055), [CAP-057](capabilities.md#cap-057) |
 | [CAP-APP-VERIFIER-006](../components/app-verifier.md) | [CAP-019](capabilities.md#cap-019), [CAP-031](capabilities.md#cap-031), [CAP-032](capabilities.md#cap-032), [CAP-036](capabilities.md#cap-036) |
 
 ### Operations and assurance
@@ -332,11 +332,11 @@ capabilities whose mapping cell contains the system capability.
 
 | Component capability | System capability allocation |
 |---|---|
-| [CAP-PKG-CONTRACTS-001](../components/pkg-contracts.md) | [CAP-012](capabilities.md#cap-012), [CAP-056](capabilities.md#cap-056) |
+| [CAP-PKG-CONTRACTS-001](../components/pkg-contracts.md) | [CAP-012](capabilities.md#cap-012), [CAP-033](capabilities.md#cap-033), [CAP-056](capabilities.md#cap-056) |
 | [CAP-PKG-CONTRACTS-002](../components/pkg-contracts.md) | [CAP-056](capabilities.md#cap-056) |
 | [CAP-PKG-CONTRACTS-003](../components/pkg-contracts.md) | [CAP-056](capabilities.md#cap-056) |
 | [CAP-PKG-CONTRACTS-004](../components/pkg-contracts.md) | [CAP-056](capabilities.md#cap-056) |
-| [CAP-PKG-CONTRACTS-005](../components/pkg-contracts.md) | [CAP-055](capabilities.md#cap-055), [CAP-056](capabilities.md#cap-056) |
+| [CAP-PKG-CONTRACTS-005](../components/pkg-contracts.md) | [CAP-033](capabilities.md#cap-033), [CAP-055](capabilities.md#cap-055), [CAP-056](capabilities.md#cap-056) |
 
 #### [PKG-POLICY — Shared Policy Models](../components/pkg-policy.md)
 
@@ -393,9 +393,9 @@ capabilities whose mapping cell contains the system capability.
 | Component capability | System capability allocation |
 |---|---|
 | [CAP-SVC-INCIDENT-001](../components/svc-incident.md) | [CAP-045](capabilities.md#cap-045), [CAP-046](capabilities.md#cap-046), [CAP-057](capabilities.md#cap-057) |
-| [CAP-SVC-INCIDENT-002](../components/svc-incident.md) | [CAP-005](capabilities.md#cap-005), [CAP-046](capabilities.md#cap-046) |
-| [CAP-SVC-INCIDENT-003](../components/svc-incident.md) | [CAP-044](capabilities.md#cap-044), [CAP-046](capabilities.md#cap-046) |
-| [CAP-SVC-INCIDENT-004](../components/svc-incident.md) | [CAP-044](capabilities.md#cap-044), [CAP-046](capabilities.md#cap-046), [CAP-051](capabilities.md#cap-051) |
+| [CAP-SVC-INCIDENT-002](../components/svc-incident.md) | [CAP-046](capabilities.md#cap-046) |
+| [CAP-SVC-INCIDENT-003](../components/svc-incident.md) | [CAP-046](capabilities.md#cap-046) |
+| [CAP-SVC-INCIDENT-004](../components/svc-incident.md) | [CAP-046](capabilities.md#cap-046), [CAP-051](capabilities.md#cap-051) |
 | [CAP-SVC-INCIDENT-005](../components/svc-incident.md) | [CAP-046](capabilities.md#cap-046) |
 | [CAP-SVC-INCIDENT-006](../components/svc-incident.md) | [CAP-046](capabilities.md#cap-046), [CAP-051](capabilities.md#cap-051), [CAP-053](capabilities.md#cap-053), [CAP-055](capabilities.md#cap-055) |
 
@@ -415,7 +415,7 @@ capabilities whose mapping cell contains the system capability.
 | Component capability | System capability allocation |
 |---|---|
 | [CAP-SVC-PREG-001](../components/svc-preg.md) | [CAP-039](capabilities.md#cap-039), [CAP-040](capabilities.md#cap-040), [CAP-041](capabilities.md#cap-041) |
-| [CAP-SVC-PREG-002](../components/svc-preg.md) | [CAP-039](capabilities.md#cap-039), [CAP-041](capabilities.md#cap-041), [CAP-046](capabilities.md#cap-046) |
+| [CAP-SVC-PREG-002](../components/svc-preg.md) | [CAP-039](capabilities.md#cap-039), [CAP-041](capabilities.md#cap-041), [CAP-042](capabilities.md#cap-042) |
 | [CAP-SVC-PREG-003](../components/svc-preg.md) | [CAP-040](capabilities.md#cap-040), [CAP-041](capabilities.md#cap-041) |
 | [CAP-SVC-PREG-004](../components/svc-preg.md) | [CAP-039](capabilities.md#cap-039), [CAP-051](capabilities.md#cap-051) |
 
@@ -433,8 +433,8 @@ capabilities whose mapping cell contains the system capability.
 
 | Component capability | System capability allocation |
 |---|---|
-| [CAP-SVC-STATUS-001](../components/svc-status.md) | [CAP-005](capabilities.md#cap-005), [CAP-009](capabilities.md#cap-009), [CAP-011](capabilities.md#cap-011), [CAP-015](capabilities.md#cap-015), [CAP-042](capabilities.md#cap-042) |
-| [CAP-SVC-STATUS-002](../components/svc-status.md) | [CAP-010](capabilities.md#cap-010), [CAP-015](capabilities.md#cap-015), [CAP-018](capabilities.md#cap-018), [CAP-029](capabilities.md#cap-029), [CAP-036](capabilities.md#cap-036), [CAP-041](capabilities.md#cap-041), [CAP-042](capabilities.md#cap-042) |
+| [CAP-SVC-STATUS-001](../components/svc-status.md) | [CAP-003](capabilities.md#cap-003), [CAP-009](capabilities.md#cap-009), [CAP-011](capabilities.md#cap-011), [CAP-015](capabilities.md#cap-015), [CAP-042](capabilities.md#cap-042) |
+| [CAP-SVC-STATUS-002](../components/svc-status.md) | [CAP-003](capabilities.md#cap-003), [CAP-010](capabilities.md#cap-010), [CAP-015](capabilities.md#cap-015), [CAP-018](capabilities.md#cap-018), [CAP-029](capabilities.md#cap-029), [CAP-036](capabilities.md#cap-036), [CAP-041](capabilities.md#cap-041), [CAP-042](capabilities.md#cap-042) |
 | [CAP-SVC-STATUS-003](../components/svc-status.md) | [CAP-002](capabilities.md#cap-002), [CAP-009](capabilities.md#cap-009), [CAP-042](capabilities.md#cap-042) |
 | [CAP-SVC-STATUS-004](../components/svc-status.md) | [CAP-042](capabilities.md#cap-042), [CAP-049](capabilities.md#cap-049) |
 
@@ -442,11 +442,11 @@ capabilities whose mapping cell contains the system capability.
 
 | Component capability | System capability allocation |
 |---|---|
-| [CAP-SVC-TLOG-001](../components/svc-tlog.md) | [CAP-011](capabilities.md#cap-011), [CAP-035](capabilities.md#cap-035), [CAP-050](capabilities.md#cap-050), [CAP-057](capabilities.md#cap-057) |
-| [CAP-SVC-TLOG-002](../components/svc-tlog.md) | [CAP-035](capabilities.md#cap-035), [CAP-050](capabilities.md#cap-050) |
-| [CAP-SVC-TLOG-003](../components/svc-tlog.md) | [CAP-050](capabilities.md#cap-050) |
-| [CAP-SVC-TLOG-004](../components/svc-tlog.md) | [CAP-050](capabilities.md#cap-050), [CAP-053](capabilities.md#cap-053) |
-| [CAP-SVC-TLOG-005](../components/svc-tlog.md) | [CAP-050](capabilities.md#cap-050), [CAP-052](capabilities.md#cap-052) |
+| [CAP-SVC-TLOG-001](../components/svc-tlog.md) | [CAP-050](capabilities.md#cap-050), [CAP-052](capabilities.md#cap-052), [CAP-057](capabilities.md#cap-057) |
+| [CAP-SVC-TLOG-002](../components/svc-tlog.md) | [CAP-050](capabilities.md#cap-050), [CAP-052](capabilities.md#cap-052) |
+| [CAP-SVC-TLOG-003](../components/svc-tlog.md) | [CAP-050](capabilities.md#cap-050), [CAP-052](capabilities.md#cap-052) |
+| [CAP-SVC-TLOG-004](../components/svc-tlog.md) | [CAP-050](capabilities.md#cap-050), [CAP-052](capabilities.md#cap-052), [CAP-053](capabilities.md#cap-053) |
+| [CAP-SVC-TLOG-005](../components/svc-tlog.md) | [CAP-052](capabilities.md#cap-052) |
 
 #### [SVC-TRUST — Trust Publication](../components/svc-trust.md)
 
@@ -471,7 +471,7 @@ capabilities whose mapping cell contains the system capability.
 | Component capability | System capability allocation |
 |---|---|
 | [CAP-SVC-VERIFIER-001](../components/svc-verifier.md) | [CAP-016](capabilities.md#cap-016), [CAP-017](capabilities.md#cap-017), [CAP-019](capabilities.md#cap-019), [CAP-020](capabilities.md#cap-020), [CAP-021](capabilities.md#cap-021), [CAP-022](capabilities.md#cap-022), [CAP-023](capabilities.md#cap-023), [CAP-024](capabilities.md#cap-024), [CAP-025](capabilities.md#cap-025), [CAP-033](capabilities.md#cap-033) |
-| [CAP-SVC-VERIFIER-002](../components/svc-verifier.md) | [CAP-016](capabilities.md#cap-016), [CAP-018](capabilities.md#cap-018), [CAP-019](capabilities.md#cap-019), [CAP-036](capabilities.md#cap-036) |
+| [CAP-SVC-VERIFIER-002](../components/svc-verifier.md) | [CAP-016](capabilities.md#cap-016), [CAP-018](capabilities.md#cap-018), [CAP-019](capabilities.md#cap-019), [CAP-033](capabilities.md#cap-033), [CAP-036](capabilities.md#cap-036) |
 | [CAP-SVC-VERIFIER-003](../components/svc-verifier.md) | [CAP-018](capabilities.md#cap-018), [CAP-019](capabilities.md#cap-019), [CAP-036](capabilities.md#cap-036), [CAP-040](capabilities.md#cap-040), [CAP-041](capabilities.md#cap-041), [CAP-042](capabilities.md#cap-042) |
 | [CAP-SVC-VERIFIER-004](../components/svc-verifier.md) | [CAP-029](capabilities.md#cap-029) |
 | [CAP-SVC-VERIFIER-005](../components/svc-verifier.md) | [CAP-019](capabilities.md#cap-019), [CAP-051](capabilities.md#cap-051), [CAP-055](capabilities.md#cap-055), [CAP-057](capabilities.md#cap-057) |
@@ -481,10 +481,10 @@ capabilities whose mapping cell contains the system capability.
 
 | Component capability | System capability allocation |
 |---|---|
-| [CAP-SVC-WIT-001](../components/svc-wit.md) | [CAP-050](capabilities.md#cap-050) |
-| [CAP-SVC-WIT-002](../components/svc-wit.md) | [CAP-050](capabilities.md#cap-050), [CAP-051](capabilities.md#cap-051) |
-| [CAP-SVC-WIT-003](../components/svc-wit.md) | [CAP-050](capabilities.md#cap-050), [CAP-057](capabilities.md#cap-057) |
-| [CAP-SVC-WIT-004](../components/svc-wit.md) | [CAP-046](capabilities.md#cap-046), [CAP-050](capabilities.md#cap-050), [CAP-051](capabilities.md#cap-051) |
+| [CAP-SVC-WIT-001](../components/svc-wit.md) | [CAP-050](capabilities.md#cap-050), [CAP-052](capabilities.md#cap-052) |
+| [CAP-SVC-WIT-002](../components/svc-wit.md) | [CAP-050](capabilities.md#cap-050), [CAP-051](capabilities.md#cap-051), [CAP-052](capabilities.md#cap-052) |
+| [CAP-SVC-WIT-003](../components/svc-wit.md) | [CAP-050](capabilities.md#cap-050), [CAP-052](capabilities.md#cap-052), [CAP-057](capabilities.md#cap-057) |
+| [CAP-SVC-WIT-004](../components/svc-wit.md) | [CAP-046](capabilities.md#cap-046), [CAP-050](capabilities.md#cap-050), [CAP-051](capabilities.md#cap-051), [CAP-052](capabilities.md#cap-052) |
 
 #### [SVC-WP — Wallet Provider Control Plane](../components/svc-wp.md)
 
@@ -492,19 +492,19 @@ capabilities whose mapping cell contains the system capability.
 |---|---|
 | [CAP-SVC-WP-001](../components/svc-wp.md) | [CAP-002](capabilities.md#cap-002), [CAP-003](capabilities.md#cap-003), [CAP-004](capabilities.md#cap-004) |
 | [CAP-SVC-WP-002](../components/svc-wp.md) | [CAP-003](capabilities.md#cap-003), [CAP-005](capabilities.md#cap-005), [CAP-030](capabilities.md#cap-030), [CAP-034](capabilities.md#cap-034) |
-| [CAP-SVC-WP-003](../components/svc-wp.md) | [CAP-005](capabilities.md#cap-005), [CAP-042](capabilities.md#cap-042), [CAP-044](capabilities.md#cap-044) |
+| [CAP-SVC-WP-003](../components/svc-wp.md) | [CAP-003](capabilities.md#cap-003), [CAP-042](capabilities.md#cap-042), [CAP-044](capabilities.md#cap-044) |
 | [CAP-SVC-WP-004](../components/svc-wp.md) | [CAP-036](capabilities.md#cap-036), [CAP-043](capabilities.md#cap-043) |
 | [CAP-SVC-WP-005](../components/svc-wp.md) | [CAP-046](capabilities.md#cap-046) |
-| [CAP-SVC-WP-006](../components/svc-wp.md) | [CAP-050](capabilities.md#cap-050), [CAP-052](capabilities.md#cap-052) |
+| [CAP-SVC-WP-006](../components/svc-wp.md) | [CAP-050](capabilities.md#cap-050) |
 
 #### [SVC-WUS — Wallet Unit Services](../components/svc-wus.md)
 
 | Component capability | System capability allocation |
 |---|---|
 | [CAP-SVC-WUS-001](../components/svc-wus.md) | [CAP-002](capabilities.md#cap-002) |
-| [CAP-SVC-WUS-002](../components/svc-wus.md) | [CAP-002](capabilities.md#cap-002), [CAP-004](capabilities.md#cap-004), [CAP-042](capabilities.md#cap-042) |
-| [CAP-SVC-WUS-003](../components/svc-wus.md) | [CAP-005](capabilities.md#cap-005), [CAP-042](capabilities.md#cap-042), [CAP-044](capabilities.md#cap-044) |
-| [CAP-SVC-WUS-004](../components/svc-wus.md) | [CAP-002](capabilities.md#cap-002), [CAP-029](capabilities.md#cap-029), [CAP-030](capabilities.md#cap-030), [CAP-050](capabilities.md#cap-050), [CAP-053](capabilities.md#cap-053) |
+| [CAP-SVC-WUS-002](../components/svc-wus.md) | [CAP-002](capabilities.md#cap-002), [CAP-004](capabilities.md#cap-004), [CAP-042](capabilities.md#cap-042), [CAP-050](capabilities.md#cap-050) |
+| [CAP-SVC-WUS-003](../components/svc-wus.md) | [CAP-003](capabilities.md#cap-003), [CAP-005](capabilities.md#cap-005), [CAP-042](capabilities.md#cap-042), [CAP-044](capabilities.md#cap-044) |
+| [CAP-SVC-WUS-004](../components/svc-wus.md) | [CAP-002](capabilities.md#cap-002), [CAP-030](capabilities.md#cap-030), [CAP-050](capabilities.md#cap-050), [CAP-053](capabilities.md#cap-053) |
 
 ## Verification invariant
 

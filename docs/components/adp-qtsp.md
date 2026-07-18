@@ -25,8 +25,8 @@ effects remain distinct in every request, result and evidence record.
 |---|---|---|
 | `CAP-ADP-QTSP-001` | An exact-pinned provider capability and typed signature/seal/preservation profile is selected before use. | `WAL-011`, `WAL-021`, `WAL-035`, `SRV-032`, `ACC-009`, `ACC-037`, `ACC-060`, `ACC-061` |
 | `CAP-ADP-QTSP-002` | Enrollment, credential listing and lifecycle operations require explicit user/provider authority and preserve the natural-person versus legal-entity role. | `WAL-011`, `WAL-021`, `WAL-035`, `ACC-009`, `ACC-037`, `ACC-060` |
-| `CAP-ADP-QTSP-003` | DTBS/R, SAD/AER, entity/capacity context and one-time authorisation remain bound to one typed signature or seal transaction. | `WAL-012`, `WAL-027`, `WAL-035`, `ACC-010`, `ACC-037`, `ACC-060` |
-| `CAP-ADP-QTSP-004` | A signature, seal or preservation response becomes an idempotent, independently verifiable result and evidence reference. | `WAL-012`, `WAL-027`, `WAL-035`, `SRV-032`, `ACC-010`, `ACC-037`, `ACC-060`, `ACC-061` |
+| `CAP-ADP-QTSP-003` | DTBS/R, SAD/AER, entity/capacity context and one-time authorisation remain bound to one typed signature or seal transaction; when its typed `CAP-050` branch is enabled, this is the prepare-stage producer. | `WAL-012`, `WAL-027`, `WAL-035`, `SRV-018`, `ACC-010`, `ACC-011`, `ACC-037`, `ACC-060` |
+| `CAP-ADP-QTSP-004` | A signature, seal or preservation response becomes an idempotent, independently verifiable result and evidence reference; enabled QES/qseal transparency finalizes the exact result hash before success. | `WAL-012`, `WAL-027`, `WAL-035`, `SRV-018`, `SRV-032`, `ACC-010`, `ACC-011`, `ACC-037`, `ACC-060`, `ACC-061` |
 | `CAP-ADP-QTSP-005` | Suspension/revocation, preservation renewal/export and provider routing cannot weaken sole-control, qualification, retention or validation guarantees. | `WAL-011`, `WAL-021`, `WAL-035`, `SRV-032`, `ACC-009`, `ACC-037`, `ACC-060`, `ACC-061` |
 
 | Element ID | Element | Responsibility |
@@ -40,11 +40,11 @@ effects remain distinct in every request, result and evidence record.
 
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
-| `CTR-012` | `APP-* → ADP-QTSP ↔ EXT-QTSP` | `001`–`005` | Unknown capability, invalid/replayed authorization, hash mismatch, timeout or malformed receipt fails closed. |
-| `CTR-013` | wallet/signing flow → transparency service | `003`, `004` | Commitment publication cannot substitute for independent signature validation. |
-| `CTR-011` | signed result/evidence → `SVC-VAL` | `004` | Wallet success is withheld when independent validation is unavailable or fails. |
+| `CTR-012` | `APP-AND/APP-IOS → ADP-QTSP ↔ EXT-QTSP` | `001`–`005` | Unknown capability, invalid/replayed authorization, hash mismatch, timeout or malformed receipt fails closed. |
+| `CTR-013` | conditional typed QES/qseal flow → transparency service | `003`, `004` | Used only when the matching `CAP-050` event type is enabled; QES and qseal types cannot substitute for each other, and publication cannot substitute for independent validation. |
+| `CTR-011` | wallet → `SVC-VAL` with the signed result/evidence returned by this adapter | `004` | This adapter does not call or own `CTR-011`; Wallet success is withheld when independent validation is unavailable or fails. |
 | `CTR-015` | optional second channel via `ADP-NOTIF` | `004` | Disabled unless the governing decision and consent profile enable it. |
-| `CTR-041` | `ADP-QTSP/SVC-VAL/OPS-EVIDENCE ↔ EXT-QTSP` | `001`, `004`, `005` | Unknown qualification, failed renewal/validation or incomplete export prevents a preservation-success claim. |
+| `CTR-041` | `SVC-VAL/OPS-EVIDENCE ↔ ADP-QTSP ↔ EXT-QTSP` | `001`, `004`, `005` | `ADP-QTSP` is the sole external caller and provider-credential holder; unknown qualification, failed renewal/validation or incomplete export prevents a preservation-success claim. |
 
 ## State, data and trust
 
@@ -63,8 +63,11 @@ is bound to the same transaction and hash and cannot create a second signature.
 ## Deployment and operations
 
 Provider connectors have isolated credentials, rate/circuit limits and explicit
-regional routing. Sandbox and production identities, endpoints, evidence and
-status are never interchangeable.
+regional routing. Only this adapter's restricted-egress worker may call the
+qualified preservation provider; `SVC-VAL` and `OPS-EVIDENCE` exchange bounded
+requests/results or evidence references through `CTR-041` and have no provider
+credential or direct egress. Sandbox and production identities, endpoints,
+evidence and status are never interchangeable.
 
 ## Verification and traceability
 

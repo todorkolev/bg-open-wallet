@@ -36,7 +36,7 @@ features and are never routed through general support by default.
 
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
-| `CTR-016` | `APP-* → ADP-SUPPORT ↔ EXT-SUPPORT` | `001`–`005` | Invalid/malicious payload, rejection, outage or lost sync is explicit; queued is not accepted. |
+| `CTR-016` | `APP-AND/APP-IOS/APP-SELFCARE → ADP-SUPPORT ↔ EXT-SUPPORT` | `001`–`005` | Invalid/malicious payload, rejection, outage or lost sync is explicit; queued is not accepted. |
 | `CTR-034` | potential regulated incident → `SVC-INCIDENT` | `001`, `003`, `004` | The support adapter does not bypass incident assessment or call regulatory dispatch directly. |
 | `CTR-037`, `CTR-038` | `OPS-OBS`, `OPS-EVIDENCE` | all | Only allowlisted audit and protected evidence references leave the boundary. |
 

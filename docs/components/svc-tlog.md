@@ -7,27 +7,30 @@
 | Kind / ownership | append-only public commitment service / independent assurance boundary |
 | Target path / work package | `services/transparency-service/` / `WP-90` |
 | Specification status | `DRAFT` |
-| Governing decisions | `Q-08`, `Q-14`, `Q-17`, `Q-25` |
+| Governing decisions | `Q-17`, `Q-25`; `Q-08`/`Q-14` additionally for identity-adjacent event types |
 | Primary contract | `CTR-013`; witness boundary `CTR-014` |
 
 ## Purpose and boundary
 
-`SVC-TLOG` accepts allowlisted, privacy-reviewed commitments for wallet
-attestation, PID issuance, QES and release artefacts, then publishes signed
-append-only checkpoints and inclusion/consistency material.
+`SVC-TLOG` accepts allowlisted, privacy-reviewed commitments and publishes
+signed append-only checkpoints plus inclusion/consistency material. The
+`release` type is the enabled `CAP-052` supply-chain slice; wallet-attestation,
+PID and QES types are separate disabled-by-default `CAP-050` branches.
 
 - **Owns:** commitment idempotency, append-only ordering, exact-artifact
   finalization state and signed public checkpoints.
 - **Does not own:** raw artefacts, legal validity, identity-wide completeness,
   issuer/QTSP success, witness independence or certification decisions.
-- **Invariant:** accepted commitment is necessary but insufficient for producer
-  success; only `LOG_FINALIZED` bound to the exact artefact hash permits success.
+- **Invariant:** for each enabled event type, accepted commitment is necessary
+  but insufficient for producer success; only `LOG_FINALIZED` bound to the
+  exact artefact hash permits success. A configured schema does not enable an
+  identity-adjacent event type.
 
 ```mermaid
 flowchart LR
-    Producers[SVC-WP / SVC-WUS / SVC-PID / ADP-QTSP / CI] -->|CTR-013| TLOG[SVC-TLOG]
+    Producers["Core release controller / conditional identity producers"] -->|CTR-013| TLOG[SVC-TLOG]
     TLOG -->|CTR-014| WIT[SVC-WIT]
-    TLOG --> Public[Public checkpoints/proofs]
+    TLOG -->|CTR-014 read| Public[Auditors and public verifiers]
     TLOG --> EVID[OPS-EVIDENCE]
 ```
 
@@ -35,8 +38,8 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-SVC-TLOG-001` | privacy-reviewed commitment request | idempotent accepted/rejected result with opaque request correlation | `SRV-018` | `ACC-011`, `ACC-013`, `ACC-033` |
-| `CAP-SVC-TLOG-002` | exact artefact hash after acceptance | `LOG_FINALIZED`, `ABORTED_AFTER_COMMIT`, `FINALIZATION_PENDING` or `SECURITY_INCIDENT` without false success | `SRV-018` | `ACC-011` |
+| `CAP-SVC-TLOG-001` | privacy-reviewed identity request or core release-manifest request | idempotent accepted/rejected result with opaque request correlation | `SRV-018`, `SUP-001` | `ACC-011`, `ACC-013`, `ACC-014`, `ACC-033` |
+| `CAP-SVC-TLOG-002` | exact artefact hash after acceptance | `LOG_FINALIZED`, `ABORTED_AFTER_COMMIT`, `FINALIZATION_PENDING` or `SECURITY_INCIDENT` without false success | `SRV-018`, `SUP-001` | `ACC-011`, `ACC-014` |
 | `CAP-SVC-TLOG-003` | append/checkpoint interval | signed tree checkpoint, inclusion and consistency material | `SRV-018` | `ACC-011`, `ACC-012`, `ACC-014` |
 | `CAP-SVC-TLOG-004` | exact retry/recovery | same request/hash resumes without duplicate artefact/event; mismatch is terminal | `SRV-018`, `SRV-013` | `ACC-011`, `ACC-033`, `ACC-043` |
 | `CAP-SVC-TLOG-005` | release candidate | release manifest/provenance commitment has verified inclusion/checkpoint path | `SUP-001` | `ACC-014` |
@@ -54,7 +57,7 @@ flowchart LR
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
 | `CTR-013` | inbound/outbound | approved producers | `001`, `002`, `004`, `005` | invalid type/schema/privacy field rejected; hash conflict terminal |
-| `CTR-014` | outbound/read | `SVC-WIT` | `003` | witness outage is visible and cannot create false independent assurance |
+| `CTR-014` | outbound/read | `SVC-WIT`, peer witnesses, auditors and public verifiers | `003` | inconsistent/unavailable proof or witness outage is visible and cannot create false independent assurance |
 | `CTR-036` | bidirectional | `OPS-KEYS` | `003` | checkpoint signing failure prevents publication |
 | `CTR-037`, `CTR-038` | outbound | `OPS-OBS`, `OPS-EVIDENCE` | `004`, `005` | telemetry/evidence references contain no raw identity/artefact payload |
 
@@ -106,3 +109,6 @@ follow `J-22` without changing transparency semantics.
 - `OPEN`: linkability/DPIA classification, engine/profile, checkpoint cadence,
   retention, witness quorum and production hosting.
 - The allowlisted event set cannot grow without privacy, contract and threat review.
+- `release` readiness remains gated by `SUP-001`/`ACC-014` and Q-17 evidence;
+  its enabled scope does not close those readiness gates or activate
+  `CAP-050`.

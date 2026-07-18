@@ -7,7 +7,7 @@
 | Kind / ownership | authentic-source adapter / project-owned |
 | Target path / work package | `adapters/authentic-sources/` / `WP-40` |
 | Specification status | `DRAFT` |
-| Primary contract | `CTR-003`; generic-attestation extension `OPEN` |
+| Primary contract | `CTR-003` for separately approved PID and generic-attestation source profiles |
 
 ## Purpose and boundary
 
@@ -36,14 +36,14 @@ result and never becomes a new authentic source or long-term identity store.
 
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
-| `CTR-003` | `SVC-PID ↔ ADP-REG ↔ EXT-AUTH-SOURCE` | `001`–`005` | Unknown source/profile, stale metadata, ambiguous result or failed provenance blocks PID issuance. |
+| `CTR-003` | `SVC-PID/SVC-ATTEST ↔ ADP-REG ↔ EXT-AUTH-SOURCE` | `001`–`005` | Unknown source/profile, stale metadata, ambiguous result or failed provenance blocks the requesting issuer. |
 | `CTR-031` | `SVC-CATALOG → SVC-PID/SVC-ATTEST` | dependency only | The caller pins the exact catalogue/schema snapshot; the adapter must not bypass `SVC-CATALOG`. |
 | `CTR-035`, `CTR-037` | `OPS-IAM`, `OPS-OBS` | all | Missing workload authority fails closed; telemetry outside the allowlist is rejected. |
 
-Use of `ADP-REG` by `SVC-ATTEST` is architecturally intended by `SRV-021`, but
-the current controlled `CTR-003` direction names only `SVC-PID`. Extending or
-reusing that contract for generic attestations remains `OPEN` until the
-interface register and versioned schema explicitly include `SVC-ATTEST`.
+`CTR-003` names both issuer types, but does not make their authority, schema or
+source profiles interchangeable. Every generic-attestation use remains blocked
+until Q-22 selects a domain and its versioned source-specific contract is
+reviewed.
 
 ## State, data and trust
 
@@ -78,7 +78,7 @@ Primary coverage: `SRV-001`, `SRV-021`, `ACC-002`, `ACC-046`, `J-02`, `J-14`,
 ## Decisions, risks and deviations
 
 - `OPEN`: approve each authentic source, institutional authority, lawful
-  purpose, source profile and the `SVC-ATTEST` contract extension before use.
+  purpose and source/profile-specific `CTR-003` schema before use.
 - No source connector may infer issuer authority or replicate an authentic
   register merely because its transport has passed conformance tests.
 

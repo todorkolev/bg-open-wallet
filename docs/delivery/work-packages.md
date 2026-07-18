@@ -43,7 +43,7 @@ flowchart LR
     WP40[WP-40 PID and authentic sources]
     WP50[WP-50 RP registry and verifier]
     WP60[WP-60 Presentation, trust and status]
-    WP70[WP-70 QES and validation]
+    WP70["WP-70 Conditional QES/payment and validation"]
     WP80[WP-80 Recovery, migration, support and incidents]
     WP90[WP-90 Evidence, security and operations]
     WP99[WP-99 Integrated pilot release]
@@ -61,8 +61,12 @@ flowchart LR
     WP30 --> WP80
     WP20 --> WP80
     WP21 --> WP80
+    WP40 -->|issuer reissuance and provenance dependency| WP80
     WP40 --> WP60
     WP50 --> WP60
+    WP50 -->|payment-SCA RP/SDK dependency| WP70
+    WP60 -->|trust/status/representation dependency| WP70
+    WP50 -->|TS7 RP lookup dependency| WP80
     WP20 --> WP70
     WP21 --> WP70
     WP70 --> WP90
@@ -76,17 +80,26 @@ flowchart LR
 | ID | Резултат | Primary ownership | Основни gates |
 |---|---|---|---|
 | <a id="wp-00"></a>`WP-00` | exact-pinned baseline, linked-upstream governance, decomposition на coarse requirement groups, shared schemas, simulators и negative fixtures | `baseline/`, `scripts/`, `upstream/`, `packages/contracts/`, `packages/testkit/`, `packages/policy-model/`, `tools/conformance/` | M0; child-control traceability; contract review |
-| <a id="wp-10"></a>`WP-10` | възпроизводими build, CI, SBOM, provenance, runtime/edge foundation и platform backup/DR mechanics | `.github/`, `infra/platform/local/`, `infra/platform/staging/`, `infra/platform/pilot/`, `infra/platform/production/`, `infra/platform/edge/`, `infra/platform/backup-dr/`, `tools/sbom/`, `tools/provenance/` | V1; ACC-014/043/058; clean bootstrap; production zones remain blocked until Q-25 |
+| <a id="wp-10"></a>`WP-10` | възпроизводими build, CI, SBOM/licence/provenance, release-controller candidate inputs, runtime/edge foundation и platform backup/DR mechanics | `.github/`, `infra/platform/local/`, `infra/platform/staging/`, `infra/platform/pilot/`, `infra/platform/production/`, `infra/platform/edge/`, `infra/platform/backup-dr/`, `tools/sbom/`, `tools/provenance/` | V1; producer-side `SUP-001` inputs and ACC-043/058; clean bootstrap; full ACC-014 release inclusion/checkpoint/witness verdict remains WP-90/WP-99; production zones remain blocked until Q-25 |
 | <a id="wp-20"></a>`WP-20` | Android wallet shell, secure storage и общ wallet-domain contract | `apps/android-wallet/` | WAL requirements; platform security tests |
 | <a id="wp-21"></a>`WP-21` | iOS wallet shell, secure storage и общ wallet-domain contract | `apps/ios-wallet/` | WAL requirements; platform security tests |
-| <a id="wp-30"></a>`WP-30` | onboarding, optional Wallet Unit Service, wallet-unit activation, WUA/WIA/KA, lifecycle и validation mechanisms | `services/wallet-provider/`, `services/wallet-unit-services/` | ACC-001/008/011/039/044/056; Q-13/DEC-013 blocks the final multiple-unit pass; SVC-WUS remains disabled until its privacy/certification/degraded-mode gate; independent recovery authentication, LoA-High-certified WSCA/WSCD evidence and per-keystore KA/key-control matrix |
-| <a id="wp-40"></a>`WP-40` | canonical PID и generic attestations, authoritative-source/proofing/matching, issuance, activation и revocation | `services/pid-provider/`, `services/attestation-provider/`, `adapters/authentic-sources/`, `adapters/identity-proofing/`, `adapters/identity-matching/`, `integration/attestation/` | ACC-002/011/016/019/039/046/054/059; separately pinned rulebooks; orthogonal issuer/unit/activation lifecycle; proofing-negative/remediation, matching and QEAA gates |
+| <a id="wp-30"></a>`WP-30` | onboarding, optional Wallet Unit Service, wallet-unit activation, WUA/WIA/KA, lifecycle и validation mechanisms | `services/wallet-provider/`, `services/wallet-unit-services/` | ACC-001/008/039/044/056; ACC-011 only when the matching disabled-by-default `CAP-050` WUA type is enabled; Q-13/DEC-013 blocks the final multiple-unit pass; SVC-WUS remains disabled until its privacy/certification/degraded-mode gate; independent recovery authentication, LoA-High-certified WSCA/WSCD evidence and per-keystore KA/key-control matrix |
+| <a id="wp-40"></a>`WP-40` | canonical PID и generic attestations, authoritative-source/proofing/matching, issuance, activation и revocation | `services/pid-provider/`, `services/attestation-provider/`, `adapters/authentic-sources/`, `adapters/identity-proofing/`, `adapters/identity-matching/`, `integration/attestation/` | ACC-002/016/019/039/046/054/059; ACC-011 only when the matching disabled-by-default `CAP-050` PID type is enabled; separately pinned rulebooks; orthogonal issuer/unit/activation lifecycle; proofing-negative/remediation, matching and QEAA gates |
 | <a id="wp-50"></a>`WP-50` | RP/provider registration, TS2/TS11 catalogues, verifier backend/reference app/RP SDK, signed registry data и separate certificate-provider contracts | `apps/verifier/`, `services/verifier/`, `services/rp-registry/`, `services/provider-registry/`, `services/catalogue/`, `adapters/rp-access-ca/`, `adapters/rp-registration-ca/`, `adapters/provider-notifications/`, `packages/rp-sdk/`, `integration/verifier/`, `integration/provider-registry-catalogue/` | ACC-003/004/005/020/025/040/047/048/051/052/053; provider/registrar authority gates; CA keys remain outside registry custody |
 | <a id="wp-60"></a>`WP-60` | online/proximity/browser/W2W/combined/ZKP/representation presentation, local history, trust/status и pseudonyms | `services/trust-publication/`, `services/status-service/`, `integration/presentation/` | ACC-003–007/017/018/024/027/028/030/032/036/039/047/048/049/051; Q-26 blocks W2W completion; conditional capabilities require disabled-gate tests |
-| <a id="wp-70"></a>`WP-70` | explicit QES enrollment, typed qualified signature/seal authorisation, conditional qualified preservation, payment SCA, log-gated QTSP adapter и validation report | `adapters/qtsp/`, `adapters/payment-sca/`, `services/validation-service/`, `integration/qes/`, `integration/payment-sca/` | WAL-027/WAL-032/WAL-035, SRV-032; ACC-009/010/011/032/034/037/038/050/060/061; ACC-031 only if `DEC-011` enables it; DEC-020 AER, typed seal/mandate and `CTR-041` preservation gates plus pinned CSC/ETSI/TS12 profiles |
-| <a id="wp-80"></a>`WP-80` | independent self-care/lost-device recovery, migration/export, TS7 erasure, notifications, support/DPA и regulatory incident orchestration | `apps/selfcare-portal/`, `services/incident-orchestration/`, `adapters/notifications/`, `adapters/incident-notifications/`, `adapters/support-reporting/`, `integration/recovery-migration-incidents/` | ACC-008/019/022/023/044/045/055/057; Q-13 gates multi-unit recovery; ACC-031 only if DEC-011 enables it; Q-27 gates migration; authority decisions remain external |
-| <a id="wp-90"></a>`WP-90` | transparency/witness, production IAM/keys/observability/evidence assurance, threat models, privacy controls and recovery runbooks/tests | `services/transparency-service/`, `services/witness-service/`, `docs/evidence/artifacts/`, `docs/threat-models/`, `docs/data-inventories/`, `infra/iam/`, `infra/key-management/`, `infra/observability/`, `infra/evidence/`, `integration/control-plane/` | ACC-011–015/021/026/029/032/033/035/038/040–043/058; DPIA inputs; V7–V9; no universal admin/key/audit boundary; verifies `OPS-PLATFORM` restore without sharing path ownership |
+| <a id="wp-70"></a>`WP-70` | core validation report plus separately conditional QES enrollment/signature, qualified seal, qualified preservation and payment-SCA slices; QTSP transparency is independently conditional | `adapters/qtsp/`, `adapters/payment-sca/`, `services/validation-service/`, `integration/qes/`, `integration/payment-sca/` | WAL-027/WAL-032/WAL-035, SRV-032; ACC-009/010/032/034/037/038/050/060/061 only for selected domain profiles and otherwise their disabled/gate results; ACC-011 only when the matching disabled-by-default `CAP-050` QES/qseal type is enabled; ACC-031 only if `DEC-011` enables it; consumes WP-50 RP/payment-SCA and WP-60 trust/status/representation contracts; DEC-020 AER, typed seal/mandate and `CTR-041` preservation gates plus pinned CSC/ETSI/TS12 profiles |
+| <a id="wp-80"></a>`WP-80` | independent self-care/lost-device recovery, migration/export, TS7 erasure, notifications, support/DPA и regulatory incident orchestration | `apps/selfcare-portal/`, `services/incident-orchestration/`, `adapters/notifications/`, `adapters/incident-notifications/`, `adapters/support-reporting/`, `integration/recovery-migration-incidents/` | ACC-008/019/022/023/044/045/055/057; consumes WP-40 issuer-owned reissuance/provenance contracts without taking PID/EAA issuance ownership; Q-13 gates multi-unit recovery; ACC-031 only if DEC-011 enables it; Q-27 gates migration; authority decisions remain external |
+| <a id="wp-90"></a>`WP-90` | core release transparency/witness gate, production IAM/keys/observability/evidence assurance, threat models, privacy controls and recovery runbooks/tests; identity-adjacent transparency types remain conditional | `services/transparency-service/`, `services/witness-service/`, `docs/evidence/artifacts/`, `docs/threat-models/`, `docs/data-inventories/`, `infra/iam/`, `infra/key-management/`, `infra/observability/`, `infra/evidence/`, `integration/control-plane/` | full ACC-012/014 release checkpoint/witness evidence; ACC-011/013 only for enabled identity-adjacent `CAP-050` types; ACC-015/021/026/029/032/033/035/038/040–043/058; DPIA inputs; V7–V9; no universal admin/key/audit boundary; verifies `OPS-PLATFORM` restore without sharing path ownership |
 | <a id="wp-99"></a>`WP-99` | интегриран release candidate и handoff pack | `integration/release/`; без component ownership | всички приложими `ACC-001`–`ACC-061`; conditional/future capability има disabled/gate test; independent review |
+
+`WP-10 → WP-90 → WP-99` is intentionally acyclic. `WP-10` owns the build and
+release-controller producer mechanics and emits an exact candidate manifest,
+SBOM/licence/provenance and evidence references. `WP-90` independently supplies
+the `SVC-TLOG`/`SVC-WIT` inclusion, checkpoint and witness gate required by
+`ACC-014`; it does not rebuild or promote the candidate. `WP-99` consumes both
+outcomes and performs the integrated distribution/handoff decision. Likewise,
+`WP-30`, `WP-40` and `WP-70` do not depend on transparency unless their
+separately gated `CAP-050` event type is enabled.
 
 Таблицата описва бъдещи target paths. Текущото repository съдържа документация
 и upstream gitlinks; създаването на implementation repositories/directories се
@@ -131,14 +144,13 @@ path.
 - deployment profile;
 - current status и known deviations.
 
-Задължителните component files са:
+Общите задължителни component files са:
 
 ```text
 README.md
 COMPONENT.yaml
 CHANGELOG.md
 LICENSE / NOTICE
-api/openapi.yaml или api/asyncapi.yaml
 SECURITY.md
 THREAT_MODEL.md
 data-inventory.yaml
@@ -146,6 +158,21 @@ VERIFICATION.md
 adr/
 tests/
 ```
+
+Interface artefact-ът е **kind-specific**, а не фиктивен универсален API файл:
+
+| Component kind | Задължителен interface/source artefact, когато е приложим |
+|---|---|
+| HTTP/gRPC service или adapter | reviewed `api/openapi.yaml`, protobuf/service definition или exact external-profile binding |
+| event producer/consumer | `api/asyncapi.yaml` и/или versioned event JSON Schema |
+| mobile/web application | protocol/client bindings, deep-link/intent/reader and OS/WSCA/WSCD manifest; не се изисква несъществуващ server OpenAPI |
+| shared package/SDK | package manifest, exported API/type/schema sources, compatibility and consumer fixtures |
+| platform/operations component | infrastructure-module interface, policy/configuration schemas, runbook and health/reconciliation contract |
+| pure UI/reference tool | navigation/input/output and external-boundary contract plus deterministic test fixtures |
+
+Всеки declared `CTR-*` трябва да сочи точния kind-specific artefact и version;
+ако component няма network/event interface, `COMPONENT.yaml` записва `none` с
+обосновка вместо празен `openapi.yaml`/`asyncapi.yaml`.
 
 Целевите component paths и default stacks са в
 [Architecture](../architecture/README.md#целева-workspace-структура), а shared interface

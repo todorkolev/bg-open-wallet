@@ -4,95 +4,116 @@
 
 | Field | Value |
 |---|---|
-| Kind / ownership | payment-SCA adapter / project-owned |
+| Kind / ownership | payment-sector connector / project-owned |
 | Target path / work package | `adapters/payment-sca/` / `WP-70` |
 | Specification status | `DRAFT` |
 | Primary contract | `CTR-033` |
 
 ## Purpose and boundary
 
-`ADP-SCA` connects the Wallet Unit to an approved payment/account-servicing
-provider and supplies factor evidence plus transaction binding in support of
-Strong Customer Authentication. It is not the QES Signature Creation
-Application, does not initiate or execute a payment and does not determine
-whether SCA is legally required, exempted or compliant; that determination
-remains with the applicable PSP under the approved actor/scheme profile.
+`ADP-SCA` connects an approved ASPSP/PSP or payment RP to the project verifier
+stack. It normalises provider identity, rulebook/profile, request delivery and
+any later payment-network acknowledgement. It is **not** the Wallet Unit factor
+engine, an SCA Attestation Provider, a generic project Attestation Provider, a
+QES Signature Creation Application or a payment processor.
+
+The ASPSP/PSP Attestation Provider issues the SCA Attestation directly to the
+Wallet Unit through the approved external-issuer profile (`CTR-039`). At
+authentication time the wallet returns an OID4VP/HAIP presentation; that
+response is the SCA authentication result. Any later PSP decision to accept,
+reject, exempt, initiate or settle a payment remains a distinct external state.
 
 ## Capabilities and internal elements
 
 | Capability ID | Observable result | Controlled coverage |
 |---|---|---|
-| `CAP-ADP-SCA-001` | RP/provider identity, purpose and payment-SCA capability validate under the pinned profile. | `WAL-032`, `SRV-031`, `ACC-050` |
-| `CAP-ADP-SCA-002` | Exact amount/currency, payee `name` plus payment-system `id`, and transaction context are parsed, canonically rendered and displayed without substitution. | `WAL-032`, `SRV-031`, `ACC-050` |
-| `CAP-ADP-SCA-003` | At least two evidence-backed factors from distinct knowledge/possession/inherence categories are applied; their boundaries provide compromise isolation and protect authentication-data confidentiality. | `WAL-032`, `SRV-031`, `ACC-050` |
-| `CAP-ADP-SCA-004` | A single-use authenticated result is cryptographically bound to the exact displayed amount and payee, transaction identifier and authorised audience. | `WAL-032`, `SRV-031`, `ACC-050` |
-| `CAP-ADP-SCA-005` | Cancellation, expiry, retry and challenge status remain explicit and replay-safe. | `WAL-032`, `SRV-031`, `ACC-050` |
+| `CAP-ADP-SCA-001` | ASPSP Attestation Provider/payment-RP identity, role, trust/status, endpoint and exact SCA Attestation Rulebook validate. | `WAL-032`, `SRV-031`, `ACC-050` |
+| `CAP-ADP-SCA-002` | Connector passes a JAR-capable encrypted/signed OID4VP request with the SCA category, type metadata, disclosure policy and transaction schema context intact; it cannot replace wallet-side verification. | `WAL-032`, `SRV-031`, `ACC-050` |
+| `CAP-ADP-SCA-003` | All four TS12 basic transaction types remain type/schema/version explicit and exact renderable payload is preserved without substitution. | `WAL-032`, `SRV-031`, `ACC-050` |
+| `CAP-ADP-SCA-004` | Verifier-side result accepts only a holder-bound SD-JWT VC presentation with fresh unique KB-JWT `jti`, exact `response_mode`, `aud`, `nonce`, transaction hash and at least two distinct `amr` categories. | `WAL-032`, `SRV-031`, `ACC-050` |
+| `CAP-ADP-SCA-005` | SCA presentation result, provider acknowledgement and payment outcome have separate idempotent states; cancellation, expiry and replay never upgrade to success. | `WAL-032`, `SRV-031`, `ACC-050` |
 
 | Element ID | Element | Responsibility |
 |---|---|---|
-| `ELM-ADP-SCA-001` | Provider/profile verifier | Validates provider, RP, purpose, endpoint and capability metadata. |
-| `ELM-ADP-SCA-002` | Transaction binding engine | Canonicalises WYSIWYS fields and binds device/user proof. |
-| `ELM-ADP-SCA-003` | Challenge/result broker | Tracks idempotent challenge lifecycle and authenticated result. |
-| `ELM-ADP-SCA-004` | Factor-policy validator | Validates distinct factor categories, approved independence boundaries and confidentiality-safe evidence without receiving factor secrets. |
+| `ELM-ADP-SCA-001` | Actor/rulebook verifier | Validates provider/RP identity, role, trust/status, endpoint and pinned SCA Attestation Rulebook. |
+| `ELM-ADP-SCA-002` | Request connector | Preserves signed/encrypted OID4VP request, category/type/schema and disclosure-policy context. |
+| `ELM-ADP-SCA-003` | Result verifier bridge | Carries the response to `SVC-VERIFIER`/`PKG-RP-SDK` and preserves stable verification findings. |
+| `ELM-ADP-SCA-004` | Outcome separator | Keeps SCA authentication, external PSP acknowledgement and payment acceptance/settlement as different states. |
 
 ## Interfaces and dependencies
 
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
-| `CTR-033` | `APP-AND/APP-IOS ↔ ADP-SCA ↔ EXT-PAYMENT` | `001`–`005` | Altered, replayed, expired, wrong-audience, downgraded or unbound result fails closed. |
-| `CTR-035`–`CTR-037` | platform identity, keys and audit | `001`, `003`–`005` | Missing authority/key or disallowed telemetry blocks processing; no payment credential enters shared logs. |
+| `CTR-039` | `EXT-PAYMENT ASPSP Attestation Provider ↔ APP-AND/APP-IOS` | external prerequisite, not adapter issuance | Unknown issuer/rulebook/qualification/status yields no usable SCA Attestation. |
+| `CTR-033` | `EXT-PAYMENT ↔ ADP-SCA/PKG-RP-SDK/SVC-VERIFIER ↔ APP-AND/APP-IOS` | `001`–`005` | Category/type/schema/disclosure/signature/encryption/binding/replay failure is terminal for the request. |
+| `CTR-027` | `EXT-PAYMENT payment RP ↔ PKG-RP-SDK ↔ SVC-VERIFIER` | `002`–`004` | Invalid RP session, request/result binding or callback state fails closed. |
+| `CTR-028` | `SVC-VERIFIER → SVC-TRUST/SVC-STATUS/SVC-VAL` | `001`, `004` | Missing, stale or inconsistent trust/status/validation policy fails closed. |
+| `CTR-035`–`CTR-037` | platform identity, keys and audit | `001`, `002`, `005` | Missing authority/key or disallowed telemetry blocks processing; no attestation/payment payload enters generic logs. |
 
 ## State, data and trust
 
-Processes transaction ID, exact amount, currency, exact payee, expiry,
-challenge, factor-category/evidence references and result. Factor secrets and
-raw authentication data never enter the adapter, logs or evidence export. It
-trusts only registered RPs, approved payment providers and pinned signing/status
-material. SCA-support evidence is purpose- and audience-bound and cannot be
-replayed for QES or another payment.
+The adapter stores only bounded connector/session references, actor/profile
+versions, request/response digests and external acknowledgement state. The
+Wallet Unit retains the SCA Attestation and performs user authentication.
+`SVC-VERIFIER` owns the RP presentation session; external actors own account,
+fraud and payment state. Factor secrets, raw authentication data, account
+credentials, full attestations and account/payment history never enter adapter
+storage, telemetry or evidence exports.
+
+Trust is pinned separately for the ASPSP Attestation Provider, payment RP,
+attestation type/rulebook, credential status, request-signing/encryption keys
+and OID4VP response verification. Project `SVC-ATTEST` authority is not reused.
 
 ## Security, privacy and failure handling
 
-Transaction-data mismatch, changed amount/payee, replay, expired challenge,
-missing or duplicate factor category, unproved independence boundary, known
-factor compromise, authentication-data disclosure, unknown RP/provider,
-device-integrity failure or provider outage fail closed. Compromise of one
-factor boundary must not yield or authorize the other factor. User cancellation
-is terminal for that challenge and is not retried silently.
+Wrong SCA category, undeclared transaction type/schema, failed disclosure
+policy, invalid signed request, unsupported encrypted request, changed renderable
+payload, expired request, wrong `aud`/`nonce`/`response_mode`, duplicate `jti`,
+missing or duplicate `amr` category, invalid holder binding and provider
+downgrade fail closed. An unsigned request follows the explicit TS12 warning and
+separate-confirmation branch; it is never silently treated as signed.
+
+The runtime may verify distinct `amr` categories but does not receive factor
+secrets. Factor independence, compromise isolation and authentication-data
+confidentiality are established by the approved wallet/device profile and
+negative conformance evidence. User cancellation is terminal for that request.
 
 ## Deployment and operations
 
-Provider connectors are separately configured and disabled until regulatory,
-scheme and conformance profiles are approved. Sensitive data retention and
-fraud-monitoring boundaries require an explicit controller/processor map.
+Provider connectors are separately configured and disabled until actor,
+rulebook, trust/status, privacy, sectoral and conformance profiles are approved.
+Sensitive-data retention and fraud/incident boundaries require an explicit
+controller/processor map. Connector outage cannot create an offline queued
+authorization for a later or changed transaction.
 
 ## Verification and traceability
 
-Tests cover two distinct factor categories, bidirectional single-factor
-compromise isolation, authentication-data confidentiality, exact amount/payee
-dynamic linking, WYSIWYS, replay/substitution, cancellation, cross-device flow,
-provider outage, wrong audience and proof that no payment is executed by the
-adapter. Evidence is labelled as SCA support and never as the PSP's regulatory
-determination.
+Tests cover external SCA Attestation issuance, exact category/type metadata,
+embedded disclosure policy, valid/invalid/unsigned signed-request branches,
+JAR-encrypted request support, each of the four built-in transaction schemas,
+canonical rendering and exact consent. Response tests cover holder binding,
+fresh `jti`, `response_mode`, `aud`, `nonce`, transaction hash and two distinct
+`amr` categories, plus compromise-isolation/confidentiality evidence. Negative
+fixtures cover altered payment amount/payee and non-payment payloads, replay,
+downgrade, cancellation, wrong actor and provider outage. They also prove that
+the OID4VP result is not silently upgraded to PSP/payment acceptance.
 
 Primary coverage: `WAL-032`, `SRV-031`, `ACC-050`, `J-17` and `CTR-033`.
 
 ## Decisions, risks and deviations
 
-- `OPEN`: approve the payment-sector legal actor, TS12/scheme profile,
-  provider, cryptographic proof, retention and fraud-monitoring boundary.
-- The adapter authenticates a payment transaction only; it neither initiates
-  nor executes a payment and must not be presented as a QES SCA.
-- The applicable PSP retains the decisions on SCA applicability, exemptions,
-  transaction acceptance and PSD2/RTS compliance; adapter evidence cannot make
-  those decisions automatically.
+- `OPEN`: approve the ASPSP Attestation Provider/payment-RP actors, exact TS12
+  and SCA Attestation Rulebook pins, trust/status, external issuance,
+  cryptographic profile, retention and fraud boundary.
+- The applicable PSP retains SCA applicability, exemption, payment acceptance
+  and PSD2/RTS compliance decisions.
 - `LAW-EU-023` and `LAW-EU-024` are `NOT_ASSESSED` candidate mappings, not a
   compliance verdict or actor allocation.
 
 ## Upstream references
 
-- [TS12 v1.0.1 at the observed standards pin](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/b53874f1477a76f00a91c87cfd3f18abea572e65/docs/technical-specifications/ts12-electronic-payments-SCA-implementation-with-wallet.md)
-- [TS12 payment data-model schema at the same pin](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/b53874f1477a76f00a91c87cfd3f18abea572e65/docs/technical-specifications/api/ts12-urn-eudi-sca-payment-1-data-model.json)
-- [Testing application transaction-data scenario](../../upstream/eu-digital-identity-wallet/eudi-doc-testing-application)
+- [TS12 v1.0.1 at the locally recorded gitlink](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/b53874f1477a76f00a91c87cfd3f18abea572e65/docs/technical-specifications/ts12-electronic-payments-SCA-implementation-with-wallet.md)
+- [TS12 payment schema at the same gitlink](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/b53874f1477a76f00a91c87cfd3f18abea572e65/docs/technical-specifications/api/ts12-urn-eudi-sca-payment-1-data-model.json)
+- [Testing application at the locally recorded gitlink](https://github.com/eu-digital-identity-wallet/eudi-doc-testing-application/tree/142ffed5d41f57fc42d6ab245c208e58df76eaa2)
 
-No direct production payment adapter is available upstream.
+No direct production payment adapter is available in the linked upstream code.

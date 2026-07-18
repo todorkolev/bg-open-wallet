@@ -8,13 +8,15 @@
 | Target path / work package | `services/trust-publication/` / `WP-60` |
 | Specification status | `DRAFT` |
 | Governing decisions | `Q-01`, `Q-02`, `Q-12`, `Q-14`, `Q-17` |
-| Primary contract | `CTR-009`; planned consumer aggregation through `CTR-028` |
+| Primary contract | `CTR-009`; provider/catalogue inputs `CTR-040`/`CTR-031`; consumer aggregation through `CTR-028` |
 
 ## Purpose and boundary
 
 `SVC-TRUST` validates signed/versioned Commission and national trust artefacts
 and publishes only the national/project mirror or notification data permitted by
-the approved actor scope.
+the approved actor scope. External retrieval is owned by a separately deployed,
+restricted-egress source-ingestion worker inside this component; the archive,
+validator and read API have no direct external egress.
 
 - **Owns:** ingestion validation, version/history archive and actor-scoped read view.
 - **Does not own:** Commission publication duties, certification/qualification
@@ -23,7 +25,10 @@ the approved actor scope.
 
 ```mermaid
 flowchart LR
-    EU[Commission/national trust sources] -->|CTR-009| TRUST[SVC-TRUST]
+    EU[Commission/national trust sources] -->|CTR-009| FETCH[Restricted source-ingestion worker]
+    FETCH --> TRUST[SVC-TRUST validator/archive]
+    PREG[SVC-PREG] -->|CTR-040 provider projection| TRUST
+    CAT[SVC-CATALOG] -->|CTR-031 rulebook/schema snapshot| TRUST
     TRUST --> Wallet[Wallet apps]
     TRUST --> VER[SVC-VERIFIER]
     TRUST --> VAL[SVC-VAL]
@@ -35,7 +40,7 @@ flowchart LR
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
 | `CAP-SVC-TRUST-001` | source artefact/history update | signature, version, actor and freshness are validated before acceptance | `SRV-009` | `ACC-030`, `ACC-032` |
-| `CAP-SVC-TRUST-002` | accepted national/project artefact | immutable archived version and actor-scoped publication view | `SRV-009` | `ACC-014`, `ACC-032` |
+| `CAP-SVC-TRUST-002` | accepted national/project artefact | immutable archived version and actor-scoped publication view | `SRV-009` | `ACC-032` |
 | `CAP-SVC-TRUST-003` | wallet/attestation/verifier consumer query | signed/current-or-explicitly-stale trust result without user tracking | `SRV-009`, `SRV-021`, `SRV-022`, `DAT-001` | `ACC-013`, `ACC-030`, `ACC-032`, `ACC-046`, `ACC-047` |
 | `CAP-SVC-TRUST-004` | invalid/conflicting source | quarantine, alert and evidence reference; previous valid view is not silently replaced | `SEC-001`, `OPS-001` | `ACC-035`, `ACC-043` |
 
@@ -50,8 +55,10 @@ flowchart LR
 
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
-| `CTR-009` | inbound/outbound | EU/national sources and consumers | all | invalid source quarantined; stale/unknown explicit |
-| `CTR-028` | outbound/read | `SVC-VERIFIER` | `003` | unavailable trust is not valid trust |
+| `CTR-009` | ingest/read | EU/national sources through `ELM-SVC-TRUST-001`; approved consumers through `ELM-SVC-TRUST-004` | all | invalid source quarantined; stale/unknown explicit; read/API workloads never fall back to direct source egress |
+| `CTR-031` | inbound/read | `SVC-CATALOG` | `001`, `003`, `004` | unknown, stale or conflicting rulebook/schema snapshot cannot become trusted input |
+| `CTR-040` | inbound/read | `SVC-PREG` | `001`–`004` | withdrawn, role-conflicting or stale provider projection is explicit and never becomes a qualification inference |
+| `CTR-028` | outbound/read | `SVC-VERIFIER`; `APP-VERIFIER` only for approved exact-version signed cache/local-projection reads | `003` | unavailable, stale or cache-policy-invalid trust is not valid trust and cannot be labelled online-fresh |
 | `CTR-036` | bidirectional | `OPS-KEYS` | `002`, `003` | signing failure prevents new publication |
 | `CTR-038` | outbound | `OPS-EVIDENCE` | `002`, `004` | evidence outage does not rewrite trust history |
 
@@ -69,17 +76,20 @@ flowchart LR
   confusion and unreviewed trust-anchor injection.
 - No user-specific query tracking or response variation that creates a usage graph.
 - Source outage follows explicit stale/unknown policy; it never fabricates freshness.
+- Only `ELM-SVC-TRUST-001` receives an external-egress identity and source
+  allowlist. Validator, archive and read workloads cannot inherit its credentials.
 
 ## Deployment and operations
 
 | Deployment unit | Exposure | Scale/HA | Health/SLO | Backup/upgrade |
 |---|---|---|---|---|
-| fetch/validate workers, archive and read API | restricted source ingress/public or ecosystem read | multi-zone read API; isolated validators | source age/validation/propagation targets `OPEN` | immutable archive restore and publication-key rotation |
+| source-ingestion worker (`ELM-SVC-TRUST-001`) | no public ingress; allowlisted external egress | isolated scheduler/worker identity | source age/retrieval target `OPEN` | exact-pinned source configuration and credential rotation |
+| validator, archive and read API (`ELM-SVC-TRUST-002`–`004`) | private core plus public/ecosystem read; no direct external egress | multi-zone read API; isolated validators | validation/propagation targets `OPEN` | immutable archive restore and publication-key rotation |
 
 ## Verification and traceability
 
 Primary coverage: `SRV-009`, consumer paths in `SRV-021`/`SRV-022`,
-cross-cutting controls and `ACC-013`, `ACC-014`, `ACC-030`, `ACC-032`,
+cross-cutting controls and `ACC-013`, `ACC-030`, `ACC-032`,
 `ACC-035`, `ACC-038`, `ACC-041`, `ACC-043`, `ACC-046`, `ACC-047`.
 Relevant end-to-end views are `J-14` and `J-16`.
 

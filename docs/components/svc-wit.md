@@ -7,7 +7,7 @@
 | Kind / ownership | independent transparency witness / organizationally separate operator |
 | Target path / work package | `services/witness-service/` / `WP-90` |
 | Specification status | `DRAFT` |
-| Governing decisions | `Q-08`, `Q-14`, `Q-17`, `Q-25` |
+| Governing decisions | `Q-17`, `Q-25`; `Q-08`/`Q-14` additionally for identity-adjacent event types |
 | Primary contract | `CTR-014` |
 
 ## Purpose and boundary
@@ -25,8 +25,9 @@ archives/co-signs accepted checkpoints and exchanges gossip to expose split view
 ```mermaid
 flowchart LR
     TLOG[SVC-TLOG] -->|CTR-014| WIT[SVC-WIT]
-    WIT --> Peer[Independent witness/gossip peers]
-    WIT --> Auditor[Auditors and release verification]
+    WIT <-->|CTR-014 gossip| Peer[Independent witness/gossip peers]
+    WIT -->|CTR-014 proofs/findings| Auditor[Auditors and public verifiers]
+    WIT -->|CTR-014 split-view finding| INC[SVC-INCIDENT]
     WIT --> EVID[OPS-EVIDENCE]
 ```
 
@@ -50,7 +51,7 @@ flowchart LR
 
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
-| `CTR-014` | read/bidirectional | `SVC-TLOG`, peer witnesses, auditors | all | invalid/inconsistent/unavailable remains explicit; no co-signature |
+| `CTR-014` | read checkpoints/proofs; bidirectional peer gossip; outbound verification/finding material | `SVC-TLOG`, peer witnesses, auditors, public verifiers and `SVC-INCIDENT` | all | invalid/inconsistent/unavailable or untrusted witness remains explicit; a verifiable split-view finding is delivered to incident orchestration without user/event identity enrichment; no co-signature or false independent-assurance claim |
 | `CTR-036` | bidirectional | independently governed `OPS-KEYS` boundary | `002`, `004` | key failure prevents co-signing, not consistency detection |
 | `CTR-037`, `CTR-038` | outbound | `OPS-OBS`, `OPS-EVIDENCE` | `004` | finding preserved without user/event identity enrichment |
 

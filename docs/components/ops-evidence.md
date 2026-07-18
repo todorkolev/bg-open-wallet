@@ -37,7 +37,7 @@ permit application components to dump arbitrary runtime/business data.
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
 | `CTR-038` | ingest/read | CI, components and review processes | `001`–`005` | unknown producer, digest mismatch, unsafe URI or retention conflict rejects the action or records visible pending state |
-| `CTR-041` | bounded evidence refs/read | `ADP-QTSP`, `SVC-VAL`, external qualified preservation service | `002`, `004`, `005` | missing qualification, validation or export proof remains explicit and cannot become a qualified-preservation claim |
+| `CTR-041` | bounded evidence refs/read | `ADP-QTSP`, `SVC-VAL` | `002`, `004`, `005` | missing qualification, validation or export proof remains explicit and cannot become a qualified-preservation claim; this repository never calls the external qualified service directly |
 
 `PKG-TESTKIT` and release pipelines produce signed result manifests.
 Traceability stores immutable evidence URIs/status, while this component owns

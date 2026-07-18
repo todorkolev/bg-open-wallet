@@ -36,7 +36,7 @@ certificates and from the authoritative online registry.
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
 | `CTR-007` | `SVC-RPREG ↔ ADP-RP-REGCERT-CA ↔ EXT-RP-REGCERT-CA` | `001`–`005` | Invalid, mismatched, revoked, stale or unavailable material never becomes valid. |
-| `CTR-007` | signed/status artefacts → `APP-*/SVC-VERIFIER` | `003`–`005` | Consumers validate locally; no transaction lookup or usage signal is sent to the adapter/provider. |
+| `CTR-007` | signed/status artefacts → `APP-AND/APP-IOS/APP-VERIFIER/SVC-VERIFIER` | `003`–`005` | Consumers validate locally; no transaction lookup or usage signal is sent to the adapter/provider. |
 | `CTR-019`, `CTR-035`–`CTR-037` | `PKG-POLICY`, platform controls | all | Unknown comparison policy, unauthorised lifecycle calls, signing failure or disallowed telemetry fail closed. |
 
 ## State, data and trust

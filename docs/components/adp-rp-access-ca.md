@@ -37,7 +37,7 @@ merging certificate trust with RP registration policy.
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
 | `CTR-006` | `SVC-RPREG ↔ ADP-RP-ACCESS-CA ↔ EXT-RP-ACCESS-CA` | `001`–`005` | Invalid, revoked, unknown, stale or unavailable CA status never produces a valid artefact. |
-| `CTR-006` | signed/status artefacts → `APP-*/SVC-VERIFIER` | `003`–`005` | Wallet/verifier validates locally and fails closed; no per-presentation query or RP-use signal is sent to the adapter/CA. |
+| `CTR-006` | signed/status artefacts → `APP-AND/APP-IOS/APP-VERIFIER/SVC-VERIFIER` | `003`–`005` | Wallet/verifier validates locally and fails closed; no per-presentation query or RP-use signal is sent to the adapter/CA. |
 | `CTR-035`–`CTR-037` | `OPS-IAM`, `OPS-KEYS`, `OPS-OBS` | all | Unauthorised lifecycle calls, failed signing or disallowed telemetry are rejected. |
 
 ## State, data and trust

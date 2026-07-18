@@ -11,6 +11,17 @@ scheme owners govern attribute and attestation entries, Rulebooks, schemas and
 verification-service discovery. The project is a consumer and, only if mandated,
 an authorised change requester.
 
+## Contract boundary
+
+Only `SVC-CATALOG` ingests from or submits an approved change request to this
+external integration under `CTR-031`. `APP-AND`, `APP-IOS`, `SVC-PID`,
+`SVC-ATTEST`, `SVC-VERIFIER`, `SVC-RPREG`, `SVC-PREG`, `SVC-TRUST` and
+`SVC-VAL` consume its validated, versioned project projection; they do not call
+`EXT-TS11` directly.
+For `SVC-PREG`, the dependency is limited to exact provider-role/profile
+catalogue input; it cannot turn a catalogue entry into registration,
+qualification or certification authority.
+
 ## Onboarding
 
 Pin TS11/OOTS/ETSI 119 478 interfaces, catalogue/discovery locations, schema and
