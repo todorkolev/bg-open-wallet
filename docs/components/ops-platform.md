@@ -26,7 +26,7 @@ components with explicit contracts.
 | `CAP-OPS-PLATFORM-002` | approved workload manifest | workload, service and network policies reach a declared healthy state | `OPS-001`, `SRV-030` | `ACC-043`, `ACC-058` |
 | `CAP-OPS-PLATFORM-003` | approved exposure/egress policy | gateway, WAF, rate, DDoS/CDN and egress controls enforce the policy | `OPS-001`, `SRV-030` | `ACC-043`, `ACC-058` |
 | `CAP-OPS-PLATFORM-004` | component data-service declaration | relational, object, cache or queue service is bound to a classification-aware profile | `OPS-001`, `SRV-030` | `ACC-043`, `ACC-058` |
-| `CAP-OPS-PLATFORM-005` | approved source/build inputs, release request or continuity action | reproducible build inputs, SBOM/licence/provenance, signed release/update manifest, transparency finalization and distribution/deploy/rollback/backup/DR outcome remain linked to the exact candidate | `OPS-001`, `SUP-001`, `SRV-030` | `ACC-014`, `ACC-043`, `ACC-058` |
+| `CAP-OPS-PLATFORM-005` | approved source/build inputs, release request or continuity action | source/licence disposition, reproducible build inputs, SBOM/licence/provenance, signed release/update manifest, transparency finalization and distribution/deploy/rollback/backup/DR outcome remain linked to the exact candidate | `GOV-001`, `OPS-001`, `SUP-001`, `SRV-030` | `ACC-014`, `ACC-015`, `ACC-026`, `ACC-043`, `ACC-058` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
@@ -82,8 +82,8 @@ transparency finalization, distribution gate, policy-as-code, network isolation,
 load/soak, chaos/failover, backup/restore, incompatible rollback, secret
 scanning and regional recovery tests produce evidence.
 
-Primary coverage: `OPS-001`, `SUP-001`, `SRV-030`, `ACC-014`, `ACC-043`,
-`ACC-058`, `J-22`, `CTR-013`, `CTR-014`, `CTR-021` and the supporting
+Primary coverage: `GOV-001`, `OPS-001`, `SUP-001`, `SRV-030`, `ACC-014`,
+`ACC-015`, `ACC-026`, `ACC-043`, `ACC-058`, `J-22`, `CTR-013`, `CTR-014`, `CTR-021` and the supporting
 `CTR-035`–`CTR-038` boundaries.
 
 ## Decisions, risks and deviations

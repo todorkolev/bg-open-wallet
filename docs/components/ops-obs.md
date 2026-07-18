@@ -19,11 +19,11 @@ history, the public transparency log or the compliance evidence repository.
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-OPS-OBS-001` | allowlisted component signal | schema-valid metric, log or trace is accepted, redacted and routed | `SRV-012`, `SRV-030` | `ACC-058` |
-| `CAP-OPS-OBS-002` | security audit event | append-only record and integrity/sequence outcome are retained | `SRV-013`, `SRV-030` | `ACC-058` |
+| `CAP-OPS-OBS-001` | allowlisted component signal | schema-valid metric, log or trace is accepted only after prohibited-payload and real-data privacy gates, then redacted and routed | `DAT-001`, `SRV-012`, `SRV-030` | `ACC-013`, `ACC-042`, `ACC-058` |
+| `CAP-OPS-OBS-002` | security audit event | append-only record and integrity/sequence outcome are retained with controlled administrative-action semantics | `SRV-013`, `SRV-030` | `ACC-033`, `ACC-058` |
 | `CAP-OPS-OBS-003` | health/SLO signal or threshold breach | dashboard, error-budget state and routed alert are updated | `SRV-012`, `SRV-028`, `SRV-030` | `ACC-057`, `ACC-058` |
 | `CAP-OPS-OBS-004` | security detection signal | correlated detection and investigation reference are produced | `SRV-013`, `SRV-028`, `SRV-030` | `ACC-057`, `ACC-058` |
-| `CAP-OPS-OBS-005` | retention, hold or deletion policy event | sampling and lifecycle action is enforced by data class with audit | `SRV-012`, `SRV-013`, `SRV-030` | `ACC-058` |
+| `CAP-OPS-OBS-005` | retention, hold or deletion policy event | sampling and lifecycle action is enforced by data class with prohibited-payload, real-data and retention evidence | `DAT-001`, `SRV-012`, `SRV-013`, `SRV-030` | `ACC-013`, `ACC-042`, `ACC-058` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
@@ -68,8 +68,9 @@ Tests cover PII/secret canaries, field allowlists, audit gaps/tampering, clock
 drift, alert routing, outage/buffer recovery, retention/deletion and role
 separation.
 
-Primary coverage: `SRV-012`, `SRV-013`, `SRV-028`, `SRV-030`, `ACC-057`,
-`ACC-058`, `J-20`, `J-22` and `CTR-037`.
+Primary coverage: `DAT-001`, `SRV-012`, `SRV-013`, `SRV-028`, `SRV-030`,
+`ACC-013`, `ACC-033`, `ACC-042`, `ACC-057`, `ACC-058`, `J-20`, `J-22` and
+`CTR-037`.
 
 ## Decisions, risks and deviations
 

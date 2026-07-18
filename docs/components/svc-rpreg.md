@@ -13,11 +13,12 @@
 ## Purpose and boundary
 
 `SVC-RPREG` registers relying-party legal identity, intended uses, allowed
-attributes, contacts/endpoints and certificate references, and publishes
-versioned human/machine-readable registry views.
+attributes, contacts/endpoints, the approved non-discriminatory alternative-access
+route and certificate references, and publishes versioned human/machine-readable
+registry views.
 
-- **Owns:** RP registration workflow/record, external lifecycle and approved
-  project policy extensions.
+- **Owns:** RP registration workflow/record, external lifecycle, registered
+  alternative-access route and approved project policy extensions.
 - **Does not own:** RP certificate-provider signing keys, certificate validity
   truth, RP business data, credential presentations or DPA decisions.
 - **Invariant:** access-certificate authentication and registration/policy data
@@ -36,7 +37,7 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-SVC-RPREG-001` | registrar-approved RP application | versioned legal identity, intended-use, attribute, contact and endpoint record | `SRV-007` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-040` |
+| `CAP-SVC-RPREG-001` | registrar-approved RP application | versioned legal identity, intended-use, attribute, contact, endpoint and non-discriminatory alternative-access route record | `WAL-026`, `SRV-007` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-025`, `ACC-040` |
 | `CAP-SVC-RPREG-002` | certificate issuance/change | separate access and optional registration-certificate references/lifecycle evidence | `SRV-007`, `SRV-008` | `ACC-005`, `ACC-020` |
 | `CAP-SVC-RPREG-003` | lifecycle command | `REGISTERED`, `SUSPENDED` or `CANCELLED` public state with durable change record | `SRV-008` | `ACC-005`, `ACC-020`, `ACC-033` |
 | `CAP-SVC-RPREG-004` | wallet/verifier lookup | signed/versioned least-data human/machine view bound to an exact catalogue/policy snapshot | `SRV-008`, `SRV-022`, `SRV-025`, `DAT-001` | `ACC-003`–`ACC-005`, `ACC-032`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-053` |
@@ -93,8 +94,8 @@ Internal `DRAFT`/`REVIEW` are workflow states, not public lifecycle states.
 ## Verification and traceability
 
 Primary coverage: `SRV-007`, `SRV-008`, verifier/catalogue dependencies
-`SRV-022`, `SRV-025`, `WAL-020`, `WAL-028`, and
-`ACC-003`–`ACC-005`, `ACC-015`, `ACC-020`, `ACC-023`, `ACC-032`,
+`SRV-022`, `SRV-025`, `WAL-020`, `WAL-026`, `WAL-028`, and
+`ACC-003`–`ACC-005`, `ACC-015`, `ACC-020`, `ACC-023`, `ACC-025`, `ACC-032`,
 `ACC-033`, `ACC-040`–`ACC-043`, `ACC-045`, `ACC-047`, `ACC-048`,
 `ACC-053`. Relevant end-to-end views are `J-15`, `J-16` and `J-18`.
 

@@ -89,13 +89,13 @@ flowchart TD
 6. [Release profiles](architecture/release-profiles.md)
 7. [Component catalog](components/README.md)
 8. [Integration catalog](integrations/README.md)
-9. [Интерфейси и договори](architecture/interfaces.md)
-10. [Implementation work packages](delivery/work-packages.md)
-11. [Acceptance criteria](requirements/acceptance-criteria.md)
-12. [Operations и resilience](delivery/operations.md)
-13. [Compliance и traceability](compliance/README.md)
-14. [Evidence workspace](evidence/README.md)
-15. [Upstream repositories](upstream/README.md)
+9. [Upstream reuse assessment](upstream/README.md#candidate-component-adoption-map)
+10. [Интерфейси и договори](architecture/interfaces.md)
+11. [Implementation work packages](delivery/work-packages.md)
+12. [Acceptance criteria](requirements/acceptance-criteria.md)
+13. [Operations и resilience](delivery/operations.md)
+14. [Compliance и traceability](compliance/README.md)
+15. [Evidence workspace](evidence/README.md)
 
 ### За governance, legal и assurance review
 
@@ -130,7 +130,7 @@ flowchart TD
 | `Q-##` briefs и временни defaults | [Решения](governance/decision-register.md) |
 | Project risks и mitigations | [Risk register](governance/risks.md) |
 | Requirement-to-source/control/test/evidence mapping | [Traceability](evidence/README.md) |
-| EUDI source-code pins и update workflow | [Upstream repositories](upstream/README.md) |
+| EUDI source-code pins, reuse assessment и update workflow | [Upstream repositories](upstream/README.md) |
 | Термини | [Речник](foundation/glossary.md) |
 
 ## Йерархия на източниците

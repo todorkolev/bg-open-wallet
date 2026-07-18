@@ -23,7 +23,7 @@ logic, runtime data, mutable environment configuration or provider secrets.
 | `CAP-PKG-CONTRACTS-002` | cross-component error, event or evidence-reference need | one canonical envelope/model is available to every consumer | `SRV-015` | `ACC-041` |
 | `CAP-PKG-CONTRACTS-003` | approved schema release | deterministic generator metadata produces equivalent typed models | `SRV-015` | `ACC-041` |
 | `CAP-PKG-CONTRACTS-004` | compatible, deprecated or breaking change | compatibility class, changelog and deprecation window are explicit | `GOV-003`, `SRV-015` | `ACC-041` |
-| `CAP-PKG-CONTRACTS-005` | contract verification run | valid, invalid and consumer/provider fixtures exercise the released schema | `GOV-003`, `SRV-015` | `ACC-041` |
+| `CAP-PKG-CONTRACTS-005` | contract/profile verification run | valid, invalid, downgrade, replay and consumer/provider fixtures exercise the released schema and enabled/disabled profile gates | `GOV-003`, `GOV-004`, `SRV-015` | `ACC-002`, `ACC-017`, `ACC-032`, `ACC-036`, `ACC-039`, `ACC-041`, `ACC-050` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
@@ -67,7 +67,8 @@ Lint, schema meta-validation, generated-code reproducibility, backward/
 forward-compatibility, example validation, fuzz/negative fixtures and every
 registered consumer/provider contract suite are mandatory.
 
-Primary coverage: `GOV-003`, `SRV-015`, `ACC-041` and `CTR-018`; released
+Primary coverage: `GOV-003`, `GOV-004`, `SRV-015`, `ACC-002`, `ACC-017`,
+`ACC-032`, `ACC-036`, `ACC-039`, `ACC-041`, `ACC-050` and `CTR-018`; released
 schemas cover the controlled `CTR-001`–`CTR-041` register without redefining it.
 
 ## Decisions, risks and deviations

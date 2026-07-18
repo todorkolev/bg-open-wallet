@@ -19,7 +19,7 @@ generic HSM label never proves the assurance required for another boundary.
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-OPS-KEYS-001` | authorised key operation | key is generated or signs/decrypts inside its non-export boundary | `SRV-014`, `SRV-030` | `ACC-038`, `ACC-058` |
+| `CAP-OPS-KEYS-001` | authorised key operation | key is generated or signs/decrypts inside its non-export and approved cryptographic-policy boundary | `SEC-001`, `SRV-014`, `SRV-030` | `ACC-038`, `ACC-058` |
 | `CAP-OPS-KEYS-002` | authorised secret request | workload-bound static/dynamic secret is issued with explicit expiry/policy | `SRV-014`, `SRV-030` | `ACC-038`, `ACC-058` |
 | `CAP-OPS-KEYS-003` | approved lifecycle/ceremony action | activation, rotation, revocation or destruction has quorum and evidence | `SRV-014`, `SRV-030` | `ACC-038`, `ACC-058` |
 | `CAP-OPS-KEYS-004` | approved certificate/public-key workflow | CSR, certificate and key-history outputs remain bound to key purpose/owner | `SRV-014`, `SRV-030` | `ACC-038`, `ACC-058` |
@@ -67,7 +67,7 @@ Tests cover plaintext/export attempts, role separation, purpose binding,
 rotation overlap, revocation propagation, backup/restore, HSM outage, audit
 integrity and destruction evidence.
 
-Primary coverage: `SRV-014`, `SRV-030`, `ACC-038`, `ACC-058`, `J-22` and
+Primary coverage: `SEC-001`, `SRV-014`, `SRV-030`, `ACC-038`, `ACC-058`, `J-22` and
 `CTR-036`.
 
 ## Decisions, risks and deviations

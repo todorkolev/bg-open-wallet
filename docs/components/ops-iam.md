@@ -21,7 +21,7 @@ regulatory, lifecycle or business-policy decisions.
 |---|---|---|---|---|
 | `CAP-OPS-IAM-001` | workforce identity or lifecycle event | federation, phishing-resistant MFA and joiner/mover/leaver state are enforced | `GOV-002`, `SRV-013`, `SRV-030` | `ACC-058` |
 | `CAP-OPS-IAM-002` | approved workload starts or requests access | audience-bound short-lived mTLS/OIDC identity is issued or rejected | `GOV-002`, `SRV-013`, `SRV-030` | `ACC-058` |
-| `CAP-OPS-IAM-003` | privileged/business administration request | RBAC/ABAC, segregation of duties, four-eyes and PAM produce an explicit decision | `GOV-002`, `SRV-013`, `SRV-030` | `ACC-058` |
+| `CAP-OPS-IAM-003` | privileged/business administration request | RBAC/ABAC, segregation of duties, four-eyes and PAM produce an explicit decision and controlled administrative audit event | `GOV-002`, `SRV-013`, `SRV-030` | `ACC-033`, `ACC-058` |
 | `CAP-OPS-IAM-004` | approved emergency-access declaration | expiring, recorded break-glass session and mandatory review are created | `GOV-002`, `SRV-013`, `SRV-030` | `ACC-058` |
 | `CAP-OPS-IAM-005` | periodic certification cycle | owner-reviewed entitlement decisions and revocations are recorded | `GOV-002`, `SRV-013`, `SRV-030` | `ACC-058` |
 
@@ -68,7 +68,7 @@ Tests cover least privilege, role conflicts, revocation propagation, token
 audience/replay, four-eyes, emergency access, tenant isolation and audit
 completeness.
 
-Primary coverage: `GOV-002`, `SRV-013`, `SRV-030`, `ACC-058`, `J-22` and
+Primary coverage: `GOV-002`, `SRV-013`, `SRV-030`, `ACC-033`, `ACC-058`, `J-22` and
 `CTR-035`.
 
 ## Decisions, risks and deviations

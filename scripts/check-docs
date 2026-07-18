@@ -592,6 +592,15 @@ def numeric_id_references(text: str, prefix: str, width: int) -> set[str]:
     return result
 
 
+def controlled_requirement_references(text: str) -> set[str]:
+    """Collect requirement-family and acceptance IDs, expanding compact ranges."""
+
+    references = numeric_id_references(text, "ACC", 3)
+    for family in REQUIREMENT_FAMILIES.split("|"):
+        references.update(numeric_id_references(text, family, 3))
+    return references
+
+
 def validate_architecture_dossiers(
     errors: list[str],
     component_text: str,
@@ -601,7 +610,7 @@ def validate_architecture_dossiers(
     acceptance_ids: set[str],
     contract_ids: set[str],
     journey_ids: set[str],
-) -> tuple[set[str], set[str]]:
+) -> tuple[set[str], set[str], dict[str, set[str]]]:
     """Validate component, integration and full-target capability registries."""
 
     component_ids = catalog_component_ids(
@@ -647,6 +656,7 @@ def validate_architecture_dossiers(
     )
     defined_capabilities: Counter[str] = Counter()
     defined_elements: Counter[str] = Counter()
+    component_capability_refs: dict[str, set[str]] = {}
     expected_acceptance = acceptance_ids
     expected_contracts = contract_ids
     expected_journeys = journey_ids
@@ -707,6 +717,24 @@ def validate_architecture_dossiers(
             errors.append(f"{path.relative_to(ROOT)}: no internal element definitions")
         defined_capabilities.update(local_capabilities)
         defined_elements.update(local_elements)
+        for line in text.splitlines():
+            cells = markdown_table_cells(line)
+            if not cells:
+                continue
+            capability_match = re.fullmatch(
+                rf"`(CAP-{re.escape(component_id)}-\d{{3}})`", cells[0]
+            )
+            if capability_match is None:
+                continue
+            if len(cells) >= 5:
+                controlled_cells = " ".join(cells[3:5])
+            elif len(cells) == 3:
+                controlled_cells = cells[2]
+            else:
+                controlled_cells = ""
+            component_capability_refs.setdefault(
+                capability_match.group(1), set()
+            ).update(controlled_requirement_references(controlled_cells))
 
         referenced_requirements = set(
             re.findall(rf"\b(?:{REQUIREMENT_FAMILIES})-\d{{3}}\b", text)
@@ -873,7 +901,7 @@ def validate_architecture_dossiers(
                 f"capability catalog: canonical {label} lack coverage "
                 f"{sorted(expected - covered)}"
             )
-    return component_set, set(defined_capabilities)
+    return component_set, set(defined_capabilities), component_capability_refs
 
 
 def validate_capability_allocation_registries(
@@ -882,6 +910,7 @@ def validate_capability_allocation_registries(
     release_profile_text: str,
     crosswalk_text: str,
     component_capability_ids: set[str],
+    component_capability_refs: dict[str, set[str]],
 ) -> None:
     """Cross-check system profiles and component capability allocations."""
 
@@ -899,6 +928,7 @@ def validate_capability_allocation_registries(
     catalog_end = capability_text.find("## Completion rule", catalog_start + 1)
     catalog_profile_rows: list[tuple[str, str]] = []
     catalog_components_by_system: dict[str, set[str]] = {}
+    catalog_controlled_refs_by_system: dict[str, set[str]] = {}
     if catalog_start < 0 or catalog_end < 0:
         errors.append(
             "capability catalog: missing controlled catalog boundaries for profiles"
@@ -943,6 +973,9 @@ def validate_capability_allocation_registries(
                 )
             catalog_components_by_system[identifier_match.group(1)] = (
                 declared_components
+            )
+            catalog_controlled_refs_by_system[identifier_match.group(1)] = (
+                controlled_requirement_references(cells[4])
             )
 
     catalog_profile_counts = Counter(
@@ -1171,6 +1204,23 @@ def validate_capability_allocation_registries(
             "capability crosswalk: system capabilities lack component allocations "
             f"{sorted(uncovered_system_capabilities)}"
         )
+
+    for system_capability in sorted(valid_system_capabilities):
+        realised_refs: set[str] = set()
+        for component_capability in allocations_by_system[system_capability]:
+            realised_refs.update(
+                component_capability_refs.get(component_capability, set())
+            )
+        missing_refs = (
+            catalog_controlled_refs_by_system.get(system_capability, set())
+            - realised_refs
+        )
+        if missing_refs:
+            errors.append(
+                "capability crosswalk: "
+                f"{system_capability} controlled references lack mapped component "
+                f"realisation {sorted(missing_refs)}"
+            )
 
     component_capability_id_re = re.compile(
         r"^CAP-((?:APP|SVC|ADP|PKG|OPS)-[A-Z0-9-]+)-\d{3}$"
@@ -1594,15 +1644,17 @@ def validate_document_model(errors: list[str]) -> None:
             f"through ACC-{EXPECTED_ACCEPTANCE_COUNT:03d}"
         )
 
-    _, component_capability_ids = validate_architecture_dossiers(
-        errors,
-        component_text,
-        integration_text,
-        capability_text,
-        set(REQUIREMENT_RE.findall(requirements_text)),
-        acceptance_ids,
-        set(contract_ids),
-        set(journey_ids),
+    _, component_capability_ids, component_capability_refs = (
+        validate_architecture_dossiers(
+            errors,
+            component_text,
+            integration_text,
+            capability_text,
+            set(REQUIREMENT_RE.findall(requirements_text)),
+            acceptance_ids,
+            set(contract_ids),
+            set(journey_ids),
+        )
     )
     validate_capability_allocation_registries(
         errors,
@@ -1610,6 +1662,7 @@ def validate_document_model(errors: list[str]) -> None:
         release_profile_text,
         crosswalk_text,
         component_capability_ids,
+        component_capability_refs,
     )
 
     canonical_paths, leaf_paths = catalog_workspace_paths(architecture_text, errors)
@@ -2336,6 +2389,91 @@ def validate_controlled_baseline(errors: list[str]) -> None:
     )
     if expected_baseline_snapshot not in baseline_text:
         errors.append("baseline/README.md: catalog count or timestamp is stale")
+
+    adoption_start = upstream_text.find("## Candidate component adoption map")
+    adoption_end = upstream_text.find("## Клониране и обновяване", adoption_start + 1)
+    if adoption_start < 0 or adoption_end < 0:
+        errors.append(
+            "docs/upstream/README.md: missing bounded candidate adoption map"
+        )
+    else:
+        adoption_text = upstream_text[adoption_start:adoption_end]
+        defined_classes = {
+            "DEPENDENCY CANDIDATE",
+            "EXPERIMENTAL DEPENDENCY CANDIDATE",
+            "FORK CANDIDATE",
+            "PARTIAL IMPLEMENTATION CANDIDATE",
+            "TRANSITIONAL",
+            "REFERENCE ONLY",
+            "SPECIFICATION INPUT",
+            "NO IMPLEMENTATION",
+            "PROJECT-OWNED OR TO BE EVALUATED",
+        }
+        for adoption_class in sorted(defined_classes):
+            if f"| `{adoption_class}` |" not in adoption_text:
+                errors.append(
+                    "docs/upstream/README.md: missing reuse-class definition "
+                    f"{adoption_class!r}"
+                )
+        adoption_tokens = defined_classes
+        main_table_start = adoption_text.find("| Target component |")
+        adoption_rows: list[list[str]] = []
+        if main_table_start < 0:
+            errors.append(
+                "docs/upstream/README.md: missing component adoption table"
+            )
+        else:
+            for line in adoption_text[main_table_start:].splitlines()[2:]:
+                cells = markdown_table_cells(line)
+                if cells is None or len(cells) != 4:
+                    continue
+                adoption_rows.append(cells)
+                if not any(token in cells[2] for token in adoption_tokens):
+                    errors.append(
+                        "docs/upstream/README.md: adoption row lacks a controlled "
+                        f"reuse class: {cells[0]!r}"
+                    )
+        if len(adoption_rows) < 18:
+            errors.append(
+                "docs/upstream/README.md: component adoption map is incomplete "
+                f"({len(adoption_rows)} classified rows)"
+            )
+
+        required_reuse_findings = {
+            "Apache-2.0",
+            "EUPL-1.2",
+            "Q-02 / DEC-002 adoption gate",
+            "default service is `MOCK`",
+            "LoTE signature verification is not implemented",
+            "`eudi-srv-status-validator-py` is `NO IMPLEMENTATION`",
+            "Signature Creation Application",
+            "Strong Customer Authentication",
+        }
+        missing_reuse_findings = sorted(
+            finding
+            for finding in required_reuse_findings
+            if finding not in adoption_text
+        )
+        if missing_reuse_findings:
+            errors.append(
+                "docs/upstream/README.md: reuse assessment lost critical local "
+                f"findings {missing_reuse_findings}"
+            )
+        qes_sca_repositories = {
+            "eudi-srv-web-walletdriven-signer-external-sca-java",
+            "eudi-srv-web-rpcentric-signer-sca-java",
+        }
+        misclassified_payment_candidates = sorted(
+            repository
+            for repository in qes_sca_repositories
+            if repository in adoption_text
+        )
+        if misclassified_payment_candidates:
+            errors.append(
+                "docs/upstream/README.md: QES Signature Creation Application "
+                "repositories must not be classified as payment ADP-SCA candidates "
+                f"{misclassified_payment_candidates}"
+            )
 
     catalog_start = "<!-- catalog:start -->"
     catalog_end = "<!-- catalog:end -->"

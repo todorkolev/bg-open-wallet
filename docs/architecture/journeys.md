@@ -7,7 +7,7 @@
 | ID | Сценарий | Приемлив резултат |
 |---|---|---|
 | <a id="j-01"></a>J-01 | Wallet Unit activation | Wallet Instance и Wallet Provider се автентикират взаимно, създават се user-authentication methods/account и key storage, издават се WIA+KA и unit става `OPERATIONAL`; това само по себе си не е LoA High доказване на civil identity. |
-| <a id="j-02"></a>J-02 | Получаване и activation на PID | PID subject identification/delivery достига LoA High; потребителят вижда issuer, тип, атрибути и срок; PID остава под local `ACTIVATION_PENDING` gate и е използваем само след успешен activation mapping. |
+| <a id="j-02"></a>J-02 | Получаване, ordinary reissuance и activation на PID | PID subject identification/delivery достига LoA High; потребителят вижда issuer, тип, атрибути и срок; PID остава под local `ACTIVATION_PENDING` gate и е използваем само след успешен activation mapping. Approved ordinary reissuance повтаря source/WIA/KA/key/status/profile проверките, пази predecessor/provenance linkage и не се смесва с migration. |
 | <a id="j-03"></a>J-03 | Online presentation | RP е валидирана; заявката е в регистрирания purpose/attribute set; потребителят потвърждава disclosure. |
 | <a id="j-04"></a>J-04 | Proximity/offline presentation | Представянето работи без wallet network; verifier прилага freshness и risk policy. |
 | <a id="j-05"></a>J-05 | Pseudonymous access | Избраният регистриран pseudonym е стабилен в scope-а на същата RP; user може да има повече от един pseudonym за RP, а различни RP не могат да ги корелират по стойност или protocol metadata. |

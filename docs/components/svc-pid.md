@@ -14,10 +14,12 @@
 
 `SVC-PID` is the authoritative PID issuance service for the approved national
 profile. It coordinates LoA High proofing, canonical source lookup/matching,
-wallet evidence validation, two-format issuance, activation and revocation.
+wallet evidence validation, two-format initial issuance and ordinary
+reissuance, activation and revocation.
 
-- **Owns:** PID canonical mapping, issuance transaction, issuer lifecycle/policy
-  and PID status/revocation decisions within the approved issuer authority.
+- **Owns:** PID canonical mapping, initial/ordinary reissuance transaction,
+  issuer lifecycle/trigger policy and PID status/revocation decisions within the
+  approved issuer authority.
 - **Does not own:** authentic-source data, wallet unit lifecycle, device keys,
   generic EAA issuance or national identity-proofing system behavior.
 - **Invariant:** both formats represent the same reviewed source record and no
@@ -39,7 +41,7 @@ flowchart LR
 |---|---|---|---|---|
 | `CAP-SVC-PID-001` | issuance request and wallet proof | LoA route, WIA/KA status and request proof are validated under exact profile | `SRV-001`, `SRV-020`, `SRV-026`, `WAL-017` | `ACC-001`, `ACC-002`, `ACC-016`, `ACC-039`, `ACC-059` |
 | `CAP-SVC-PID-002` | approved authoritative lookup/matching | provenance-bound canonical PID record or hard failure on ambiguity | `SRV-001`, `SRV-026`, `SRV-027` | `ACC-002`, `ACC-042`, `ACC-054`, `ACC-059` |
-| `CAP-SVC-PID-003` | canonical record, catalogue snapshot and new/replacement wallet key | idempotent mdoc and SD-JWT VC issuance or migration-driven reissuance with equivalent subject data | `SRV-002`, `SRV-003`, `SRV-025`, `WAL-003`, `WAL-023` | `ACC-002`, `ACC-011`, `ACC-022`, `ACC-033`, `ACC-053` |
+| `CAP-SVC-PID-003` | canonical record, catalogue snapshot, approved ordinary trigger or migration metadata, and new/replacement wallet key | idempotent mdoc and SD-JWT VC initial issuance, ordinary reissuance or migration-driven reissuance with format-equivalent current canonical subject data and explicit predecessor/provenance linkage | `SRV-002`, `SRV-003`, `SRV-025`, `WAL-003`, `WAL-023` | `ACC-002`, `ACC-011`, `ACC-022`, `ACC-033`, `ACC-053` |
 | `CAP-SVC-PID-004` | issuance/activation completion | issuer/unit states remain orthogonal and local activation gate is supported | `WAL-017` | `ACC-016` |
 | `CAP-SVC-PID-005` | issuer/user/underlying-status event | terminal PID revocation and privacy-preserving public status | `SRV-016`, `SRV-020` | `ACC-030`, `ACC-032`, `ACC-039` |
 | `CAP-SVC-PID-006` | prepared credential artefact while the PID `CAP-050` event type is enabled | final result only after exact-hash transparency finalization; no log call when the type is disabled | `SRV-018` | `ACC-011`, `ACC-012` |
@@ -56,7 +58,7 @@ flowchart LR
 
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
-| `CTR-002` | bidirectional | wallet apps | `001`, `003`, `004` | invalid proof/key/profile rejects issuance |
+| `CTR-002` | bidirectional | wallet apps | `001`, `003`, `004` | invalid proof/key/profile, unapproved ordinary trigger or predecessor/idempotency conflict rejects issuance/reissuance |
 | `CTR-004` | bidirectional | `ADP-IDPROOF` | `001` | cancelled/failed/ambiguous proof produces no PID |
 | `CTR-003`, `CTR-032` | bidirectional | `ADP-REG`, `ADP-MATCH` | `002` | partial/ambiguous/stale result fails closed |
 | `CTR-031` | read | `SVC-CATALOG` | `003` | missing/stale/conflicting catalogue snapshot blocks issuance |
@@ -68,7 +70,7 @@ flowchart LR
 
 | Asset/state | Data class | Location | Retention reference | Protection/key owner |
 |---|---|---|---|---|
-| issuance transaction/provenance | D3 | issuer transaction store | approved issuance policy `OPEN` | workload identity; field encryption |
+| issuance/reissuance transaction and predecessor/provenance linkage | D3 | issuer transaction store | approved issuance policy `OPEN` | workload identity; field encryption |
 | canonical mapping version | D1–D2 | signed configuration | baseline/change control | release signer |
 | PID lifecycle/status | D2–D3 | issuer/status stores | issuer policy | issuer authority |
 | PID signing key | D4 | HSM/KMS boundary | key policy | `OPS-KEYS`; no plaintext export |
@@ -98,5 +100,6 @@ Primary coverage: `SRV-001`–`SRV-003`, `SRV-016`, `SRV-020`, `SRV-025`,
 ## Decisions, risks and deviations
 
 - `OPEN`: exact national proofing/activation mechanism, authoritative sources,
-  canonical mapping, retention and identity-matching profile.
+  canonical mapping, ordinary-reissuance trigger policy, retention and
+  identity-matching profile.
 - PID format/profile claims remain gated by the pinned PID Rulebook review.

@@ -1,6 +1,8 @@
 # Компонентни спецификации
 
-[← Архитектура](../architecture/README.md) · [Wiki начало](../README.md)
+[← Архитектура](../architecture/README.md) ·
+[Upstream reuse](../upstream/README.md#candidate-component-adoption-map) ·
+[Wiki начало](../README.md)
 
 > **Статус на секцията:** `DRAFT`
 >
@@ -14,6 +16,12 @@
 [Интерфейси и договори](../architecture/interfaces.md), нормативният текст — в
 [Controlled requirements](../requirements/README.md), а evidence status — в
 [Evidence workspace](../evidence/README.md).
+
+Наличен upstream code не променя target ownership или component boundary.
+Каноничните `dependency`/`fork`/`reference` classifications и gap-овете до тази
+спецификация се поддържат еднократно в
+[upstream reuse assessment-а](../upstream/README.md#candidate-component-adoption-map)
+под Q-02; те не се копират във всеки dossier.
 
 ## Карта на компонентите
 

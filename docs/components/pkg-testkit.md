@@ -20,9 +20,9 @@ support, not a production identity, issuer, verifier, QTSP or trust authority.
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
 | `CAP-PKG-TESTKIT-001` | pinned schema/profile | visibly synthetic valid and adversarial fixtures are generated | `SEC-001`, `SUP-001` | `ACC-035`, `ACC-041`, `ACC-042` |
-| `CAP-PKG-TESTKIT-002` | component or shared-contract conformance run | issuer, verifier, wallet-provider, CA, QTSP, ZKP or external-service simulator follows its declared state machine and contract compatibility rules | `GOV-003`, `SRV-015`, `SUP-001` | `ACC-033`, `ACC-041`, `ACC-046`–`ACC-061` |
-| `CAP-PKG-TESTKIT-003` | interoperability or resilience scenario | clock, network and dependency failures are injected reproducibly | `SEC-001`, `SUP-001` | `ACC-035`, `ACC-046`–`ACC-061` |
-| `CAP-PKG-TESTKIT-004` | completed test execution | signed result, coverage and immutable evidence manifest are produced | `GOV-003`, `SUP-001` | `ACC-041`, `ACC-042` |
+| `CAP-PKG-TESTKIT-002` | component, shared-contract or enabled-profile conformance run | issuer, verifier, wallet-provider, CA, QTSP, ZKP or external-service simulator follows its declared state machine and exact-pinned contract/profile compatibility rules | `GOV-003`, `GOV-004`, `SRV-015`, `SUP-001` | `ACC-002`, `ACC-017`, `ACC-032`, `ACC-033`, `ACC-036`, `ACC-039`, `ACC-041`, `ACC-046`–`ACC-061` |
+| `CAP-PKG-TESTKIT-003` | interoperability, downgrade, replay, resilience or disabled-profile scenario | protocol, clock, network and dependency failures are injected reproducibly and an unapproved/disabled profile remains unreachable | `GOV-004`, `SEC-001`, `SUP-001` | `ACC-017`, `ACC-032`, `ACC-035`, `ACC-036`, `ACC-039`, `ACC-046`–`ACC-061` |
+| `CAP-PKG-TESTKIT-004` | completed test execution | signed result, profile/gate verdict, coverage and immutable evidence manifest are produced | `GOV-003`, `GOV-004`, `SUP-001` | `ACC-002`, `ACC-017`, `ACC-032`, `ACC-036`, `ACC-039`, `ACC-041`, `ACC-042`, `ACC-050` |
 | `CAP-PKG-TESTKIT-005` | approved defect reproduction request | redacted replay bundle recreates the scenario without production data or secrets | `SEC-001`, `SUP-001` | `ACC-035`, `ACC-042` |
 
 | Element ID | Element | Responsibility | Runtime / store |
@@ -68,8 +68,9 @@ Self-tests validate fixture validity/invalidity, simulator state machines,
 repeatability, result signatures, coverage mapping and absence of secrets/PII.
 At least one independent implementation target is required for protocol claims.
 
-Primary coverage: `SEC-001`, `SUP-001`, `ACC-035`, `ACC-041`, `ACC-042`,
-`ACC-046`–`ACC-061` and `CTR-020`.
+Primary coverage: `GOV-003`, `GOV-004`, `SEC-001`, `SUP-001`, `ACC-002`,
+`ACC-017`, `ACC-032`, `ACC-033`, `ACC-035`, `ACC-036`, `ACC-039`,
+`ACC-041`, `ACC-042`, `ACC-046`–`ACC-061` and `CTR-020`.
 
 ## Decisions, risks and deviations
 

@@ -206,6 +206,12 @@ Certification scheme owner = …
 - ARF версия;
 - EUDI Android/iOS tags и exact commit SHA;
 - server/library versions;
+- per-component reuse mode (`dependency`, `fork`, `reference` или
+  `project-owned`) спрямо target boundary от component catalog-а;
+- root и transitive licences/notices, SBOM, distribution obligations,
+  maintenance posture и допустим upstream update strategy;
+- bounded feature/security/operations delta между candidate code и target
+  dossier-а, включително изрично изключване на demo/mock/placeholder paths;
 - OpenID/HAIP/ISO/ETSI profiles;
 - пинована TS3 версия и WIA/KA formats, claims, status и privacy options в WUA профила;
 - cut-off дата за protocol changes.
@@ -217,6 +223,9 @@ ARF `v2.9.0` и Android/iOS `2026.06.38-Demo` са само recorded candidates.
 gitlinks се разглеждат отделно. M0 изисква controlled fetch/update, local
 tag/object verification, source/dependency diff, exact locks и одобрен `DEC`.
 Draft amendments са watch items; protocol freeze е след M3.
+[Upstream reuse assessment-ът](../upstream/README.md#candidate-component-adoption-map)
+е текущият локален shortlist, но не затваря Q-02 и не разрешава production
+употреба или license/compliance claim без `DEC-002`.
 
 ### Алтернативи
 
@@ -226,14 +235,21 @@ Draft amendments са watch items; protocol freeze е след M3.
 ### Необходими доказателства
 
 - compatibility matrix;
+- target-component/repository adoption matrix с bounded reuse scope и named
+  owner за всеки fork/dependency;
 - local tag/object verification срещу recorded candidate commit;
 - release notes/security deltas;
+- root/transitive licence and notice review, dependency/SBOM scan и
+  maintenance/security posture;
+- production-hardening gap list срещу component dossier, включително
+  mock/demo defaults, missing IAM/state/key custody/HA и unsupported profiles;
 - clean build results;
 - legal-source review.
 
 ### Минимален изход
 
-Пълен `baseline/versions.lock` и подписан `DEC` с feature matrix.
+Пълен `baseline/versions.lock`, reviewed upstream adoption matrix и подписан
+`DEC` с feature, licence, compatibility и hardening disposition.
 
 ---
 
@@ -371,6 +387,8 @@ delivery и activation при:
 
 - първо PID issuance;
 - replacement Wallet Unit и PID reissuance;
+- approved ordinary user/issuer/policy reissuance triggers и binding към current
+  canonical record, predecessor credential, new key и provenance;
 - high-risk recovery;
 - foreign/cross-border user;
 - assisted/on-site fallback.
@@ -386,7 +404,8 @@ authentication channel, fallback или извън пилота.
 
 ### Необходими доказателства
 
-LoA mapping, fraud controls, liveness/document verification evidence, recovery threat model, privacy notice.
+LoA mapping, ordinary-reissuance trigger/idempotency matrix, fraud controls,
+liveness/document verification evidence, recovery threat model, privacy notice.
 
 ---
 

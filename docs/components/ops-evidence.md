@@ -19,8 +19,8 @@ permit application components to dump arbitrary runtime/business data.
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-OPS-EVIDENCE-001` | authorised evidence submission | content-addressed artefact and integrity result are recorded | `GOV-003`, `SUP-001`, `SRV-030` | `ACC-041`, `ACC-042`, `ACC-058` |
-| `CAP-OPS-EVIDENCE-002` | provenance, SBOM, test, review, approval or qualified-preservation proof metadata | versioned metadata and retention state are linked to the artefact without turning this repository into the qualified service | `GOV-003`, `SUP-001`, `SRV-030`, `SRV-032` | `ACC-041`, `ACC-042`, `ACC-058`, `ACC-061` |
+| `CAP-OPS-EVIDENCE-001` | authorised evidence or conformance-result submission | content-addressed artefact, enabled/disabled profile verdict and integrity result are recorded | `GOV-003`, `GOV-004`, `SUP-001`, `SRV-030` | `ACC-002`, `ACC-017`, `ACC-032`, `ACC-036`, `ACC-039`, `ACC-041`, `ACC-042`, `ACC-050`, `ACC-058` |
+| `CAP-OPS-EVIDENCE-002` | source/licence disposition, provenance, SBOM, test, review, approval or qualified-preservation proof metadata | versioned metadata and retention state are linked to the artefact without turning this repository into the qualified service | `GOV-001`, `GOV-003`, `SUP-001`, `SRV-030`, `SRV-032` | `ACC-026`, `ACC-041`, `ACC-042`, `ACC-058`, `ACC-061` |
 | `CAP-OPS-EVIDENCE-003` | authorised reviewer access | isolated legal, technical, security or CAB workspace view is produced | `GOV-003`, `SRV-030` | `ACC-041`, `ACC-042`, `ACC-058` |
 | `CAP-OPS-EVIDENCE-004` | hold, supersession or export action | audited lifecycle state or independently verifiable assurance/preservation evidence pack is produced | `GOV-003`, `SUP-001`, `SRV-030`, `SRV-032` | `ACC-041`, `ACC-042`, `ACC-058`, `ACC-061` |
 | `CAP-OPS-EVIDENCE-005` | traceability reference resolution | safe immutable URI resolves to the pinned object/version and access outcome | `GOV-003`, `SUP-001`, `SRV-030` | `ACC-041`, `ACC-042`, `ACC-058` |
@@ -67,8 +67,10 @@ immutable does not mean unlimited retention.
 Tests cover tampering, producer spoofing, access isolation, supersession, export
 reproducibility, legal hold/deletion, restore and traceability-link integrity.
 
-Primary coverage: `GOV-003`, `SUP-001`, `SRV-030`, `SRV-032`, `ACC-041`,
-`ACC-042`, `ACC-058`, `ACC-061`, `J-22`, `J-26`, `CTR-038` and `CTR-041`.
+Primary coverage: `GOV-001`, `GOV-003`, `GOV-004`, `SUP-001`, `SRV-030`,
+`SRV-032`, `ACC-002`, `ACC-017`, `ACC-026`, `ACC-032`, `ACC-036`,
+`ACC-039`, `ACC-041`, `ACC-042`, `ACC-050`, `ACC-058`, `ACC-061`, `J-22`,
+`J-26`, `CTR-038` and `CTR-041`.
 
 ## Decisions, risks and deviations
 
