@@ -29,6 +29,7 @@
 
 | Документ | Статус | Snapshot | Предмет |
 |---|---|---|---|
+| [Agent-driven имплементация и автоматизация](agent-implementation-and-automation-plan.md) | WORKING DRAFT — NOT ADOPTED | 18.07.2026 | Candidate operating model, инструменти, repository организация, agent delivery orchestration, human gates и поетапно приемане |
 | [Две имплементации за УЕП и КЕП](signing-architecture-and-certification.md) | WORKING DRAFT | 18.07.2026 | Production УЕП с device-held key; production КЕП със собствен QTSP и exact certified/notified remote-QSCD; общи компоненти, threshold R&D, TEE, сертификация и план |
 
 ## Преминаване към каноничната документация
