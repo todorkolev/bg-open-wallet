@@ -6,13 +6,16 @@
 
 ## Цел
 
-Да се изгради работещ технически пилот на българска EUDI Wallet екосистема.
-Обхватът, success criteria и институционалните граници по-долу са канонични за
-пилота и не представляват production или certification claim.
+Да се специфицира и изгради пълна българска EUDI Wallet екосистема чрез една
+канонична target architecture и контролирани release profiles. Target моделът
+включва всички необходими systems, components, external boundaries,
+requirements, contracts, journeys, tests и evidence paths. Пилотът е първият
+ограничен release profile и не представлява production или certification
+claim.
 
 ```mermaid
 mindmap
-  root((Технически пилот))
+  root((Full target architecture))
     Wallet
       Android
       iOS
@@ -21,8 +24,10 @@ mindmap
       Local history
     Държавни услуги
       PID Provider
+      Attestation Provider
       Wallet Provider
-      RP Registry
+      Verifier и registrars
+      Provider notification и catalogues
       Trust и Status
       Validation API
     КЕП
@@ -30,6 +35,8 @@ mindmap
       Device authorization
       Signature validation
     Assurance
+      IAM, keys и control plane
+      Observability и incident orchestration
       Tests
       SBOM и provenance
       Threat models
@@ -37,31 +44,37 @@ mindmap
       Evidence pack
 ```
 
-## Допълнителни MVP boundaries
+## Pilot release profile
 
-Задължителните functional и assurance резултати са обобщени чрез
-`SUC-001`–`SUC-012` по-долу и се извеждат от каноничните requirements/ACC.
-Допълнителните scope/gate решения са:
+Functional и assurance резултатите са обобщени чрез `SUC-001`–`SUC-012`
+по-долу и се извеждат от каноничните requirements/ACC. Всеки rollup се оценява
+според каноничната [pilot capability matrix](../architecture/release-profiles.md):
+`ENABLED` изисква пълния applicable functional evidence, неизбрано
+`CONDITIONAL` и `DISABLED` изискват зелен disabled/gate test, а избрано
+`CONDITIONAL` изисква посочения decision/profile и пълния applicable evidence.
+Тези scope/gate решения ограничават първия pilot release, но не премахват
+capability records или component boundaries от target архитектурата:
 
 - един PID issuer, един canonical PID attribute set и поне два RP use cases;
 - online presentation по OpenID4VP + пинован ISO/IEC 18013-7 profile и
   proximity presentation по ISO/IEC 18013-5;
-- wallet-to-wallet presentation по approved immutable TS9 profile; Q-26 блокира
-  M5, а capability остава disabled преди решението;
-- TS10 migration/export, disabled до Q-27/DEC-027; final ACC-022 pass изисква
-  approved immutable profile, който reconcile-ва ARF Mig_03a с exact TS10
-  schema;
-- Q-13/DEC-013-gated multiple-unit model, project hold и replacement relation;
+- wallet-to-wallet (`CAP-029`) и TS10 migration (`CAP-030`) са `DISABLED` за
+  първия pilot; Q-26/Q-27 блокират само бъдещото им enablement, а не M5, ако
+  disabled/gate evidence е зелен;
+- multiple-unit/replacement, QES и transparency са `CONDITIONAL` и влизат само
+  след съответните Q-13/Q-11/Q-18/Q-08/Q-17 gates;
 - един generic validation API;
-- binary transparency и request-correlated issuance/signing commitments.
+- всички останали `DISABLED`/`CONDITIONAL` способности следват точно
+  release-profile матрицата, без мълчаливо scope разширение.
 
 > [!IMPORTANT]
-> MVP използва synthetic identities и synthetic authentic-source data, докато
+> Първият pilot release profile използва synthetic identities и synthetic
+> authentic-source data, докато
 > няма изрично институционално разрешение за реални данни, определени
 > controller/processor роли, notices, access controls, incident/support процес
 > и одобрена DPIA. Наличието на работещ flow не отменя тази граница.
 
-## Какво не е обещано
+## Какво target architecture не твърди като готово
 
 - издаване на сертификат за съответствие, нотификация към Европейската комисия
   или създаване на национална certification scheme;
@@ -73,13 +86,17 @@ mindmap
 - migration на всички държавни услуги и всички частни relying parties;
 - SIM/PKI-SIM, threshold-signing или blockchain-anchoring инфраструктура;
 - NFC подписване преди доказване на условията по Q-19;
-- всички sector QEAA attestations в MVP; опционален домейн изисква Q-22;
+- всички sector QEAA attestations в pilot implementation; target архитектурата
+  съдържа generic provider/catalogue boundaries, а първият domain изисква Q-22;
 - централизирана история на използванията;
 - identity-wide detection на всяко паралелно издаване, докато Q-08 не е решен.
 
 ## Критерий за готовност
 
-Пилотът се счита за готов само ако едновременно са изпълнени следните условия:
+Pilot release profile се счита за готов само ако едновременно са изпълнени
+следните условия **съгласно applicability правилата по-горе**. Това не е
+Definition of Done за цялата target architecture и неизбрана capability не се
+превръща в задължителна само защото има target requirement:
 
 `SUC-###` са non-normative readiness rollups, не нови requirements. Статусът им
 се извежда от посочените controlled groups, acceptance scenarios и evidence;
@@ -90,12 +107,12 @@ mindmap
 | <a id="suc-001"></a>SUC-001 | Android и iOS портфейлите завършват активация, PID issuance, online presentation и proximity presentation в поддържан тестов профил. | [WAL-001](../requirements/wallet.md#wal-001), [WAL-003](../requirements/wallet.md#wal-003), [WAL-004](../requirements/wallet.md#wal-004), [WAL-017](../requirements/wallet.md#wal-017); [ACC-001](../requirements/acceptance-criteria.md#acc-001), [ACC-002](../requirements/acceptance-criteria.md#acc-002), [ACC-036](../requirements/acceptance-criteria.md#acc-036) |
 | <a id="suc-002"></a>SUC-002 | PID се издава в ISO/IEC 18013-5 mdoc и в SD-JWT VC профила на отделно пинованите ARF и PID Rulebook sources; traceability записът отделно мапва втория профил към правната референция към W3C VCDM 1.1, но съответствието не се счита за установено преди пинован clause-level mapping и independent review. | [WAL-003](../requirements/wallet.md#wal-003), [SRV-002](../requirements/services.md#srv-002), [ACC-002](../requirements/acceptance-criteria.md#acc-002), [traceability](../evidence/traceability.csv) |
 | <a id="suc-003"></a>SUC-003 | Регистрирана RP може да заяви само предварително деклариран набор атрибути; нерегистрирана или несъответстваща заявка се блокира. | [WAL-005](../requirements/wallet.md#wal-005), [WAL-008](../requirements/wallet.md#wal-008), [SRV-007](../requirements/services.md#srv-007), [SRV-008](../requirements/services.md#srv-008); [ACC-003](../requirements/acceptance-criteria.md#acc-003)–[ACC-005](../requirements/acceptance-criteria.md#acc-005), [ACC-020](../requirements/acceptance-criteria.md#acc-020) |
-| <a id="suc-004"></a>SUC-004 | Един end-to-end rQES поток работи с реален или квалифициран pre-production QTSP endpoint и device-bound authorization evidence. | [WAL-011](../requirements/wallet.md#wal-011), [WAL-012](../requirements/wallet.md#wal-012), [WAL-027](../requirements/wallet.md#wal-027), [SRV-011](../requirements/services.md#srv-011); [ACC-009](../requirements/acceptance-criteria.md#acc-009), [ACC-010](../requirements/acceptance-criteria.md#acc-010), [ACC-037](../requirements/acceptance-criteria.md#acc-037) |
-| <a id="suc-005"></a>SUC-005 | Загубено устройство може да бъде отнето и заменено без пренасяне на wallet private keys. | [WAL-010](../requirements/wallet.md#wal-010), [SRV-005](../requirements/services.md#srv-005), [SRV-017](../requirements/services.md#srv-017); [ACC-008](../requirements/acceptance-criteria.md#acc-008), [ACC-044](../requirements/acceptance-criteria.md#acc-044) |
+| <a id="suc-004"></a>SUC-004 | **Conditional (`CAP-034`/`CAP-035`):** ако QES е избран, един end-to-end rQES поток работи с реален или квалифициран pre-production QTSP endpoint и device-bound authorization evidence; ако не е избран, adapter/feature path е доказано disabled и няма qualified claim. | [Release profile](../architecture/release-profiles.md#pilot-capability-matrix); [WAL-011](../requirements/wallet.md#wal-011), [WAL-012](../requirements/wallet.md#wal-012), [WAL-027](../requirements/wallet.md#wal-027), [SRV-011](../requirements/services.md#srv-011); [ACC-009](../requirements/acceptance-criteria.md#acc-009), [ACC-010](../requirements/acceptance-criteria.md#acc-010), [ACC-037](../requirements/acceptance-criteria.md#acc-037) |
+| <a id="suc-005"></a>SUC-005 | Загубено устройство може да бъде автентикирано и terminally revoked без пренасяне на wallet private keys. Replacement/multiple-unit резултатът е задължителен само ако conditional `CAP-005` е избран; иначе съответният path има зелен disabled/gate test. | [Release profile](../architecture/release-profiles.md#pilot-capability-matrix); [WAL-010](../requirements/wallet.md#wal-010), [SRV-005](../requirements/services.md#srv-005), [SRV-017](../requirements/services.md#srv-017); [ACC-008](../requirements/acceptance-criteria.md#acc-008), [ACC-044](../requirements/acceptance-criteria.md#acc-044) |
 | <a id="suc-006"></a>SUC-006 | Credential/PID/Wallet Unit validity и revocation, както и приложимите Wallet Solution/RP registration suspension states, се проверяват по отделните им online profiles; офлайн представянето прилага документирана freshness политика. | [WAL-016](../requirements/wallet.md#wal-016), [SRV-010](../requirements/services.md#srv-010), [SRV-016](../requirements/services.md#srv-016), [SRV-020](../requirements/services.md#srv-020); [ACC-006](../requirements/acceptance-criteria.md#acc-006), [ACC-007](../requirements/acceptance-criteria.md#acc-007), [ACC-030](../requirements/acceptance-criteria.md#acc-030), [ACC-039](../requirements/acceptance-criteria.md#acc-039) |
 | <a id="suc-007"></a>SUC-007 | Няма централизирана история на представянията и няма payload/атрибути в operational logs. | [WAL-009](../requirements/wallet.md#wal-009), [WAL-013](../requirements/wallet.md#wal-013), [DAT-001](../requirements/cross-cutting.md#dat-001), [SRV-012](../requirements/services.md#srv-012); [ACC-013](../requirements/acceptance-criteria.md#acc-013), [ACC-018](../requirements/acceptance-criteria.md#acc-018), [ACC-028](../requirements/acceptance-criteria.md#acc-028) |
-| <a id="suc-008"></a>SUC-008 | Всеки компонент има SBOM, provenance, threat model, data inventory, тестове и възпроизводима процедура за build. | [GOV-003](../requirements/cross-cutting.md#gov-003), [SEC-001](../requirements/cross-cutting.md#sec-001), [SUP-001](../requirements/cross-cutting.md#sup-001); [ACC-014](../requirements/acceptance-criteria.md#acc-014), [ACC-026](../requirements/acceptance-criteria.md#acc-026), [ACC-035](../requirements/acceptance-criteria.md#acc-035), [ACC-041](../requirements/acceptance-criteria.md#acc-041) |
-| <a id="suc-009"></a>SUC-009 | Всички `ACC-001`–`ACC-045` са зелени в приложимите CI и отделни staging проверки. | [Acceptance catalog](../requirements/acceptance-criteria.md), [verification levels](../delivery/README.md#нива-на-проверка), immutable result URIs in [evidence](../evidence/README.md) |
+| <a id="suc-008"></a>SUC-008 | Всеки component, който е enabled, deployed или използван като dependency в избрания pilot profile, има SBOM, provenance, threat model, data inventory, тестове и възпроизводима процедура за build; неизбраните target dossiers не се представят като изградени. | [GOV-003](../requirements/cross-cutting.md#gov-003), [SEC-001](../requirements/cross-cutting.md#sec-001), [SUP-001](../requirements/cross-cutting.md#sup-001); [ACC-014](../requirements/acceptance-criteria.md#acc-014), [ACC-026](../requirements/acceptance-criteria.md#acc-026), [ACC-035](../requirements/acceptance-criteria.md#acc-035), [ACC-041](../requirements/acceptance-criteria.md#acc-041) |
+| <a id="suc-009"></a>SUC-009 | Всички `ACC-001`–`ACC-061`, приложими към избрания release profile, са зелени; conditional/future capability има зелен disabled/gate test, докато не бъде включена. | [Acceptance catalog](../requirements/acceptance-criteria.md), [verification levels](../delivery/README.md#нива-на-проверка), immutable result URIs in [evidence](../evidence/README.md) |
 | <a id="suc-010"></a>SUC-010 | Evidence pack съдържа traceability от правно/ARF изискване до компонент, тест и резултат. | [Traceability schema](../evidence/README.md), [traceability.csv](../evidence/traceability.csv), [evidence pack](../delivery/README.md#evidence-pack) |
 | <a id="suc-011"></a>SUC-011 | Независим security review не съдържа нерешен Critical/High проблем. | [SEC-001](../requirements/cross-cutting.md#sec-001), [ACC-035](../requirements/acceptance-criteria.md#acc-035), [security exit gate](../architecture/security-and-privacy.md#security-exit-gate) |
 | <a id="suc-012"></a>SUC-012 | Институционалните блокери са ясно отделени от техническите резултати; не се твърди получена сертификация или нотификация. | [Decision register](../governance/decision-register.md), [risk register](../governance/risks.md), [compliance gap assessment](../compliance/gap-assessment-2026-07-17.md) |

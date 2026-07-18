@@ -51,7 +51,7 @@ owner: PENDING
 | `LAW-EU-010` | [Implementing Regulation (EU) 2025/848](https://eur-lex.europa.eu/eli/reg_impl/2025/848/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force 27.05.2025; applies from 24.12.2026 | RP registration, access/registration certificates and registrar records | `NOT_ASSESSED` |
 | `LAW-EU-011` | [Implementing Regulation (EU) 2025/849](https://eur-lex.europa.eu/eli/reg_impl/2025/849/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force and applicable 27.05.2025 | Submission of certified-wallet information by Member States | `NOT_ASSESSED` |
 | `LAW-EU-012` | [Implementing Regulation (EU) 2025/1567](https://eur-lex.europa.eu/eli/reg_impl/2025/1567/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force 19.08.2025; applies from 19.08.2027 | Remote qualified signature/seal creation-device management; principally QTSP scope | `NOT_ASSESSED` |
-| `LAW-EU-013` | [Implementing Regulation (EU) 2025/1569](https://eur-lex.europa.eu/eli/reg_impl/2025/1569/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force 19.08.2025; Articles 6–9 apply from 19.08.2026 | QEAA/public-source EAA, catalogues and authentic-source verification | `NOT_ASSESSED` |
+| `LAW-EU-013` | [Implementing Regulation (EU) 2025/1569](https://eur-lex.europa.eu/eli/reg_impl/2025/1569/oj/eng) | `EU_IMPLEMENTING_REGULATION` | In force and Article 5/Annex III applicable 19.08.2025; Articles 6–9 apply from 19.08.2026 | Article 5/Annex III PubEAA notification; Articles 6–9 QEAA/public-source EAA, catalogues and authentic-source verification | `NOT_ASSESSED` |
 | `LAW-EU-014` | [Implementing Regulation (EU) 2026/798](https://eur-lex.europa.eu/eli/reg_impl/2026/798/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 08.04.2026; in force and applicable 28.04.2026 | Remote onboarding using LoA substantial eID plus additional procedures reaching LoA high; not the only LoA-high route | `NOT_ASSESSED` |
 | `LAW-EU-015` | [Implementing Regulation (EU) 2015/1502](https://eur-lex.europa.eu/eli/reg_impl/2015/1502/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 09.09.2015; in force and applicable 29.09.2015 | Assurance-level controls referenced by the wallet acts | `NOT_ASSESSED` |
 
@@ -62,6 +62,23 @@ owner: PENDING
 | `LAW-EU-020` | [Regulation (EU) 2016/679 — GDPR](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) | `EU_REGULATION` | Applies from 25.05.2018 | All personal-data processing; exact controllers, processors, purposes, lawful bases, DPIA and retention remain pending | `NOT_ASSESSED` |
 | `LAW-EU-021` | [Directive (EU) 2019/882 — European Accessibility Act](https://eur-lex.europa.eu/eli/dir/2019/882/oj/eng) | `EU_DIRECTIVE`; also referenced by eIDAS Article 5a(21) | National measures apply from 28.06.2025, subject to the Directive's scope and transitions | Wallet accessibility plus Bulgarian transposition mapping | `NOT_ASSESSED` |
 | `LAW-EU-022` | [Directive (EU) 2022/2555 — NIS2](https://eur-lex.europa.eu/eli/dir/2022/2555/oj/eng) | `EU_DIRECTIVE` | National measures apply from 18.10.2024 | Actor-specific cybersecurity duties and Bulgarian transposition; do not assume every project component is an in-scope entity | `NOT_ASSESSED` |
+
+## Payment SCA candidate sources
+
+Тези актове са регистрирани като candidate legal sources, защото локално
+наблюдаваният TS12 v1.0.1 при exact `GUIDE-EU-002` pin-а във
+[`versions.lock`](versions.lock) ги посочва за payment SCA и dynamic linking.
+Това е source-discovery provenance, не live legal verification. Актовете не
+превръщат wallet или `ADP-SCA` в PSP и не доказват regulatory compliance:
+приложимият PSP остава отговорен да определи дали SCA е задължителна, дали е
+приложимо изключение и дали конкретната transaction authentication изпълнява
+sectoral requirements. Exact actor allocation, българското транспониране и
+clause-level mapping остават `NOT_ASSESSED`.
+
+| ID | Официален източник | Клас | Прилагане | Candidate scope | Статус |
+|---|---|---|---|---|---|
+| `LAW-EU-023` | [Directive (EU) 2015/2366 — PSD2](https://eur-lex.europa.eu/eli/dir/2015/2366/) | `EU_DIRECTIVE` | National transposition generally applies from 13.01.2018; exact Bulgarian transposition and actor scope remain pending | Articles 4(30) and 97(1)–(2): candidate basis for two independent authentication factors, confidentiality and dynamic linking; PSP compliance determination is not delegated to the wallet | `NOT_ASSESSED` |
+| `LAW-EU-024` | [Commission Delegated Regulation (EU) 2018/389 — PSD2 SCA RTS](https://eur-lex.europa.eu/eli/reg_del/2018/389/) | `EU_REGULATION` (delegated act) | Applies from 14.09.2019 subject to Article 38 transitions; current consolidated applicability requires legal review | Articles 4(1), 5(1)–(2), 6–8 and 9(1)–(3): candidate authentication-code, exact amount/payee dynamic-linking, factor safeguards, confidentiality and compromise-isolation controls; applicable PSP retains compliance determination | `NOT_ASSESSED` |
 
 ## QES, validation, timestamp and preservation sources
 

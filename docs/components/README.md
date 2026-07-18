@@ -1,0 +1,234 @@
+# Компонентни спецификации
+
+[← Архитектура](../architecture/README.md) · [Wiki начало](../README.md)
+
+> **Статус на секцията:** `DRAFT`
+>
+> Този каталог описва целевите project-owned логически компоненти. `DRAFT` не
+> означава implemented, compliant, certified или verified. Когато липсва
+> controlled requirement, точен contract/profile или прието решение, dossier-ът
+> го маркира като `OPEN`, вместо да създава подразбиращо се задължение.
+
+Архитектурните изгледи показват отношенията между компонентите, но не са втори
+източник на contract semantics. Точният API/protocol/event contract остава в
+[Интерфейси и договори](../architecture/interfaces.md), нормативният текст — в
+[Controlled requirements](../requirements/README.md), а evidence status — в
+[Evidence workspace](../evidence/README.md).
+
+## Карта на компонентите
+
+Диаграмата е ориентационен component view. Edge labels използват само
+контролирани или планирани `CTR-*` IDs; подробностите и readiness статусът им са
+канонични в interface register-а.
+
+```mermaid
+flowchart LR
+    subgraph Apps[User и relying-party приложения]
+        AND[APP-AND]
+        IOS[APP-IOS]
+        SELF[APP-SELFCARE]
+        VAPP[APP-VERIFIER]
+    end
+
+    subgraph Domain[Domain services]
+        WP[SVC-WP]
+        WUS[SVC-WUS]
+        PID[SVC-PID]
+        ATT[SVC-ATTEST]
+        VER[SVC-VERIFIER]
+        RPREG[SVC-RPREG]
+        PREG[SVC-PREG]
+        CAT[SVC-CATALOG]
+    end
+
+    subgraph Assurance[Trust, status и assurance]
+        TRUST[SVC-TRUST]
+        STATUS[SVC-STATUS]
+        VAL[SVC-VAL]
+        TLOG[SVC-TLOG]
+        WIT[SVC-WIT]
+        INC[SVC-INCIDENT]
+    end
+
+    subgraph Adapters[External boundaries]
+        REG[ADP-REG]
+        IDP[ADP-IDPROOF]
+        MATCH[ADP-MATCH]
+        ACA[ADP-RP-ACCESS-CA]
+        RCA[ADP-RP-REGCERT-CA]
+        QTSP[ADP-QTSP]
+        NOTIF[ADP-NOTIF]
+        INOTIF[ADP-INCIDENT-NOTIF]
+        PNOTIF[ADP-PROVIDER-NOTIF]
+        SUPPORT[ADP-SUPPORT]
+        SCA[ADP-SCA]
+    end
+
+    subgraph Shared[Shared packages]
+        CONTRACTS[PKG-CONTRACTS]
+        TESTKIT[PKG-TESTKIT]
+        POLICY[PKG-POLICY]
+        RPSDK[PKG-RP-SDK]
+    end
+
+    subgraph Platform[Platform controls]
+        PLAT[OPS-PLATFORM]
+        IAM[OPS-IAM]
+        KEYS[OPS-KEYS]
+        OBS[OPS-OBS]
+        EVID[OPS-EVIDENCE]
+    end
+
+    AND -->|CTR-025| WUS
+    IOS -->|CTR-025| WUS
+    WP -->|CTR-025| WUS
+    AND -->|CTR-002| PID
+    IOS -->|CTR-002| PID
+    AND -->|CTR-008| VER
+    IOS -->|CTR-008| VER
+    AND -->|CTR-012| QTSP
+    IOS -->|CTR-012| QTSP
+    SELF -->|CTR-024| WP
+    VAPP -->|CTR-027| VER
+    WUS -->|CTR-013| TLOG
+    PID -->|CTR-003| REG
+    PID -->|CTR-004| IDP
+    PID -->|CTR-032| MATCH
+    PID -->|CTR-010| STATUS
+    PID --> TLOG
+    AND -->|CTR-026| ATT
+    IOS -->|CTR-026| ATT
+    CAT -->|CTR-031| ATT
+    CAT -->|CTR-031| PID
+    CAT -->|CTR-031| VER
+    CAT -->|CTR-031| RPREG
+    ATT -->|CTR-010| STATUS
+    VER -->|CTR-028| TRUST
+    VER -->|CTR-028| STATUS
+    VER -->|CTR-028| VAL
+    RPREG -->|CTR-006| ACA
+    RPREG -->|CTR-007| RCA
+    PREG -->|CTR-040| CAT
+    PREG -->|CTR-030| PNOTIF
+    INC -->|CTR-034| WP
+    INC -->|CTR-022| INOTIF
+    WP -->|CTR-015| NOTIF
+    AND -->|CTR-016| SUPPORT
+    IOS -->|CTR-016| SUPPORT
+    SELF -->|CTR-016| SUPPORT
+    AND -->|CTR-033| SCA
+    IOS -->|CTR-033| SCA
+    TLOG --> WIT
+    CONTRACTS --> AND
+    CONTRACTS --> WP
+    POLICY --> WP
+    RPSDK --> VAPP
+    TESTKIT --> VER
+    TESTKIT --> ATT
+    PLAT --> WP
+    IAM --> WP
+    KEYS --> PID
+    OBS --> INC
+    EVID --> INC
+```
+
+## Каноничен каталог
+
+`Spec status` е статус на документа, не на имплементацията или compliance
+оценката. Target path е планирана ownership граница и не твърди, че директорията
+или deployable artefact вече съществува.
+
+| ID | Компонент | Kind | Target path | Work package | Spec status | Dossier |
+|---|---|---|---|---|---|---|
+| `APP-AND` | Android Wallet | application | `apps/android-wallet/` | `WP-20` | `DRAFT` | [APP-AND](app-and.md) |
+| `APP-IOS` | iOS Wallet | application | `apps/ios-wallet/` | `WP-21` | `DRAFT` | [APP-IOS](app-ios.md) |
+| `APP-SELFCARE` | User Self-Service Portal | application | `apps/selfcare-portal/` | `WP-80` | `DRAFT` | [APP-SELFCARE](app-selfcare.md) |
+| `APP-VERIFIER` | Reference Verifier / RP Application | application | `apps/verifier/` | `WP-50` | `DRAFT` | [APP-VERIFIER](app-verifier.md) |
+| `SVC-WP` | Wallet Provider control plane | service | `services/wallet-provider/` | `WP-30` | `DRAFT` | [SVC-WP](svc-wp.md) |
+| `SVC-WUS` | Wallet Unit Services | service | `services/wallet-unit-services/` | `WP-30` | `DRAFT` | [SVC-WUS](svc-wus.md) |
+| `SVC-PID` | PID Provider | service | `services/pid-provider/` | `WP-40` | `DRAFT` | [SVC-PID](svc-pid.md) |
+| `SVC-ATTEST` | Generic Attestation Provider | service | `services/attestation-provider/` | `WP-40` | `DRAFT` | [SVC-ATTEST](svc-attest.md) |
+| `SVC-VERIFIER` | Verifier Backend | service | `services/verifier/` | `WP-50` | `DRAFT` | [SVC-VERIFIER](svc-verifier.md) |
+| `SVC-RPREG` | Relying Party Registry | service | `services/rp-registry/` | `WP-50` | `DRAFT` | [SVC-RPREG](svc-rpreg.md) |
+| `SVC-PREG` | Provider Registry | service | `services/provider-registry/` | `WP-50` | `DRAFT` | [SVC-PREG](svc-preg.md) |
+| `SVC-CATALOG` | Scheme and Metadata Catalogue | service | `services/catalogue/` | `WP-50` | `DRAFT` | [SVC-CATALOG](svc-catalog.md) |
+| `SVC-TRUST` | Trust Publication | service | `services/trust-publication/` | `WP-60` | `DRAFT` | [SVC-TRUST](svc-trust.md) |
+| `SVC-STATUS` | Status Service | service | `services/status-service/` | `WP-60` | `DRAFT` | [SVC-STATUS](svc-status.md) |
+| `SVC-VAL` | Validation Service | service | `services/validation-service/` | `WP-70` | `DRAFT` | [SVC-VAL](svc-val.md) |
+| `SVC-TLOG` | Transparency Service | service | `services/transparency-service/` | `WP-90` | `DRAFT` | [SVC-TLOG](svc-tlog.md) |
+| `SVC-WIT` | Witness and Gossip Service | service | `services/witness-service/` | `WP-90` | `DRAFT` | [SVC-WIT](svc-wit.md) |
+| `SVC-INCIDENT` | Incident Orchestration Service | service | `services/incident-orchestration/` | `WP-80` | `DRAFT` | [SVC-INCIDENT](svc-incident.md) |
+| `ADP-REG` | Authentic Source Adapter | adapter | `adapters/authentic-sources/` | `WP-40` | `DRAFT` | [ADP-REG](adp-reg.md) |
+| `ADP-IDPROOF` | Identity-Proofing Adapter | adapter | `adapters/identity-proofing/` | `WP-40` | `DRAFT` | [ADP-IDPROOF](adp-idproof.md) |
+| `ADP-MATCH` | Identity-Matching Adapter | adapter | `adapters/identity-matching/` | `WP-40` | `DRAFT` | [ADP-MATCH](adp-match.md) |
+| `ADP-RP-ACCESS-CA` | RP Access-CA Adapter | adapter | `adapters/rp-access-ca/` | `WP-50` | `DRAFT` | [ADP-RP-ACCESS-CA](adp-rp-access-ca.md) |
+| `ADP-RP-REGCERT-CA` | RP Registration-CA Adapter | adapter | `adapters/rp-registration-ca/` | `WP-50` | `DRAFT` | [ADP-RP-REGCERT-CA](adp-rp-regcert-ca.md) |
+| `ADP-QTSP` | QTSP Adapter | adapter | `adapters/qtsp/` | `WP-70` | `DRAFT` | [ADP-QTSP](adp-qtsp.md) |
+| `ADP-NOTIF` | User Notification Adapter | adapter | `adapters/notifications/` | `WP-80` | `DRAFT` | [ADP-NOTIF](adp-notif.md) |
+| `ADP-INCIDENT-NOTIF` | Regulatory Incident Notification Adapter | adapter | `adapters/incident-notifications/` | `WP-80` | `DRAFT` | [ADP-INCIDENT-NOTIF](adp-incident-notif.md) |
+| `ADP-PROVIDER-NOTIF` | Provider Notification Adapter | adapter | `adapters/provider-notifications/` | `WP-50` | `DRAFT` | [ADP-PROVIDER-NOTIF](adp-provider-notif.md) |
+| `ADP-SUPPORT` | Support and Reporting Adapter | adapter | `adapters/support-reporting/` | `WP-80` | `DRAFT` | [ADP-SUPPORT](adp-support.md) |
+| `ADP-SCA` | Payment SCA Adapter | adapter | `adapters/payment-sca/` | `WP-70` | `DRAFT` | [ADP-SCA](adp-sca.md) |
+| `PKG-CONTRACTS` | Shared Contracts | shared package | `packages/contracts/` | `WP-00` | `DRAFT` | [PKG-CONTRACTS](pkg-contracts.md) |
+| `PKG-TESTKIT` | Conformance and Test Kit | shared package | `packages/testkit/` | `WP-00` | `DRAFT` | [PKG-TESTKIT](pkg-testkit.md) |
+| `PKG-POLICY` | Shared Policy Models | shared package | `packages/policy-model/` | `WP-00` | `DRAFT` | [PKG-POLICY](pkg-policy.md) |
+| `PKG-RP-SDK` | Relying Party SDK | shared package | `packages/rp-sdk/` | `WP-50` | `DRAFT` | [PKG-RP-SDK](pkg-rp-sdk.md) |
+| `OPS-PLATFORM` | Runtime Platform | platform | `infra/platform/` | `WP-10` | `DRAFT` | [OPS-PLATFORM](ops-platform.md) |
+| `OPS-IAM` | IAM and Workload Identity | platform | `infra/iam/` | `WP-90` | `DRAFT` | [OPS-IAM](ops-iam.md) |
+| `OPS-KEYS` | Key and Secret Management | platform | `infra/key-management/` | `WP-90` | `DRAFT` | [OPS-KEYS](ops-keys.md) |
+| `OPS-OBS` | Observability and Security Audit | platform | `infra/observability/` | `WP-90` | `DRAFT` | [OPS-OBS](ops-obs.md) |
+| `OPS-EVIDENCE` | Evidence Store | platform | `infra/evidence/` | `WP-90` | `DRAFT` | [OPS-EVIDENCE](ops-evidence.md) |
+
+## Spec status
+
+| Status | Значение |
+|---|---|
+| `SKELETON` | Идентифицирана е граница, но задължителните раздели не са попълнени. |
+| `DRAFT` | Има reviewable design; `OPEN` редовете и decision gates още блокират baseline. |
+| `REVIEWED` | Architecture, security, privacy, operations и verification reviewers са приели съдържанието. |
+| `BASELINED` | Спецификацията е фиксирана към reviewed baseline commit и всички приложими gates са затворени. |
+
+Нито един spec status не заменя contract readiness, implementation status,
+evidence status, legal review или certification verdict.
+
+## Каноничен dossier contract
+
+Всеки component dossier съдържа еднакви раздели:
+
+1. **Purpose and boundary** — какво притежава, какво не притежава и инварианти.
+2. **Capabilities and internal elements** — атомарни `CAP-*` функционалности и
+   вътрешни `ELM-*` елементи.
+3. **Interfaces and dependencies** — само `CTR-*`, peer и failure behavior;
+   contract semantics не се копират.
+4. **State, data and trust** — локални състояния/активи и връзки към каноничните
+   data-class, retention и trust правила.
+5. **Security, privacy and failure handling** — component-specific controls и
+   забранени твърдения.
+6. **Deployment and operations** — deployable units, exposure, HA, SLO, backup
+   и upgrade expectations.
+7. **Verification and traceability** — requirement, acceptance и evidence path.
+8. **Decisions, risks and deviations** — само explicit `OPEN`, `Q-*`, `DEC-*`,
+   risk или deviation references.
+
+`CAP-<COMPONENT-ID>-NNN` е каноничната функционална декомпозиция на компонента.
+`ELM-<COMPONENT-ID>-NNN` е вътрешен implementation/deployment element. Елемент
+става отделен component само когато има самостоятелен owner, versioned contract,
+deployment lifecycle или trust/failure boundary.
+
+## Правила срещу дублиране
+
+| Предмет | Единствен каноничен дом |
+|---|---|
+| Нормативно/project requirement wording | [Requirements](../requirements/README.md) |
+| Component capability и internal element | съответният dossier в тази папка |
+| API, protocol, event и adapter semantics | [Interfaces](../architecture/interfaces.md) |
+| Cross-component sequence | [Journeys](../architecture/journeys.md) |
+| Общи data classes, privacy и trust правила | [Security and privacy](../architecture/security-and-privacy.md) |
+| SLO, DR и runbook policy | [Operations](../delivery/operations.md) |
+| Legal mapping и evidence status | [Evidence](../evidence/README.md) |
+| Решения и временни defaults | [Decision register](../governance/decision-register.md) |
+| Upstream adoption | [Upstream repositories](../upstream/README.md) |
+
+Component страниците могат да сочат requirement/ACC/CTR IDs, но не повтарят
+каноничния им текст. `OPEN` означава, че липсва controlled decomposition или
+решение; не е разрешение за implementation по предположение.

@@ -8,9 +8,9 @@ current working assessment; Git history is the change record.
 
 > **Заключение:** документацията е по-добре структурирана за бъдеща оценка, но
 > проектът **не е оценен като compliant, certified или production-ready**.
-> Всички 62 controlled requirement groups и 132 candidate source mappings са
+> Всички 81 controlled requirement groups и 200 candidate source mappings са
 > `NOT_ASSESSED`, техническият profile е
-> `PENDING`, 18 регистрирани sources без trace row са управлявани като
+> `PENDING`, 14 регистрирани sources без trace row са управлявани като
 > `PENDING_REVIEW`, а implementation и evidence още липсват. Това е engineering
 > gap assessment, не правно становище.
 
@@ -18,7 +18,7 @@ current working assessment; Git history is the change record.
 
 ```mermaid
 flowchart LR
-    Sources["Official-source register<br/>наличен"] --> Mapping["62 controlled requirement groups / 132 source mappings<br/>NOT_ASSESSED"]
+    Sources["Official-source register<br/>наличен"] --> Mapping["81 controlled requirement groups / 200 source mappings<br/>NOT_ASSESSED"]
     Mapping --> Profile["Conformance profile<br/>PENDING"]
     Profile --> Build["Implementation<br/>not started"]
     Build --> Evidence["Test evidence<br/>missing"]
@@ -49,6 +49,13 @@ flowchart LR
 | Privacy/evidence | „Opaque“ и успешен тест можеха да се приемат за достатъчни | Linkability/personal-data classification, DPIA, reviewer и immutable evidence са отделни gates |
 | Dashboard deletion | Minimum retention беше описан като забрана за user deletion | User може да изтрие всеки transaction след warning; non-user/capacity deletion има отделни ограничения и export guidance |
 | Certification wording | Evidence pack можеше да изглежда като certification result | Pack-ът е само certification-relevant; TOE и verdict се определят от приложимата схема/CAB |
+| Full-target decomposition | Pilot-focused pages не даваха проверима спецификация на всеки system/component/external boundary | 57 system capabilities, 38 component dossiers, 20 integration dossiers, 41 contracts, 26 journeys и system-to-component crosswalk описват target-а; release profile отделя pilot intent от readiness/compliance |
+| Provider/catalogue authority | Provider registry, TS2 notification и TS11 catalogue можеха да се четат като една authority функция | `CTR-030`, `CTR-040` и `CTR-031` разделят registry/admin/discovery, allowlisted TS2 dispatch и externally governed catalogue mirror; local record не създава qualification/certification |
+| Payment SCA legal boundary | TS12 transaction binding можеше да изглежда като достатъчно PSD2 compliance доказателство | `WAL-032`/`SRV-031`/`ACC-050` покриват factor independence/confidentiality/dynamic linking и map-ват PSD2/RTS като `NOT_ASSESSED`; PSP запазва applicability, exemption и compliance решението |
+| Qualified signature/seal/preservation | Holder QES, legal-entity seal и evidence retention не бяха достатъчно разделени | `WAL-035`/`ACC-060` забраняват credential-role substitution; `SRV-032`/`ACC-061`/`CTR-041` държат preservation като отделна external qualified service и не приписват статуса на `OPS-EVIDENCE` |
+| Pilot readiness applicability | Readiness rollups и M5 можеха да изискват QES, W2W или migration, въпреки че release matrix ги държи conditional/disabled | `SUC-001`–`SUC-012`, `ACC-017`/`ACC-022`, decision priorities и roadmap вече следват `ENABLED`/`CONDITIONAL`/`DISABLED`: неизбрана capability изисква disabled/gate evidence, а не скрито scope разширение |
+| Capability ownership and contracts | Някои system collaborators нямаха component-capability allocation; credential deletion сочеше само history, а verifier registry read се приписваше на несъвместими contracts | Crosswalk-ът покрива всеки деклариран component; wallet credential lifecycle и history съвместно покриват `CAP-014`; `CTR-005` е единственият signed/cacheable RP registry read boundary, а validator-ът проверява component allocation и reverse index |
+| PubEAA TS2 provenance | PubEAA notification gate беше погрешно свързан с отложените Articles 6–9 на 2025/1569 | `SRV-024`/`CTR-030` и traceability сочат Article 5/Annex III; Articles 6–9 остават отделно при `SRV-025` catalogue/authentic-source branch |
 
 ## Отворени compliance blockers
 
@@ -66,6 +73,9 @@ flowchart LR
 | <a id="gap-10"></a>`GAP-10` | Incident and notification operation | Timelines са описани, но national contacts, CIRAS route и authority are pending | Exercised runbooks, recipient register, notification adapter and reviewed drill evidence | Security ops / authority |
 | <a id="gap-11"></a>`GAP-11` | Implementation evidence | Няма product code, deployed controls, test results, SBOM или independent assessment | Изпълнени work packages и immutable evidence chain | Engineering / verification |
 | <a id="gap-12"></a>`GAP-12` | Requirement decomposition | Някои parent IDs събират независимо имплементируеми или оценими obligations; един row-level status би скрил partial implementation | `WP-00` child controls с отделни provenance, tests, owners и status; parent aggregation rule | Requirements / verification |
+| <a id="gap-13"></a>`GAP-13` | Payment SCA actor, Bulgarian transposition and provider contract | TS12/PSD2/RTS mappings are candidate-only; wallet support cannot decide PSP applicability, exemptions or compliance | Named PSP/ASPSP actor map, verified Bulgarian transposition, immutable TS12 profile, contract and independent legal/security test review | Payment owner / Legal / Security / PSP |
+| <a id="gap-14"></a>`GAP-14` | Qualified seal and preservation production boundaries | Legal-entity mandate, seal credential/provider and qualified-preservation service/retention profile are unselected | Approved mandate/rulebook, typed QTSP contracts, qualified-service/trust evidence, preservation policy, negative tests and legal/technical review | QES/QTSP owner / Legal / DPO / Procurement |
+| <a id="gap-15"></a>`GAP-15` | External issuer, provider-registry and catalogue authority contracts | `CTR-039`/`CTR-040`/`CTR-031` are planned; competent registrar, external issuer and authoritative catalogue publisher are not allocated | Institutional RACI, signed interfaces/contracts, trust roots, lifecycle/exit tests and source-specific evidence | Credential ecosystem / Institution / Legal |
 
 Последната колона описва необходимата роля, не текущо назначен owner. Докато
 decision/risk register-ът показва `UNASSIGNED`, съответният blocker остава
@@ -81,9 +91,9 @@ national legal authority.
 
 1. `WP-00` decomposition на coarse parent groups до независимо оценими child
    controls, без промяна на source meaning.
-2. Human legal и technical review на 62-те primary реда и всички 132 source-mapping реда в
+2. Human legal и technical review на 81-те primary реда и всички 200 source-mapping реда в
    [`traceability.csv`](../evidence/traceability.csv),
-   както и на 18-те `PENDING_REVIEW` source dispositions от
+   както и на 14-те `PENDING_REVIEW` source dispositions от
    [`legal-sources.md`](../../baseline/legal-sources.md) в [evidence
    workspace](../evidence/README.md#source-coverage-и-disposition).
 3. Q-01/Q-02 decisions и локално проверим immutable technical baseline.

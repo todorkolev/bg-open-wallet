@@ -1,6 +1,7 @@
 # Документация
 
-> **Статус:** работна GitHub-native wiki за технически пилот
+> **Статус:** работна GitHub-native wiki за full target architecture; pilot е
+> първият release profile
 >
 > **Каноничен регистър на решенията:** [Решения и отворени въпроси](governance/decision-register.md)
 >
@@ -18,6 +19,8 @@ flowchart TD
     Home["docs/README.md"] --> Foundation["foundation/"]
     Home --> Requirements["requirements/"]
     Home --> Architecture["architecture/"]
+    Home --> ComponentSpecs["components/"]
+    Home --> Integrations["integrations/"]
     Home --> Delivery["delivery/"]
     Home --> Governance["governance/"]
     Home --> Compliance["compliance/"]
@@ -29,7 +32,11 @@ flowchart TD
     Foundation --> Glossary["Речник"]
     Requirements --> ReqCatalogs["Controlled requirements"]
     Requirements --> Acceptance["Acceptance criteria"]
-    Architecture --> Components["Компоненти и trust boundaries"]
+    Architecture --> ComponentView["System, deployment, data and trust views"]
+    Architecture --> CapMap["System and component capability crosswalk"]
+    Architecture --> ReleaseProfiles["Target and pilot release profiles"]
+    ComponentSpecs --> Dossiers["Component capabilities and elements"]
+    Integrations --> External["External authority and provider boundaries"]
     Architecture --> Interfaces["Contracts и journeys"]
     Architecture --> Security["QES, security и transparency"]
     Delivery --> Assurance["Roadmap и assurance"]
@@ -52,7 +59,9 @@ flowchart TD
 |---|---|---|
 | `foundation/` | scope, readiness, baseline overview и речник | [Обхват и цел](foundation/README.md) |
 | `requirements/` | controlled requirement groups и acceptance criteria | [Requirements index](requirements/README.md) |
-| `architecture/` | компоненти, trust boundaries, contracts, journeys, QES, security и transparency | [Архитектура](architecture/README.md) |
+| `architecture/` | system/capability/deployment/data views, trust boundaries, contracts, journeys, QES, security и transparency | [Архитектура](architecture/README.md) |
+| `components/` | канонична функционална и operational спецификация на всеки project component | [Component catalog](components/README.md) |
+| `integrations/` | външни системи, authority/trust boundaries и exit assumptions | [Integration catalog](integrations/README.md) |
 | `delivery/` | roadmap, assurance, work packages, operations и resilience | [Изпълнение и assurance](delivery/README.md) |
 | `governance/` | decision register и risk register | [Governance index](governance/README.md) |
 | `compliance/` | source applicability, conformance status и gap assessment | [Compliance workspace](compliance/README.md) |
@@ -75,13 +84,18 @@ flowchart TD
 1. [Пинован baseline и change control](../baseline/README.md)
 2. [Controlled requirements](requirements/README.md)
 3. [Архитектура](architecture/README.md)
-4. [Интерфейси и договори](architecture/interfaces.md)
-5. [Implementation work packages](delivery/work-packages.md)
-6. [Acceptance criteria](requirements/acceptance-criteria.md)
-7. [Operations и resilience](delivery/operations.md)
-8. [Compliance и traceability](compliance/README.md)
-9. [Evidence workspace](evidence/README.md)
-10. [Upstream repositories](upstream/README.md)
+4. [System capabilities](architecture/capabilities.md)
+5. [System-to-component capability crosswalk](architecture/capability-crosswalk.md)
+6. [Release profiles](architecture/release-profiles.md)
+7. [Component catalog](components/README.md)
+8. [Integration catalog](integrations/README.md)
+9. [Интерфейси и договори](architecture/interfaces.md)
+10. [Implementation work packages](delivery/work-packages.md)
+11. [Acceptance criteria](requirements/acceptance-criteria.md)
+12. [Operations и resilience](delivery/operations.md)
+13. [Compliance и traceability](compliance/README.md)
+14. [Evidence workspace](evidence/README.md)
+15. [Upstream repositories](upstream/README.md)
 
 ### За governance, legal и assurance review
 
@@ -97,10 +111,13 @@ flowchart TD
 
 | Предмет | Единствен каноничен дом |
 |---|---|
-| Scope, MVP и readiness | [Обхват и цел](foundation/README.md) |
+| Scope, target architecture, pilot profile и readiness | [Обхват и цел](foundation/README.md) |
 | Legal/technical sources, pins и change control | [`baseline/`](../baseline/README.md) |
 | Controlled requirement groups и child-control decomposition | [Requirements index](requirements/README.md) |
-| Component catalog, workspace и trust boundaries | [Архитектура](architecture/README.md) |
+| System context, deployment, data и trust boundaries | [Архитектура](architecture/README.md) |
+| Target capabilities, component allocation и pilot scope intent | [Capability crosswalk](architecture/capability-crosswalk.md) и [Release profiles](architecture/release-profiles.md) |
+| Component capabilities, internal elements и operational contracts | [Component catalog](components/README.md) |
+| External authorities, providers and trust dependencies | [Integration catalog](integrations/README.md) |
 | Protocol и internal service contracts | [Интерфейси и договори](architecture/interfaces.md) |
 | User journeys и lifecycle semantics | [Потоци и жизнени цикли](architecture/journeys.md) |
 | Qualified-signature project profile | [QES](architecture/qes.md) |

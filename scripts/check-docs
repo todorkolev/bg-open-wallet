@@ -35,6 +35,13 @@ BASELINE_INDEX = ROOT / "baseline/README.md"
 DECISIONS_INDEX = ROOT / "docs/governance/decision-register.md"
 WORK_PACKAGES = ROOT / "docs/delivery/work-packages.md"
 ARCHITECTURE = ROOT / "docs/architecture/README.md"
+CAPABILITIES = ROOT / "docs/architecture/capabilities.md"
+CAPABILITY_CROSSWALK = ROOT / "docs/architecture/capability-crosswalk.md"
+RELEASE_PROFILES = ROOT / "docs/architecture/release-profiles.md"
+COMPONENT_INDEX = ROOT / "docs/components/README.md"
+COMPONENT_DIRECTORY = ROOT / "docs/components"
+INTEGRATION_INDEX = ROOT / "docs/integrations/README.md"
+INTEGRATION_DIRECTORY = ROOT / "docs/integrations"
 INTERFACES = ROOT / "docs/architecture/interfaces.md"
 OVERVIEW = ROOT / "docs/foundation/README.md"
 RISKS = ROOT / "docs/governance/risks.md"
@@ -42,19 +49,23 @@ JOURNEYS = ROOT / "docs/architecture/journeys.md"
 WORKFLOW_DIRECTORY = ROOT / ".github/workflows"
 
 EXPECTED_REQUIREMENT_IDS = (
-    {f"WAL-{number:03d}" for number in range(1, 29)}
-    | {f"SRV-{number:03d}" for number in range(1, 21)}
+    {f"WAL-{number:03d}" for number in range(1, 36)}
+    | {f"SRV-{number:03d}" for number in range(1, 33)}
     | {f"INC-{number:03d}" for number in range(1, 8)}
     | {f"GOV-{number:03d}" for number in range(1, 4)}
     | {"DAT-001", "SEC-001", "SUP-001", "OPS-001"}
 )
 EXPECTED_REQUIREMENT_COUNT = len(EXPECTED_REQUIREMENT_IDS)
-EXPECTED_ACCEPTANCE_COUNT = 45
+EXPECTED_ACCEPTANCE_COUNT = 61
 EXPECTED_QUESTION_COUNT = 27
-EXPECTED_CONTRACT_COUNT = 23
+EXPECTED_CONTRACT_COUNT = 41
 EXPECTED_SUCCESS_COUNT = 12
 EXPECTED_RISK_COUNT = 20
-EXPECTED_JOURNEY_COUNT = 13
+EXPECTED_JOURNEY_COUNT = 26
+EXPECTED_CAPABILITY_COUNT = 57
+EXPECTED_COMPONENT_COUNT = 38
+EXPECTED_COMPONENT_CAPABILITY_COUNT = 190
+EXPECTED_INTEGRATION_COUNT = 20
 
 EXPECTED_BASELINE = (
     "baseline/legal-sources.md",
@@ -186,7 +197,9 @@ COMPONENT_SELECTORS = {
 }
 COORDINATOR_OWNED_PATHS = {
     "docs/architecture/adr/",
+    "docs/components/",
     "docs/governance/decisions/",
+    "docs/integrations/",
 }
 
 PROVENANCE_CLASSES = {
@@ -252,6 +265,13 @@ JOURNEY_RE = re.compile(
 WORK_PACKAGE_RE = re.compile(
     r'^\|\s*<a id="wp-\d{2}"></a>\s*`(WP-\d{2})`\s*\|', re.MULTILINE
 )
+CAPABILITY_RE = re.compile(
+    r'^\|\s*<a id="cap-\d{3}"></a>\s*`(CAP-\d{3})`\s*\|', re.MULTILINE
+)
+COMPONENT_ID_RE = re.compile(
+    r"\b(?:APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*[A-Z0-9]\b"
+)
+INTEGRATION_ID_RE = re.compile(r"EXT-[A-Z0-9-]+")
 MERMAID_DIRECTIVES = {
     "flowchart",
     "gantt",
@@ -354,8 +374,25 @@ def local_markdown_targets(source: Path) -> set[Path]:
     return targets
 
 
+def indexed_gitlink_paths(errors: list[str]) -> set[Path]:
+    """Return mode-160000 paths so links cannot rely on local submodule contents."""
+
+    output = git_output(
+        ["ls-files", "--stage"], errors, "Git index cannot be read for link validation"
+    )
+    if output is None:
+        return set()
+    gitlinks: set[Path] = set()
+    for line in output.splitlines():
+        match = re.match(r"^(\d{6}) [0-9a-f]{40} \d+\t(.+)$", line)
+        if match and match.group(1) == "160000":
+            gitlinks.add((ROOT / match.group(2)).resolve())
+    return gitlinks
+
+
 def validate_links(errors: list[str]) -> None:
     anchor_cache: dict[Path, set[str]] = {}
+    gitlinks = indexed_gitlink_paths(errors)
     for source in markdown_files():
         text = strip_fenced_blocks(source.read_text(encoding="utf-8"))
         for match in LINK_RE.finditer(text):
@@ -371,6 +408,21 @@ def validate_links(errors: list[str]) -> None:
                 target.relative_to(ROOT)
             except ValueError:
                 errors.append(f"{source.relative_to(ROOT)}: link escapes repository: {raw}")
+                continue
+            nested_gitlink = next(
+                (
+                    gitlink
+                    for gitlink in gitlinks
+                    if target != gitlink and gitlink in target.parents
+                ),
+                None,
+            )
+            if nested_gitlink is not None:
+                errors.append(
+                    f"{source.relative_to(ROOT)}: relative link descends into mode-160000 "
+                    f"gitlink {nested_gitlink.relative_to(ROOT)}: {raw}; use an absolute "
+                    "upstream URL pinned to the recorded gitlink commit"
+                )
                 continue
             if not target.exists():
                 errors.append(f"{source.relative_to(ROOT)}: missing link target: {raw}")
@@ -473,6 +525,766 @@ def catalog_component_ids(text: str, start_heading: str, end_heading: str) -> li
             re.findall(r"\b(?:APP|SVC|ADP|PKG|OPS)-[A-Z0-9-]+\b", cells[0])
         )
     return identifiers
+
+
+def catalog_component_records(text: str) -> dict[str, tuple[str, str]]:
+    """Return target path and work package from the canonical component table."""
+
+    start = text.find("## Каноничен каталог")
+    end = text.find("## Spec status", start + 1)
+    if start < 0 or end < 0:
+        return {}
+    records: dict[str, tuple[str, str]] = {}
+    for line in text[start:end].splitlines():
+        cells = markdown_table_cells(line)
+        if not cells or len(cells) != 7:
+            continue
+        match = re.fullmatch(r"`((?:APP|SVC|ADP|PKG|OPS)-[A-Z0-9-]+)`", cells[0])
+        if match:
+            records[match.group(1)] = (
+                cells[3].replace("`", "").strip(),
+                cells[4].replace("`", "").strip(),
+            )
+    return records
+
+
+def catalog_integration_ids(text: str) -> list[str]:
+    """Extract stable EXT IDs from the canonical integration catalog."""
+
+    start = text.find("## Catalog")
+    end = text.find("## Integration dossier rules", start + 1)
+    if start < 0 or end < 0:
+        return []
+    identifiers: list[str] = []
+    for line in text[start:end].splitlines():
+        cells = markdown_table_cells(line)
+        if cells:
+            identifiers.extend(INTEGRATION_ID_RE.findall(cells[0]))
+    return identifiers
+
+
+def component_references(text: str) -> set[str]:
+    """Collect component IDs without mistaking CAP/ELM identifiers for peers."""
+
+    without_local_ids = re.sub(
+        r"\b(?:CAP|ELM)-(?:APP|SVC|ADP|PKG|OPS)-[A-Z0-9-]+-\d{3}\b",
+        "",
+        text,
+    )
+    return set(COMPONENT_ID_RE.findall(without_local_ids))
+
+
+def numeric_id_references(text: str, prefix: str, width: int) -> set[str]:
+    """Expand explicit IDs and compact Markdown ranges such as ACC-003–007."""
+
+    plain = text.replace("`", "")
+    escaped = re.escape(prefix)
+    result = set(re.findall(rf"\b{escaped}-\d{{{width}}}\b", plain))
+    for start, end in re.findall(
+        rf"\b{escaped}-(\d{{{width}}})\s*[–-]\s*(?:{escaped}-)?(\d{{{width}}})\b",
+        plain,
+    ):
+        first, last = int(start), int(end)
+        if first <= last:
+            result.update(
+                f"{prefix}-{number:0{width}d}" for number in range(first, last + 1)
+            )
+    return result
+
+
+def validate_architecture_dossiers(
+    errors: list[str],
+    component_text: str,
+    integration_text: str,
+    capability_text: str,
+    requirement_ids: set[str],
+    acceptance_ids: set[str],
+    contract_ids: set[str],
+    journey_ids: set[str],
+) -> tuple[set[str], set[str]]:
+    """Validate component, integration and full-target capability registries."""
+
+    component_ids = catalog_component_ids(
+        component_text, "## Каноничен каталог", "## Spec status"
+    )
+    component_counts = Counter(component_ids)
+    if len(component_ids) != EXPECTED_COMPONENT_COUNT or any(
+        count != 1 for count in component_counts.values()
+    ):
+        errors.append(
+            "component catalog: expected exactly "
+            f"{EXPECTED_COMPONENT_COUNT} unique component IDs"
+        )
+    component_set = set(component_ids)
+    component_records = catalog_component_records(component_text)
+    if set(component_records) != component_set:
+        errors.append("component catalog: target-path/work-package rows are incomplete")
+
+    expected_component_files = {
+        f"{component_id.lower()}.md" for component_id in component_set
+    }
+    actual_component_files = {
+        path.name
+        for path in COMPONENT_DIRECTORY.glob("*.md")
+        if path.name != "README.md"
+    }
+    if actual_component_files != expected_component_files:
+        errors.append(
+            "component catalog/pages differ "
+            f"(missing={sorted(expected_component_files - actual_component_files)}, "
+            f"extra={sorted(actual_component_files - expected_component_files)})"
+        )
+
+    required_component_sections = (
+        "## Purpose and boundary",
+        "## Capabilities and internal elements",
+        "## Interfaces and dependencies",
+        "## State, data and trust",
+        "## Security, privacy and failure handling",
+        "## Deployment and operations",
+        "## Verification and traceability",
+        "## Decisions, risks and deviations",
+    )
+    defined_capabilities: Counter[str] = Counter()
+    defined_elements: Counter[str] = Counter()
+    expected_acceptance = acceptance_ids
+    expected_contracts = contract_ids
+    expected_journeys = journey_ids
+    for component_id in sorted(component_set):
+        path = COMPONENT_DIRECTORY / f"{component_id.lower()}.md"
+        text = required_text(path, errors, "component dossier")
+        if text is None:
+            continue
+        if not re.search(
+            rf"^#\s+{re.escape(component_id)}\s+[—-]\s+", text, re.MULTILINE
+        ):
+            errors.append(f"{path.relative_to(ROOT)}: title must start with {component_id}")
+        for heading in required_component_sections:
+            if heading not in text:
+                errors.append(f"{path.relative_to(ROOT)}: missing section {heading}")
+        statuses = re.findall(
+            r"^\|\s*Specification status\s*\|\s*`(SKELETON|DRAFT|REVIEWED|BASELINED)`\s*\|$",
+            text,
+            re.MULTILINE,
+        )
+        if len(statuses) != 1:
+            errors.append(
+                f"{path.relative_to(ROOT)}: requires one valid Specification status row"
+            )
+        elif statuses[0] == "BASELINED" and "OPEN" in text:
+            errors.append(
+                f"{path.relative_to(ROOT)}: BASELINED dossier cannot contain OPEN gates"
+            )
+
+        metadata = re.findall(
+            r"^\|\s*Target path / work package\s*\|\s*`([^`]+)`\s*/\s*`([^`]+)`\s*\|$",
+            text,
+            re.MULTILINE,
+        )
+        if len(metadata) != 1:
+            errors.append(
+                f"{path.relative_to(ROOT)}: requires one target path/work package row"
+            )
+        elif component_records.get(component_id) != metadata[0]:
+            errors.append(
+                f"{path.relative_to(ROOT)}: target path/work package differs from catalog "
+                f"(catalog={component_records.get(component_id)}, dossier={metadata[0]})"
+            )
+
+        capability_pattern = re.compile(
+            rf"^\|\s*`(CAP-{re.escape(component_id)}-\d{{3}})`\s*\|",
+            re.MULTILINE,
+        )
+        element_pattern = re.compile(
+            rf"^\|\s*`(ELM-{re.escape(component_id)}-\d{{3}})`\s*\|",
+            re.MULTILINE,
+        )
+        local_capabilities = capability_pattern.findall(text)
+        local_elements = element_pattern.findall(text)
+        if not local_capabilities:
+            errors.append(f"{path.relative_to(ROOT)}: no component capability definitions")
+        if not local_elements:
+            errors.append(f"{path.relative_to(ROOT)}: no internal element definitions")
+        defined_capabilities.update(local_capabilities)
+        defined_elements.update(local_elements)
+
+        referenced_requirements = set(
+            re.findall(rf"\b(?:{REQUIREMENT_FAMILIES})-\d{{3}}\b", text)
+        )
+        referenced_acceptance = set(re.findall(r"\bACC-\d{3}\b", text))
+        referenced_contracts = set(re.findall(r"\bCTR-\d{3}\b", text))
+        referenced_journeys = set(re.findall(r"\bJ-\d{2}\b", text))
+        referenced_components = component_references(text)
+        if referenced_requirements - requirement_ids:
+            errors.append(
+                f"{path.relative_to(ROOT)}: unknown requirements "
+                f"{sorted(referenced_requirements - requirement_ids)}"
+            )
+        if referenced_acceptance - expected_acceptance:
+            errors.append(
+                f"{path.relative_to(ROOT)}: unknown acceptance IDs "
+                f"{sorted(referenced_acceptance - expected_acceptance)}"
+            )
+        if referenced_contracts - expected_contracts:
+            errors.append(
+                f"{path.relative_to(ROOT)}: unknown contract IDs "
+                f"{sorted(referenced_contracts - expected_contracts)}"
+            )
+        if referenced_journeys - expected_journeys:
+            errors.append(
+                f"{path.relative_to(ROOT)}: unknown journey IDs "
+                f"{sorted(referenced_journeys - expected_journeys)}"
+            )
+        if referenced_components - component_set:
+            errors.append(
+                f"{path.relative_to(ROOT)}: unknown component IDs "
+                f"{sorted(referenced_components - component_set)}"
+            )
+
+    for identifier, count in sorted(defined_capabilities.items()):
+        if count != 1:
+            errors.append(f"component dossiers: capability {identifier} defined {count} times")
+    if len(defined_capabilities) != EXPECTED_COMPONENT_CAPABILITY_COUNT:
+        errors.append(
+            "component dossiers: expected exactly "
+            f"{EXPECTED_COMPONENT_CAPABILITY_COUNT} component capability IDs, "
+            f"found {len(defined_capabilities)}"
+        )
+    for identifier, count in sorted(defined_elements.items()):
+        if count != 1:
+            errors.append(f"component dossiers: element {identifier} defined {count} times")
+
+    integration_ids = catalog_integration_ids(integration_text)
+    integration_counts = Counter(integration_ids)
+    if len(integration_ids) != EXPECTED_INTEGRATION_COUNT or any(
+        count != 1 for count in integration_counts.values()
+    ):
+        errors.append(
+            "integration catalog: expected exactly "
+            f"{EXPECTED_INTEGRATION_COUNT} unique EXT IDs"
+        )
+    integration_set = set(integration_ids)
+    expected_integration_files = {
+        f"{integration_id.lower()}.md" for integration_id in integration_set
+    }
+    actual_integration_files = {
+        path.name
+        for path in INTEGRATION_DIRECTORY.glob("*.md")
+        if path.name != "README.md"
+    }
+    if actual_integration_files != expected_integration_files:
+        errors.append(
+            "integration catalog/pages differ "
+            f"(missing={sorted(expected_integration_files - actual_integration_files)}, "
+            f"extra={sorted(actual_integration_files - expected_integration_files)})"
+        )
+    catalog_start = integration_text.find("## Catalog")
+    catalog_end = integration_text.find("## Integration dossier rules", catalog_start + 1)
+    for line in integration_text[catalog_start:catalog_end].splitlines():
+        cells = markdown_table_cells(line)
+        if not cells or not INTEGRATION_ID_RE.fullmatch(cells[0].replace("`", "")):
+            continue
+        if len(cells) != 4:
+            errors.append("integration catalog: every EXT row requires four fields")
+            continue
+        unknown_components = component_references(cells[2]) - component_set
+        unknown_contracts = set(re.findall(r"\bCTR-\d{3}\b", cells[3])) - contract_ids
+        if unknown_components:
+            errors.append(
+                f"integration catalog: {cells[0]} has unknown project components "
+                f"{sorted(unknown_components)}"
+            )
+        if unknown_contracts:
+            errors.append(
+                f"integration catalog: {cells[0]} has unknown contracts "
+                f"{sorted(unknown_contracts)}"
+            )
+    required_integration_sections = (
+        "## Authority and ownership",
+        "## Onboarding",
+        "## Trust",
+        "## Exchanged data",
+        "## Outage behavior",
+        "## Evidence",
+        "## Exit strategy",
+        "## Upstream references",
+    )
+    for integration_id in sorted(integration_set):
+        path = INTEGRATION_DIRECTORY / f"{integration_id.lower()}.md"
+        text = required_text(path, errors, "integration dossier")
+        if text is None:
+            continue
+        if not re.search(
+            rf"^#\s+{re.escape(integration_id)}\s+[—-]\s+", text, re.MULTILINE
+        ):
+            errors.append(f"{path.relative_to(ROOT)}: title must start with {integration_id}")
+        if text.count("> **Status:** `DRAFT`") != 1:
+            errors.append(f"{path.relative_to(ROOT)}: requires one DRAFT status marker")
+        for heading in required_integration_sections:
+            if heading not in text:
+                errors.append(f"{path.relative_to(ROOT)}: missing section {heading}")
+
+    capability_ids = CAPABILITY_RE.findall(capability_text)
+    expected_capabilities = {
+        f"CAP-{number:03d}" for number in range(1, EXPECTED_CAPABILITY_COUNT + 1)
+    }
+    if set(capability_ids) != expected_capabilities or len(capability_ids) != len(
+        expected_capabilities
+    ):
+        errors.append(
+            "capability catalog: IDs must be unique and contiguous from CAP-001 "
+            f"through CAP-{EXPECTED_CAPABILITY_COUNT:03d}"
+        )
+    capability_components = component_references(capability_text)
+    if capability_components != component_set:
+        errors.append(
+            "capability catalog component coverage differs from component catalog "
+            f"(missing={sorted(component_set - capability_components)}, "
+            f"unknown={sorted(capability_components - component_set)})"
+        )
+    for label, pattern, expected in (
+        ("requirement", rf"\b(?:{REQUIREMENT_FAMILIES})-\d{{3}}\b", requirement_ids),
+        ("acceptance", r"\bACC-\d{3}\b", acceptance_ids),
+        ("contract", r"\bCTR-\d{3}\b", contract_ids),
+        ("journey", r"\bJ-\d{2}\b", journey_ids),
+    ):
+        referenced = set(re.findall(pattern, capability_text))
+        if referenced - expected:
+            errors.append(
+                f"capability catalog: unknown {label} IDs {sorted(referenced - expected)}"
+            )
+
+    capability_requirements: set[str] = set()
+    for family in REQUIREMENT_FAMILIES.split("|"):
+        capability_requirements.update(numeric_id_references(capability_text, family, 3))
+    capability_coverage = (
+        ("requirements", requirement_ids, capability_requirements),
+        (
+            "acceptance scenarios",
+            acceptance_ids,
+            numeric_id_references(capability_text, "ACC", 3),
+        ),
+        ("contracts", contract_ids, numeric_id_references(capability_text, "CTR", 3)),
+        ("journeys", journey_ids, numeric_id_references(capability_text, "J", 2)),
+    )
+    for label, expected, covered in capability_coverage:
+        if expected - covered:
+            errors.append(
+                f"capability catalog: canonical {label} lack coverage "
+                f"{sorted(expected - covered)}"
+            )
+    return component_set, set(defined_capabilities)
+
+
+def validate_capability_allocation_registries(
+    errors: list[str],
+    capability_text: str,
+    release_profile_text: str,
+    crosswalk_text: str,
+    component_capability_ids: set[str],
+) -> None:
+    """Cross-check system profiles and component capability allocations."""
+
+    expected_system_capabilities = {
+        f"CAP-{number:03d}" for number in range(1, EXPECTED_CAPABILITY_COUNT + 1)
+    }
+    catalog_system_capabilities = set(CAPABILITY_RE.findall(capability_text))
+    valid_system_capabilities = (
+        expected_system_capabilities & catalog_system_capabilities
+    )
+    target_profile_values = {"CORE", "CONDITIONAL", "FUTURE"}
+    pilot_state_values = {"ENABLED", "CONDITIONAL", "DISABLED"}
+
+    catalog_start = capability_text.find("## Controlled capability catalog")
+    catalog_end = capability_text.find("## Completion rule", catalog_start + 1)
+    catalog_profile_rows: list[tuple[str, str]] = []
+    catalog_components_by_system: dict[str, set[str]] = {}
+    if catalog_start < 0 or catalog_end < 0:
+        errors.append(
+            "capability catalog: missing controlled catalog boundaries for profiles"
+        )
+    else:
+        for line in capability_text[catalog_start:catalog_end].splitlines():
+            cells = markdown_table_cells(line)
+            if not cells:
+                continue
+            identifier_match = re.fullmatch(
+                r'<a id="cap-\d{3}"></a>\x60(CAP-\d{3})\x60', cells[0]
+            )
+            if identifier_match is None:
+                continue
+            if len(cells) != 5:
+                errors.append(
+                    "capability catalog: "
+                    f"{identifier_match.group(1)} profile row requires five fields"
+                )
+                continue
+            profile_match = re.fullmatch(r"\x60([^\x60]+)\x60", cells[2])
+            if profile_match is None:
+                errors.append(
+                    "capability catalog: "
+                    f"{identifier_match.group(1)} target profile must be inline code"
+                )
+            else:
+                catalog_profile_rows.append(
+                    (identifier_match.group(1), profile_match.group(1))
+                )
+            declared_components = set(
+                re.findall(
+                    r"\x60((?:APP|SVC|ADP|PKG|OPS)-[A-Z0-9-]+)\x60",
+                    cells[3],
+                )
+            )
+            if not declared_components:
+                errors.append(
+                    "capability catalog: "
+                    f"{identifier_match.group(1)} must declare accountable/supporting "
+                    "components"
+                )
+            catalog_components_by_system[identifier_match.group(1)] = (
+                declared_components
+            )
+
+    catalog_profile_counts = Counter(
+        identifier for identifier, _ in catalog_profile_rows
+    )
+    if (
+        set(catalog_profile_counts) != expected_system_capabilities
+        or any(count != 1 for count in catalog_profile_counts.values())
+    ):
+        errors.append(
+            "capability catalog: every system capability must have exactly one "
+            "target profile"
+        )
+    catalog_profiles = dict(catalog_profile_rows)
+    for identifier, profile in catalog_profile_rows:
+        if profile not in target_profile_values:
+            errors.append(
+                f"capability catalog: {identifier} has unsupported target profile "
+                f"{profile!r}"
+            )
+
+    release_start = release_profile_text.find("## Pilot capability matrix")
+    release_end = release_profile_text.find("## Matrix invariant", release_start + 1)
+    release_rows: list[tuple[str, str, str]] = []
+    if release_start < 0 or release_end < 0:
+        errors.append("release profile: missing pilot capability matrix boundaries")
+    else:
+        for line in release_profile_text[release_start:release_end].splitlines():
+            cells = markdown_table_cells(line)
+            if not cells:
+                continue
+            identifier_match = re.fullmatch(
+                r"\[\x60?(CAP-\d{3})\x60?\]\([^)]+\)", cells[0]
+            )
+            if identifier_match is None:
+                if re.search(r"\bCAP-\d{3}\b", cells[0]):
+                    errors.append(
+                        "release profile: malformed capability identifier cell "
+                        f"{cells[0]!r}"
+                    )
+                continue
+            identifier = identifier_match.group(1)
+            if len(cells) != 5:
+                errors.append(
+                    f"release profile: {identifier} row requires five fields"
+                )
+                continue
+            target_match = re.fullmatch(r"\x60([^\x60]+)\x60", cells[1])
+            state_match = re.fullmatch(r"\x60([^\x60]+)\x60", cells[2])
+            if target_match is None:
+                errors.append(
+                    f"release profile: {identifier} target profile must be inline code"
+                )
+            if state_match is None:
+                errors.append(
+                    f"release profile: {identifier} pilot state must be inline code"
+                )
+            if target_match is not None and state_match is not None:
+                release_rows.append(
+                    (identifier, target_match.group(1), state_match.group(1))
+                )
+
+    release_counts = Counter(identifier for identifier, _, _ in release_rows)
+    missing_release_capabilities = (
+        expected_system_capabilities - set(release_counts)
+    )
+    unknown_release_capabilities = (
+        set(release_counts) - expected_system_capabilities
+    )
+    duplicate_release_capabilities = {
+        identifier: count
+        for identifier, count in release_counts.items()
+        if count != 1
+    }
+    if missing_release_capabilities:
+        errors.append(
+            "release profile: unprofiled system capabilities "
+            f"{sorted(missing_release_capabilities)}"
+        )
+    if unknown_release_capabilities:
+        errors.append(
+            "release profile: unknown system capabilities "
+            f"{sorted(unknown_release_capabilities)}"
+        )
+    if duplicate_release_capabilities:
+        errors.append(
+            "release profile: capability rows must occur exactly once "
+            f"{dict(sorted(duplicate_release_capabilities.items()))}"
+        )
+    for identifier, target_profile, pilot_state in release_rows:
+        if target_profile not in target_profile_values:
+            errors.append(
+                f"release profile: {identifier} has unsupported target profile "
+                f"{target_profile!r}"
+            )
+        catalog_profile = catalog_profiles.get(identifier)
+        if catalog_profile is not None and target_profile != catalog_profile:
+            errors.append(
+                f"release profile: {identifier} target profile {target_profile!r} "
+                f"differs from capability catalog {catalog_profile!r}"
+            )
+        if pilot_state not in pilot_state_values:
+            errors.append(
+                f"release profile: {identifier} has unsupported pilot state "
+                f"{pilot_state!r}"
+            )
+
+    if len(component_capability_ids) != EXPECTED_COMPONENT_CAPABILITY_COUNT:
+        errors.append(
+            "capability crosswalk: source dossiers must define exactly "
+            f"{EXPECTED_COMPONENT_CAPABILITY_COUNT} component capabilities, "
+            f"found {len(component_capability_ids)}"
+        )
+
+    allocation_start = crosswalk_text.find(
+        "## Canonical component capability allocation"
+    )
+    allocation_end = crosswalk_text.find(
+        "## Verification invariant", allocation_start + 1
+    )
+    allocation_rows: list[tuple[str, set[str]]] = []
+    component_capability_pattern = re.compile(
+        r"\bCAP-(?:APP|SVC|ADP|PKG|OPS)-[A-Z0-9-]+-\d{3}\b"
+    )
+    if allocation_start < 0 or allocation_end < 0:
+        errors.append(
+            "capability crosswalk: missing canonical allocation table boundaries"
+        )
+    else:
+        for line in crosswalk_text[allocation_start:allocation_end].splitlines():
+            cells = markdown_table_cells(line)
+            if not cells:
+                continue
+            local_identifiers = component_capability_pattern.findall(cells[0])
+            if not local_identifiers:
+                continue
+            if len(cells) != 2:
+                errors.append(
+                    "capability crosswalk: component allocation row requires two "
+                    f"fields: {cells[0]!r}"
+                )
+                continue
+            if len(local_identifiers) != 1:
+                errors.append(
+                    "capability crosswalk: allocation row must identify exactly one "
+                    f"component capability: {cells[0]!r}"
+                )
+                continue
+            identifier = local_identifiers[0]
+            if re.search(r"\bINTERNAL\b", cells[1], re.IGNORECASE):
+                errors.append(
+                    f"capability crosswalk: {identifier} uses forbidden INTERNAL allocation"
+                )
+            mapped_identifiers = re.findall(r"\bCAP-\d{3}\b", cells[1])
+            duplicate_mappings = {
+                mapped: count
+                for mapped, count in Counter(mapped_identifiers).items()
+                if count > 1
+            }
+            if duplicate_mappings:
+                errors.append(
+                    f"capability crosswalk: {identifier} repeats system mappings "
+                    f"{dict(sorted(duplicate_mappings.items()))}"
+                )
+            if not mapped_identifiers:
+                errors.append(
+                    f"capability crosswalk: {identifier} has no system capability"
+                )
+            allocation_rows.append((identifier, set(mapped_identifiers)))
+
+    allocation_counts = Counter(identifier for identifier, _ in allocation_rows)
+    missing_component_capabilities = (
+        component_capability_ids - set(allocation_counts)
+    )
+    unknown_component_capabilities = (
+        set(allocation_counts) - component_capability_ids
+    )
+    duplicate_component_capabilities = {
+        identifier: count
+        for identifier, count in allocation_counts.items()
+        if count != 1
+    }
+    if missing_component_capabilities:
+        errors.append(
+            "capability crosswalk: missing component capabilities "
+            f"{sorted(missing_component_capabilities)}"
+        )
+    if unknown_component_capabilities:
+        errors.append(
+            "capability crosswalk: unknown component capabilities "
+            f"{sorted(unknown_component_capabilities)}"
+        )
+    if duplicate_component_capabilities:
+        errors.append(
+            "capability crosswalk: component capability rows must occur exactly once "
+            f"{dict(sorted(duplicate_component_capabilities.items()))}"
+        )
+
+    unknown_system_mappings = {
+        mapped
+        for _, mapped_identifiers in allocation_rows
+        for mapped in mapped_identifiers
+        if mapped not in valid_system_capabilities
+    }
+    if unknown_system_mappings:
+        errors.append(
+            "capability crosswalk: unknown system capability mappings "
+            f"{sorted(unknown_system_mappings)}"
+        )
+
+    allocations_by_system: dict[str, set[str]] = {
+        identifier: set() for identifier in expected_system_capabilities
+    }
+    for component_capability, mapped_identifiers in allocation_rows:
+        if component_capability not in component_capability_ids:
+            continue
+        for mapped in mapped_identifiers & valid_system_capabilities:
+            allocations_by_system[mapped].add(component_capability)
+    uncovered_system_capabilities = {
+        identifier
+        for identifier, allocations in allocations_by_system.items()
+        if not allocations
+    }
+    if uncovered_system_capabilities:
+        errors.append(
+            "capability crosswalk: system capabilities lack component allocations "
+            f"{sorted(uncovered_system_capabilities)}"
+        )
+
+    component_capability_id_re = re.compile(
+        r"^CAP-((?:APP|SVC|ADP|PKG|OPS)-[A-Z0-9-]+)-\d{3}$"
+    )
+    allocated_components_by_system: dict[str, set[str]] = {
+        identifier: set() for identifier in expected_system_capabilities
+    }
+    for system_capability, component_capabilities in allocations_by_system.items():
+        for component_capability in component_capabilities:
+            component_match = component_capability_id_re.fullmatch(
+                component_capability
+            )
+            if component_match is not None:
+                allocated_components_by_system[system_capability].add(
+                    component_match.group(1)
+                )
+    for identifier, declared_components in catalog_components_by_system.items():
+        missing_components = declared_components - allocated_components_by_system.get(
+            identifier, set()
+        )
+        if missing_components:
+            errors.append(
+                "capability crosswalk: "
+                f"{identifier} lacks component-capability allocation for declared "
+                f"components {sorted(missing_components)}"
+            )
+
+    index_start = crosswalk_text.find("## System coverage index")
+    index_end = crosswalk_text.find(
+        "## Canonical component capability allocation", index_start + 1
+    )
+    index_rows: list[tuple[str, int, set[str]]] = []
+    if index_start < 0 or index_end < 0:
+        errors.append("capability crosswalk: missing reverse coverage index boundaries")
+    else:
+        for line in crosswalk_text[index_start:index_end].splitlines():
+            cells = markdown_table_cells(line)
+            if not cells:
+                continue
+            identifier_match = re.fullmatch(
+                r"\[\x60?(CAP-\d{3})\x60?\]\([^)]+\)", cells[0]
+            )
+            if identifier_match is None:
+                continue
+            identifier = identifier_match.group(1)
+            if len(cells) != 4:
+                errors.append(
+                    f"capability crosswalk: reverse index row {identifier} "
+                    "requires four fields"
+                )
+                continue
+            count_value = cells[1].replace(chr(96), "").strip()
+            if not re.fullmatch(r"\d+", count_value):
+                errors.append(
+                    f"capability crosswalk: reverse index count for {identifier} "
+                    f"is not an integer: {cells[1]!r}"
+                )
+                continue
+            declared_index_components = set(
+                re.findall(
+                    r"\[((?:APP|SVC|ADP|PKG|OPS)-[A-Z0-9-]+)\]"
+                    r"\(\.\./components/[^)]+\)",
+                    cells[2],
+                )
+            )
+            if not declared_index_components:
+                errors.append(
+                    "capability crosswalk: reverse index row "
+                    f"{identifier} must list participating components"
+                )
+            index_rows.append(
+                (identifier, int(count_value), declared_index_components)
+            )
+
+    index_counts = Counter(identifier for identifier, _, _ in index_rows)
+    missing_index_capabilities = expected_system_capabilities - set(index_counts)
+    unknown_index_capabilities = set(index_counts) - expected_system_capabilities
+    duplicate_index_capabilities = {
+        identifier: count
+        for identifier, count in index_counts.items()
+        if count != 1
+    }
+    if missing_index_capabilities:
+        errors.append(
+            "capability crosswalk: reverse index omits system capabilities "
+            f"{sorted(missing_index_capabilities)}"
+        )
+    if unknown_index_capabilities:
+        errors.append(
+            "capability crosswalk: reverse index has unknown system capabilities "
+            f"{sorted(unknown_index_capabilities)}"
+        )
+    if duplicate_index_capabilities:
+        errors.append(
+            "capability crosswalk: reverse index rows must occur exactly once "
+            f"{dict(sorted(duplicate_index_capabilities.items()))}"
+        )
+    for identifier, declared_count, declared_components in index_rows:
+        actual_count = len(allocations_by_system.get(identifier, set()))
+        if identifier in expected_system_capabilities and declared_count != actual_count:
+            errors.append(
+                f"capability crosswalk: reverse index count for {identifier} is "
+                f"{declared_count}, expected {actual_count}"
+            )
+        actual_components = allocated_components_by_system.get(identifier, set())
+        if (
+            identifier in expected_system_capabilities
+            and declared_components != actual_components
+        ):
+            errors.append(
+                "capability crosswalk: reverse index components for "
+                f"{identifier} are {sorted(declared_components)}, expected "
+                f"{sorted(actual_components)}"
+            )
 
 
 def acceptance_ids_in_text(value: str) -> set[str]:
@@ -642,6 +1454,16 @@ def validate_document_model(errors: list[str]) -> None:
     risks_text = required_text(RISKS, errors, "risk register")
     journeys_text = required_text(JOURNEYS, errors, "journey catalog")
     package_text = required_text(WORK_PACKAGES, errors, "work-package catalog")
+    component_text = required_text(COMPONENT_INDEX, errors, "component catalog")
+    integration_text = required_text(INTEGRATION_INDEX, errors, "integration catalog")
+    capability_text = required_text(CAPABILITIES, errors, "capability catalog")
+    crosswalk_text = required_text(
+        CAPABILITY_CROSSWALK, errors, "capability crosswalk"
+    )
+    release_profile_text = required_text(
+        RELEASE_PROFILES, errors, "release profile"
+    )
+    requirements_text = requirement_catalog_text(errors)
     if (
         decisions_text is None
         or acceptance_text is None
@@ -651,6 +1473,12 @@ def validate_document_model(errors: list[str]) -> None:
         or risks_text is None
         or journeys_text is None
         or package_text is None
+        or component_text is None
+        or integration_text is None
+        or capability_text is None
+        or crosswalk_text is None
+        or release_profile_text is None
+        or requirements_text is None
     ):
         return
 
@@ -669,7 +1497,7 @@ def validate_document_model(errors: list[str]) -> None:
         )
 
     architecture_components = catalog_component_ids(
-        architecture_text, "## Логически компоненти", "## Trust boundaries"
+        component_text, "## Каноничен каталог", "## Spec status"
     )
     duplicates = [
         item for item, count in Counter(architecture_components).items() if count > 1
@@ -765,6 +1593,24 @@ def validate_document_model(errors: list[str]) -> None:
             "acceptance criteria: IDs must be unique and contiguous from ACC-001 "
             f"through ACC-{EXPECTED_ACCEPTANCE_COUNT:03d}"
         )
+
+    _, component_capability_ids = validate_architecture_dossiers(
+        errors,
+        component_text,
+        integration_text,
+        capability_text,
+        set(REQUIREMENT_RE.findall(requirements_text)),
+        acceptance_ids,
+        set(contract_ids),
+        set(journey_ids),
+    )
+    validate_capability_allocation_registries(
+        errors,
+        capability_text,
+        release_profile_text,
+        crosswalk_text,
+        component_capability_ids,
+    )
 
     canonical_paths, leaf_paths = catalog_workspace_paths(architecture_text, errors)
     if canonical_paths:
@@ -1961,15 +2807,15 @@ def validate_traceability(errors: list[str]) -> None:
     acceptance_text = required_text(
         ACCEPTANCE_CRITERIA, errors, "acceptance-criteria catalog"
     )
-    architecture_text = required_text(ARCHITECTURE, errors, "architecture catalog")
-    if requirements_text is None or acceptance_text is None or architecture_text is None:
+    component_text = required_text(COMPONENT_INDEX, errors, "component catalog")
+    if requirements_text is None or acceptance_text is None or component_text is None:
         return
 
     component_ids = set(
         catalog_component_ids(
-            architecture_text,
-            "## Логически компоненти",
-            "## Trust boundaries",
+            component_text,
+            "## Каноничен каталог",
+            "## Spec status",
         )
     )
     definition_pairs = SOURCE_LABEL_RE.findall(requirements_text)
@@ -2536,7 +3382,9 @@ def main() -> int:
         f"requirement groups, {EXPECTED_ACCEPTANCE_COUNT} acceptance scenarios, "
         f"{EXPECTED_QUESTION_COUNT} decision briefs, {EXPECTED_CONTRACT_COUNT} contracts, "
         f"{EXPECTED_JOURNEY_COUNT} journeys, {EXPECTED_SUCCESS_COUNT} readiness "
-        f"rollups, {EXPECTED_RISK_COUNT} risks, {mapping_count} source mappings, "
+        f"rollups, {EXPECTED_RISK_COUNT} risks, {EXPECTED_CAPABILITY_COUNT} "
+        f"capabilities, {EXPECTED_COMPONENT_COUNT} component dossiers, "
+        f"{EXPECTED_INTEGRATION_COUNT} integration dossiers, {mapping_count} source mappings, "
         "controlled baseline files, navigation, links, anchors, tables, fences, "
         "Mermaid directives, and traceability."
     )

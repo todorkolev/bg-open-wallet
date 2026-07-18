@@ -1,0 +1,86 @@
+# PKG-TESTKIT — Conformance and Integration Test Kit
+
+[← Component catalog](README.md) · [Delivery assurance](../delivery/README.md)
+
+| Field | Value |
+|---|---|
+| Kind / ownership | shared package / project-owned |
+| Target path / work package | `packages/testkit/` / `WP-00` |
+| Specification status | `DRAFT` |
+| Primary contract | `CTR-020` |
+
+## Purpose and boundary
+
+`PKG-TESTKIT` provides deterministic synthetic fixtures, simulators, protocol
+drivers, negative cases and result schemas. It is evidence-producing test
+support, not a production identity, issuer, verifier, QTSP or trust authority.
+
+## Capabilities and internal elements
+
+| Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
+|---|---|---|---|---|
+| `CAP-PKG-TESTKIT-001` | pinned schema/profile | visibly synthetic valid and adversarial fixtures are generated | `SEC-001`, `SUP-001` | `ACC-035`, `ACC-041`, `ACC-042` |
+| `CAP-PKG-TESTKIT-002` | component or shared-contract conformance run | issuer, verifier, wallet-provider, CA, QTSP, ZKP or external-service simulator follows its declared state machine and contract compatibility rules | `GOV-003`, `SRV-015`, `SUP-001` | `ACC-033`, `ACC-041`, `ACC-046`–`ACC-061` |
+| `CAP-PKG-TESTKIT-003` | interoperability or resilience scenario | clock, network and dependency failures are injected reproducibly | `SEC-001`, `SUP-001` | `ACC-035`, `ACC-046`–`ACC-061` |
+| `CAP-PKG-TESTKIT-004` | completed test execution | signed result, coverage and immutable evidence manifest are produced | `GOV-003`, `SUP-001` | `ACC-041`, `ACC-042` |
+| `CAP-PKG-TESTKIT-005` | approved defect reproduction request | redacted replay bundle recreates the scenario without production data or secrets | `SEC-001`, `SUP-001` | `ACC-035`, `ACC-042` |
+
+| Element ID | Element | Responsibility | Runtime / store |
+|---|---|---|---|
+| `ELM-PKG-TESTKIT-001` | Fixture factory | creates schema-valid and deliberately invalid synthetic inputs | local/CI test artefacts |
+| `ELM-PKG-TESTKIT-002` | Protocol simulators | expose deterministic peer state machines | isolated test containers |
+| `ELM-PKG-TESTKIT-003` | Scenario orchestrator | controls clock, network, ordering and failure injection | local/CI runner |
+| `ELM-PKG-TESTKIT-004` | Result and replay packager | signs manifests and creates redacted reproduction bundles | immutable evidence artefacts |
+
+## Interfaces and dependencies
+
+| Contract | Direction | Peer | Capabilities | Failure behavior |
+|---|---|---|---|---|
+| `CTR-018` | read | `PKG-CONTRACTS` | `001`–`003` | unknown or mismatched digest blocks the run |
+| `CTR-019` | read | `PKG-POLICY` | `001`–`003` | unknown policy model or applicability blocks the run |
+| `CTR-020` | bidirectional | every component under test | `001`–`005` | simulator/driver mismatch or non-determinism invalidates the result |
+| `CTR-038` | publish | `OPS-EVIDENCE` | `004`, `005` | failed integrity/provenance validation leaves evidence visibly unaccepted |
+
+Publishing a result artefact never directly changes traceability assessment
+status.
+
+## State, data and trust
+
+Fixtures are synthetic and visibly namespaced. Production keys, accounts,
+endpoints and personal data are prohibited. Test roots and certificates cannot
+be accepted by production configurations.
+
+## Security, privacy and failure handling
+
+Non-determinism, hidden network dependency, unpinned clock/randomness, fixture
+schema drift, test-only trust in production or missing negative coverage block a
+testkit release. Simulator success is not evidence of an external provider's
+production enforcement.
+
+## Deployment and operations
+
+Runs locally and in isolated CI/staging. Images and artefacts are digest-pinned;
+parallel executions use isolated tenants/namespaces and reproducible seeds.
+
+## Verification and traceability
+
+Self-tests validate fixture validity/invalidity, simulator state machines,
+repeatability, result signatures, coverage mapping and absence of secrets/PII.
+At least one independent implementation target is required for protocol claims.
+
+Primary coverage: `SEC-001`, `SUP-001`, `ACC-035`, `ACC-041`, `ACC-042`,
+`ACC-046`–`ACC-061` and `CTR-020`.
+
+## Decisions, risks and deviations
+
+- `OPEN`: the independent implementation set and authority that accepts each
+  conformance result require baseline approval.
+- Risk: simulator agreement can mask a shared defect; protocol claims require
+  at least one independently implemented target and negative interoperability.
+
+## Upstream references
+
+- [Functional conformance assessment](../../upstream/eu-digital-identity-wallet/eudi-doc-functional-conformance-assessment)
+- [E2E testing application](../../upstream/eu-digital-identity-wallet/eudi-doc-testing-application)
+- [Interoperability Test Bed](../../upstream/eu-digital-identity-wallet/eudi-itb)
+- [Wallet tester](../../upstream/eu-digital-identity-wallet/eudi-app-web-wallet-tester-py)

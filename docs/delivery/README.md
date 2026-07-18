@@ -60,9 +60,9 @@ Wallet Unit lifecycle/WIA/KA gate. TEE/attestation implementation започва
 | M0 — Baseline freeze | 31.07.2026 | Q-01/Q-02 working assumptions; pinned source commits; contracts; repo manifests; synthetic test data |
 | M1 — Contract/simulator slice | 31.08.2026 | Android+iOS build; synthetic onboarding; PID/verifier adapters against reviewed contracts or simulators; CI; no claim of full WIA/KA-conformant issuance |
 | M2 — Trust and lifecycle | 30.09.2026 | `SVC-WP`, WIA+KA по TS3 WUA профила, RP registry/certificates, status/revocation, lost-device flow, offline presentation |
-| M3 — QES and evidence | 31.10.2026 | QTSP simulator + first real integration; AER; `SVC-VAL` reports; transparency commitments; protocol freeze |
+| M3 — Validation and conditional evidence profiles | 31.10.2026 | `SVC-VAL` reports and protocol freeze; QTSP/AER and transparency integrations only when their conditional capabilities are selected, otherwise reviewed simulators plus disabled/gate evidence |
 | M4 — Hardening | 30.11.2026 | mobile/backend hardening, TEE/HSM profile where available, negative interop, resilience, DPIA inputs, runbooks |
-| M5 — Pilot release candidate | 18.12.2026 | all `ACC-001`–`ACC-045`, including Q-13/Q-26/Q-27-gated final multi-unit/W2W/migration passes; independent review closure, evidence pack, clean staging deployment, handoff |
+| M5 — Pilot release candidate | 18.12.2026 | all applicable `ACC-001`–`ACC-061`; excluded conditional/future capabilities have green disabled/gate tests, including Q-13/Q-26/Q-27 and conditional seal/preservation; independent review closure, evidence pack, clean staging deployment, handoff |
 | Institutional deadline | 24.12.2026 | извън инженерния контрол: certification/notification/official provision |
 
 ## Component delivery contract
@@ -98,8 +98,10 @@ flowchart LR
     F["ACC-032–035<br/>trust/status/validation, API/admin controls, QES entitlement, security exit"]
     G["ACC-036–039<br/>protocol split, WYSIWYS, key boundaries,<br/>TS3 privacy/horizon/polling + PID revocation"]
     H["ACC-040–045<br/>role separation, manifests, real-data gate,<br/>resilience, unit notice, RP erasure"]
+    I["ACC-046–052<br/>attestations, verifier, browser/combined,<br/>ZKP, payments, representation, TS2"]
+    J["ACC-053–058<br/>catalogues, matching, self-care, WUS,<br/>incidents and production control plane"]
 
-    A --> B --> C --> D --> E --> F --> G --> H
+    A --> B --> C --> D --> E --> F --> G --> H --> I --> J
 ```
 
 Това е coverage order, не разрешение за паралелно пропускане на dependency или
@@ -168,12 +170,15 @@ synthetic; успешният тест не отваря real-data gate.
 - independent review reports;
 - reproducible deployment instructions за clean staging environment.
 
-## Scope guardrails до M5
+## Pilot implementation guardrails до M5
 
-Извън scope до M5 остават QEAA domain, blockchain anchoring, custom credential
-formats, threshold/SIM signing, broad production migration, нова analytics
-platform и всяка feature без requirement ID и acceptance test. Q-22 започва
-едва след стабилен PID/RP/QES vertical slice.
+Извън **implementation scope** до M5 остават sector-specific QEAA domain,
+blockchain anchoring, custom credential formats, threshold/SIM signing, broad
+production migration, нова analytics platform и всяка feature без requirement
+ID и acceptance test. Това не ги изтрива от full target architecture:
+applicable capability/component records остават `CONDITIONAL`/`FUTURE` и
+disabled, докато decision, requirement, contract и test gates не са готови.
+Q-22 започва едва след стабилен PID/RP/QES vertical slice.
 
 ## Release profile checklist
 

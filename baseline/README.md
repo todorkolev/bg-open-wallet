@@ -20,7 +20,8 @@
 Exact upstream commit-ите в текущото repository са Git gitlinks под
 `upstream/eu-digital-identity-wallet/`; техният human-readable каталог е в
 [`docs/upstream/README.md`](../docs/upstream/README.md). Catalog
-snapshot-ът не избира dependencies за MVP и не заменя `versions.lock`.
+snapshot-ът не избира dependencies за target implementation или pilot release
+profile и не заменя `versions.lock`.
 
 ## Ред на използване
 

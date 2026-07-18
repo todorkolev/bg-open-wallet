@@ -81,11 +81,8 @@ scope disposition-ът се заменя с изрично human-approved реш
 | Source ID | Disposition | Защо още няма trace row | Следващ контролиран gate |
 |---|---|---|---|
 | `LAW-EU-001` | `PENDING_REVIEW` | Консолидираният eIDAS текст е reading view; конкретното задължение трябва да сочи автентичния изменящ акт, без дублиран provenance. | Legal review избира точния authentic-act source за всяка клауза. |
-| `LAW-EU-008` | `PENDING_REVIEW` | Cross-border identity-matching actor и pilot scope още не са определени. | Q-05 actor/applicability решение и independently reviewed matching child controls. |
 | `LAW-EU-011` | `PENDING_REVIEW` | Submission-ът на certified-wallet информация е Member-State duty с неразпределен institutional owner. | Q-01 role map, certification/notification process и legal reviewer. |
 | `LAW-EU-012` | `PENDING_REVIEW` | Remote-QSCD management е предимно QTSP scope и влиза в приложение през 2027 г.; provider/profile няма. | QES provider contract, actor mapping и pre-application legal review. |
-| `LAW-EU-013` | `PENDING_REVIEW` | QEAA/public-source EAA capability е disabled и actor/source scope не е одобрен. | Post-MVP scope decision и review преди приложимите Articles 6–9. |
-| `LAW-EU-014` | `PENDING_REVIEW` | Актът описва конкретен LoA-Substantial-to-High remote-onboarding route, но Q-06 още не е избрал route и actor. | Q-06 LoA decision, evidence profile и child-control mapping. |
 | `LAW-EU-021` | `PENDING_REVIEW` | European Accessibility Act applicability и българската транспозиция за wallet UX не са clause-mapped. | Bulgarian transposition review, accessibility profile и `WAL-014` child mappings. |
 | `LAW-EU-022` | `PENDING_REVIEW` | NIS2 entity/actor scope и българската транспозиция не са установени за project components. | Q-01 institutional map, national-source review и scoped security controls. |
 | `LAW-EU-030` | `PENDING_REVIEW` | Qualified-certificate/QEAA identity-verification duty зависи от бъдещ QTSP/QEAA actor scope. | QES/QEAA scope decision, provider contract и pre-application review. |
@@ -93,7 +90,6 @@ scope disposition-ът се заменя с изрично human-approved реш
 | `LAW-EU-032` | `PENDING_REVIEW` | `SVC-VAL` още не е класифициран като qualified validation service или като consumer на такава услуга. | Validator actor/service decision and qualified-service boundary review. |
 | `LAW-EU-033` | `PENDING_REVIEW` | Qualified signature/seal certificate profile и QTSP responsibility не са договорени. | QTSP contract, certificate profile и clause-level legal/technical review. |
 | `LAW-EU-034` | `PENDING_REVIEW` | Exact qualified/advanced signature-validation policy за `SVC-VAL` не е пинована. | Validator profile decision, immutable standards set и child controls. |
-| `LAW-EU-035` | `PENDING_REVIEW` | Qualified preservation е optional project scope и няма избран service actor. | Explicit preservation-scope decision and provider/retention profile. |
 | `LAW-EU-036` | `PENDING_REVIEW` | CAB accreditation/QTSP conformity-assessment duties зависят от national scheme и TOE boundary. | Certification scheme, CAB liaison и reviewed TOE/evidence scope. |
 | `LAW-EU-037` | `PENDING_REVIEW` | General QTSP duties принадлежат на още неизбран external provider и не са contract-mapped. | QES procurement, actor allocation и testable contractual controls. |
 | `GUIDE-EU-003` | `PENDING_REVIEW` | Functional-conformance material е test guidance, а exact suite/release още не е одобрен. | Pin approved test artefacts, then add bounded `TEST-GUIDANCE` rows. |
@@ -189,7 +185,7 @@ component/selector.
 ## Component selectors
 
 `component_id` използва ID от [каноничния component
-catalog](../architecture/README.md#логически-компоненти) или следния
+catalog](../components/README.md#каноничен-каталог) или следния
 контролиран selector: `ALL-COMPONENTS`, `ALL-REPOS`, `ALL-SERVICES`,
 `ALL-WRITE-PATHS`, `KEY-BEARING-SERVICES`, `STATEFUL-SERVICES`, `CI`, `RELEASE`
 или `GOVERNANCE`. Множество стойности се разделят с `;`. Platform/operations

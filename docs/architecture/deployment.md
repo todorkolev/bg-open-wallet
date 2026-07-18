@@ -1,0 +1,264 @@
+# Full target deployment architecture
+
+[← Архитектура](README.md) · [Capabilities](capabilities.md) ·
+[Interfaces and contracts](interfaces.md) ·
+[Components](../components/README.md) ·
+[Security and privacy](security-and-privacy.md) ·
+[Operations and resilience](../delivery/operations.md) ·
+[Work packages](../delivery/work-packages.md) ·
+[Decision register](../governance/decision-register.md) ·
+[Evidence](../evidence/README.md) · [Controlled baseline](../../baseline/README.md)
+
+Тази страница определя production deployment **shape** за пълната target
+architecture. Тя не фиксира cloud vendor, product, регион, SLO, RTO/RPO,
+cryptographic suite или protocol version. Тези стойности се активират само чрез
+controlled baseline, Q-16/Q-25 decisions, component manifests и reviewed
+deployment profile. Runtime API, event, error и adapter semantics остават
+единствено в [contract register](interfaces.md).
+
+## Production topology
+
+```mermaid
+flowchart TB
+    subgraph Device["User and verifier device zone"]
+        AND[APP-AND]
+        IOS[APP-IOS]
+        VAPP[APP-VERIFIER]
+        WSCD["OS / WSCD / secure hardware"]
+        AND --- WSCD
+        IOS --- WSCD
+    end
+
+    subgraph Edge["Public edge and application zone"]
+        EDGE["OPS-PLATFORM ingress, WAF, DDoS, rate limits"]
+        SELF[APP-SELFCARE]
+        VER[SVC-VERIFIER]
+        RPSDK[PKG-RP-SDK]
+    end
+
+    subgraph Core["Private service data plane"]
+        WP[SVC-WP]
+        WUS[SVC-WUS]
+        PID[SVC-PID]
+        ATT[SVC-ATTEST]
+        RPREG[SVC-RPREG]
+        PREG[SVC-PREG]
+        CAT[SVC-CATALOG]
+        TRUST[SVC-TRUST]
+        STATUS[SVC-STATUS]
+        VAL[SVC-VAL]
+        INC[SVC-INCIDENT]
+    end
+
+    subgraph Integration["Restricted egress and integration zone"]
+        EXT["ADP-* provider-neutral adapters"]
+    end
+
+    subgraph Assurance["Assurance and public-verification zone"]
+        TLOG[SVC-TLOG]
+        WIT[SVC-WIT]
+        EVID[OPS-EVIDENCE]
+    end
+
+    subgraph Control["Administrative control plane"]
+        IAM[OPS-IAM]
+        KEYS[OPS-KEYS]
+        OBS[OPS-OBS]
+        PLATFORM[OPS-PLATFORM]
+    end
+
+    External["Authoritative sources, EU systems, CAs, QTSP, SCA, CIRAS, DPA, notification/support providers"]
+
+    Device --> EDGE
+    EDGE --> Core
+    Core --> EXT
+    EXT --> External
+    Core --> Assurance
+    Control --> Edge
+    Control --> Core
+    Control --> Integration
+    Control --> Assurance
+    TLOG --> WIT
+    OBS --> EVID
+```
+
+Стрелките са network/trust directions, не API contracts. Всеки concrete flow
+трябва да сочи `CTR-*` artefact. `ADP-*` е family label само в диаграмата; всеки
+adapter запазва отделния canonical component ID и deployment identity.
+
+## Deployment zones and boundaries
+
+| Zone | Components/elements | Mandatory boundary |
+|---|---|---|
+| User device | `APP-AND`, `APP-IOS`, OS, WSCD/secure hardware, encrypted local store | Wallet private keys и local transaction history не напускат device boundary; application update и device-integrity policy са подписани и versioned. |
+| Verifier device | `APP-VERIFIER`, reader hardware/OS, optional local cache | Proximity verification и cached trust/status са отделени от central RP telemetry; offline result не се представя като online freshness. |
+| Public edge | `OPS-PLATFORM` ingress/WAF/DDoS/rate limiting, public routes към `APP-SELFCARE` и разрешени service APIs | Няма direct service/DB exposure; TLS termination policy, request limits и egress са profile-controlled; payload logging е забранено. |
+| Application/API | `APP-SELFCARE`, `SVC-VERIFIER`, static/client assets and RP SDK distribution | Browser session, RP session и workforce session са различни trust domains; frontend няма service credentials или direct DB access. |
+| Private core | `SVC-WP`, `SVC-WUS`, `SVC-PID`, `SVC-ATTEST`, `SVC-RPREG`, `SVC-PREG`, `SVC-CATALOG`, `SVC-TRUST`, `SVC-STATUS`, `SVC-VAL`, `SVC-INCIDENT` | Default-deny east/west policy, workload identity, explicit service contracts, per-service data ownership and no shared database. |
+| Restricted integration | `ADP-REG`, `ADP-IDPROOF`, `ADP-MATCH`, `ADP-RP-ACCESS-CA`, `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF`, `ADP-INCIDENT-NOTIF`, `ADP-PROVIDER-NOTIF`, `ADP-SUPPORT`, `ADP-SCA` | Egress allowlist, provider-specific credentials isolated per adapter, bounded retries/circuit breakers and no fallback that changes legal/trust semantics. |
+| Build-time/shared packages | `PKG-CONTRACTS`, `PKG-TESTKIT`, `PKG-POLICY`, `PKG-RP-SDK` | Packages are digest-pinned inputs, not independently network-reachable runtime services. Testkit is excluded from production; RP SDK executes inside the approved RP/application boundary. |
+| Data | Per-component databases, queues/outboxes, encrypted object stores and caches operated through `OPS-PLATFORM`/`OPS-KEYS` | No shared schema, no natural-person identifier as cross-service key, encryption and backup policy by data class, audited privileged access. |
+| Administrative control | `OPS-IAM`, `OPS-KEYS`, `OPS-PLATFORM`; controlled policy artefacts from `PKG-POLICY` | Separate workforce/workload identities, PAM, four-eyes for privileged changes, short-lived credentials and no hidden support override. |
+| Observability and security | `OPS-OBS` | Telemetry allowlists, separate immutable security audit, no credential/presentation/consent payload and controlled SIEM/SOC export. |
+| Evidence and public verification | `OPS-EVIDENCE`, `SVC-TLOG`, `SVC-WIT` | Evidence store access is separate from runtime administration; public commitments contain only approved data; witness diversity is governed independently. |
+| Recovery | Isolated backup vault, clean-room restore and secondary failure domain under `OPS-PLATFORM`, `OPS-KEYS`, `OPS-EVIDENCE` | Separate credentials, immutable/digest-bound backups, key-aware restore and no central backup of wallet private keys. |
+
+## Control plane and data plane
+
+The **data plane** executes wallet, issuance, presentation, validation, status,
+notification and incident transactions. It consumes immutable/versioned policy
+artefacts but cannot modify its own trust roots, release allowlist, retention
+schedule or authorization model.
+
+The **control plane** performs deployment, configuration, policy promotion,
+identity/role administration, key lifecycle, audit review and incident
+containment. It MUST:
+
+- authenticate workforce and workload identities through `OPS-IAM`;
+- resolve secret/key references through `OPS-KEYS`, never through plaintext
+  deployment variables;
+- enforce reviewed change, four-eyes and break-glass records for privileged
+  operations;
+- publish deployment/configuration provenance to `OPS-EVIDENCE`;
+- use the same public/internal contracts and audit policy as automated callers;
+- never read wallet credential contents or create an operator issuance/signing
+  bypass.
+
+`APP-SELFCARE` is a user-facing portal, not an administrative back door.
+Workforce consoles or GitOps controllers are logical elements of the control
+plane owned by `OPS-PLATFORM`/`OPS-IAM`; they become separate components only if
+their trust, release or data boundary diverges.
+
+## Availability, scaling and disaster recovery
+
+Production profiles MUST define, per component:
+
+1. availability class and failure-domain placement;
+2. horizontal/vertical scaling signal and safe maximum concurrency;
+3. overload, rate-limit and dependency-outage behavior;
+4. state store replication, backup class, RPO/RTO and restore ordering;
+5. key replication/recovery method and prohibited plaintext recovery paths;
+6. queue/outbox recovery, replay window and idempotency horizon;
+7. maintenance, schema migration, compatible rollback and blocked-version rule;
+8. degraded-mode behavior with an accurate user/operator indication.
+
+Stateless read services such as trust/status validation may be replicated and
+cached only within their freshness contract. Stateful authorities use a single
+logical write owner per aggregate and quorum/leader behavior documented in the
+component deployment profile. Multi-region active/active is not assumed: it is
+permitted only after conflict, key, ordering, status-freshness and legal data
+location semantics are proven.
+
+Recovery order is dependency-driven:
+
+```mermaid
+flowchart LR
+    IAM["IAM, keys and trust roots"] --> Data["Authoritative component stores"]
+    Data --> Core["Core write services"]
+    Core --> Read["Status, trust, catalogue and validation projections"]
+    Read --> Edge["Public APIs and user applications"]
+    Core --> Async["Queues, notifications and incident workflows"]
+    Async --> Evidence["Audit and evidence reconciliation"]
+```
+
+Restore does not silently declare interrupted issuance, QES, notification or
+incident workflows successful. Reconciliation follows the owning aggregate and
+canonical contract state machine; exact event/data rules are in
+[Data and events](data-and-events.md).
+
+## Stateful platform elements
+
+Platform products are intentionally not selected here. The deployment profile
+must provide the following logical capabilities without turning them into
+shared business ownership:
+
+- one authoritative database/schema boundary per stateful component;
+- encrypted cache only for recomputable data with explicit TTL/freshness;
+- durable queue plus transactional outbox/inbox for cross-component workflows;
+- append-only security audit store owned by `OPS-OBS`;
+- immutable, digest-addressed evidence/object store owned by `OPS-EVIDENCE`;
+- append-only transparency/checkpoint stores for `SVC-TLOG`/`SVC-WIT`;
+- backup vault and clean-room restore environment;
+- schema migration runner bound to the exact release and component identity.
+
+A database, queue or cache is not a cross-service integration API. Consumers use
+reviewed contracts; direct DB reads and shared tables are forbidden.
+
+## Device and application distribution
+
+Android/iOS release channels are external trust dependencies even when the
+source and build pipeline are project-controlled. A production release profile
+must bind:
+
+- exact source, dependency lock, SBOM, provenance and binary digest;
+- mobile signing/notarization identity and protected approval path;
+- supported/minimum/blocked versions and schema/key compatibility;
+- staged rollout, emergency stop, rollback and user-visible remediation;
+- wallet-side verification of server trust/configuration and release policy;
+- independent evidence for Android and the bounded iOS reproducibility claim;
+- verifier application/SDK compatibility and deprecation window.
+
+Push delivery is supplementary. Revocation, status and recovery semantics never
+depend exclusively on an unavailable or revoked Wallet Unit.
+
+## Network, identity and key controls
+
+- Public ingress is explicit and least-privileged; internal service endpoints
+  are not internet-routable by default.
+- East/west traffic uses workload identity and the protocol controls selected
+  by the conformance profile; a network location is not authorization.
+- Each adapter has an independent egress policy, provider credential set,
+  circuit breaker and audit scope.
+- Administrative access uses a separate identity/approval plane and controlled
+  session recording without business payload.
+- Service, issuer, CA, trust, release, transparency and TLS keys have distinct
+  policies, identities and rotation/revocation evidence.
+- DNS, time, certificate, container/package registry and mobile-store
+  dependencies are declared in component manifests and failure models.
+
+The exact cryptographic profile and HTTP/event rules are not repeated here; see
+[conformance profile](../../baseline/conformance-profile.md),
+[interfaces](interfaces.md) and [key management](security-and-privacy.md#управление-на-ключове).
+
+## Observability, incident and evidence paths
+
+Runtime telemetry flows to `OPS-OBS` under a per-component field allowlist.
+Security-relevant actions also produce a protected audit record; an operational
+log is not a substitute. `SVC-INCIDENT` consumes only the alert/evidence
+references required for triage and orchestration, then uses the dedicated
+notification adapter. Immutable test/release/recovery evidence is written to
+`OPS-EVIDENCE` with digest, environment, build and timestamp provenance.
+
+The following separations are mandatory:
+
+- telemetry versus local wallet transaction history;
+- runtime operator versus security-audit/evidence reviewer;
+- incident business decision versus notification transport;
+- release evidence versus mutable CI dashboard;
+- public transparency proof versus protected incident/evidence content.
+
+Retention and payload prohibitions remain canonical in
+[security/privacy](security-and-privacy.md) and
+[operations](../delivery/operations.md).
+
+## Required component deployment specification
+
+Every runtime `COMPONENT.yaml` and deployment profile must declare:
+
+| Area | Required content |
+|---|---|
+| Identity | component ID, accountable owner, runtime/service account, privileged roles and approval group |
+| Artefact | immutable image/binary/chart/module digest, source/provenance/SBOM and supported compatibility range |
+| Network | public/internal ports, callers, consumers, ingress/egress allowlists, DNS and certificate dependencies |
+| Compute | resource requests/limits, concurrency, scaling signal, disruption budget and availability class |
+| State | authoritative stores, schemas, queues/outboxes, caches, migrations, backup and restore order |
+| Keys/secrets | key/secret references, custody, rotation/revocation, ceremony and failure behavior |
+| Resilience | health/readiness/startup semantics, dependency timeout, retry/circuit breaker, degraded mode, RTO/RPO |
+| Telemetry | metric/log/trace/audit allowlists, classification, sampling prohibition and alert owner |
+| Security/privacy | network policies, sandbox/hardening, data location, retention, DPIA/threat references |
+| Verification | bootstrap/deploy/rollback/restore/security commands and immutable evidence outputs |
+
+Exact numeric targets live in the approved operational/deployment profile, not
+in this architecture page. Pilot targets in
+[operations](../delivery/operations.md) must not be promoted implicitly to
+production commitments.

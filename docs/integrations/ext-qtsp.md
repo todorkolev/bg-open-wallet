@@ -1,0 +1,67 @@
+# EXT-QTSP — QTSP, QESRC, SAM, rQSCD and qualified preservation
+
+[← External integrations](README.md) · [Adapter](../components/adp-qtsp.md)
+
+> **Status:** `DRAFT`
+
+> **Runtime boundaries:** [`CTR-012`](../architecture/interfaces.md#ctr-012)
+> for typed signature/seal creation and
+> [`CTR-041`](../architecture/interfaces.md#ctr-041) for qualified preservation.
+
+## Authority and ownership
+
+The QTSP/QESRC Provider owns the qualified signature/seal and, when contracted,
+qualified-preservation services, certificate lifecycle, SAM, rQSCD/HSM keys,
+CSC/preservation endpoints and qualified-status obligations. The wallet project
+owns integration and user intent, not provider certification. Natural-person
+QES and legal-entity seal credentials/keys are separate provider roles.
+
+## Onboarding
+
+Requires verified service-specific trust-list entries, contract/liability and
+free-QES entitlement model where applicable, CSC/SCAL/SAD and seal profiles,
+algorithms/formats/TSA, enrollment and suspension/revocation, AER enforcement,
+legal-entity/mandate binding, preservation policy/renewal/export, evidence,
+SLA/incident contacts and production-like conformance tenants.
+
+## Trust
+
+Trust is checked at enrollment and each transaction: provider/service status,
+certificate/rQSCD qualification, typed credential role, endpoint identity,
+transaction-bound SAD/AER, represented-entity/capacity when sealing, receipt,
+timestamp and final independent signature/seal/preservation validation.
+
+## Exchanged data
+
+Typed credential/key references, DTBS/R or permitted document input,
+nonce/audience, represented-entity/capacity/mandate when sealing,
+user-authorisation evidence, signature/seal, certificate/timestamp, provider
+receipt and bounded preservation package/proof/export references. Wallet
+PID/credentials are shared only when the approved profile requires them.
+
+## Outage behavior
+
+Outage, status uncertainty, invalid authorisation, role substitution,
+signature/seal ambiguity, preservation-renewal failure or malformed receipt
+returns no qualified success. Idempotent recovery is bound to the same typed
+transaction and DTBS/R; failover may require separate enrollment and selection.
+
+## Evidence
+
+Contract/profile/trust pins, provider enforcement tests, typed
+enrollment/credential lifecycle, entity/capacity checks, signed receipts,
+timestamps, preservation proofs/renewals/exports, final validation reports,
+outage/replay exercises and entitlement evidence.
+
+## Exit strategy
+
+Support multiple providers, credential suspension/revocation, preservation
+evidence/document export under the approved policy and user re-enrollment.
+Provider exit never transfers qualified private keys into the wallet/project
+boundary, and `OPS-EVIDENCE` never becomes a substitute preservation service.
+
+## Upstream references
+
+- [QTSP reference service](../../upstream/eu-digital-identity-wallet/eudi-srv-web-walletdriven-rpcentric-signer-qtsp-java)
+- [Trust-provider signer](../../upstream/eu-digital-identity-wallet/eudi-srv-web-trustprovider-signer-java)
+- [Android rQES core](../../upstream/eu-digital-identity-wallet/eudi-lib-android-rqes-core)

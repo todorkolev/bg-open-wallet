@@ -26,24 +26,27 @@
 
 `UNASSIGNED` и `UNSCHEDULED` са видими governance gaps, не подразбиращо се
 разрешение за implementation agent. P0/P1/P2 означават съответно blocker преди
-core implementation, необходимо преди handoff и optional след core MVP.
+core implementation, необходимо преди handoff и optional след първия core
+pilot release profile. P2 не премахва capability от target architecture.
 
 ## Ред на решенията
 
 ```mermaid
 flowchart LR
-    A[Q-01..03<br/>owner, baseline, pilot] --> B[Q-04..07, Q-26<br/>device, PID, WUA, W2W profiles]
+    A[Q-01..03<br/>owner, baseline, pilot] --> B[Q-04..07<br/>device, PID and WUA profiles]
     A --> C[Q-10..12<br/>RP, QTSP, certification]
     B --> D[Q-08, Q-09, Q-20<br/>transparency, TEE, AER]
     C --> D
-    D --> E[Q-13..18, Q-21, Q-23..25, Q-27<br/>lifecycle, privacy, operations, migration]
-    E --> F[Q-19, Q-22<br/>NFC и QEAA след MVP]
+    D --> E[Q-13..18, Q-21, Q-23..25<br/>lifecycle, privacy and operations]
+    E --> F[Q-19, Q-22, Q-26, Q-27<br/>disabled/future profiles after the first pilot]
 ```
 
-Milestone constraints: Q-08/Q-09/Q-20 се решават преди M3; Q-13–Q-18,
-Q-21 и Q-23–Q-25 — преди M4; Q-26 и Q-27 са explicit M5 blockers,
-защото final `ACC-017`/`ACC-022` pass изисква одобрените profiles; Q-19 и Q-22
-остават след core MVP.
+Milestone constraints: Q-08/Q-09/Q-20 се решават преди M3 само ако
+съответните conditional capabilities са избрани; Q-13–Q-18, Q-21 и Q-23–Q-25
+се затварят преди M4 в приложимия им selected scope. Q-19, Q-22, Q-26 и Q-27
+не блокират M5, докато съответните capabilities са `DISABLED` и имат зелен
+disabled/gate test; всяко бъдещо enablement остава блокирано от решението и
+пълния acceptance profile.
 
 ## Компактен индекс
 
@@ -435,7 +438,7 @@ Final EU text, ARF/profile mapping, RI interoperability results, certification i
 
 ### Предложена стойност по подразбиране
 
-MVP поддържа само request-correlated commitments и user notifications. Не се публикува identity hash. Identity-wide detection не се заявява като гаранция.
+Първият pilot release profile поддържа само request-correlated commitments и user notifications. Не се публикува identity hash. Identity-wide detection не се заявява като гаранция.
 
 ### Възможни направления за оценка
 
@@ -762,10 +765,10 @@ MoU/operating agreement, public keys, witness software reproducibility, equivoca
 
 <a id="q-18"></a>
 
-## Q-18 — Договорен пакет към QTSP
+## Q-18 — Договорен пакет към QTSP за signature, seal и preservation
 
 - **Приоритет:** P1
-- **Blocker:** assurance и auditability на rQES
+- **Blocker:** assurance и auditability на rQES, qualified seal и preservation
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
@@ -774,7 +777,11 @@ MoU/operating agreement, public keys, witness software reproducibility, equivoca
 ### Задължителни теми за решение
 
 - AER/SAD/SAM verification и rejection semantics;
+- type-separated natural-person signature и legal-entity seal credentials,
+  keys, mandate/capacity binding, certificates and legal effects;
 - transaction receipt/evidence export;
+- qualified-preservation service scope, accepted package, proof/status,
+  validation renewal, retention, complete export and termination;
 - event commitment/notification;
 - audit access и log retention;
 - incident reporting timelines;
@@ -787,8 +794,10 @@ MoU/operating agreement, public keys, witness software reproducibility, equivoca
 
 ### Предложена стойност по подразбиране
 
-Без contractually testable AER-to-SAM/SAD verification и evidence export provider
-не влиза в production profile. Detached AER от pilot/simulator flow е
+Без contractually testable AER-to-SAM/SAD verification, typed signature/seal
+role enforcement и evidence export provider не влиза в production profile.
+Preservation не влиза без отделен qualified-service/trust, lawful-retention,
+renewal/validation и verifiable-export profile. Detached AER от pilot/simulator flow е
 задължително project evidence, но сам по себе си не доказва, че QTSP е enforced
 authorization-а. Production contract изисква event commitments,
 unauthorized-signature incident access и audit evidence; само pilot може да
@@ -796,7 +805,9 @@ phase-не event integration и тогава не твърди production fulfil
 
 ### Необходими доказателства
 
-Signed technical annex, conformance environment, sample receipts, audit and incident clauses, CP/CPS mapping.
+Signed technical annex, conformance environment, typed signature/seal and
+preservation samples/receipts/proofs, audit and incident clauses, CP/CPS and
+qualified-service mapping.
 
 ---
 
@@ -822,7 +833,7 @@ Signed technical annex, conformance environment, sample receipts, audit and inci
 
 ### Предложена стойност по подразбиране
 
-Feature disabled и извън MVP. Не се използва биометричният/ICAO чип факт като доказателство за QSCD signing capability.
+Feature-ът е представен като conditional target capability, но е disabled и извън първия pilot release profile. Не се използва биометричният/ICAO чип факт като доказателство за QSCD signing capability.
 
 ### Необходими доказателства
 
@@ -832,7 +843,7 @@ Certification report, card technical profile, QTSP statement, real-card mobile p
 
 <a id="q-20"></a>
 
-## Q-20 — Стандартизиран AER/SAD evidence profile
+## Q-20 — Стандартизиран signature/seal AER/SAD evidence profile
 
 - **Приоритет:** P1
 - **Blocker:** public-verifiable signature authorization claim
@@ -843,7 +854,7 @@ Certification report, card technical profile, QTSP statement, real-card mobile p
 
 ### Решение, което е нужно
 
-- как AER се мапва към ETSI SCAL2/SAD;
+- как typed signature/seal AER се мапва към ETSI SCAL2/SAD без credential-role substitution;
 - коя страна го подписва и валидира;
 - дали влиза в CAdES/XAdES/PAdES signed attributes;
 - OID/schema/version;
@@ -881,7 +892,8 @@ ETSI/QTSP/CAB review, sample signatures, multi-validator tests, evidence-dispute
 
 ### Решение, което е нужно
 
-- какви артефакти валидира SVC-VAL: QES, seals, timestamps, PID/EAA, WIA/KA от WUA профила;
+- какви артефакти валидира SVC-VAL: QES, seals, timestamps, external
+  preservation proofs/status, PID/EAA, WIA/KA от WUA профила;
 - policy sets и report schema;
 - sync/async API;
 - document upload vs hash/URL;
@@ -927,7 +939,9 @@ Consumer requirements, sample artefacts, legal policy mapping, performance/secur
 
 ### Предложена стойност по подразбиране
 
-Няма QEAA в MVP. Решението се взема след стабилен PID/RP/QES vertical slice.
+В target architecture има generic QEAA boundary, но първият pilot release
+profile не активира QEAA domain. Решението за първия enabled domain се взема
+след стабилен PID/RP/QES vertical slice.
 
 ---
 
@@ -980,7 +994,7 @@ Documented build chain, sample provenance, dependency resolution, mobile assessm
 - как се обработва name/identifier correction;
 - представител може ли да управлява wallet на друго лице;
 - юридически лица/representative capacity;
-- как QES/PID/wallet lifecycles се координират.
+- как QES/seal/preservation/PID/wallet lifecycles се координират.
 
 ### Предложена стойност по подразбиране
 
@@ -1028,7 +1042,7 @@ Hosting decision, security accreditation, data-location contract, HSM/TEE capabi
 
 ## Q-26 — Wallet-to-wallet verifier authentication profile
 
-- **Приоритет:** P0
+- **Приоритет:** P2
 - **Blocker:** WAL-018, ACC-017, wallet-to-wallet release
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
@@ -1073,9 +1087,9 @@ sliding-rate-limit tests и transaction-log schema.
 
 ## Q-27 — TS10 Migration Object representability
 
-- **Приоритет:** P1
+- **Приоритет:** P2
 
-- **Blocker:** WAL-023, ACC-022, migration capability и M5 release candidate
+- **Blocker:** WAL-023, ACC-022 и всяко бъдещо enablement на migration capability
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —

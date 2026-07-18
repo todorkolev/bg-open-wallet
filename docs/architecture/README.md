@@ -3,142 +3,127 @@
 [← Baseline](../foundation/baseline.md) · [Wiki начало](../README.md) · [Потоци →](journeys.md)
 
 **В тази секция:** [Интерфейси и договори](interfaces.md) ·
-[Потоци и жизнени цикли](journeys.md) · [QES](qes.md) ·
+[System capabilities](capabilities.md) · [Deployment](deployment.md) ·
+[Data and events](data-and-events.md) · [Потоци и жизнени цикли](journeys.md) ·
+[Capability crosswalk](capability-crosswalk.md) ·
+[Release profiles](release-profiles.md) ·
+[Component catalog](../components/README.md) ·
+[Integrations](../integrations/README.md) · [QES](qes.md) ·
 [Сигурност и поверителност](security-and-privacy.md) ·
 [Transparency](transparency.md)
 
 ## System context
 
+Това е full target context. Pilot release-ът избира подмножество чрез
+[capability profiles](capabilities.md), но не премахва system boundary.
+
 ```mermaid
 flowchart LR
-    subgraph Device[Устройство на потребителя]
-        Wallet[Android / iOS Wallet]
-        Secure[WSCD / Secure hardware]
-        History[Local transaction history]
-        Wallet --- Secure
-        Wallet --- History
+    User[Holder / represented person]
+    RPUser[RP operator / service user]
+    Operator[Institutional operator / reviewer]
+
+    subgraph WalletSystem[Wallet Unit system]
+        Wallet[APP-AND / APP-IOS]
+        Selfcare[APP-SELFCARE]
+        WUS[SVC-WUS optional]
     end
 
-    subgraph National[Пилотна сървърна екосистема]
-        WP[Wallet Provider Service]
-        PID[PID Provider]
-        RPREG[RP Registry]
-        REGADP[Authentic Source Adapter]
-        ACCESSADP[RP Access-CA Adapter]
-        REGCERTADP[RP Registration-CA Adapter]
-        QTSPADP[QTSP Adapter]
-        NOTIFADP[Notification Adapter]
-        INCNOTIFADP[Regulatory Incident Notification Adapter]
-        SUPPORTADP[Support / Reporting Adapter]
-        TRUST[Trust Publication]
-        STATUS[Status Service]
-        VAL[Validation Service]
+    subgraph ProviderPlane[Provider and issuance plane]
+        WP[SVC-WP]
+        PID[SVC-PID]
+        Attest[SVC-ATTEST]
+        PReg[SVC-PREG]
+        Catalog[SVC-CATALOG]
     end
 
-    subgraph Assurance[Напречна assurance инфраструктура]
-        TLOG[Transparency Service]
-        WIT[Witness / Gossip]
-        CI[Build provenance / SBOM / Evidence]
+    subgraph RPPlane[RP and verifier plane]
+        Verifier[SVC-VERIFIER / APP-VERIFIER]
+        RPReg[SVC-RPREG]
+        RPSDK[PKG-RP-SDK]
     end
 
-    subgraph External[Външни системи]
-        IDPROOF[LoA High identification / delivery route]
-        SRC[Автентични източници]
-        RP[Relying Parties]
-        ACCESSCA[RP Access-Certificate Provider]
-        REGCERTCA[RP Registration-Certificate Provider]
-        QTSP[QTSP / rQES]
-        NOTIFY[Independent notification provider]
-        CIRAS[CIRAS / Commission / national SPOC]
-        SUPPORT[Support / incident handling systems]
-        DPA[Competent DPA published channels]
-        EU[EU trust / test ecosystem]
+    subgraph Assurance[Trust, status and assurance]
+        Trust[SVC-TRUST]
+        Status[SVC-STATUS]
+        Validate[SVC-VAL]
+        TLog[SVC-TLOG / SVC-WIT]
+        Incident[SVC-INCIDENT]
     end
 
-    Wallet -->|lifecycle и attestations| WP
-    Wallet -->|OpenID4VCI| PID
-    PID -->|approved identification / delivery| IDPROOF
-    IDPROOF -->|LoA High assurance inputs| PID
-    PID -->|authoritative lookup contract| REGADP
-    REGADP --> SRC
-    Wallet -->|"remote: OpenID4VP + ISO 18013-7<br/>proximity: ISO 18013-5"| RP
-    RP -->|registration и intended use| RPREG
-    Wallet -->|consented TS7/TS8 contact lookup| RPREG
-    RPREG -->|registration / lifecycle contract| ACCESSADP
-    RPREG -->|optional registration-certificate contract| REGCERTADP
-    Wallet -->|validate RP access certificate| ACCESSADP
-    Wallet -->|validate optional registration certificate| REGCERTADP
-    ACCESSADP --> ACCESSCA
-    REGCERTADP --> REGCERTCA
-    ACCESSCA -->|access certificate| RP
-    REGCERTCA -->|optional registration certificate| RP
-    Wallet -->|issuer / trust checks| TRUST
-    Wallet -->|credential / unit status checks| STATUS
-    WP -->|publish unit / WIA / KA status| STATUS
-    PID -->|publish PID and check WIA / KA status| STATUS
-    Wallet -->|CSC + DEC-020-approved AER evidence; production gate| QTSPADP
-    QTSPADP --> QTSP
-    WP -->|unit-revocation notice| NOTIFADP
-    Wallet -->|optional QES notice after final validation| NOTIFADP
-    NOTIFADP --> NOTIFY
-    WP -->|regulated solution incident package| INCNOTIFADP
-    INCNOTIFADP -->|CIRAS and authority routes| CIRAS
-    INCNOTIFADP -->|affected-user / registered-RP notices| NOTIFY
-    Wallet -->|payload-minimised support / security report| SUPPORTADP
-    SUPPORTADP --> SUPPORT
-    Wallet -->|TS8 suspicious / unlawful request report| DPA
-    Wallet -->|TS7 external erasure hand-off| RP
-    RP --> VAL
-    Wallet -->|QES / evidence validation| VAL
-    EU -->|Commission trust artefacts / history| TRUST
-    WP -->|wallet_attestation commitment| TLOG
-    PID -->|pid_issuance_commit| TLOG
-    QTSPADP -->|qes_event_commit| TLOG
-    CI -->|release manifest hash + provenance| TLOG
-    TLOG --> WIT
-    CI -. release evidence .-> WP
-    CI -. release evidence .-> PID
+    subgraph Platform[Production control plane]
+        Runtime[OPS-PLATFORM]
+        IAM[OPS-IAM]
+        Keys[OPS-KEYS]
+        Obs[OPS-OBS]
+        Evidence[OPS-EVIDENCE]
+    end
+
+    External["External authorities, issuers, RPs, QTSPs, sources, catalogues,<br/>CAs, payment providers, CIRAS/DPA, devices and distribution"]
+
+    User --> Wallet
+    User --> Selfcare
+    RPUser --> RPSDK --> Verifier
+    Operator --> IAM
+    Wallet --> WP
+    Wallet --> PID
+    Wallet --> Attest
+    Wallet <--> Verifier
+    Selfcare --> WP
+    Wallet --> WUS
+    Catalog --> PID
+    Catalog --> Attest
+    Catalog --> Verifier
+    Catalog --> RPReg
+    PReg --> Catalog
+    Verifier --> RPReg
+    Trust --> Wallet
+    Status --> Wallet
+    Trust --> Verifier
+    Status --> Verifier
+    Verifier --> Validate
+    WP --> TLog
+    PID --> TLog
+    Incident --> Status
+    Runtime --> Obs --> Incident
+    IAM --> Runtime
+    Keys --> ProviderPlane
+    Obs --> Evidence
+    External <--> WalletSystem
+    External <--> ProviderPlane
+    External <--> RPPlane
+    External <--> Assurance
+    External <--> Platform
 ```
 
-Wallet-ът не извиква provider-specific RP CA endpoint директно. Двата CA
-adapter-а са versioned contract/status boundaries както за registry lifecycle,
-така и за presentation-time validation. `SVC-TRUST` и `SVC-STATUS` остават
-отделни услуги. Producer-ите към transparency log-а съвпадат с контролираните
-log-gated event типове: wallet attestation, PID issuance, QES и public release
-manifest/provenance. RP registration не създава неописан log event.
+Външната кутия е декомпозирана с stable `EXT-*` IDs в
+[integration catalog](../integrations/README.md). Точните edges са само в
+[contract register](interfaces.md); diagram-ът не създава неописан API.
 
-## Логически компоненти
+Presentation-time RP certificate validation е локална или verifier-local върху
+подписани/cacheable trust/status artefacts. Wallet не прави central per-use CA
+lookup, който би създал usage graph. `SVC-TRUST` публикува/mirror-ва trust
+artefacts, `SVC-STATUS` публикува status, а validation policy се изпълнява в
+Wallet/Verifier и `SVC-VAL` според изричния contract.
 
-| ID | Компонент | Основа/стек по подразбиране | Отговорност | Основни данни |
-|---|---|---|---|---|
-| APP-AND | Android Wallet | EUDI Android app + wallet libraries; Kotlin/Compose | ключове, credentials, consent, presentation, QES UX | криптирани credentials и history само на устройството |
-| APP-IOS | iOS Wallet | EUDI iOS app + wallet libraries; Swift/SwiftUI | ключове, credentials, consent, presentation, QES UX | криптирани credentials и history само на устройството |
-| SVC-PID | PID Provider | fork/adaptation на `eudi-srv-pid-issuer`; запазва се upstream stack | canonical mapping и issuance | минимални issuance metadata; без presentation history |
-| SVC-WP | Wallet Provider | JVM/Kotlin service по подразбиране | ARF Wallet Unit states, project hold, user account association и WIA/KA issuance по пинования TS3 profile | `INSTALLED`/`OPERATIONAL`/`VALID`/`REVOKED`; hold и opaque replacement relation; attestation/status metadata |
-| SVC-RPREG | RP Registry | JVM/Kotlin + relational DB | RP legal identity, intended use, attribute policy и registry lifecycle | публични/регулаторни registration records; не държи certificate-provider signing keys |
-| SVC-TRUST | Trust Publication | подписани статични artefacts + API | валидира Commission trust artefacts и публикува само actor-scoped national/project mirror artefacts | trust entries, versions и signatures без приписване на Commission publication duties |
-| SVC-STATUS | Status Service | stateless/read-optimised API + compact status data | privacy-preserving validity/revocation status по конкретния credential/unit profile | compact status без subject lookup API |
-| SVC-VAL | Validation Service | adapter around mature ETSI/e-signature validation libraries | signature/attestation validation API | policies; report retention само по заявена политика |
-| SVC-TLOG | Transparency Service | RFC-9162-class append-only interface; engine replaceable | append-only wallet-attestation, PID-issuance, QES и release-manifest commitments/checkpoints | без raw PID attributes и low-entropy identity identifier; linkability и personal-data classification остават Q-08/Q-14/DPIA |
-| SVC-WIT | Witness/Gossip | независима минимална услуга | consistency и split-view evidence | checkpoints и consistency proofs |
-| ADP-REG | Authentic Source Adapter | отделен adapter за RegiX/ГРАО/МВР/друг източник | authoritative-source contract boundary | transient data само ако е разрешено |
-| ADP-RP-ACCESS-CA | RP Access-CA Adapter | provider-neutral contract към отделния access-certificate provider | contract/status boundary към отделния access-certificate provider | certificate references и минимални status metadata |
-| ADP-RP-REGCERT-CA | RP Registration-CA Adapter | provider-neutral contract към optional registration-certificate provider | contract/status boundary към optional registration-certificate provider | certificate references и минимални status metadata |
-| ADP-QTSP | QTSP Adapter | CSC API v2/ETSI profile adapter | CSC/ETSI provider boundary | provider config, transaction refs, evidence hashes |
-| ADP-NOTIF | Notification Adapter | provider-neutral boundary за mandatory independent Wallet Unit revocation notices и optional separately consented QES second channel | mandatory independent Wallet Unit revocation notices и optional separately consented QES second channel | destination token/consent; без document payload |
-| ADP-INCIDENT-NOTIF | Regulatory Incident Notification Adapter | separate provider-neutral boundary за 2025/847 notifications към Commission/national SPOC чрез CIRAS и към affected users/registered RPs | recipient resolution, deadline-aware delivery, retry и immutable dispatch evidence; не взема authority suspension/revocation decisions | incident package, recipient/channel status и protected evidence references; без credential payload |
-| ADP-SUPPORT | Support/Reporting Adapter | provider-neutral inbound boundary само за technical support, vulnerability и security-incident reports; DPA reporting остава отделен external route | inbound support, vulnerability и security-incident boundary; competent-DPA reporting остава отделен external route | case metadata, contact/consent и payload-minimised attachments |
-| PKG-CONTRACTS | Shared Contracts | OpenAPI 3.1, JSON Schema, AsyncAPI | versioned shared interfaces | няма runtime data |
-| PKG-TESTKIT | Conformance/Test Kit | fixtures, simulators, negative tests | conformance и interoperability support | само synthetic data |
-| PKG-POLICY | Shared Policy Models | versioned intended-use, retention, risk и lifecycle policy schemas | shared policy contracts | няма runtime data |
-| OPS-PLATFORM | Platform | Kubernetes-compatible manifests, Helm, OpenTofu/Terraform, OpenTelemetry | deployment, telemetry и evidence collection | operational metadata без business payload |
+## Component и integration model
 
-Контролираните service задължения са в
-[Service requirements](../requirements/services.md), а външните и вътрешните
-договори са в [Interfaces and contracts](interfaces.md).
-Локалните upstream repositories са само candidates; component-to-repository
-shortlist-ът и review state са в
-[upstream adoption map](../upstream/README.md#candidate-component-adoption-map).
+Единственият каноничен project component catalog е
+[в `docs/components/`](../components/README.md). Той съдържа 38 stable IDs и по
+една DRAFT dossier страница с capabilities, internal elements, interfaces,
+state/data/trust, security, deployment и verification path. Тази страница не
+повтаря component responsibility таблицата.
+
+Външните systems и authority boundaries имат отделни stable `EXT-*` IDs в
+[integration catalog](../integrations/README.md). Те описват какво проектът
+изисква на границата, без да приписват ownership върху чужда имплементация.
+
+Контролираните service задължения са в [Service
+requirements](../requirements/services.md), функционалният target е в
+[System capabilities](capabilities.md), а външните и вътрешните договори са в
+[Interfaces and contracts](interfaces.md). Локалните upstream repositories са
+само candidates; shortlist-ът и review state са в [upstream adoption
+map](../upstream/README.md#candidate-component-adoption-map).
 
 До изрично разрешение за real identities и одобрена DPIA `ADP-REG` сочи към
 synthetic authentic-source adapter. Нито наличен production connector, нито
@@ -197,6 +182,8 @@ authorization profile-ът е в [QES](qes.md).
 ├── docs/
 │   ├── architecture/
 │   │   └── adr/
+│   ├── components/
+│   ├── integrations/
 │   ├── governance/
 │   │   └── decisions/
 │   ├── threat-models/
@@ -205,36 +192,61 @@ authorization profile-ът е в [QES](qes.md).
 │       └── artifacts/
 ├── apps/
 │   ├── android-wallet/
-│   └── ios-wallet/
+│   ├── ios-wallet/
+│   ├── selfcare-portal/
+│   └── verifier/
 ├── services/
 │   ├── pid-provider/
 │   ├── wallet-provider/
+│   ├── wallet-unit-services/
+│   ├── attestation-provider/
+│   ├── verifier/
 │   ├── rp-registry/
+│   ├── provider-registry/
+│   ├── catalogue/
 │   ├── trust-publication/
 │   ├── status-service/
 │   ├── validation-service/
 │   ├── transparency-service/
-│   └── witness-service/
+│   ├── witness-service/
+│   └── incident-orchestration/
 ├── adapters/
 │   ├── authentic-sources/
+│   ├── identity-proofing/
+│   ├── identity-matching/
 │   ├── rp-access-ca/
 │   ├── rp-registration-ca/
 │   ├── qtsp/
 │   ├── notifications/
 │   ├── incident-notifications/
-│   └── support-reporting/
+│   ├── provider-notifications/
+│   ├── support-reporting/
+│   └── payment-sca/
 ├── packages/
 │   ├── contracts/
 │   ├── testkit/
-│   └── policy-model/
+│   ├── policy-model/
+│   └── rp-sdk/
 ├── infra/
-│   ├── local/
-│   ├── staging/
-│   ├── pilot/
-│   └── observability/
+│   ├── platform/
+│   │   ├── local/
+│   │   ├── staging/
+│   │   ├── pilot/
+│   │   ├── production/
+│   │   ├── edge/
+│   │   └── backup-dr/
+│   ├── iam/
+│   ├── key-management/
+│   ├── observability/
+│   └── evidence/
 ├── integration/
+│   ├── attestation/
 │   ├── presentation/
+│   ├── verifier/
 │   ├── qes/
+│   ├── payment-sca/
+│   ├── provider-registry-catalogue/
+│   ├── control-plane/
 │   ├── recovery-migration-incidents/
 │   └── release/
 ├── scripts/

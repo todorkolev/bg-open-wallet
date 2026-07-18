@@ -41,6 +41,7 @@ analysis.
 | `CW-011` | `C1/C2` | `LAW-EU-031`–`LAW-EU-037` in [`legal-sources.md`](legal-sources.md) | Actor/scope mapping for QES certificates, validation, timestamps, preservation, QTSP and CAB duties | QTSP/validator architecture or contract decision | QES + Legal `PENDING` | 2026-07-17 | `PENDING` |
 | `CW-012` | `C2/C3` | Android/iOS/server RI release pages and dependency advisories | Compatible release set, security fixes and demo-to-production deltas | Dependency selection, upstream release or critical advisory | Platform owners `PENDING` | 2026-07-17 | `PENDING` |
 | `CW-013` | `C2` | [`GUIDE-EU-004`](legal-sources.md) — EUDI Attestation Rulebooks Catalog | PID Rulebook release/tag after observed 1.6, attribute/encoding/trust/revocation changes and compatibility with the selected ARF/standards profile | New Rulebook release/tag, changed PID clauses or approved profile selection | Credential + Interoperability `PENDING` | 2026-07-17 | `PENDING` |
+| `CW-014` | `C1/C2` | `LAW-EU-023`/`LAW-EU-024` and local TS12 pin | PSD2/RTS consolidated applicability, Bulgarian transposition, payment actor/exemptions and TS12/schema changes | Payment use case/provider selection, legal change, Bulgarian source verification or TS12 pin update | Payment + Legal + Security `PENDING` | 2026-07-18 | `PENDING` |
 
 ## Review procedure
 

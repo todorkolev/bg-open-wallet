@@ -1,8 +1,9 @@
-# Квалифициран електронен подпис
+# Квалифициран електронен подпис, seal граница и preservation
 
 [← Потоци](journeys.md) · [Архитектура](README.md) · [Wiki начало](../README.md) · [Интерфейси](interfaces.md)
 
-Тук е каноничният project profile за QES. Визуалният user flow остава в
+Тук е каноничният project profile за natural-person QES и ясно отделената
+граница към qualified seal/preservation. Визуалните user flows остават в
 [потоците](journeys.md#qualified-electronic-signature), а точните
 нормативни и protocol pins се управляват от
 [controlled baseline](../../baseline/conformance-profile.md).
@@ -60,6 +61,23 @@ QES enrollment:
 - показва QTSP, условия, certificate lifecycle и приложимия free-QES entitlement;
 - не се повтаря автоматично при всяко ново wallet device;
 - има отделни suspend/revoke/re-enroll процеси.
+
+## Qualified seal не е QES alias
+
+Qualified electronic seal е conditional legal-entity flow по `WAL-035` и
+`J-25`, не преименуван подпис на holder-а. Wallet Unit остава на natural person
+и изисква отделно проверими represented legal entity, representative capacity,
+mandate, qualified-seal credential/certificate, provider/service status,
+DTBS/R-bound authorisation и independent validation. Holder QES credential/key
+никога не се reuse-ва като seal credential/key. `CTR-012` е общата typed
+transport boundary, но profile, credential role, legal effect, errors и
+evidence са разделени.
+
+Long-term qualified preservation е отделен conditional external service по
+`SRV-032`, `J-26` и `CTR-041`. Той започва само след успешна independent
+signature/seal validation и одобрена lawful-basis/retention policy, поддържа
+renewal/status/verifiable export и не превръща `OPS-EVIDENCE` в qualified trust
+service или общ document archive.
 
 ## Multi-QTSP модел
 

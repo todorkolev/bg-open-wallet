@@ -19,6 +19,19 @@
 | <a id="j-11"></a>J-11 | Wallet-to-wallet | Capability остава disabled до Q-26. След pin Holder wallet автентикира genuine/non-revoked Verifier wallet по approved TS9 mechanism, Verifier валидира presentation, user одобрява, rate limits важат и двата units записват type-specific result без WIA/KA disclosure. |
 | <a id="j-12"></a>J-12 | Export/migration | До `DEC-027` capability-то е disabled. Одобреният profile трябва да reconcile-не ARF Mig_03a metadata fallback с exact TS10 schema, без private-key export или proprietary field по подразбиране. |
 | <a id="j-13"></a>J-13 | Support/report | User достига technical support и може да report-не vulnerability/security incident през payload-minimised support boundary; suspicious/unlawful RP request използва отделно публикуваните канали на компетентния DPA и се записва локално. |
+| <a id="j-14"></a>J-14 | Generic attestation issuance | Wallet избира approved issuer/rulebook, proofing и catalogue snapshot; immediate/deferred/batch/reissuance result се валидира и пази с отделен qualification/status provenance, без PID policy conflation. |
+| <a id="j-15"></a>J-15 | Browser, combined и intermediary presentation | Digital Credentials API/native request се активира изрично; requester/intermediary, purpose и attribute sets се показват отделно; всяка част има собствен validation/consent/result и partial failure не става full success. |
+| <a id="j-16"></a>J-16 | Reference verifier | RP създава session през PKG-RP-SDK/SVC-VERIFIER или APP-VERIFIER; request и response bindings, trust, status, schema, device proof и policy се валидират преди minimised result. |
+| <a id="j-17"></a>J-17 | Payment SCA | Wallet показва payee/amount/currency/context, обвързва ги еднократно към transaction authorization и приема само provider result за същата transaction data; capability остава disabled без approved TS12 contract. |
+| <a id="j-18"></a>J-18 | Provider registration, TS2 и TS11 | Provider record и qualification evidence се одобряват; само TS2-allowlisted actor type получава authority-approved package/receipt (PubEAA след 2025/1569 Article 5/Annex III gate, никога QTSP/QEAA/non-qualified-EAA trust route), а exact authoritative TS11 catalogue/rulebook snapshot се mirror-ва към consumers без adapter-ът да взема authority решение. |
+| <a id="j-19"></a>J-19 | Cross-border identity matching | Authorised minimum attributes се match-ват с provenance; `AMBIGUOUS` спира issuance и отваря отделна authenticated remediation, без silent identity merge или RP-visible stable identifier. |
+| <a id="j-20"></a>J-20 | Incident orchestration | Finding, assessment, affected scope, competent decision, containment/status actions, portability и recipient notices образуват една immutable deadline-aware timeline; delivery status не се представя като authority decision. |
+| <a id="j-21"></a>J-21 | Independent holder self-care | Без изгубения unit holder се автентикира по независим channel, вижда opaque unit inventory, заявява hold/revocation и започва fresh recovery без credential, history или key export. |
+| <a id="j-22"></a>J-22 | Privileged operation | Admin се автентикира през PAM, получава narrowly scoped approval, secondary approver потвърждава, key/service action се изпълнява и immutable audit/evidence се свързва с exact change; break-glass има expiry и retrospective review. |
+| <a id="j-23"></a>J-23 | Natural-person representation / conditional legal-entity mandate | Wallet и verifier показват holder natural person, represented natural person или conditionally represented legal entity, role, issuer, scope и validity отделно; out-of-scope/expired/revoked mandate се отхвърля и history запазва represented context без unrelated PID data. Това не създава legal-person Wallet Unit. |
+| <a id="j-24"></a>J-24 | ZKP / derived attribute | Wallet показва predicate, създава request-bound proof без raw attribute и verifier валидира proof system, issuer, statement, nonce/domain и status; downgrade изисква ново consent. |
+| <a id="j-25"></a>J-25 | Qualified electronic seal | Authorised natural-person representative избира represented legal entity и отделен qualified-seal credential/provider; Wallet показва exact DTBS/R, capacity и legal effect, QTSP създава seal, а independent validation потвърждава certificate, qualified-service status, mandate/capacity и result, без holder QES key да се reuse-ва като seal key. |
+| <a id="j-26"></a>J-26 | Qualified preservation | След валидиран signature/seal и изрично одобрена retention/lawful-basis policy документът и validation material се предават към qualified preservation service; renewal/status/proof се проверяват независимо, export е verifiable, а project evidence repository не се представя като qualified preservation service. |
 
 Точните контролирани wallet изисквания са в
 [requirements каталога](../requirements/wallet.md); таблицата по-горе описва
@@ -168,31 +181,23 @@ sequenceDiagram
     actor U as Потребител
     participant RP as Relying Party
     participant W as Wallet
-    participant AccessADP as RP Access-CA Adapter
-    participant AccessCA as RP Access-Certificate Provider
-    participant RegCertADP as RP Registration-CA Adapter
-    participant RegCertCA as Optional RP Registration-Certificate Provider
-    participant Reg as RP Registry
-    participant Trust as Trust Publication
-    participant Status as Status Service
+    participant Reg as Signed RP registry projection
+    participant Trust as Signed trust projection
+    participant Status as Privacy-preserving status artefacts
 
-    RP->>W: Signed OpenID4VP request + RP certificate artefacts
-    W->>AccessADP: Validate RP access certificate
-    AccessADP->>AccessCA: Provider-specific certificate/status check
-    AccessCA-->>AccessADP: Status and legal identity
-    AccessADP-->>W: Provider-neutral validation result
-    W->>Reg: Validate registry state, intended use и attribute policy
-    Reg-->>W: Registration decision
-    opt Registration certificate is supplied or required by profile
-        W->>RegCertADP: Validate optional registration certificate
-        RegCertADP->>RegCertCA: Provider-specific certificate/status check
-        RegCertCA-->>RegCertADP: Status + registered intended use/attributes
-        RegCertADP-->>W: Provider-neutral validation result
+    Note over W,Status: Refresh occurs outside the presentation transaction without RP/subject/use identifiers
+    par Scheduled or uncorrelated cache refresh
+        Reg-->>W: Signed registration/policy and CA-status snapshot
+        Trust-->>W: Signed trust snapshot
+        Status-->>W: Privacy-preserving credential-status artefacts
     end
-    W->>Trust: Validate credential issuer and trust chain
-    Trust-->>W: Trust result
-    W->>Status: Validate credential status and freshness
-    Status-->>W: Status / freshness result
+    RP->>W: Signed OpenID4VP request + RP certificate artefacts
+    W->>W: Validate RP access certificate against pinned local CA/status artefacts
+    W->>W: Validate signed registry snapshot, intended use and attribute policy
+    opt Registration certificate is supplied or required by profile
+        W->>W: Validate registration certificate and policy binding against pinned local artefacts
+    end
+    W->>W: Validate issuer/trust chain and credential status/freshness from signed projections
     W->>U: RP identity, purpose, retention и exact attributes
     U->>W: Approve selected disclosure
     W->>W: Holder binding + device authentication bound to request/session
@@ -202,8 +207,13 @@ sequenceDiagram
 ```
 
 Wallet блокира нерегистрирана RP, revoked access certificate, purpose mismatch,
-overasking или downgrade преди disclosure. Provider-specific CA calls остават
-зад adapter-ите; Wallet не се свързва директно с външен CA endpoint.
+overasking или downgrade преди disclosure. `ADP-RP-ACCESS-CA`, optional
+`ADP-RP-REGCERT-CA`, `SVC-RPREG`, `SVC-TRUST` и `SVC-STATUS` ingest-ват и
+публикуват подписани/cacheable artefacts извън presentation transaction-а.
+Wallet не прави per-use lookup към тях или към външен CA и не изпраща RP,
+subject или transaction identifier при refresh. Ако freshness policy не може
+да бъде изпълнена от валиден snapshot, flow-ът fail-ва closed или прилага
+изрично одобрения offline risk profile; central usage graph не е fallback.
 
 ## Anti-overasking решение
 
@@ -356,6 +366,49 @@ sequenceDiagram
 в [ACC-009](../requirements/acceptance-criteria.md#acc-009) и
 [ACC-010](../requirements/acceptance-criteria.md#acc-010).
 
+## Qualified electronic seal и preservation
+
+```mermaid
+sequenceDiagram
+    actor R as Authorised representative
+    participant W as Wallet
+    participant A as ADP-QTSP
+    participant Q as Qualified seal / preservation service
+    participant V as SVC-VAL
+    participant E as OPS-EVIDENCE
+
+    R->>W: Select represented legal entity, capacity and seal credential
+    W->>W: Validate mandate, audience, expiry/revocation and typed credential role
+    W-->>R: Show exact DTBS/R, entity, capacity, provider and legal effect
+    R->>W: One-time explicit authorisation
+    W->>A: CTR-012 typed seal request + bound evidence
+    A->>Q: Provider-specific qualified-seal operation
+    Q-->>A: Seal, certificate/service evidence and receipt
+    A-->>W: Typed result; never substitute holder QES credential
+    W->>V: Independent seal/certificate/status/mandate validation
+    V-->>W: Machine-readable validation report
+    alt seal validation succeeds and preservation is approved
+        W->>A: CTR-041 preservation package + policy/version
+        A->>Q: Qualified-preservation submission or renewal
+        Q-->>A: Preservation proof, status and export reference
+        A->>V: Proof and current validation material
+        V-->>A: Independent preservation-validation result
+        A->>E: Bounded evidence refs and report, not an unbounded document archive
+        A-->>W: Verified preserved result
+    else any gate or validation fails
+        W-->>R: Stable failure; no qualified-seal or preservation success claim
+    end
+```
+
+`J-25` е отделен от natural-person QES и не създава legal-person Wallet Unit.
+`J-26` е conditional external qualified-service flow: `OPS-EVIDENCE` пази
+assurance artefacts, но не получава qualified-service status по архитектурна
+декларация. Controlled behavior е в
+[WAL-035](../requirements/wallet.md#wal-035),
+[SRV-032](../requirements/services.md#srv-032),
+[ACC-060](../requirements/acceptance-criteria.md#acc-060) и
+[ACC-061](../requirements/acceptance-criteria.md#acc-061).
+
 ## Credential lifecycle
 
 ```mermaid
@@ -428,6 +481,113 @@ Credentials се revoke/reissue-ват само според policy на съо�
 PID identification/activation и QES enrollment/entitlement остават отделни
 flows. Старите device keys не се извличат или прехвърлят, а wallet delivery на
 revocation notice е само допълнителен канал.
+
+## Generic attestation, catalogue и provider lifecycle
+
+```mermaid
+sequenceDiagram
+    actor U as Holder
+    participant W as APP-AND / APP-IOS
+    participant C as SVC-CATALOG
+    participant A as SVC-ATTEST or EXT-ATTEST-ISSUER
+    participant P as ADP-IDPROOF / ADP-REG
+    participant X as Approved proofing / authentic source
+    participant S as SVC-STATUS
+
+    W->>C: CTR-031 resolve exact rulebook/schema snapshot
+    C-->>W: Signed version + provenance
+    W->>A: CTR-026 project issuer or CTR-039 external issuer request
+    opt project-operated SVC-ATTEST issuer
+        A->>P: CTR-004 proofing request or CTR-003 source request
+        P->>X: CTR-029 proofing ceremony or approved source-specific lookup
+        X-->>P: Provider/source result + provenance
+        P-->>A: Normalized result or remediation-required
+    end
+    alt approved actor, rulebook and proofing
+        A->>S: Publish credential status
+        A-->>W: Immediate/deferred/batch result + provenance
+        W->>W: Validate issuer, qualification, schema, status and consent
+        W-->>U: Store as PID/EAA/PuB-EAA/QEAA with distinct policy state
+    else any gate fails
+        A-->>W: Stable failure; no partial credential success
+    end
+```
+
+Provider registration and Commission notification use [CTR-030](interfaces.md#ctr-030),
+provider registry/admin/discovery uses [CTR-040](interfaces.md#ctr-040), external
+attestation issuance uses [CTR-039](interfaces.md#ctr-039), while catalogue
+consumption uses [CTR-031](interfaces.md#ctr-031). Registration,
+qualification and notification receipt are separate states; none is inferred from
+successful issuance.
+
+## Verifier, browser, combined и privacy-preserving proof flows
+
+```mermaid
+flowchart LR
+    RP[RP application] -->|CTR-027| V[SVC-VERIFIER]
+    Reader[APP-VERIFIER] --> V
+    V -->|CTR-008 remote / proximity / browser request| W[Wallet]
+    W --> Choice{Requested capability}
+    Choice --> Native[Native disclosure]
+    Choice --> Browser[Digital Credentials API]
+    Choice --> Combined[Combined / intermediary]
+    Choice --> ZKP[ZKP / derived attribute]
+    W --> Consent[Actor, purpose, attributes and role-specific consent]
+    Consent --> Response[Request-bound response]
+    Response -->|CTR-028| Validate[Trust + status + schema + policy validation]
+    Validate --> Result[Minimised RP result]
+    Validate --> Reject[Stable failure / no partial-success upgrade]
+```
+
+Diagram edges cite the canonical contracts. Exact protocol and error semantics
+remain in [interfaces](interfaces.md), а controlled behavior е в
+[WAL-029–WAL-031](../requirements/wallet.md#wal-029) и
+[SRV-022](../requirements/services.md#srv-022).
+
+## Payment SCA transaction binding
+
+```mermaid
+sequenceDiagram
+    actor U as Payer
+    participant W as Wallet
+    participant SCA as ADP-SCA
+    participant PSP as Payment provider
+
+    PSP->>SCA: Signed transaction data
+    SCA->>W: CTR-033 validated payee/amount/currency/context
+    W-->>U: WYSIWYS transaction authorization
+    U->>W: Explicit one-time approval
+    W->>SCA: Request-bound authorization evidence
+    SCA->>PSP: Same transaction hash and audience
+    PSP-->>SCA: Bound result
+    SCA-->>W: Verifiable result or stable rejection
+    W->>W: Record local payment-SCA outcome without account-history telemetry
+```
+
+Capability остава disabled, докато exact TS12/provider profile и actor scope не
+са независимо прегледани; диаграмата не е compliance claim.
+
+## Incident и privileged-control orchestration
+
+```mermaid
+flowchart TD
+    Finding[Security finding / alert] -->|CTR-034| Incident[SVC-INCIDENT timeline]
+    Incident --> Assess[Assessment, affected scope and deadlines]
+    Authority[Competent authority decision] --> Incident
+    Incident --> Actions[Containment, portability, status/revocation tasks]
+    Incident --> Delivery[ADP-INCIDENT-NOTIF / CTR-022]
+    Delivery --> Receipts[Recipient-specific receipts and retries]
+
+    Admin[Privileged operator] -->|CTR-035| IAM[OPS-IAM / PAM]
+    IAM --> Approval[Four-eyes or expiring break-glass]
+    Approval -->|CTR-036| Keys[OPS-KEYS or scoped service action]
+    Approval --> Audit[OPS-OBS immutable security audit]
+    Actions --> Audit
+    Audit -->|CTR-038| Evidence[OPS-EVIDENCE]
+```
+
+`SVC-INCIDENT` оркестрира и пази timeline; authority decision, delivery adapter,
+status owner и key owner остават отделни trust/approval boundaries.
 
 Свързани точни договори:
 

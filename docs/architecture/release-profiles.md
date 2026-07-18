@@ -1,0 +1,111 @@
+# Release profiles
+
+[← Architecture](README.md) · [System capabilities](capabilities.md) ·
+[Capability crosswalk](capability-crosswalk.md) · [Wiki home](../README.md)
+
+Тази страница е каноничната capability-level матрица за обхвата на първия
+pilot release. Тя свързва пълната
+[target capability архитектура](capabilities.md) с решенията в
+[decision register](../governance/decision-register.md) и ограниченията на
+[pilot release profile](../foundation/README.md#pilot-release-profile).
+
+> [!CAUTION]
+> `ENABLED`, `DISABLED` и `CONDITIONAL` описват единствено **scope intent** за
+> пилота. Те не са implementation, readiness, assurance, certification или
+> regulatory-compliance статус и не разрешават production употреба. Реалното
+> активиране остава блокирано от приложимите решения, immutable protocol
+> profiles, controlled requirements, acceptance criteria и evidence gates.
+
+## Правила за интерпретация
+
+| Pilot state | Значение |
+|---|---|
+| `ENABLED` | Capability е избрана за pilot scope. Това не означава, че е реализирана или че governing gates са преминати. |
+| `CONDITIONAL` | Capability влиза в pilot scope само след положително решение или избор на посочения profile. Преди това runtime/default състоянието е изключено. |
+| `DISABLED` | Capability е извън текущия pilot implementation scope. Допускат се само документация, моделиране, synthetic fixtures и тестови stubs, които не активират capability. |
+
+`Target profile` се копира от capability catalog и не се променя от pilot
+state. `DISABLED` не отменя законово задължение и не премахва capability от
+target architecture; `CONDITIONAL` не може да се третира като мълчаливо
+одобрение. Промяна на state или gate изисква записано решение и едновременна
+актуализация на тази матрица.
+
+## Pilot capability matrix
+
+Всички `Q-##` идентификатори сочат към каноничните decision briefs в
+[decision register](../governance/decision-register.md#компактен-индекс).
+`Profile gate` означава immutable, versioned и evidence-backed технически
+профил, а не плаваща препратка към upstream документ.
+
+| Capability | Target profile | Pilot state | Governing decision / profile gate | Кратка обосновка |
+|---|---|---|---|---|
+| [`CAP-001`](capabilities.md#cap-001) | `CORE` | `ENABLED` | `Q-02`; signed pilot distribution profile | Pilot builds трябва да имат integrity, update и rollback controls; store approval не се подразбира. |
+| [`CAP-002`](capabilities.md#cap-002) | `CORE` | `ENABLED` | `Q-04`, `Q-07`, `Q-09`; WIA/KA profile | Wallet Instance и Wallet Unit activation са входът към всеки останал pilot flow. |
+| [`CAP-003`](capabilities.md#cap-003) | `CORE` | `ENABLED` | `Q-01`, `Q-14`, `Q-24`; account/recovery policy | Pilot lifecycle включва отделна user identity, self-service и bounded recovery. |
+| [`CAP-004`](capabilities.md#cap-004) | `CORE` | `ENABLED` | `Q-04`, `Q-09`, `Q-23`; WSCD/device profile | Device-bound non-exportable keys са задължителна pilot security boundary. |
+| [`CAP-005`](capabilities.md#cap-005) | `CORE` | `CONDITIONAL` | `Q-13`, `Q-24`; multi-unit/replacement policy | Пълният inventory, multi-unit и replacement модел зависи от националното entitlement решение. |
+| [`CAP-006`](capabilities.md#cap-006) | `CORE` | `ENABLED` | `Q-01`, `Q-05`, `Q-06`, `Q-14`; LoA High profile | PID enrollment се изпитва със synthetic source data до разрешаване на real-data gates. |
+| [`CAP-007`](capabilities.md#cap-007) | `CONDITIONAL` | `DISABLED` | `Q-05`, `Q-24`; applicable national/cross-border matching profile | Matching actor, legal applicability и ambiguity evidence не са избрани за първия pilot. |
+| [`CAP-008`](capabilities.md#cap-008) | `CORE` | `ENABLED` | `Q-02`, `Q-05`, `Q-06`; PID schema/issuance profile | Един issuer и canonical PID attribute set са изрично в pilot scope. |
+| [`CAP-009`](capabilities.md#cap-009) | `CORE` | `ENABLED` | `Q-05`, `Q-06`, `Q-14`; PID lifecycle/status profile | Pilot PID трябва да има activation, validity, revocation и bounded reissuance lifecycle. |
+| [`CAP-010`](capabilities.md#cap-010) | `CORE` | `CONDITIONAL` | `Q-02`, `Q-22`; selected EAA/QEAA/PuB-EAA profile | Първият non-PID credential domain се активира само след Q-22 и pinned rulebook. |
+| [`CAP-011`](capabilities.md#cap-011) | `CONDITIONAL` | `DISABLED` | `Q-01`, `Q-12`, `Q-22`; provider qualification/rulebook profile | Pilot не поема Attestation Provider роля без actor allocation и qualification evidence. |
+| [`CAP-012`](capabilities.md#cap-012) | `CORE` | `CONDITIONAL` | `Q-02`, `Q-22`; credential issuance profile | Generic non-PID issuance се включва само за избрания attestation domain; PID issuance остава в `CAP-008`. |
+| [`CAP-013`](capabilities.md#cap-013) | `CONDITIONAL` | `CONDITIONAL` | `Q-22`, `Q-27`; reissuance-trigger policy | Само изрично профилирани issuer/user triggers могат да влязат; migration не е implicit reissuance. |
+| [`CAP-014`](capabilities.md#cap-014) | `CORE` | `CONDITIONAL` | `Q-14`, `Q-22`; credential lifecycle/deletion policy | Локално изтриване се активира по credential class след доказано разграничение от issuer revocation. |
+| [`CAP-015`](capabilities.md#cap-015) | `CORE` | `CONDITIONAL` | `Q-02`, `Q-14`, `Q-22`; issuer-specific status profile | Generic status modes зависят от избрания credential domain; PID status е покрит от `CAP-009`. |
+| [`CAP-016`](capabilities.md#cap-016) | `CORE` | `ENABLED` | `Q-02`, `Q-03`, `Q-10`; OpenID4VP/ISO 18013-7 profile | Online presentation към двата pilot RP use cases е основен end-to-end flow. |
+| [`CAP-017`](capabilities.md#cap-017) | `CORE` | `DISABLED` | `Q-02`, `Q-03`, `Q-10`; Digital Credentials API profile and external suite | Browser mediation/cross-device hand-off не е част от текущия pinned pilot channel set. |
+| [`CAP-018`](capabilities.md#cap-018) | `CORE` | `ENABLED` | `Q-02`, `Q-04`, `Q-10`, `Q-15`; ISO 18013-5 reader profile | Proximity/offline presentation е изрично избран pilot channel. |
+| [`CAP-019`](capabilities.md#cap-019) | `CORE` | `ENABLED` | `Q-03`, `Q-10`, `Q-15`; verifier/RP SDK profile | Reference verifier и SDK са нужни за repeatable online и proximity acceptance tests. |
+| [`CAP-020`](capabilities.md#cap-020) | `CORE` | `ENABLED` | `Q-01`, `Q-10`, `Q-12`; RP registration/certificate profile | Всеки pilot RP трябва да е allowlisted с intended use и bounded certificate lifecycle. |
+| [`CAP-021`](capabilities.md#cap-021) | `CORE` | `DISABLED` | `Q-03`, `Q-10`; intermediary-chain profile | Първият pilot използва директни RP integrations и не допуска непрофилирана intermediary chain. |
+| [`CAP-022`](capabilities.md#cap-022) | `CORE` | `DISABLED` | `Q-02`, `Q-03`, `Q-22`; combined-presentation profile | Pilot acceptance не изисква едновременна презентация от множество issuers/credentials. |
+| [`CAP-023`](capabilities.md#cap-023) | `CORE` | `ENABLED` | `Q-10`, `Q-14`; request-policy/minimisation profile | RP authentication, intended use, minimisation и consent са задължителни за всеки pilot presentation. |
+| [`CAP-024`](capabilities.md#cap-024) | `CORE` | `CONDITIONAL` | `Q-02`, `Q-10`, `Q-14`; RP-pseudonym profile | Pseudonyms се включват само ако избраните RP use cases имат pinned generation/deletion semantics. |
+| [`CAP-025`](capabilities.md#cap-025) | `CORE` | `CONDITIONAL` | `Q-10`, `Q-14`, `Q-22`; disclosure-policy contract | Catalogue-driven disclosure policy зависи от избрания credential domain и wallet contract. |
+| [`CAP-026`](capabilities.md#cap-026) | `CORE` | `ENABLED` | `Q-14`, `Q-27`; local-history/export policy | Pilot включва privacy-bounded local dashboard; migration export остава отделно изключен. |
+| [`CAP-027`](capabilities.md#cap-027) | `CORE` | `ENABLED` | `Q-01`, `Q-10`, `Q-14`; TS7 hand-off profile | Wallet трябва да създава доказуем erasure-request hand-off без да твърди изпълнение от RP. |
+| [`CAP-028`](capabilities.md#cap-028) | `CORE` | `ENABLED` | `Q-01`, `Q-10`, `Q-14`; TS8 authority-routing profile | Reporting flow е в scope; изпращане към реален DPA остава блокирано до actor/route approval. |
+| [`CAP-029`](capabilities.md#cap-029) | `CONDITIONAL` | `DISABLED` | `Q-26` / `DEC-026`; immutable TS9 verifier-authentication profile | Foundation profile изрично държи W2W disabled преди одобрения Q-26 profile. |
+| [`CAP-030`](capabilities.md#cap-030) | `CORE` | `DISABLED` | `Q-27` / `DEC-027`; immutable TS10 migration profile | Export/import/migration е изрично изключен до representability решение и dedicated contract. |
+| [`CAP-031`](capabilities.md#cap-031) | `CONDITIONAL` | `DISABLED` | `Q-02`, `Q-14`; approved ZKP profile, threat review and external suite | Няма одобрен interoperable ZKP profile за първия pilot. |
+| [`CAP-032`](capabilities.md#cap-032) | `CONDITIONAL` | `DISABLED` | `Q-24`; national representation/mandate profile | Legal-person и representation lifecycle не е част от текущите pilot actors/use cases. |
+| [`CAP-033`](capabilities.md#cap-033) | `CONDITIONAL` | `DISABLED` | `Q-03`; TS12, payment-provider and legal actor profile | Payment SCA/dynamic linking не е избраният default pilot domain. |
+| [`CAP-034`](capabilities.md#cap-034) | `CORE` | `CONDITIONAL` | `Q-03`, `Q-11`, `Q-13`, `Q-18`; QTSP/free-QES profile | QES enrollment се включва само при избран QES use case и договорен QTSP sandbox. |
+| [`CAP-035`](capabilities.md#cap-035) | `CORE` | `CONDITIONAL` | `Q-03`, `Q-11`, `Q-18`, `Q-20`; typed QES/seal authorization profile | Transaction-bound QES изисква одобрени QTSP и evidence contracts; legal-entity seal е отделен disabled-by-default sub-profile с mandate, credential-role and validation gates. |
+| [`CAP-036`](capabilities.md#cap-036) | `CORE` | `ENABLED` | `Q-02`, `Q-21`; validation API and policy profiles | Един generic validation API е изрично в pilot scope за PID, evidence и избраните signatures. |
+| [`CAP-037`](capabilities.md#cap-037) | `CORE` | `CONDITIONAL` | `Q-11`, `Q-18`, `Q-21`; trusted-time/QTSA profile | Qualified timestamp path се активира само с QES/validation provider profile и failure semantics. |
+| [`CAP-038`](capabilities.md#cap-038) | `CONDITIONAL` | `DISABLED` | `Q-14`, `Q-18`; `SRV-032`/`CTR-041` preservation actor, retention and qualified-service profile | Long-term qualified preservation е target extension, не първи pilot deliverable; evidence storage alone does not enable it. |
+| [`CAP-039`](capabilities.md#cap-039) | `CORE` | `DISABLED` | `Q-01`, `Q-02`, `Q-12`; TS2 authority notification profile | Pilot не извършва официална provider notification/publication; допустими са само synthetic fixtures. |
+| [`CAP-040`](capabilities.md#cap-040) | `CORE` | `CONDITIONAL` | `Q-02`, `Q-22`; TS11 catalogue/owner profile | Catalogue ingestion се включва за избрания attestation domain след authoritative-owner mapping. |
+| [`CAP-041`](capabilities.md#cap-041) | `CORE` | `ENABLED` | `Q-02`, `Q-10`, `Q-11`, `Q-12`; trust-source/profile pins | Verifier, PID и conditional QES flows изискват еднакво fail-closed trust resolution. |
+| [`CAP-042`](capabilities.md#cap-042) | `CORE` | `ENABLED` | `Q-02`, `Q-07`, `Q-14`; privacy-preserving status profile | Wallet Unit и PID status са нужни за lifecycle tests без status-correlation leakage. |
+| [`CAP-043`](capabilities.md#cap-043) | `CORE` | `ENABLED` | `Q-12`; TS1 trust-mark/status profile | Pilot UI трябва ясно да показва bounded `PILOT / NOT CERTIFIED` status и да не имитира официален trust mark. |
+| [`CAP-044`](capabilities.md#cap-044) | `CORE` | `ENABLED` | `Q-13`, `Q-14`, `Q-16`; notification-channel policy | Security и lifecycle notifications са pilot control; consent, retry и delivery evidence остават задължителни. |
+| [`CAP-045`](capabilities.md#cap-045) | `CORE` | `ENABLED` | `Q-01`, `Q-14`, `Q-16`; support/vulnerability route | Pilot участниците трябва да имат отделни support, security-report и vulnerability routes. |
+| [`CAP-046`](capabilities.md#cap-046) | `CORE` | `ENABLED` | `Q-01`, `Q-14`, `Q-16`; incident/authority-notification policy | Internal detection, containment и exercises са в scope; реална regulatory dispatch чака authority approval. |
+| [`CAP-047`](capabilities.md#cap-047) | `CORE` | `ENABLED` | `Q-01`, `Q-14`, `Q-16`; institutional role matrix | Pilot control plane изисква least privilege, workload identity, PAM и four-eyes за критични действия. |
+| [`CAP-048`](capabilities.md#cap-048) | `CORE` | `ENABLED` | `Q-04`, `Q-09`, `Q-16`, `Q-25`; key inventory/ceremony profiles | Pilot keys, secrets и trust roots трябва да имат изричен owner, rotation и evidence. |
+| [`CAP-049`](capabilities.md#cap-049) | `CORE` | `ENABLED` | `Q-14`, `Q-16`; telemetry allowlists and SIEM profile | Acceptance и incident response изискват auditability без създаване на usage history. |
+| [`CAP-050`](capabilities.md#cap-050) | `CONDITIONAL` | `CONDITIONAL` | `Q-08`, `Q-17`; transparency/witness/privacy profile | Само binary, request-correlated commitments могат да се активират след privacy и witness governance approval. |
+| [`CAP-051`](capabilities.md#cap-051) | `CORE` | `ENABLED` | `Q-02`, `Q-12`, `Q-16`; evidence/status rules | Pilot decisions и acceptance claims трябва да са traceable до immutable review evidence. |
+| [`CAP-052`](capabilities.md#cap-052) | `CORE` | `ENABLED` | `Q-02`, `Q-12`, `Q-16`; reproducible-build/release policy | Open-source, SBOM, provenance и signed releases са част от pilot assurance boundary. |
+| [`CAP-053`](capabilities.md#cap-053) | `CORE` | `DISABLED` | `Q-16`, `Q-25`; production SLO/RTO/RPO/sovereignty profile | Pilot staging не се представя като production national runtime или HA/DR readiness. |
+| [`CAP-054`](capabilities.md#cap-054) | `CORE` | `ENABLED` | `Q-03`, `Q-14`, `Q-24`; accessibility/alternative-access profile | Bulgarian/English и accessible critical flows са част от pilot acceptance, не post-pilot polish. |
+| [`CAP-055`](capabilities.md#cap-055) | `CORE` | `ENABLED` | `Q-02`, `Q-12`; approved external conformance suites | Всеки включен protocol/format трябва да има pinned positive и negative interoperability evidence. |
+| [`CAP-056`](capabilities.md#cap-056) | `CORE` | `ENABLED` | `Q-02`; contract/versioning/change policy | Shared versioned contracts са prerequisite за независимо изпълнение и integration testing. |
+| [`CAP-057`](capabilities.md#cap-057) | `CORE` | `ENABLED` | `Q-01`, `Q-14`, `Q-16`; DPIA/retention/correlation policy | Data inventory, lawful basis, retention и prohibited-correlation gates важат за целия pilot. |
+
+## Matrix invariant
+
+Матрицата съдържа точно `CAP-001`–`CAP-057`, по един запис за capability и без
+пропуски. Текущото разпределение е:
+
+- `ENABLED`: 31;
+- `CONDITIONAL`: 13;
+- `DISABLED`: 13;
+- общо: 57.
+
+Нов capability ID не може да се счита за release-profiled, докато не получи
+ред тук с target profile, pilot state, governing gate и обосновка.

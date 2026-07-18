@@ -1,0 +1,97 @@
+# SVC-WUS — Wallet Unit Services
+
+[← Components](README.md) · [Architecture](../architecture/README.md) · [Interfaces](../architecture/interfaces.md)
+
+| Field | Value |
+|---|---|
+| Kind / ownership | domain service / delegated Wallet Provider runtime |
+| Target path / work package | `services/wallet-unit-services/` / `WP-30` |
+| Specification status | `DRAFT` |
+| Governing decisions | `Q-04`, `Q-07`, `Q-13`, `Q-14` |
+| Primary contract | planned `CTR-025`; optional producer under `CTR-013` |
+
+## Purpose and boundary
+
+`SVC-WUS` is the candidate runtime boundary for per-Wallet-Unit activation,
+attestation issuance coordination and lifecycle command execution under policy
+owned by `SVC-WP`.
+
+- **Owns:** idempotent delegated transaction journal and technical WUA/WIA/KA
+  processing only after delegation is accepted; it does not own authoritative
+  Wallet Unit lifecycle state.
+- **Does not own:** provider policy, user civil identity, private wallet keys,
+  Member-State decisions or final notification transport.
+- **Invariant:** no new state or assurance claim is introduced by extracting
+  this service from `SVC-WP`.
+
+```mermaid
+flowchart LR
+    Wallet[APP-AND / APP-IOS] -->|CTR-025| WUS[SVC-WUS]
+    WUS -->|CTR-025 result| WP[SVC-WP]
+    WP -->|CTR-010| STATUS[SVC-STATUS]
+    WUS -->|CTR-013| TLOG[SVC-TLOG]
+    WUS -->|CTR-035/036| Platform[OPS-IAM / OPS-KEYS]
+```
+
+## Capabilities and internal elements
+
+| Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
+|---|---|---|---|---|
+| `CAP-SVC-WUS-001` | approved activation command and device proof | mutually authenticated idempotent activation transaction | `SRV-004`, `SRV-023`, `WAL-001` | `ACC-001`, `ACC-033`, `ACC-038`, `ACC-056` |
+| `CAP-SVC-WUS-002` | approved WUA/WIA/KA request | bounded attestation artefact and status metadata under exact profile | `SRV-004`, `SRV-020`, `SRV-023` | `ACC-001`, `ACC-011`, `ACC-039`, `ACC-056` |
+| `CAP-SVC-WUS-003` | hold/revoke/status command from `SVC-WP` | technical work is executed once and a versioned result is returned without advancing authoritative state | `SRV-005`, `SRV-017`, `SRV-023` | `ACC-008`, `ACC-044`, `ACC-056` |
+| `CAP-SVC-WUS-004` | retry, migration hand-off, outage or recovery after partial failure | exact prior transaction or approved migration hand-off resumes, or the local degraded profile applies, without duplicate artefact | `SRV-013`, `SRV-018`, `SRV-023`, `WAL-023` | `ACC-011`, `ACC-022`, `ACC-033`, `ACC-056` |
+
+| Element ID | Element | Responsibility | Runtime / store |
+|---|---|---|---|
+| `ELM-SVC-WUS-001` | Activation endpoint | challenge/session and prerequisite verification | stateless API plus transaction store |
+| `ELM-SVC-WUS-002` | Attestation worker | WUA/WIA/KA issuance orchestration | queue/worker choice `OPEN`; no wallet private key |
+| `ELM-SVC-WUS-003` | Unit transaction executor | compare-and-set delegated work under WP command and return a versioned result | per-unit serialized journal/projection, never authoritative lifecycle state |
+| `ELM-SVC-WUS-004` | Recovery reconciler | idempotent commitment/result reconciliation with `SVC-WP` | durable transaction journal |
+
+## Interfaces and dependencies
+
+| Contract | Direction | Peer | Capabilities | Failure behavior |
+|---|---|---|---|---|
+| `CTR-025` | bidirectional | wallet apps and `SVC-WP` | all | missing/ambiguous WP authority or version prevents work; only WP commits lifecycle state |
+| `CTR-013` | outbound | `SVC-TLOG` | `002`, `004` | exact-hash finalization gate applies |
+| `CTR-035`, `CTR-036` | bidirectional | `OPS-IAM`, `OPS-KEYS` | all | identity/key failure denies operation; no software fallback |
+
+## State, data and trust
+
+`SVC-WUS` must implement, not redefine, the lifecycle canonical in
+[SVC-WP](svc-wp.md#state-data-and-trust).
+
+| Asset/state | Data class | Location | Retention reference | Protection/key owner |
+|---|---|---|---|---|
+| activation/issuance journal | D2–D3 | transaction store | idempotency/audit policy `OPEN` | workload identity |
+| unit technical transaction projection | D2–D3 | unit store/cache | provider lifecycle policy | `SVC-WP` remains semantic and write authority; projection is rebuildable |
+| service signing operation references | D3 | transaction store | key/audit policy | keys remain in `OPS-KEYS` boundary |
+
+## Security, privacy and failure handling
+
+- Reject replay, cross-unit binding, profile downgrade and inconsistent WP command.
+- Never accept a client-supplied authoritative unit/account state.
+- Partial transparency/status failures remain recoverable and never produce false success.
+- `SRV-023` defines `SVC-WUS` as optional and disabled until its deployment,
+  certification, privacy and degraded-mode gates are approved.
+
+## Deployment and operations
+
+| Deployment unit | Exposure | Scale/HA | Health/SLO | Backup/upgrade |
+|---|---|---|---|---|
+| activation API, attestation worker, reconciler | wallet and internal service boundary | horizontally scaled with per-unit serialization | transaction/finalization lag targets `OPEN` | journal restore and exact replay drill |
+
+## Verification and traceability
+
+Controlled coverage includes `SRV-023`, `CTR-025`, `ACC-001`, `ACC-008`,
+`ACC-011`, `ACC-033`, `ACC-035`, `ACC-038`, `ACC-039`, `ACC-041`,
+`ACC-043`, `ACC-044` and `ACC-056`. The degraded-mode projection and child
+controls remain `OPEN` until the profile is reviewed.
+
+## Decisions, risks and deviations
+
+- `OPEN`: database boundary, sync/async semantics and whether this remains an
+  internal `ELM-SVC-WP-*` instead of a standalone component. State authority
+  is not open: it remains with `SVC-WP`.
+- Q-13 continues to block final multiple-unit behavior.

@@ -114,7 +114,7 @@ underlying legal obligation не изчезва.
 | RP registration and certificates | `PENDING` | disabled | National registrar/CA and Regulation 2025/848 profile |
 | RP-specific pseudonyms | `PENDING` | disabled | WebAuthn Level 2 conformance and privacy review |
 | QES for natural persons | `PENDING` | disabled | QTSP integration, entitlement/funding, certificate, valid SAD and approved AER-to-SAM/authorization contract/evidence profile |
-| QEAA/public-source EAA | disabled | disabled | Explicit post-MVP scope decision and Regulation 2025/1569 mapping |
+| QEAA/public-source EAA | disabled | disabled | Explicit future release-profile decision and Regulation 2025/1569 mapping; not selected for the first pilot |
 | WUA/WIA and device attestation | `PENDING` | disabled | Q-04 device matrix, LoA-High-certified WSCA/WSCD evidence, independent recovery authentication, per-keystore KA coverage, current ARF structure and certification boundary |
 | Zero-knowledge proofs | disabled | disabled | Accepted normative profile, privacy/security analysis and interoperability tests |
 | Transparency engine | research only | disabled | Project policy and privacy model; not a substitute for legal wallet logs or issuer status |

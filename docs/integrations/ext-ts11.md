@@ -1,0 +1,53 @@
+# EXT-TS11 — Attribute and Attestation Catalogues
+
+[← External integrations](README.md) · [Authentic sources](ext-auth-source.md)
+
+> **Status:** `DRAFT`
+
+## Authority and ownership
+
+The European Commission/OOTS catalogue operators and authorised Member-State or
+scheme owners govern attribute and attestation entries, Rulebooks, schemas and
+verification-service discovery. The project is a consumer and, only if mandated,
+an authorised change requester.
+
+## Onboarding
+
+Pin TS11/OOTS/ETSI 119 478 interfaces, catalogue/discovery locations, schema and
+Rulebook integrity/version rules, trust authorities, requestor roles, test data,
+SLA/rate limits and change-notification contacts.
+
+## Trust
+
+Catalogue records require authenticated authoritative origin, exact schema and
+Rulebook URI/integrity, status/version, trust-framework metadata and freshness.
+Catalogue discovery does not itself prove an endpoint response or issuer trust.
+
+## Exchanged data
+
+Attribute definitions/namespaces/types, authentic-source service descriptors,
+attestation SchemaMeta/Rulebook references, trust model, status/version and
+change-request metadata. No citizen attribute values are catalogued.
+
+## Outage behavior
+
+Use only an integrity-checked cache within the approved freshness window. Unknown
+or changed schema/Rulebook blocks new issuance/validation dependent on it; code
+does not infer missing semantics.
+
+## Evidence
+
+Interface/profile pins, catalogue snapshot digest/time, Rulebook/schema integrity,
+change history, discovery and stale/outage tests, trust-resolution and local
+approval mapping.
+
+## Exit strategy
+
+Controlled version migration with dual-schema compatibility where permitted,
+cache invalidation and explicit deprecation. Local copies remain historical
+evidence and are never presented as a replacement Commission catalogue.
+
+## Upstream references
+
+- [TS11 specification](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/b53874f1477a76f00a91c87cfd3f18abea572e65/docs/technical-specifications/ts11-interfaces-and-formats-for-catalogue-of-attributes-and-catalogue-of-schemes.md)
+- [Attestation Rulebooks Catalog](../../upstream/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog)

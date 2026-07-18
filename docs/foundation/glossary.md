@@ -23,11 +23,14 @@
 | mdoc | ISO 18013-5 mobile-document credential/data model. |
 | OpenID4VCI | OpenID for Verifiable Credential Issuance. |
 | OpenID4VP | OpenID for Verifiable Presentations. |
-| P0 / P1 / P2 | Блокиращо преди core implementation / важно преди handoff / след core MVP. |
+| P0 / P1 / P2 | Блокиращо преди core implementation / важно преди handoff / след първия core pilot release profile. |
 | PID | Person Identification Data. |
 | Pilot profile | Ограничен deployment/conformance profile за техническа проверка; не е production/national profile. |
 | Personal data / PII | Работен umbrella термин за personal data; opaque, pseudonymous или hashed identifier не се приема автоматично за anonymous/non-personal. Classification и retention се решават по Q-14/DPIA. |
 | Policy version | Неизменяем идентификатор на правилата, по които е взето решение. |
+| PSD2 / RTS | Directive (EU) 2015/2366 и Delegated Regulation (EU) 2018/389 за payment services/SCA. В проекта са candidate legal mappings; приложимият PSP запазва applicability, exemption и compliance решението. |
+| Qualified electronic seal | Квалифициран електронен печат за legal entity, с отделни credential/key, representative capacity/mandate и legal effect. Не е alias или reuse на natural-person QES и не превръща personal Wallet Unit в legal person. |
+| Qualified preservation | Квалифицирана trust service за дългосрочно запазване на qualified signature/seal validity evidence. `OPS-EVIDENCE`, format upgrade или ordinary validation не получават този статус по архитектурна декларация. |
 | QTSP / КДУУ | Qualified Trust Service Provider / квалифициран доставчик на удостоверителни услуги. |
 | RP | Relying Party — страна, която заявява и проверява представени данни. |
 | RP access certificate | Certificate, чрез който wallet автентикира RP; не се приема автоматично за носител на пълния intended-use/attribute policy. |
@@ -35,6 +38,7 @@
 | rQES / КЕП | Remote Qualified Electronic Signature / квалифициран електронен подпис. |
 | RPO / RTO | Recovery Point Objective / Recovery Time Objective. |
 | SAD / SAM | Signature Activation Data / Signature Activation Module. |
+| SCA | Strong Customer Authentication; payment flow изисква поне два независими factors от различни knowledge/possession/inherence категории и dynamic linking, но wallet support само по себе си не е PSD2/RTS compliance verdict. |
 | SBOM | Software Bill of Materials. |
 | SCAL2 | Sole Control Assurance Level 2. |
 | SD-JWT VC | Selective Disclosure JWT Verifiable Credential. |
