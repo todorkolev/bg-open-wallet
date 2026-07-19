@@ -33,6 +33,7 @@
 | [Development среда и изолация на агенти](development-environment-and-agent-isolation.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 19.07.2026 | Един Rocky-hosted implementation container, persistent workspace, process/worktree boundaries, recovery и external verification |
 | [Implementation technology stack](implementation-technology-stack.md) | PRODUCT TECHNOLOGY SELECTION COMPLETE — GOVERNANCE ADOPTION PENDING | 19.07.2026 | Финализиран product stack и provider-neutral single-container agent model; exact Codex/Claude client остава за R0 qualification |
 | [Две имплементации за УЕП и КЕП](signing-architecture-and-certification.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 20.07.2026 | Един production wallet с AdES/QC device signing и QES през собствен QTSP и exact certified/notified remote QSCD; privacy, assurance и AI-agent execution gates |
+| [TEE атестация на backend услуги](backend-tee-attestation.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 20.07.2026 | Wallet-verifiable source → reproducible artefact → measurement → fresh attestation → session binding за bounded confidential backend workloads |
 
 ## Преминаване към каноничната документация
 
