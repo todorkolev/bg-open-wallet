@@ -32,7 +32,7 @@
 | [Agent-driven имплементация и автоматизация](agent-implementation-and-automation-plan.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 19.07.2026 | Markdown/Git task state, един Codex/Claude manager, local worktrees, independent review, recovery и поетапно приемане |
 | [Development среда и изолация на агенти](development-environment-and-agent-isolation.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 19.07.2026 | Един Rocky-hosted implementation container, persistent workspace, process/worktree boundaries, recovery и external verification |
 | [Implementation technology stack](implementation-technology-stack.md) | PRODUCT TECHNOLOGY SELECTION COMPLETE — GOVERNANCE ADOPTION PENDING | 19.07.2026 | Финализиран product stack и provider-neutral single-container agent model; exact Codex/Claude client остава за R0 qualification |
-| [Две имплементации за УЕП и КЕП](signing-architecture-and-certification.md) | WORKING DRAFT | 18.07.2026 | Production УЕП с device-held key; production КЕП със собствен QTSP и exact certified/notified remote-QSCD; общи компоненти, TEE, сертификация и план |
+| [Две имплементации за УЕП и КЕП](signing-architecture-and-certification.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 20.07.2026 | Един production wallet с AdES/QC device signing и QES през собствен QTSP и exact certified/notified remote QSCD; privacy, assurance и AI-agent execution gates |
 
 ## Преминаване към каноничната документация
 
