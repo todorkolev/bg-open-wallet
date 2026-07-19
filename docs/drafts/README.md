@@ -34,6 +34,7 @@
 | [Implementation technology stack](implementation-technology-stack.md) | PRODUCT TECHNOLOGY SELECTION COMPLETE — GOVERNANCE ADOPTION PENDING | 19.07.2026 | Финализиран product stack и provider-neutral single-container agent model; exact Codex/Claude client остава за R0 qualification |
 | [Две имплементации за УЕП и КЕП](signing-architecture-and-certification.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 20.07.2026 | Един production wallet с AdES/QC device signing и QES през собствен QTSP и exact certified/notified remote QSCD; privacy, assurance и AI-agent execution gates |
 | [TEE атестация на backend услуги](backend-tee-attestation.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 20.07.2026 | Wallet-verifiable source → reproducible artefact → measurement → fresh attestation → session binding за bounded confidential backend workloads |
+| [Web3 smart account и безопасно възстановяване](web3-smart-account-recovery.md) | WORKING DRAFT — NOT ADOPTED | 19.07.2026 | Recoverable EVM smart account, УЕП/КЕП-assisted signer rotation, challenge/dispute, privacy, custody граница и reuse на EUDI инфраструктурата |
 
 ## Преминаване към каноничната документация
 
