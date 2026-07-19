@@ -8,45 +8,52 @@
 > **Статус:** CONCRETE RECOMMENDATION — NOT ADOPTED; не е runtime
 > configuration и не разрешава unattended execution
 >
-> **Версия:** 0.3
+> **Версия:** 0.4
 >
-> **Snapshot:** 18.07.2026 г.
+> **Snapshot:** 19.07.2026 г.
 >
-> **Предмет:** конкретна development среда върху предоставен контейнер в
-> Rocky Linux host, task-local execution, agent isolation, reproducibility и
-> независима проверка
+> **Предмет:** една development машина с един implementation container,
+> Markdown/Git recovery, local Git worktrees, process boundaries,
+> reproducibility и независима проверка
 >
 > **Извън обхват:** production deployment архитектурата, production
 > credentials/данни/ключове, сертификационният TOE, правен или compliance
-> verdict и автоматичното приемане на изброените технологии
+> verdict и автоматичното активиране на описаната среда
 
 ## 1. Избрана среда, която трябва да квалифицираме
 
-Предложеният practical baseline е:
+Practical baseline-ът е:
 
 1. provider-ът управлява Rocky Linux host-а и ни дава SSH достъп до един
-   outer container;
-2. outer container-ът използва **Ubuntu 24.04 LTS userspace**, pinned като
-   image digest, но продължава да споделя Rocky host kernel-а;
-3. trusted coordinator управлява отделен dedicated rootful
-   **Moby/Docker Engine** daemon
-   и **Docker Compose v2** проекти за задачите;
-4. autonomous worker контейнерите използват **gVisor `runsc` със `systrap`**;
-   provider preflight и реалните build натоварвания трябва да го квалифицират;
-5. ако gVisor не работи, unattended untrusted execution е блокиран; `runc` се
-   допуска само за human-triggered trusted verification/tool containers;
-6. worker-ът няма reusable external credentials, SSH/GitHub/model token,
-   Docker socket, outer root, shared `.git` или production secret; допуска се
-   само disposable task-scoped credential за synthetic sidecar;
-7. локален clean replay проверява възпроизводимостта; **независимата** проверка
-   се изпълнява в GitHub-hosted runner върху точния публикуван commit;
-8. iOS/Xcode и Android device/instrumentation тестовете се изнасят към
-   подходящи външни runners.
+   implementation container;
+2. container-ът използва pinned Linux userspace image и съдържа само
+   необходимите build, test и agent toolchains;
+3. repository checkout-ът, Git worktrees, retention-controlled caches и local
+   evidence workspace са върху persistent bind mount или volume;
+4. точно един Codex или Claude manager е единственият authorized writer на
+   Markdown task/run state и campaign branch;
+5. worker и reviewer agents са bounded local sessions/processes в отделни Git
+   worktrees и branches в същия container;
+6. task и run state са само `backlog/tasks/*.md`, `backlog/runs/*.md` и Git
+   facts; няма GitHub Issues, database или external scheduler;
+7. deterministic validators и clean-worktree replay проверяват exact candidate
+   commits преди manager integration;
+8. предпочитано native agent/container lifecycle, а при липса на такава
+   функция малък stateless lifecycle wrapper, възстановява process liveness;
+   automatic relaunch е задължителен за R4, но не пази campaign state;
+9. Git remote е off-container checkpoint; remote CI не е task state или
+   tracker, но става задължителен за manifest gate, който изисква Rocky parity,
+   macOS, physical device или друга нелокална verification среда; един финален
+   campaign PR остава optional publication/review механизъм.
 
-Технологиите са избрани, но средата не е приета. Unattended режим се активира
-само след qualification matrix-а в
-[раздел 14](#14-provider-preflight-и-qualification); failed mandatory control
-блокира режима, вместо да избере по-слаб runtime.
+Този baseline не включва nested Moby/Docker daemon, per-task Compose scheduler,
+gVisor, Temporal, coordinator PostgreSQL, OpenBao/SoftHSM за development-agent
+credentials, custom model proxy, publisher service или stateful task
+supervisor. Product OpenBao/SoftHSM решението не е предмет на тази редукция.
+Native lifecycle е
+предпочитан; thin stateless wrapper може само да supervise-ва manager process
+liveness/backoff, без queue, leases или task state. Отложените технологии не
+се въвеждат без измерен проблем и отделен ADR.
 
 ## 2. Потвърден substrate и неизвестни условия
 
@@ -55,53 +62,84 @@
 | Факт | Архитектурно следствие |
 |---|---|
 | Host OS е Rocky Linux и не се управлява от проекта | Host administrator-ът и host kernel-ът остават част от trusted computing base. |
-| Достъпът е само чрез SSH до предоставен outer container | Нямаме самостоятелен host remediation, reboot или kernel-control канал. |
-| Outer container-ът може да получи нужните privileges | Това може да позволи nested runtime, но не създава VM-grade изолация. |
-| `/dev/kvm` не е наличен | Firecracker, Kata Containers, Unikraft VM profiles и nested KVM/QEMU не са baseline. |
+| Достъпът е само чрез SSH до предоставен implementation container | Нямаме самостоятелен host remediation, reboot или kernel-control канал. |
+| Всички implementation agents работят в един container | Няма security isolation между manager и worker, освен реално наложените OS process/user controls. |
+| `/dev/kvm` не е наличен | Firecracker, Kata Containers и nested hardware-virtualized workers не са baseline. |
 | Разработката ще е на Linux server, не на macOS | Пълният iOS/Xcode pipeline изисква отделен macOS runner. |
 
 ### 2.2 Неизвестно до preflight
 
-Не приемаме предварително, че outer container-ът има:
+Преди activation трябва да измерим:
 
-- cgroup v2 delegation и работещи CPU, memory, PID и I/O limits;
-- syscall/runtime features required by the selected rootful-Moby+`runsc`
-  combination;
-- `/dev/fuse` и избрания Moby `fuse-overlayfs` storage driver върху dedicated
-  persistent volume с enforceable byte/inode quota;
-- нужните seccomp, AppArmor/SELinux и mount namespace възможности;
-- разрешение за nested `dockerd`, `runsc`, egress filtering и локални ports;
-- persistence след outer-container recreation или provider maintenance;
-- snapshot, backup, host-restart или incident-response договор с оператора.
+- кой exact container image, UID/GID, capabilities, mounts и resource limits
+  дава provider-ът;
+- дали persistent path преживява container recreation и как се backup-ва;
+- дали native/container lifecycle може автоматично да стартира manager-а и
+  дали изобщо е нужен thin wrapper;
+- наличните CPU, memory, PID, disk/inode и wall-time budgets;
+- Git worktree/branch concurrency и filesystem semantics;
+- достъпа до Git remote, approved model endpoint, package registries и required
+  verification services;
+- точните toolchain версии, lockfiles, caches и offline/replay възможности;
+- clock, DNS, CA trust, maintenance и host-restart semantics;
+- retention и incident-response договора за source, prompts, logs и evidence.
 
-Тези свойства се измерват и записват. Неуспешният резултат понижава допустимото
-ниво на автономност; не се превръща в скрито допускане.
+Неуспешен preflight намалява допустимата автономност или блокира R4; не се
+превръща в скрито допускане.
 
-## 3. Цели и непроменими правила
+## 3. Канонично състояние и непроменими правила
 
-Средата трябва да дава:
+Единственото durable task/run state е:
 
-- възпроизводим build от exact source commit, lockfiles и image digests;
-- отделен writable workspace, cache, network и resource budget за всяка задача;
-- deterministic allowed/forbidden-path проверка преди публикация;
-- clean-workspace/state-independent replay без state от implementation worker-а;
-- recoverable coordinator state, който не зависи от SSH сесия;
-- доказателства за toolchain, policy, inputs и outputs;
-- минимален blast radius при грешен или злонамерен agent output.
+```text
+backlog/tasks/*.md       task contract + current durable state
+backlog/runs/*.md        immutable manifest section + mutable run state
+Git commits/branches     candidate и integration facts
+evidence refs/digests    durable или reproducibly regenerable резултати
+```
 
-Следните правила са задължителни независимо от избрания runtime:
+Всеки run файл записва exact `campaign_branch`. Immutable section-ът съдържа
+run tuple, task-contract digests, dependency/scope closure, maximum budgets и
+assurance policy; `manifest_digest` покрива canonical serialization само на
+тази section, без собственото digest поле. Mutable task/run state и текущото
+budget usage не участват. Всички `backlog/**` runtime файлове за run-а се
+четат/пишат на този campaign branch, включително след restart.
+
+Automatic lifecycle-ът получава exact `(remote, run_id, campaign_branch)` като
+bootstrap locator, fetch-ва branch-а и проверява tuple/digest-а в run файла.
+Този locator не съдържа queue или task state и не е втори tracker.
+
+Persistent filesystem ускорява restart, а pushed Git commits осигуряват
+off-container recovery. PID, process handle, session ID, worktree path, live
+queue, timer и heartbeat са disposable process state.
+
+Задължителни правила:
 
 1. В средата няма production PII, wallet content, signing keys, HSM/QTSP
    credentials или production endpoints с write достъп.
-2. Agent worker не получава GitHub push/merge/model credentials или SSH agent
-   forwarding; model access минава през отделен bounded gateway.
-3. Worker не получава container-runtime socket и не може да променя protected
-   Compose/Containerfile/policy artefacts.
-4. Една задача пише само в собствен clone/volume и declared paths.
-5. Publisher и verifier са различни роли от implementation worker-а.
-6. Local replay не се нарича independent verification.
-7. Outer-container isolation не се представя като production isolation,
-   QSCD/TEE evidence или compliance доказателство.
+2. Само manager-ът е authorized да променя mutable `backlog/**` state и
+   campaign branch; immutable manifest section не се променя след activation.
+3. Worker-ът е authorized да пише само в task branch/worktree и declared
+   `owned_paths`; candidate с промяна в `backlog/**`, campaign refs или
+   forbidden paths се отхвърля.
+4. Worker-ът връща candidate commit и claims; claim-ът му не може да установи
+   reviewer verdict `PASS` или state `DONE`, нито да причини `COMPLIANT` claim
+   или да промени acceptance criteria.
+5. Reviewer-ът проверява immutable candidate commit в clean context/worktree и
+   не поправя същата работа.
+6. Manager-ът интегрира само current attempt след deterministic path, ancestry,
+   test и evidence gates.
+7. Local process/file lock допуска точно един manager в container-а.
+8. Worktree е concurrency/reproducibility boundary, не hostile-code sandbox.
+9. Local clean replay не се нарича host-independent verification.
+10. Outer-container isolation не се представя като production isolation,
+    QSCD/TEE evidence или compliance доказателство.
+
+Тези manager/worker права са acceptance protocol в shared OS/Git trust domain,
+не containment срещу hostile process. Forbidden/non-current result се
+отхвърля; branch protection и credential separation са hard boundary само ако
+са реално конфигурирани. По-силна гаранция изисква отделен UID/credential,
+clone/container или VM.
 
 ## 4. Trust boundaries
 
@@ -109,346 +147,336 @@
 flowchart TB
     subgraph P["Provider trust domain"]
         H["Rocky Linux host\nprovider admin + shared kernel"]
-        subgraph O["Project outer container — Ubuntu 24.04 userspace"]
-            SSH["SSH endpoint\nhuman / trusted operator"]
-            C["Trusted coordinator\ntask state client"]
-            TS["Temporal service\ncoordinator-only"]
-            TP["PostgreSQL\ndurable workflow DB"]
-            RP["Pinned Codex Responses API proxy\nAPI key via stdin, strict /v1/responses"]
-            D["Coordinator-owned nested runtime"]
-            PUB["Deterministic publisher\nsole push credential"]
-            R["Local clean replay"]
-            subgraph T["Per-task Compose project"]
-                W["Codex SDK + CLI task worker\nno API key/runtime socket"]
-                S["Bounded sidecars\nPostgreSQL, Ceph fixture, mocks"]
-                OUT["Patch + test + evidence outbox"]
-            end
+        subgraph C["Един implementation container"]
+            OP["Human/operator\nSSH + emergency stop"]
+            M["Codex/Claude manager\nsole authorized state/campaign writer"]
+            FS["Persistent workspace\nrepo + worktrees + cache + evidence"]
+            MD["Markdown task/run state\nGit history"]
+            W1["Worker A\nworktree + branch"]
+            W2["Worker B\nworktree + branch"]
+            R["Independent reviewer session\nclean worktree + validators"]
+            CB["Campaign branch\nreviewed results + integration commits"]
         end
     end
 
-    H --> O
-    SSH --> C
-    C --> TS
-    TS --> TP
-    C --> RP
-    C --> D
-    D --> W
-    D --> S
-    W -->|"strict Responses call\ntask-isolated network"| RP
-    RP -->|"allowlisted model egress"| MODEL["External model endpoint\ndevelopment-only trust boundary"]
-    W --> OUT
-    S --> W
-    OUT --> R
-    R --> PUB
-    PUB --> PR["Draft PR / exact commit"]
-    PR --> IV["Independent verifier\nGitHub-hosted runner"]
+    OP --> M
+    M --> MD
+    MD --> FS
+    M --> W1
+    M --> W2
+    W1 --> R
+    W2 --> R
+    R --> M
+    M --> CB
+    CB --> G["Git remote\noff-container checkpoint"]
+    G --> CI["Manifest-selected remote CI<br/>optional final PR"]
+    CB --> E["Applicable external runners\nRocky parity, macOS, devices"]
 ```
 
 Provider-ът и host administrator-ът могат технически да наблюдават или променят
-outer container-а. Нито gVisor, нито nested Compose премахва тази зависимост.
-Затова средата е подходяща за synthetic development data и source code, но не
-за production secrets или самостоятелно доказване на containment.
+всички manager/worker процеси и файлове. Local worktrees не променят тази trust
+зависимост. Средата е подходяща за source code, synthetic fixtures и
+development credentials, но не за production secrets или доказване на
+containment срещу злонамерен agent process.
 
-## 5. Избрани технологии
+## 5. Избрани технологии и отложени escalation options
 
-| Слой | Избрана технология | Роля и ограничение | Статус в този драфт |
-|---|---|---|---|
-| Outer userspace | Ubuntu 24.04 LTS image, pinned by digest | Единна Linux toolchain база; не сменя Rocky kernel-а. | `SELECTED` |
-| Nested runtime | Moby Engine + Compose v2 CLI/plugin | Без Docker Desktop и без worker socket. | `SELECTED` |
-| Daemon mode | Dedicated coordinator-owned rootful daemon | Максимална nested-runtime compatibility; daemon socket остава само в coordinator boundary. | `SELECTED` |
-| Autonomous worker runtime | gVisor `runsc`/`systrap` | Mandatory syscall boundary без KVM; incompatibility блокира unattended profile-а. | `SELECTED / QUALIFICATION REQUIRED` |
-| Trusted-tool runtime | OCI `runc` | Само human-triggered verifier/tool containers; не е autonomous fallback. | `SELECTED BOUNDED ROLE` |
-| Service topology | Per-task Docker Compose project | Стартира само нужните PostgreSQL/Ceph-fixture/mock/test sidecars; не е durable scheduler. | `SELECTED` |
-| Environment metadata | OCI Containerfiles | Reproducible image е authoritative; няма втори Dev Container configuration source. | `SELECTED` |
-| Coordinator | Node.js 24 + TypeScript + Temporal TypeScript SDK | Durable orchestration client; не въвеждаме Kotlin/JSON-RPC bridge. | `SELECTED` |
-| Agent runtime | `@openai/codex-sdk` TypeScript + pinned Codex CLI | SDK управлява threads и JSONL events вътре в task-local `runsc` worker. | `SELECTED EXTERNAL DEVELOPMENT TOOL` |
-| Model credential boundary | pinned `codex-responses-api-proxy` from `openai/codex` | Strict `/v1/responses` proxy; API key влиза през stdin и не присъства в worker environment. | `SELECTED EXTERNAL DEVELOPMENT TOOL` |
-| Development secret broker | OpenBao 2.6.x integrated Raft + checksum-pinned `openbao-plugin-kms-pkcs11` + SoftHSM2 | JIT proxy/GitHub App credentials; няма production secret или shared production trust domain. | `SELECTED` |
-| Workflow persistence | self-hosted Temporal + dedicated PostgreSQL | Единствен mutable task/run state; provider-backed persistent volume. | `SELECTED` |
-| Source and CI | GitHub, pull requests, Actions and repository protections | Required gates остават CLI-reproducible. | `SELECTED` |
-| Independent verification | GitHub-hosted runner | Проверява exact commit от protected base policy. | `SELECTED EXTERNAL` |
-| Production-runtime parity | dedicated ephemeral Rocky Linux 10 runner with Podman 5.8/Quadlet | Проверява exact OCI digest; Ubuntu/Moby test не е production evidence. | `SELECTED EXTERNAL` |
-| Full iOS verification | Dedicated self-hosted macOS 26.4 runner с Xcode 26.4 stable, Swift 6 language mode/SPM tools 6.2 и iOS 17/26.2 SDK targets | Apple platform prerequisite; няма Linux substitute за release build/signing. | `SELECTED EXTERNAL` |
-| Android device verification | Dedicated physical-device runner | Без KVM локално има build/unit/static gates, не hardware/device assurance. | `SELECTED EXTERNAL` |
-
-### Изрично неизбрани за този substrate
-
-| Технология | Причина |
-|---|---|
-| [Unikraft VM/unikernel execution](https://unikraft.com/blog/1m-vms-single-box) | Density experiment-ът използва VM platform и силно модифициран Firecracker; интересен е за VM-capable infrastructure, но не решава текущия no-KVM SSH container substrate. |
-| Firecracker | Изисква KVM и отделен VM lifecycle. |
-| Kata Containers | Основният isolation model изисква hardware virtualization/VM runtime. |
-| Nested QEMU/TCG VM | Отделният guest kernel е допълнителна boundary, но без KVM е твърде бавен/сложен за този workflow, не е квалифициран срещу outer-container/provider threats и не оправдава operational burden-а. |
-| Kubernetes-in-container като dev scheduler | Добавя control-plane сложност, без да поправя shared-kernel trust boundary; production recommendation-ът също използва Podman/Quadlet, не nested Kubernetes. |
-
-## 6. Роли и права
-
-| Роля | Има достъп до | Няма достъп до |
+| Слой | Избран baseline | Роля и ограничение |
 |---|---|---|
-| Human/operator през SSH | coordinator status, approved admin commands, emergency stop | production secrets/keys/PII в тази environment |
-| Coordinator | task ledger, exact source refs, nested runtime API, policy manifests | право да променя frozen product decisions |
-| Codex task worker | approved prompt/context, task-local source clone, synthetic fixtures, approved tools, task proxy endpoint и disposable sidecar credentials | API key, SSH/GitHub credentials, common `.git`, runtime socket, other workspaces и production network |
-| Responses API proxy | OpenBao-delivered OpenAI API key on stdin, one task-isolated listener and allowlisted model endpoint | source tree, publisher/GitHub credential, runtime socket, production data и arbitrary upstream paths |
-| Publisher | validated untrusted outbox, clean source clone, JIT push credential, allowed-path policy | implementation prompt autonomy, runtime API или право да заобикаля failed gate |
-| Local replay verifier | clean clone, exact worker output, pinned verification images | worker caches/state и push credential |
-| Independent verifier | exact published commit, immutable manifest and required test inputs | coordinator private state и untrusted worker filesystem |
-| Rocky parity verifier | exact signed OCI digest, protected Quadlet manifest and production contract suite | source mutation, model/API key, publisher credential и production secrets |
+| Host/substrate | Provider-managed Rocky Linux host + един implementation container | Общият kernel/provider остава trusted boundary. |
+| Container userspace | Pinned Linux image, exact digest преди activation | Единна build/test/agent toolchain база. |
+| Persistent workspace | Provider volume или bind mount | Пази checkout, worktrees, retention-controlled cache и local evidence при container recreation. |
+| Task/run state | Markdown front matter + Git | Единствен каноничен durable campaign state. |
+| Manager | Един pinned Codex или Claude runtime | Логическа manager роля, не custom service. |
+| Worker/reviewer | Native subagents, CLI или SDK sessions според избрания runtime | Bounded процеси в local Git worktrees. |
+| Workspace isolation | Git branches + worktrees | Предотвратява normal write collisions; не е security sandbox. |
+| Deterministic controls | Repo schemas, validators, build/test commands и completion oracle | Enforcement извън LLM judgement. |
+| Lifecycle | Native automatic relaunch/container restart или, ако липсва, thin stateless lifecycle wrapper | Required за R4; възстановява manager process, не task state. |
+| Recovery | Persistent workspace + pushed campaign/state commits | Container restart и off-container reconstruction. |
+| Remote checkpoint | Git remote | Required за R4 off-container task/campaign state и малко authoritative evidence. |
+| Manifest-selected remote assurance | CI, immutable artifact store и един final campaign PR | External gate/store е required само когато manifest-ът го изисква; final PR е optional; няма Issues и per-task PR requirement. |
+| Platform assurance | Rocky parity, macOS и physical-device runners само за приложимите claims | Не са част от task tracking или manager persistence. |
 
-SSH е control channel само за trusted operator/coordinator. Забранени са
-`SSH_AUTH_SOCK` forwarding, mount на user home, копиране на private keys в
-worker image и наследяване на coordinator environment variables.
+Не са избрани за baseline:
+
+| Технология/модел | Причина и trigger за преразглеждане |
+|---|---|
+| GitHub Issues/Projects или independently mutable tracker | Markdown е единственият tracker; UI/CLI е допустим само ако работи директно върху същите canonical files без собствен state. |
+| Custom Node/TypeScript coordinator | Codex/Claude изпълнява manager ролята; stateless validators покриват deterministic правилата. |
+| Temporal + dedicated PostgreSQL | Няма multiple managers, multi-host execution, distributed timers/locks или recovery SLA отвъд task retry. |
+| OpenBao, Raft, PKCS#11 plugin и SoftHSM за development agents | Няма production secrets или multi-domain dynamic credential estate. |
+| Per-task Responses proxy | Native approved agent authentication е baseline; proxy се добавя само при доказана credential-boundary нужда. |
+| Nested Moby/Compose scheduler + gVisor workers | Един container/process model е приет; nested runtime не решава provider/shared-kernel trust-а. |
+| Stateful task supervisor | Codex/Claude manager-ът управлява задачите, а business state остава в Git; thin lifecycle wrapper е допустим само за process relaunch/backoff. |
+| Firecracker/Kata/nested VM | Няма KVM и няма текущ hostile-worker isolation requirement. |
+| Kubernetes-in-container | Добавя control-plane сложност без необходимост на една машина. |
+
+PostgreSQL, Ceph или друг service може да се стартира като application test
+fixture само ако конкретен acceptance contract го изисква. Той не е
+coordinator state и не става задължителна част от всеки task.
+
+## 6. Роли, права и model access
+
+| Роля | Има право да | Няма право да |
+|---|---|---|
+| Human/operator | preflight, activation, emergency stop и final promotion | въвежда production secrets в environment-а |
+| Codex/Claude manager | чете frozen scope; единствен authorized writer е на mutable Markdown state; създава attempts/worktrees; стартира workers/reviewers; интегрира current verified result | променя frozen decisions или приема резултат без gates |
+| Worker | имплементира task envelope в собствен branch/worktree и връща candidate commit | пише по протокола в `backlog/**`, campaign branch, `main` или извън owned paths |
+| Independent reviewer | проверява exact candidate commit в clean worktree и връща verdict/evidence | поправя candidate-а или променя task/run state |
+| Deterministic validators/CI | schema, graph, diff/path, test, evidence и completion checks | измисля requirements или променя scope |
+| External platform verifier | проверява exact commit/artefact за приложимата OS/mobile/device boundary | променя source или използва production signing authority в implementation run-а |
 
 ### 6.1 Model access и agent controller
 
-Task worker-ът използва pinned `@openai/codex-sdk` TypeScript и pinned Codex CLI.
-SDK/CLI process-ът работи като unprivileged UID в task-local `runsc` container и
-получава само source snapshot, frozen prompt/policy и proxy base URL.
+Избраният Codex или Claude client/CLI/SDK се pin-ва преди activation и използва
+поддържания от provider-а authentication mechanism. Manager-ът получава само
+необходимите development model/Git права. Production credentials, signing keys
+и user data не присъстват в container-а.
 
-За всяка задача trusted bootstrap стартира отделен pinned
-`codex-responses-api-proxy` от OSS `openai/codex` source. OpenBao предава
-dedicated OpenAI API key само по proxy stdin, след което environment-ът се
-изчиства; proxy-то приема единствено `POST /v1/responses`, премахва incoming
-Authorization, добавя upstream credential и няма source/GitHub/runtime достъп.
-`dump-dir` е disabled. Worker-ът и proxy-то са единствените peers в task network,
-а nftables позволява egress само proxy → approved exact OpenAI endpoint.
+Task envelope-ът задава model, time, token/cost, tool, path и attempt budgets.
+Hard baseline са concurrency cap, wall-time timeout и process-group
+cancellation. Per-process cgroup CPU/memory/PID limits и disk/inode quotas са
+hard само след provider qualification. Token/cost budget е accounting/circuit
+breaker и е hard kill само ако избраният runtime предоставя навременна usage
+telemetry и cancellation. Prompt/data retention, account, region, DPA, model
+allowlist и cost policy остават controlled external-service решение.
 
-Temporal coordinator-ът налага request/token/cost/wall-time budget, записва
-model/provider/version, prompt-policy digest и sent-data class и прекратява
-worker/proxy при task end или policy violation. Worker-ът никога не получава API
-key или reusable bearer token; proxy compromise остава explicit
-development-only external-service risk. Publisher и GitHub credential са в
-друга process/network boundary.
-
-Model provider-ът е OpenAI и остава development-time non-OSS trust/cost
-exception, не runtime dependency на wallet solution-а. Exact approved
-endpoint/account, model allowlist, data-use/retention terms, region, DPA и
-budget изискват controlled service policy, но не преотварят избора на agent
-platform.
+Няма custom model proxy в baseline-а. Понеже manager и workers са в един OS
+trust domain, не твърдим cryptographic credential isolation между тях. Ако
+threat model-ът изисква worker-ът физически да не може да прочете reusable
+credential, това е trigger за отделен UID/container/proxy/VM ADR, а не скрито
+свойство на worktree модела.
 
 ## 7. Task execution flow
 
 ```mermaid
 sequenceDiagram
-    participant C as Coordinator
-    participant F as Fetch stage
-    participant X as Responses API proxy
-    participant W as Codex SDK/CLI worker
-    participant R as Local replay
-    participant P as Publisher
-    participant I as Independent verifier
+    participant M as Codex/Claude manager
+    participant S as Markdown + Git state
+    participant W as Worker worktree
+    participant R as Reviewer clean worktree
+    participant V as Deterministic validators
+    participant G as Campaign branch / remote Git
 
-    C->>F: exact base SHA + task manifest
-    F->>F: fetch pinned dependencies and scanner DBs
-    F-->>C: input manifest + digests
-    C->>W: approved prompt/policy + task-local clone + proxy URL
-    W->>X: strict /v1/responses call; no API key
-    X-->>W: streamed model response
-    Note over W: network frozen when task permits
-    W-->>C: patch/commit + claimed test/evidence refs
-    C->>R: clean clone + untrusted patch + protected manifest
-    R-->>C: regenerated tests/SBOM/scans + policy result
-    C->>P: approved output + allowed-path manifest
-    P->>P: deterministic diff and credential scan
-    P-->>I: draft PR / exact commit
-    I-->>C: VERIFIED or REWORK
+    M->>S: reconcile и избери READY task
+    M->>S: commit/push RUNNING + attempt + base SHA
+    M->>W: frozen task envelope
+    W-->>M: candidate commit + claimed evidence
+    M->>S: commit/push VERIFYING + candidate SHA
+    M->>R: exact candidate + frozen acceptance
+    R->>V: clean replay, tests, path/evidence checks
+    V-->>R: structured pass/fail/error evidence
+    R-->>M: independent verdict
+    alt PASS и current attempt
+        M->>G: apply candidate; record resulting integration SHA
+        M->>S: commit/push DONE + integration/evidence refs
+    else REWORK
+        M->>S: bounded new attempt
+    else BLOCKED
+        M->>S: BLOCKED + exact residual reason
+    end
 ```
 
-Подробният task/run lifecycle, risk classes и human gates остават в
-[agent automation draft-а](agent-implementation-and-automation-plan.md). Тук
-се определя само execution substrate-ът. Compose не заменя durable leases,
-retries, reconciliation или orchestration state.
+Manager-ът може да работи като една продължителна сесия или като поредица от
+bounded sessions. След всяко ново стартиране първата стъпка е reconciliation,
+не доверяване на предишен chat summary.
 
 ## 8. Workspace и Git boundary
 
-За worker се създава отделен task-local clone или source snapshot от exact
-commit. Не се mount-ва coordinator worktree, common Git directory или главният
-repository checkout. Причината е, че обикновеният Git worktree споделя Git
-metadata и е удобна concurrency boundary, но не е security sandbox.
+Всеки active attempt получава отделен local Git worktree и branch от exact
+campaign base commit. Manager-ът не стартира паралелни tasks с припокриващи се
+owned paths. Shared root/build/contract files имат изричен owner и се променят
+последователно.
 
-Минималният publish contract съдържа:
+Worker result contract-ът съдържа поне:
 
-- `run_id`, `task_id`, `attempt_id`, `base_sha` и policy digest;
-- declared writable и forbidden paths;
-- patch или constrained commit bundle без credentials;
-- Conventional Commit message, което описва task output-а;
-- references към immutable task-manifest verification commands, плюс
-  worker-claimed result digests и environment facts, маркирани `UNTRUSTED`;
-- dependency/network exceptions и техния owner/expiry;
-- explicit `BLOCKED` резултат вместо частична публикация като успех.
+```yaml
+run_id: BGOW-RUN-001
+task_id: BGOW-001
+attempt: 2
+attempt_id: BGOW-001-A2
+base_commit: <exact campaign SHA>
+candidate_commit: <exact worker SHA>
+changed_paths: []
+verification_claims: []
+evidence_refs: []
+requested_outcome: READY_FOR_VERIFICATION
+```
 
-Outbox-ът е untrusted data и минава през schema, size, object-count, path,
-encoding, symlink/hardlink, special-file, submodule/gitlink и ancestry checks.
-Worker-ът не може да подаде shell command, hook, workflow или test command,
-който trusted publisher да изпълни. Verification командите идват само от
-protected immutable task/policy manifest и се изпълняват в credential-free
-worker-grade replay sandbox, не в publisher process.
+`requested_outcome` е claim, не state transition. Manager-ът проверява current
+attempt, ancestry, changed paths, forbidden surfaces, credential scan,
+verification result и reviewer verdict. Само тогава candidate-ът се
+cherry-pick-ва или merge-ва в campaign branch, resulting `integration_commit`
+се записва и приложимите integration gates се изпълняват преди `DONE`.
 
-Единствено publisher-ът притежава краткоживеещо GitHub App credential и отваря
-draft PR. Той е отделен UID/process/container без runtime API; coordinator-ът,
-worker-ът и replay verifier-ът не могат да четат token-а. Преди push publisher-ът
-прилага patch-а като data в clean clone, проверява diff/path/secret policy,
-exact base ancestry, current expected remote SHA, lease/fencing token и
-idempotency key `(run_id, task_id, attempt_id)`. Той не изпълнява code, hooks
-или workflow от patch-а. Path проверката canonicalize-ва всеки target и
-отхвърля escape, case-normalization collision или неразрешена промяна на
-gitlink/submodule, `.gitmodules`, `.gitattributes` filters, hooks/config и
-workflow/action files. Такива Git/CI surfaces се променят само като explicit
-higher-risk owned scope и никога не се self-approve-ват.
+Worker-ът не е authorized да push-ва campaign branch или `main`; candidate с
+такава промяна се отхвърля. Remote branch protection/no-force policy е hard
+boundary само ако реално е конфигурирана. По време на R4 не се изисква per-task
+PR или human merge. Git remote се използва за checkpoint; по желание след
+final verification се отваря един campaign PR към protected `main`.
 
-## 9. Compose contract
+Worktree споделя Git metadata с основния checkout. Това е приемливо за trusted
+development concurrency, но не защитава manager-а от hostile worker. High-risk
+untrusted-code task може да изисква отделен clone/container/VM чрез бъдещ ADR.
 
-Protected `compose.yaml`, Containerfiles и sandbox policy се поддържат от
-platform/security owner, не от feature worker. Всеки task получава уникални:
+## 9. Task workspace и toolchain contract
 
-- Compose project name, bridge network, volumes и service names;
-- writable source volume и non-shared writable dependency caches;
-- CPU, memory, PID, disk и wall-clock budget;
-- synthetic fixture namespace и database credentials;
-- log/evidence directory с bounded retention.
+Примерен persistent layout:
 
-Compose resource декларация сама по себе си не гарантира disk quota. Disk
-budget-ът се счита enforceable само при доказан filesystem/project quota или
-отделен bounded volume; coordinator ledger/reserve е извън worker-controlled
-quota.
+```text
+/workspace/
+├── repo/                  manager checkout + campaign branch
+├── worktrees/             един directory за active attempt
+├── cache/                 retention-controlled, toolchain-scoped caches
+├── evidence/              local staging за durable/regenerable evidence
+└── state/                 само ephemeral lock/lifecycle metadata
+```
 
-Worker-controlled source не се използва като Docker/BuildKit definition или
-неограничен image build context към coordinator-owned daemon. Worker images са
-предварително построени от protected, pinned Containerfiles. Промяна на image,
-Containerfile, Compose или runtime policy е отделна infrastructure задача с
-по-висок risk class и изолиран builder/verifier.
+Всеки attempt има:
 
-Предлагаме Compose profiles, които се комбинират според task manifest-а:
+- exact base SHA, branch и worktree;
+- declared writable/forbidden paths;
+- hard concurrency/wall-time budget и, само ако са квалифицирани, per-process
+  CPU, memory, PID и disk/inode limits;
+- task-local output и cache namespace, когато toolchain-ът го позволява;
+- synthetic fixtures и no-production-data rule;
+- pinned verification commands от frozen task/manifest;
+- cleanup policy след accepted, blocked или superseded attempt.
 
-| Profile | Съдържание |
+Toolchain/test classes се активират само според task manifest-а:
+
+| Клас | Примерно съдържание |
 |---|---|
 | `contracts` | OpenAPI/AsyncAPI/JSON Schema validators и generators |
-| `jvm` | Eclipse Temurin JDK 25, Kotlin 2.4 и protected Gradle Wrapper/Kotlin DSL за backend unit/component tests |
-| `keycloak-ext` | Eclipse Temurin JDK 21, Kotlin 2.3.10 и Keycloak 26.6.2 за bounded ABCA/OPS-KEYS provider compatibility build |
-| `android` | Eclipse Temurin JDK 21, Kotlin 2.4.0, AGP 9.2.1, Gradle 9.5.0, JVM 17 bytecode, Android compile/target SDK 37 и minSdk 29 build/static/unit tools; без локален emulator claim |
-| `web` | Node.js 24 LTS, npm, React/TypeScript/Vite, Vitest/RTL/MSW и headless Playwright с browser sandbox |
-| `go` | Go 1.26 за `SVC-TLOG`, `SVC-WIT` и SPIRE KeyManager/remote-signer adapters |
-| `swift-portable` | Swift 6.2 package toolchain само за Linux-compatible packages/static checks; никога iOS application verification |
-| `integration` | PostgreSQL, bounded Ceph RGW/S3 contract fixture и controlled mock services само при acceptance-test нужда |
+| `jvm` | pinned JDK/Kotlin/Gradle wrapper за backend tests |
+| `android` | pinned JDK/Kotlin/AGP/Android SDK build, lint, static и unit tools |
+| `web` | pinned Node/npm/TypeScript/Vite/Vitest/Playwright tools |
+| `go` | pinned Go toolchain за приложимите components |
+| `swift-portable` | Linux-compatible Swift packages/static checks; не iOS app verification |
+| `integration` | application PostgreSQL/Ceph/mock fixtures само при изрична acceptance нужда |
 | `security` | SAST, secret, dependency, image, SBOM и licence scanners |
 
-Browser, Android/Swift SDK, scanner database и tool inputs се изграждат в
-controlled fetch/build pipeline и се публикуват като lock-bound immutable OCI
-bundles в GHCR с encrypted secondary copy в Ceph recovery RGW. Candidate и verifier
-монтират един и същ declared digest offline; verification не стартира ad-hoc
-Playwright browser, Android SDK, package-registry или scanner downloader.
+Lockfiles, checksums, toolchain manifests и image digests са authoritative.
+Няма mandatory nested Compose topology; actual project build/test tooling
+определя как се стартира приложим fixture.
 
-Full-system topology не се стартира за всяка задача. Sidecar се добавя само ако
-acceptance test-ът го изисква.
+## 10. Worker process и worktree policy
 
-Забранени по подразбиране са:
+Worker/reviewer процесите използват най-малките practically available права в
+implementation container-а:
 
-- `privileged: true` за worker;
-- host PID, IPC или network namespace;
-- arbitrary host bind mounts, devices и `/var/run/docker.sock`;
-- writable root filesystem извън declared task volumes;
-- shared mutable cache между едновременно недоверени задачи;
-- inbound host exposure без explicit owner и port allowlist.
+- non-root user, когато provider image-ът го позволява;
+- отделен worktree и bounded child-process group;
+- hard per-attempt timeout/concurrency cap и qualified resource limits;
+- без host-admin commands, SSH agent forwarding и production endpoints;
+- без authorization за write към `backlog/**`, campaign branch и protected
+  `main`; такива candidate diffs се отхвърлят;
+- fail-closed allowed/forbidden-path validation;
+- clean reviewer worktree без reliance върху worker process/cache state;
+- process-group cleanup при cancellation/restart.
 
-## 10. Worker sandbox policy
+Това е operational separation, не containment срещу arbitrary hostile code.
+Ако agent трябва да изпълнява недоверени binaries/dependencies с threat към
+manager-а или host-а, този baseline е недостатъчен и task-ът остава `BLOCKED`
+до отделно sandbox решение.
 
-Всеки worker profile започва с:
+## 11. Network, dependencies и credentials
 
-- non-root UID/GID;
-- `cap_drop: [ALL]` и `no-new-privileges`;
-- read-only root filesystem и bounded `tmpfs`;
-- task-only writable source/outbox volumes;
-- seccomp/runtime policy, resource limits и hard timeout;
-- network deny по подразбиране след controlled fetch;
-- без runtime socket, host devices и coordinator secrets;
-- fresh process/container за local replay.
+Dependency operations използват pinned lockfiles, checksums и approved
+registries/repositories. Verification работи offline, когато ecosystem-ът го
+позволява. Недекларирана промяна на build image, plugin, package hook или
+dependency, която изпълнява код при resolution, получава отделен higher-risk
+review.
 
-Runtime или build изключение има machine-readable record с reason, owner,
-allowed task class, expiry и evidence. Ако даден profile работи само с `runc`
-или допълнителни capabilities, това намалява допустимата автономност; не се
-скрива зад общо „containerized“ твърдение.
+Container-level egress allowlist може да ограничи достъпа до:
 
-Playwright/Chromium compatibility не се „поправя“ мълчаливо с
-`--no-sandbox`. Browser sandbox/capability exception е explicit policy record,
-изисква отделен runner/profile и понижава environment grade.
+- approved model endpoint;
+- Git remote;
+- approved package/tool registries;
+- task-specific synthetic integration endpoints.
 
-## 11. Network и dependencies
+Тази network policy е желана provider capability, но не се представя като
+per-worker isolation, когато всички agents споделят container network
+namespace. Забранени са production endpoints, real user data, uncontrolled
+downloads и credentials в Markdown, Git history, prompts или logs.
 
-Execution-ът се разделя на два режима:
-
-1. **Controlled fetch:** allowlisted registries/repositories, TLS validation,
-   pinned lockfiles, checksums и recorded scanner-database/tool digests.
-2. **Build/verify:** `network_mode: none`, когато task-ът не изисква protocol
-   integration; иначе egress proxy допуска само task-specific destinations и
-   пази sanitized connection evidence.
-
-Fetch stage-ът също е disposable sandbox, а не trusted shell в coordinator-а.
-Той няма publisher/model credentials; ако private registry е unavoidable,
-получава read-only, path-scoped, short-lived registry credential. Package-
-manager lifecycle/install scripts се забраняват при fetch, когато ecosystem-ът
-го позволява, и се изпълняват едва offline в worker-а. Промяна на Gradle
-plugin, package-manager hook, build image или друга dependency, която изпълнява
-код още при resolution, получава по-висок risk class и отделна clean-builder
-проверка. Fetch output-ът е content-addressed и checksum/SBOM verified.
-
-Egress enforcement се прилага извън untrusted worker namespace и fail-closed
-тества IPv4/IPv6, TCP/UDP/DNS, redirects, proxy bypass и metadata endpoints.
-Model API egress е отделен gateway channel; никога не се отваря като общ
-worker internet access.
-
-Забранени са production endpoints, real user data, arbitrary package install
-по време на verification и downloads без записан digest. Cache hit никога не
-заменя lockfile/SBOM проверка.
+Model/Git credentials се подават чрез поддържан platform/container secret
+mechanism и се ограничават по scope и lifetime, доколкото provider-ът го
+позволява. Ако worker credential separation е задължителна, се активира отделен
+security design, не OpenBao cluster по подразбиране.
 
 ## 12. Persistence, restart и recovery
 
-SSH сесията не е lifecycle manager. Service supervisor/PID 1 възстановява
-coordinator process само докато outer container-ът съществува; не е recovery
-механизъм при recreation.
+Markdown + Git са единственото канонично task/run state. Persistent volume-ът
+пази local checkout/worktrees/cache, а remote Git пази pushed state/campaign
+commits извън container lifecycle-а.
 
-Mutable task ledger, claims, leases, fencing tokens и transitions използват
-self-hosted Temporal с отделна PostgreSQL database. Temporal е единственият
-durable coordinator state model; project task/result schemas остават
-versioned и exportable, за да няма dependency върху dashboard state.
-Temporal и PostgreSQL се стартират в coordinator-only Compose project без
-worker network/access и използват provider-backed persistent volume, който
-оцелява при outer-container recreation и е извън worker disk quotas. Ако
-provider-ът не предоставя такава persistence semantics, multi-day R4 остава
-блокиран.
+Durable transitions са:
 
-Отделният development OpenBao 2.6.x използва integrated Raft и checksum-pinned
-`openbao-plugin-kms-pkcs11` със SoftHSM2 wrapping key за auto-unseal в
-coordinator-only Compose project. Raft data, SoftHSM token
-и encrypted Raft snapshots са в три отделни provider-backed volumes; snapshot
-и HSM-token generation се записват като една restore tuple. При recreation
-bootstrap-ът първо проверява tuple/digests, restore-ва и auto-unseal-ва OpenBao,
-revokes всички незавършени task credentials и издава нов proxy/GitHub App
-credential. Missing/mismatched snapshot, token или seal key блокира dispatch;
-няма software/manual-unseal fallback за unattended mode. Този instance никога
-не съдържа production secrets или production trust roots.
+1. run activation;
+2. `READY → RUNNING` с монотонен attempt, base SHA и branch;
+3. `RUNNING → VERIFYING` с immutable candidate SHA;
+4. reviewer verdict и rework/block решение;
+5. exact integration commit;
+6. `DONE` и campaign terminal state.
 
-Digest-addressed object storage е само за immutable checkpoints, manifests и
-evidence и не замества transactional workflow state. Ако provider-ът не дава
-persistent external state извън outer-container lifecycle-а, multi-day R4 е
-блокиран.
+За P2/P3 всеки transition се commit-ва и push-ва преди следващия външен
+effect: `RUNNING` преди worker dispatch, `VERIFYING` преди reviewer dispatch и
+integration/`DONE`/terminal state преди следващо task решение. При Git outage
+нов dispatch и integration pause-ват; могат да продължат само локални,
+безопасно повторими проверки. P0/P1 могат изрично да приемат local-only
+checkpoint и повторение при host loss. Heartbeats, PID-ове, process handles и
+session state не са durable.
 
-Outer image-ът има immutable bootstrap, което при recreation валидира policy,
-свързва се с transactional ledger-а, reconciles fenced tasks и едва тогава
-активира нов dispatch. Coordinator state/service има отделен resource reserve,
-който worker quotas и disk pressure не могат да изчерпят.
+За P2/P3 qualified automatic relaunch е задължителен. Предпочита се native
+agent lifecycle или standard container restart policy. Само ако те не могат да
+рестартират manager-а, thin stateless lifecycle wrapper изпълнява следното;
+manual restart блокира P2/P3 и R4:
 
-Qualification tests трябва да докажат:
+1. придобива OS-held advisory lock (`flock` или equivalent), а не разчита на
+   наличието на stale lock file;
+2. fetch-ва и check-out-ва записания campaign branch и чете terminal state от
+   съответния `backlog/runs/<run_id>.md`;
+3. ако run-ът не е terminal, стартира fresh Codex/Claude manager; resume е
+   optional optimization;
+4. при exit прилага bounded backoff и budget;
+5. не пази queue, dependencies или retry state извън Git.
 
-- worker kill/restart без двойна публикация;
-- coordinator process restart и deterministic reconciliation;
-- nested daemon restart и възстановяване/изчистване на task projects;
-- outer-container recreation от immutable image плюс external checkpoint;
-- atomic claim/CAS, unique idempotency и fencing при concurrent/replayed event;
-- disk/PID exhaustion handling и bounded cleanup;
-- duplicate dispatch, stale lease и fencing rejection.
+След restart manager-ът:
 
-Rocky **host restart** не може да бъде гарантиран или самостоятелно тестван от
-проекта. Той изисква provider contract, maintenance notification, storage
-semantics и предоставено recovery evidence.
+1. зарежда immutable manifest и Markdown task states;
+2. проверява campaign/worktree branches, candidate commits и evidence;
+3. продължава валиден `VERIFYING` result или създава нов attempt;
+4. отхвърля candidate от стар `attempt_id`;
+5. преизчислява `READY` graph-а;
+6. продължава до `COMPLETE`, `BLOCKED` или `ABORTED`.
+
+Crash може да повтори bounded attempt, но не трябва да доведе до duplicate
+integration. Ако persistent volume е загубен, pushed Git е recovery point;
+неpush-нати changes се считат за загубени и се изпълняват отново.
+
+Required evidence следва същата durability граница. Малки authoritative
+verdicts/attestations се commit-ват и push-ват. Големи artefacts са или
+reproducibly regenerable от exact commit, или се съхраняват в qualified
+immutable off-container artifact store с digest. Local-only evidence не може
+да поддържа `DONE`; ако required evidence липсва при recovery, task-ът се връща
+във `VERIFYING` или нов attempt.
+
+Qualification tests покриват поне:
+
+- worker kill и cleanup;
+- manager exit/restart;
+- container recreation с persistent volume;
+- recovery само от pushed Git;
+- crash между state commit и worker dispatch;
+- candidate commit, намерен след restart;
+- stale-attempt rejection;
+- temporary Git/model outage;
+- disk/PID/memory pressure и bounded cleanup;
+- clean-worktree replay на accepted result.
+
+Rocky host restart не може да бъде гарантиран само от проекта. Той изисква
+provider contract, storage semantics и измеримо recovery evidence.
 
 ## 13. Verification и environment evidence
 
@@ -456,165 +484,143 @@ semantics и предоставено recovery evidence.
 
 | Поле | Примерно съдържание |
 |---|---|
-| Source | exact base/final commit и clean/dirty state |
-| Outer environment | outer image digest, Ubuntu release, Rocky kernel/architecture, capabilities, mounts, cgroup namespace/delegation and LSM/seccomp profile |
-| Runtime | Engine, Compose, `runsc`/`runc` versions и configuration digest |
-| Worker | image digest, UID, capabilities, seccomp/runtime, resource and network mode |
-| Inputs | lockfile digests, upstream refs, fixture and scanner DB versions |
-| Policy | task manifest, allowed paths, egress and assurance policy digests |
-| Time and trust | provider clock source/skew, timezone, DNS resolver/configuration, CA trust-bundle digest and TLS policy |
-| Results | отделно worker claims (`UNTRUSTED`), local-replay results и verifier-owned signed results, всеки с commands, exit codes, artefact digests and timestamps |
-| Exceptions | owner, reason, risk class, expiry and compensating verification |
+| Source | exact frozen, base, candidate, integration и final commit |
+| Container | image digest, OS/kernel/architecture, UID, capabilities и mounts |
+| Agent runtime | provider/client/version, role, model policy и task prompt digest |
+| Workspace | task/run/attempt IDs, branch, worktree generation и dirty-state check |
+| Toolchains | lockfile/tool/image/checksum versions |
+| Policy | task contract digest, owned paths, budgets и verification commands |
+| Results | worker claims отделно от reviewer/validator-owned results |
+| Evidence | commands, exit codes, artefact digests, timestamps и exact SHA |
+| Exceptions | owner, reason, risk class, expiry и compensating verification |
 
-Local clean replay доказва, че резултатът може да се възпроизведе без worker
-state. Worker-generated logs/tests са claims, не trusted evidence. Replay и
-external verifier генерират собствени results/attestations върху exact SHA,
-immutable task policy и verifier-owned contract/security tests от protected
-ref. Candidate diff не може сам да промени и одобри verification workflow,
-commands, policy или required test oracle.
+Clean replay изхвърля worker-claimed pass/fail logs, създава fresh worktree и
+изпълнява manifest-owned commands. Candidate diff не може сам да променя и
+одобрява verification workflow, commands, policy или required test oracle.
 
-Replay-ът изхвърля worker-claimed pass/fail logs, създава fresh workspace,
-изпълнява manifest-owned commands с pinned verifier images, регенерира tests,
-SBOM/scans и сравнява source/output digests. Claimed artefact може да помогне за
-diagnostics, но не се promote-ва без verifier-generated result.
-
-Различаваме три вида независимост:
+Различаваме:
 
 | Вид | Минимално доказателство |
 |---|---|
-| Clean execution independence | Fresh filesystem/process/cache и credential-free replay; може да е на същия host. |
-| Host/kernel/admin independence | Различен host и administrator/account trust domain. Втори container при същия provider/host не е достатъчен. |
-| Reviewer/identity independence | Separate verifier policy/identity, без worker/publisher role и без self-approval. |
+| Clean context/workspace independence | Separate reviewer session, fresh worktree/process/cache и exact immutable candidate. |
+| Host/kernel/admin independence | Различен host и administrator/account trust domain чрез remote CI/platform runner, когато assurance policy го изисква. |
+| Review context/role independence | Separate reviewer session, clean worktree, separate prompt/policy и без worker self-approval. |
+| Model/provider/human independence | Distinct reviewer model, provider, identity или human reviewer само когато assurance policy го изисква. |
 
-GitHub-hosted verifier е избраната host/admin separation от development
-provider-а. Workflow и policy идват от protected base ref, third-party Actions
-са pinned към full commit SHA, job images/tools са pinned по digest, token-ът е
-read-only, няма PR-controlled secrets/shared writable cache и не се
-използва `pull_request_target` за untrusted code. Result-ът е подписан и
-обвързан с exact tested SHA и workflow/policy digest. GitHub-hosted base image
-не винаги е digest-pinnable; pin-ваме job container/toolchains, където можем,
-а иначе записваме runner image, OS, Xcode/SDK и provider provenance identity.
-
-External verification не доказва постфактум, че worker containment е
-предотвратил всяка exfiltration; това остава свойство на qualification,
-monitoring и provider trust-а.
+Remote CI не е tracker или runtime state. То е optional additional assurance
+за локално възпроизводими gates, но е задължително, когато manifest-ът изисква
+нелокален gate. Mobile/production-runtime claims изискват приложимите external
+runners дори когато local clean replay е зелен.
 
 ## 14. Provider preflight и qualification
 
-Преди пилот се попълва подписан capability manifest с exact outer
-capabilities, mounts, devices, namespace/cgroup delegation, storage driver,
-kernel/LSM/seccomp state и network path. `Privileged` outer container не се
-приема мълчаливо. LSM enforcement е свойство на Rocky host kernel/configuration;
-Ubuntu userspace не може сам да избере AppArmor вместо host SELinux policy.
-
 | Проверка | Минимален положителен резултат | При неуспех |
 |---|---|---|
-| cgroup v2/delegation | Реално наложени CPU, memory, PID и I/O limits | Ограничаване до serial interactive tasks или отказ |
-| Rootful Moby prerequisites | Selected daemon starts inside the outer container; socket remains coordinator-only; no worker gains daemon or outer-root path | Environment activation е блокирано |
-| Storage driver | Moby използва само `fuse-overlayfs` върху dedicated persistent volume; `/dev/fuse`, byte/inode quota, crash cleanup и outer-recreation restore са доказани | Autonomous environment activation е блокирано; няма runtime fallback към `overlay2` или agent-selected volume layout |
-| Seccomp/host LSM | Host-controlled policy се прилага и violation се вижда | Няма unattended untrusted worker |
-| Nested Engine/Compose | Start/stop/reconcile без privileged worker | Unattended campaign е блокиран |
-| Runtime combinations | Rootful Moby + `runsc/systrap` се проверява за всеки autonomous worker/sidecar; rootful Moby + `runc` се проверява отделно само за trusted manual tools | Autonomous profile се активира само при green `runsc` combination |
-| gVisor `systrap` workloads | JVM, Android build, Node/browser, PostgreSQL, Ceph fixture и scanners минават real compatibility tests под rootful-Moby+`runsc` | Unattended untrusted execution е блокиран; `runc` остава само trusted manual profile |
-| Codex SDK/proxy boundary | Pinned SDK/CLI работят под `runsc`; proxy приема само `/v1/responses`; API key липсва от worker env/fs/proc/logs; budget kill и proxy teardown са доказани | Agent execution е блокирано |
-| Egress control | Enforcement извън worker namespace; deny tests за IPv4/IPv6, TCP/UDP/DNS, redirects, proxy bypass и metadata endpoints | Само offline/pre-fetched tasks |
-| Time/DNS/CA trust | Measured host clock source/skew, resolver and CA-bundle identity; TLS/time-skew failure tests fail closed | Няма certificate/profile or timestamp-sensitive verification claims |
-| Persistence | Outer recreation възстановява transactional ledger + immutable checkpoint и fences stale work | Само кратки recoverable tasks |
-| OpenBao recovery | Raft snapshot + matching SoftHSM2 token restore, PKCS#11 auto-unseal, stale credential revocation и new task credential issuance минават след outer recreation | Agent/model/publisher credential issuance е блокирано |
-| Resource exhaustion | Disk/PID/memory pressure fail closed и cleanup работи | Намален parallelism или отказ |
-| Exposure | Няма неразрешени host ports/mounts/devices | Блокиране на environment activation |
-| Production parity runner | Exact OCI digest стартира върху dedicated Rocky Linux 10/Podman 5.8; rendered Quadlet health/failure/volume/mTLS/network/restart suite е green | Deployable task не може да стане `COMPLETE`/promotable |
+| Persistent workspace | Checkout/worktrees survive container recreation; backup/retention са известни | Само кратки supervised tasks или блокиране |
+| Git recovery | State/campaign commits се push-ват и clean checkout реконструира run-а | Няма multi-day unattended run |
+| Standard restart | Container/lifecycle wrapper рестартира manager и спазва terminal/budget state | Само manual restart; P2/P3 и R4 са блокирани |
+| Single-manager lock | Втори lifecycle instance не може да стартира concurrent manager | Environment activation е блокирано |
+| Resource controls | Measured CPU, memory, PID, disk/inode и timeout budgets | Намален parallelism или отказ |
+| Worktree concurrency | Parallel non-overlapping tasks не замърсяват checkout/branch state | Serial pilot само |
+| Agent runtime | Pinned Codex/Claude client стартира worker/reviewer sessions и връща exact results | Agent execution е блокирано |
+| Model/Git access | Approved auth, endpoints, rate/cost limits и outage behavior са доказани | Offline tasks или блокиране |
+| Task/run validation | Schema, graph, path, attempt и completion checks fail closed | Няма autonomous transition/integration |
+| Recovery drill | Worker/manager kill и container recreation не губят committed state или интегрират stale result | Няма R4 |
+| Secret/data scan | Няма production credential/PII в env, workspace, prompts, Git или logs | Незабавно блокиране и rotation/incident response |
+| Clean replay | Reviewer възпроизвежда exact candidate от fresh worktree | Task не става `DONE` |
+| Platform runners | macOS/device/Rocky runners са налични за съответния claim | Само непокритите platform claims остават `BLOCKED` |
 
-Qualification workload-ът включва real Gradle/Kotlin service build, Android
-build/unit tests, React/npm/Vite/Playwright тест, PostgreSQL и Ceph RGW fixture,
-security scanners, network/model-channel freeze, restart/recovery и
-disk-pressure сценарии.
-Малък hello-world smoke test не е достатъчен.
+Qualification workload-ът включва representative real contract, JVM,
+Android, web, Go, integration-fixture и security tasks според реалния scope,
+плюс multi-worktree concurrency и deliberate restart/recovery scenarios. Малък
+hello-world smoke test не е достатъчен.
 
 ## 15. Platform-specific runners
 
 ### Android
 
-Linux worker-ът изпълнява Gradle build, lint, unit tests, dependency/SBOM и
+Linux container-ът изпълнява Gradle build, lint, unit tests, dependency/SBOM и
 static analysis. Без KVM не твърдим надежден local emulator/instrumentation
-pipeline. Compose UI/instrumentation може да работи на dedicated emulator,
-но hardware-backed Keystore/StrongBox, BiometricPrompt и NFC/BLE се проверяват
-на подходящ physical device. Development pipeline-ът прави unsigned/release
-build и отделно test-key signing. Production signing е различен human/HSM-
-controlled release authority и никога не получава key material от agent
-environment-а.
+pipeline. Jetpack Compose UI/instrumentation може да работи на dedicated
+emulator, а hardware-backed Keystore/StrongBox, BiometricPrompt и NFC/BLE се
+проверяват на подходящ physical device. Development pipeline-ът не получава
+production signing key.
 
 ### iOS
 
-Linux може да проверява преносими artefacts, schemas и евентуално ограничени
-Swift packages, но не заменя Xcode toolchain-а. Credential-free dedicated
-macOS builder изпълнява full app build, XCTest/XCUITest и unsigned archive без
-production key, App Store credential или upload право. Independent verifier
-предава само digest-bound archive и immutable export manifest към отделен
-no-source, no-build-script, egress-denied macOS signer; signer-ът получава
-one-shot production identity, export-ва/проверява artefact-а и унищожава
-ephemeral Keychain, PKCS#12 bytes и password. Трети publisher има App Store API
-право и приема само verified signed IPA digest. Apple toolchain-ът е необходима
-platform dependency, не избран cross-platform backend vendor. Secure
-Enclave/Keychain assurance използва physical device; test signing, production
-build, code-signing и publishing authorities остават разделени.
+Linux може да проверява преносими artefacts, schemas и ограничени
+Linux-compatible Swift packages, но не заменя Xcode. Credential-free dedicated
+macOS runner изпълнява full app build, XCTest/XCUITest и unsigned/test-signed
+artefact според release policy. Secure Enclave/Keychain assurance използва
+physical device. Production signing и App Store publication са отделни
+human/HSM-controlled authorities и са извън agent implementation campaign-а.
+
+### Production-runtime parity
+
+Task, който твърди deployable Rocky/Podman/Quadlet artefact, се проверява върху
+exact commit/OCI digest в отделния production-parity runner. Това е product
+assurance gate, не причина development manager-ът да използва nested Podman,
+Moby или gVisor.
 
 ## 16. Основни заплахи и fail-closed реакции
 
 | Заплаха/грешка | Контрол | Fail-closed резултат |
 |---|---|---|
-| Worker получава SSH/GitHub/OpenAI API credential | API key съществува само в task-local Responses proxy memory; publisher separation и secret scan | Task/campaign се прекратява, proxy-то се унищожава и всички засегнати credentials се отнемат/ротират |
-| Outbox задава command/hook на trusted role | Immutable verifier commands; outbox is schema-bounded data; publisher не изпълнява code | Output quarantine и `SCOPE_OR_SECURITY_VIOLATION` |
-| Docker socket или privileged escape path | Няма socket/device/privileged worker; protected Compose | Environment qualification се отнема |
-| Злонамерена промяна на sandbox/Compose policy | Forbidden paths + CODEOWNERS + publisher diff gate | PR не се публикува/интегрира |
-| Shared-kernel/container escape | gVisor qualification, minimal privileges, no production secrets | Quarantine на целия outer substrate; token revocation, evidence preservation, provider notification, fresh rebuild и invalidation/replay на всички outputs след last-known-good point |
-| Dependency/cache poisoning | Lock/checksum/SBOM, task-local caches, controlled fetch | Build се блокира при mismatch |
-| Network exfiltration | Fetch/verify phases, deny-by-default egress | Task се блокира при недекларирана мрежа |
-| Stale base или evidence mismatch | Exact SHA/digest tuple и clean replay | `REWORK`, не частичен успех |
-| Outer container се пресъздава | Immutable image + external checkpoints | Възстановяване или explicit `BLOCKED` |
-| Disk/PID/memory exhaustion | Доказани filesystem/project quotas, watchdog, coordinator reserve и label/ownership-based cleanup; забранен broad `docker system prune` | Worker kill; transactional coordinator state се запазва |
+| Worker променя `backlog/**` или frozen task contract | Manager-only state rule + diff/path validator | Candidate quarantine и `SCOPE_OR_SECURITY_VIOLATION` |
+| Worker се самообявява за successful | Independent reviewer + deterministic gates | Claim остава untrusted; task не става `DONE` |
+| Закъснял стар attempt връща result | Current monotonic integer `attempt` + derived `attempt_id` check | Candidate се отхвърля като stale |
+| Два manager-а се стартират | Local process/file lock + no-force Git policy | Вторият process прекратява работа |
+| Spec/baseline drift | Immutable refs + task contract digest | `state: BLOCKED` + `failure_class: SPEC_AMBIGUITY|SPEC_CONTRADICTION` и pause на засегнатия graph |
+| Out-of-scope или malicious diff | Owned/forbidden paths, ancestry и secret scan | Quarantine; няма integration |
+| Manager/container crash | Durable Markdown/Git transitions + persistent workspace/restart | Reconcile и retry от task boundary |
+| Host/persistent-volume loss | Pushed Git checkpoints | Recovery до last pushed state или explicit `BLOCKED` |
+| Dependency/cache poisoning | Locks, checksums, clean replay и recorded toolchain | Build/verification се блокира при mismatch |
+| Production secret/PII exposure | Synthetic-only policy + scans + least privilege | Campaign abort/quarantine, rotation и incident response |
+| Worker изпълнява hostile code в shared container | Baseline изрично не обещава containment | Task остава blocked до separate sandbox ADR; при инцидент целият container се rebuild-ва |
 | Provider/host observation | Provider trust declaration; synthetic-only data | Никакви production secrets/PII в substrate-а |
 
-## 17. Sandbox grades и rollout
+## 17. Qualification levels и rollout
 
-| Grade | Условия | Максимална начална употреба |
+| Ниво | Условия | Максимална употреба |
 |---|---|---|
-| `A` | gVisor-qualified profiles, enforceable limits/egress, persistent recovery и external verifier | Постепенно L0/L1 unattended pilot; по-висок риск само по отделна policy |
-| `B` | Работи само hardened `runc`, но limits/egress/recovery са доказани | Само human-triggered trusted verifier/tool containers; няма autonomous implementation worker и R4 е забранен |
-| `C` | Няма nested runtime или enforceable controls | Отделни Unix workspaces/processes само за supervised задачи |
-| `FAIL` | Credential, storage, egress или containment control не може да се наложи | Средата не се активира за agent implementation |
+| `P0` | Manual manager start, schema/path checks и serial clean replay | 5–10 low-risk pilot tasks |
+| `P1` | Worktree concurrency, current-attempt rejection и independent reviewer са доказани | Bounded parallel pilot |
+| `P2` | Automatic relaunch, manager/worker restart, container recreation и Git-only recovery са доказани | Overnight unattended campaign |
+| `P3` | Multi-day soak, budgets и declared failure-injection suite са изпълнени; няма false `COMPLETE` в qualification corpus и oracle-ът fail-ва при всеки injected residual defect | Bounded R4 campaign |
+| `PLATFORM` | Приложимите Rocky/macOS/device runners са квалифицирани | Съответните deployable/mobile completion claims |
+| `FAIL` | State, path, recovery, credential или verification control не може да се наложи | Няма autonomous implementation |
 
-Pilot-ът започва с synthetic, нискорискови contract/test задачи. Promotion към
-следващ grade/risk class изисква измерени escape attempts, restart/recovery,
-reproducibility, false-negative/false-positive и external-verifier резултати.
-Rollback-ът е връщане към human-owned branch/PR workflow, не отслабване на
-controls.
+Promotion изисква измерени recovery, stale-result, scope-violation,
+reproducibility, intervention, retry, cost и elapsed-time резултати. Rollback е
+спиране на manager-а и human-owned branch workflow, не отслабване на controls.
 
 ## 18. Отворени решения и promotion path
 
 | ID | Въпрос | Блокира |
 |---|---|---|
-| `DEV-ENV-01` | Какъв exact capability/persistence/SLA contract дава provider-ът? | Environment activation |
-| `DEV-ENV-02` | Provider capability позволява ли избрания dedicated rootful Moby daemon, без socket/outer-root path към worker? | Sandbox activation |
-| `DEV-ENV-03` | Кои profiles минават под gVisor `systrap` без недопустими exceptions? | Unattended scope |
-| `DEV-ENV-04` | Provider-backed volumes за Temporal/PostgreSQL и OpenBao/SoftHSM2 доказано оцеляват ли при outer recreation и имат ли backup/restore SLA? | Multi-day recovery и credential issuance |
-| `DEV-ENV-05` | Provider network доказано налага ли избрания task-isolated `codex-responses-api-proxy` path и deny-by-default worker egress без bypass? | Tasks with network |
-| `DEV-ENV-06` | Кои GitHub-hosted runner image, protected workflow, permissions и provenance policy доказват exact-commit host/reviewer independence без secrets за untrusted code? | Integration gate |
-| `DEV-ENV-07` | Кой macOS и Android device runner е достъпен и как се изолира? | Mobile release gates |
-| `DEV-ENV-08` | Какви retention, backup и incident-response правила важат за source/evidence? | Operational acceptance |
-| `DEV-ENV-09` | Кои approved OpenAI endpoint/account/model allowlist, JIT credential, prompt/data retention, DPA, budget и kill-switch правила важат за избрания Codex integration? | Agent execution |
-| `DEV-ENV-10` | Кой dedicated ephemeral Rocky Linux 10 runner изпълнява избрания Podman 5.8/Quadlet production parity gate? | Deployable completion/promotion |
+| `DEV-ENV-01` | Какъв exact persistence/restart/host-recovery contract дава provider-ът? | Multi-day recovery |
+| `DEV-ENV-02` | Кои pinned container image, UID/capabilities, resource limits и toolchains използваме? | Environment activation |
+| `DEV-ENV-03` | Codex или Claude е manager runtime-ът и как се pin-ват client/model/invocation rules? | Agent activation |
+| `DEV-ENV-04` | Какви са exact Markdown task/run schemas, manager-only transitions и local lock semantics? | Operational state |
+| `DEV-ENV-05` | Какви са max parallelism, owned-path и cleanup budgets? | Parallel workers |
+| `DEV-ENV-06` | Кога се push-ват checkpoints и използваме ли remote CI/един final PR? | Off-container recovery/publication |
+| `DEV-ENV-07` | Какви model/Git credentials, endpoints, retention, DPA, cost и kill-switch правила важат? | Agent/model access |
+| `DEV-ENV-08` | Кои macOS, Android device и Rocky parity runners са достъпни? | Platform-specific claims |
+| `DEV-ENV-09` | Какви retention, backup и incident-response правила важат за prompts/logs/evidence? | Operational acceptance |
+| `DEV-ENV-10` | Кои пилотни failure injections и exit metrics активират/отнемат P2/P3? | R4 promotion |
 
 При приемане решенията се пренасят атомарно в:
 
 - конкретен ADR/DEC и applicable risk records;
-- versioned Containerfiles, Compose/policy schemas и capability manifest;
-- [agent automation](agent-implementation-and-automation-plan.md) task/run
-  controls;
-- [implementation work packages](../delivery/work-packages.md), CI gates,
-  runbooks и evidence contracts;
-- production docs **само** ако отделно production решение го изисква.
+- versioned implementation container definition и provider capability manifest;
+- Markdown task/run templates, schemas и validators;
+- root `AGENTS.md`, optional `CLAUDE.md` и shared role workflows;
+- thin bootstrap/recovery lifecycle wrapper само ако native runtime lifecycle
+  не е достатъчен;
+- [implementation work packages](../delivery/work-packages.md), verification
+  commands, external-runner contracts и evidence rules;
+- production docs само ако отделно production решение го изисква.
 
 До тогава този документ е concrete recommendation, не runtime authorization.
-Той не активира gVisor, rootful
-Docker, autonomous agents, external runners или production deployment.
+Той не създава backlog, не конфигурира container lifecycle и не стартира
+autonomous agents или feature implementation.

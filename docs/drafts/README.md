@@ -29,9 +29,9 @@
 
 | Документ | Статус | Snapshot | Предмет |
 |---|---|---|---|
-| [Agent-driven имплементация и автоматизация](agent-implementation-and-automation-plan.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 18.07.2026 | GitHub/Codex/Temporal operating model, repository организация, agent delivery orchestration, human gates и поетапно приемане |
-| [Development среда и изолация на агенти](development-environment-and-agent-isolation.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 18.07.2026 | Rocky-hosted SSH container, Ubuntu userspace, Moby/Compose/gVisor baseline, trust boundaries, preflight, recovery и external verification |
-| [Implementation technology stack](implementation-technology-stack.md) | TECHNOLOGY SELECTION COMPLETE — GOVERNANCE ADOPTION PENDING | 18.07.2026 | Финализиран минимален OSS stack без отворени A/B избори, EU reuse ядро, 38-component matrix, 20 external boundaries и assurance gates |
+| [Agent-driven имплементация и автоматизация](agent-implementation-and-automation-plan.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 19.07.2026 | Markdown/Git task state, един Codex/Claude manager, local worktrees, independent review, recovery и поетапно приемане |
+| [Development среда и изолация на агенти](development-environment-and-agent-isolation.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 19.07.2026 | Един Rocky-hosted implementation container, persistent workspace, process/worktree boundaries, recovery и external verification |
+| [Implementation technology stack](implementation-technology-stack.md) | PRODUCT TECHNOLOGY SELECTION COMPLETE — GOVERNANCE ADOPTION PENDING | 19.07.2026 | Финализиран product stack и provider-neutral single-container agent model; exact Codex/Claude client остава за R0 qualification |
 | [Две имплементации за УЕП и КЕП](signing-architecture-and-certification.md) | WORKING DRAFT | 18.07.2026 | Production УЕП с device-held key; production КЕП със собствен QTSP и exact certified/notified remote-QSCD; общи компоненти, TEE, сертификация и план |
 
 ## Преминаване към каноничната документация

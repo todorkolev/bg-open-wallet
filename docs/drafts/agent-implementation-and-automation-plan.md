@@ -3,9 +3,9 @@
 > **Статус:** CONCRETE RECOMMENDATION — NOT ADOPTED; не разрешава
 > автоматично изпълнение
 >
-> **Версия:** 0.3
+> **Версия:** 0.4
 >
-> **Snapshot:** 18.07.2026 г.
+> **Snapshot:** 19.07.2026 г.
 >
 > **Обхват:** конкретен operating model, инструменти, repository
 > организация, agent delivery orchestration, human gates и поетапно приемане
@@ -21,8 +21,8 @@
 
 Документът **не**:
 
-- инсталира или активира избрания ticket/orchestration инструмент;
-- създава operational task state;
+- създава `backlog/tasks/`, `backlog/runs/`, manager instructions, worktrees
+  или operational task state;
 - променя Definition of Ready, Definition of Done или merge policy;
 - дава credentials, write access или право за автоматичен merge;
 - отключва feature implementation преди приложимите baseline, contract и
@@ -48,10 +48,14 @@ contracts, acceptance criteria и baseline, агентната система д
 4. изолиран execution context за всяка задача;
 5. независима проверка на точния commit;
 6. човешки контрол върху необратими, нормативни и високорискови решения;
-7. възстановяване след crash, retry или частично изпълнение без двойна работа;
+7. възстановяване след crash, retry или частично изпълнение без двойно
+   приемане или интегриране на резултат; повторение на bounded attempt е
+   допустимо;
 8. постепенно увеличаване на автономността само след измерен успешен пилот;
-9. многодневна работа, която преживява worker/coordinator restart и
-   outer-container recreation; Rocky host recovery зависи от provider contract;
+9. многодневна работа върху една машина/implementation container, която
+   преживява worker/manager process restart и container recreation чрез
+   persistent workspace и Git checkpoints; host recovery зависи от provider
+   contract;
 10. еднозначен краен резултат без прикриване на residual scope като успех.
 
 Максимално автономното unattended implementation е целевото крайно състояние.
@@ -88,21 +92,24 @@ manifest или `ABORTED`. Частичен резултат никога не �
 | Target architecture и workspace | [Architecture](../architecture/README.md) |
 | Protocol и service contracts | [Interfaces and contracts](../architecture/interfaces.md) |
 | Component boundaries | [Component catalog](../components/README.md) |
-| Task contract, autonomy, readiness, verification и ownership | [Implementation work packages](../delivery/work-packages.md) |
+| Task-contract policy/schema, autonomy, readiness, verification и ownership | [Implementation work packages](../delivery/work-packages.md) |
 | Decisions и open questions | [Decision register](../governance/decision-register.md) |
 | Risks | [Risk register](../governance/risks.md) |
 | Traceability и evidence | [Evidence workspace](../evidence/README.md) |
 
-По-специално, този документ не дублира agent task contract, Definition of
+По-специално, този документ не дублира task-contract policy, Definition of
 Ready, Definition of Done, execution protocol, ownership правилата или human
-gates от implementation work packages. Той предлага operational envelope
-около тях.
+gates от implementation work packages. След активиране на модела конкретният
+`backlog/tasks/<task_id>.md` е каноничната task instance: той реферира frozen
+requirements/contracts и съдържа immutable semantic section плюс mutable
+execution state. Едни и същи instance values не се поддържат паралелно и в
+work-package документа. Този драфт предлага operational envelope около тях.
 
 ## 3. Изходна позиция
 
 Проектът вече има:
 
-- GitHub-native документационна йерархия и controlled baseline;
+- Git-native Markdown документационна йерархия и controlled baseline;
 - requirement и acceptance каталози;
 - target modular-monorepo структура;
 - component и integration dossiers;
@@ -110,9 +117,10 @@ gates от implementation work packages. Той предлага operational env
 - task contract и изрични agent autonomy boundaries;
 - docs и upstream validators.
 
-Това означава, че не е необходим втори specification framework. Необходимо е
-да се добави само operational слой, след като каноничните договори станат
-достатъчно готови за изпълнение.
+Това означава, че не е необходим втори specification framework, remote issue
+tracker или workflow database. Необходимо е да се добави само repo-local
+operational слой, след като каноничните договори станат достатъчно готови за
+изпълнение.
 
 Post-`WP-00` feature задача не трябва да се стартира само защото има свободен
 агент. Тя се отключва единствено от приложимата Definition of Ready и
@@ -135,16 +143,38 @@ Post-`WP-00` feature задача не трябва да се стартира �
 - външните dependencies, source inputs и контролируемите toolchain/job images
   са immutable pinned; provider-managed host image/Xcode/SDK identity се
   записва и policy-check-ва, когато digest pin не е възможен;
-- task graph-ът покрива точно release scope-а, ацикличен е и write scopes не се
-  застъпват;
+- task graph-ът покрива точно release scope-а и е ацикличен; задачи със
+  застъпващи се write scopes са dependency-ordered и никога не се dispatch-ват
+  едновременно;
 - няма manual-only acceptance или decision gate вътре в unattended campaign;
 - generated manifest digest-ът и разрешената assurance policy са човешки
   одобрени преди `ACTIVATE`.
 
 След `ACTIVATE` каноничните docs и baseline са read-only за run-а. Открита
-неяснота или противоречие създава `BLOCKED_SPEC`, блокира само засегнатия
-dependency cone и не се „поправя“ от feature worker. Одобрена промяна на spec
-или baseline създава нова campaign generation с нов manifest digest.
+неяснота или противоречие задава `state: BLOCKED` и `failure_class:
+SPEC_AMBIGUITY|SPEC_CONTRADICTION`, блокира само засегнатия dependency cone и
+не се „поправя“ от feature worker. Одобрена промяна на spec или baseline
+създава нова campaign generation с нов manifest digest.
+
+### 3.2 Фиксирани deployment assumptions за agent campaign
+
+Този план приема конкретно:
+
+- една implementation машина, управлявана от provider;
+- един implementation container върху нея;
+- точно един активен Codex или Claude manager process/session;
+- worker и reviewer сесии като локални процеси в отделни Git worktrees;
+- repository checkout и worktrees върху persistent bind mount или volume;
+- Git remote като off-container checkpoint/recovery boundary;
+- automatic relaunch capability за R4 — предпочитано native agent/container
+  lifecycle, а при липса на такава функция thin stateless lifecycle wrapper —
+  само за process liveness;
+  manual restart е допустим единствено в по-ниските qualification levels.
+
+Няма multi-host agent execution, high-availability scheduler, concurrent
+manager instances, distributed locking или външен task tracker. Всички agents
+са в един provider/OS trust domain; worktree изолацията предотвратява normal
+write conflicts, но не е security sandbox срещу злонамерен процес.
 
 ## 4. Предложен operating model
 
@@ -154,85 +184,126 @@ flowchart TD
     D --> V["Preflight compiler и readiness validator"]
     V --> Q["READY dependency graph"]
 
-    Q --> C["Single-writer coordinator"]
-    C --> W["Изолиран implementation worker"]
-    W --> P["Patch и evidence draft"]
-    P --> U["Deterministic publisher"]
-    U --> PR["Draft pull request"]
-
-    PR --> CI["CI, tests и evidence"]
-    CI --> R["Independent verifier"]
-    R -->|"REWORK"| W
-    R -->|"VERIFIED"| I["Campaign integration ref"]
-    I --> C
+    Q --> C["Един Codex/Claude manager<br/>single authorized state writer"]
+    C --> W["Worker agent<br/>отделен Git worktree и branch"]
+    W --> P["Candidate commit<br/>tests и evidence claims"]
+    P --> R["Independent reviewer<br/>clean worktree + deterministic gates"]
+    R -->|"REWORK verdict"| C
+    R -->|"PASS"| I["Manager прилага reviewed candidate<br/>и записва integration SHA"]
+    I --> M["Manager обновява и push-ва<br/>Markdown тикета"]
+    M --> C
     C -->|"Graph exhausted"| F["Whole-system completeness,<br/>conformance и security gate"]
+    F -->|"Repairable finding<br/>inside frozen scope + budget"| C
     F -->|"100% closure"| RC["Verified release candidate"]
-    F -->|"Residual scope"| B["BLOCKED + residual manifest"]
+    F -->|"Spec/budget/unrecoverable residual"| B["BLOCKED + residual manifest"]
     RC --> A["Human release / compliance gate"]
 ```
 
 Основни инварианти на предложението:
 
-- една пишеща задача има един branch, един isolated workspace и един draft PR;
-- coordinator-ът е единственият writer на централното task състояние;
-- worker-ът не може сам да се обяви за `VERIFIED` или `COMPLIANT`;
-- verifier-ът проверява exact commit и не поправя същата работа;
-- publisher-ът проверява allowed/forbidden paths преди push;
-- CI и deterministic validators са enforcement границата, не prompt-ът;
+- всички implementation тикети и durable run transitions са Markdown файлове
+  в Git; няма GitHub Issues или втори task database;
+- една пишеща задача има един branch и един Git worktree върху единствения
+  implementation host/container;
+- един Codex или Claude manager е единственият authorized writer на
+  централното Markdown task/run състояние;
+- worker claim не може сам да установи reviewer verdict `PASS` или state
+  `DONE`, нито да причини `COMPLIANT` claim;
+- independent reviewer-ът проверява exact commit и не поправя същата работа;
+- manager-ът проверява current `attempt`, allowed/forbidden paths и exact base
+  преди интеграция; worker-ът не е authorized да пише в `backlog/`, campaign
+  branch или protected `main`;
+- repo-local deterministic validators са задължителната enforcement граница,
+  не prompt-ът; remote CI не е tracker или state store, но става задължителен,
+  ако run manifest-ът изисква gate, който не може да се възпроизведе локално;
 - всеки run има immutable manifest с пълния scope и точните spec/baseline refs;
-- coordinator-ът може да препланира и създава repair задачи само вътре в
-  замразения scope;
-- verifier failure връща задачата в автоматичен `REWORK` цикъл;
+- manager-ът може да преподрежда graph-а и да отваря нов attempt за засегнат
+  manifest task или предварително деклариран integration task, но не добавя
+  нов scope/task ID след activation;
+- reviewer failure връща задачата в автоматичен `REWORK` цикъл;
 - блокирана задача спира зависимия subgraph, но независимите задачи
   продължават;
-- verified commits се събират в изолиран campaign integration ref, без
-  per-task human merge към protected `main`;
+- reviewed task results се събират в изолиран campaign branch, без
+  per-task Issue, pull request или human merge към protected `main`;
 - след изчерпване на graph-а се изпълнява общ completeness и system assurance
   gate;
 - run-ът завършва само като `COMPLETE`, `BLOCKED` или `ABORTED`;
-- merge и production access не се предоставят директно на implementation
-  agent;
+- production access не се предоставя на implementation agents; push и
+  integration authority остава само в manager boundary;
+- след process/container restart нов manager реконструира състоянието от
+  Markdown, Git branches/commits и verification evidence; не се възстановява
+  точната вътрешна reasoning стъпка на прекъснатия agent;
 - human gates за unattended run са изпълнени преди `ACTIVATE` или се прилагат
   върху получения release candidate, а не като нормални mid-run спирания.
 
+Manager-only write е authorization и acceptance protocol, а не доказана
+security containment граница в споделения OS/Git trust domain. Manager-ът
+отхвърля forbidden diff, non-current attempt и непозволен branch result;
+remote branch protection/разделени credentials са hard boundary само ако
+реално са конфигурирани. Устойчивост срещу злонамерен worker е извън този
+baseline и изисква отделен UID/credential или container/VM boundary.
+
 Терминът **agent delivery orchestration** се използва вместо общото „control
 plane“, защото в проекта `control plane` вече има production operational
-значение.
+значение. Тук orchestration е поведението на Codex/Claude manager-а плюс
+deterministic repo checks, а не custom workflow service.
 
 ## 5. Избран минимален стек — без решение за активиране
 
 | Технология | Точна роля | Статус в този драфт |
 |---|---|---|
-| Markdown docs + Git | product truth, immutable spec ref и version history | `EXISTING / SELECTED` |
-| GitHub Issues, pull requests, Actions and branch protections | human backlog/read model, publication, required checks и review boundary | `EXISTING / SELECTED` |
-| `@openai/codex-sdk` TypeScript + pinned Codex CLI | programmatic start/resume/stream на bounded coding threads; SDK wraps CLI JSONL, без custom app-server protocol client | `SELECTED EXTERNAL DEVELOPMENT TOOL` |
-| Repo-local Codex skills и agents | planner, implementer, repair, verifier и security роли | `SELECTED` |
-| Node.js 24 + TypeScript coordinator + Temporal TypeScript SDK | deterministic dispatch/state transitions; reuse на избраната TypeScript toolchain и official Codex SDK без Kotlin/JSON-RPC bridge | `SELECTED` |
-| Self-hosted Temporal + dedicated PostgreSQL database | durable workflow state, timers, retries, leases, checkpoints и R4 recovery | `SELECTED` |
-| Pinned `codex-responses-api-proxy` from `openai/codex` | coordinator-owned strict `/v1/responses` credential boundary; API key enters proxy over stdin, not agent environment; task process has only bounded proxy access | `SELECTED` — [environment boundary](development-environment-and-agent-isolation.md#61-model-access-и-agent-controller) |
-| Moby Engine + Compose v2 + gVisor `runsc/systrap` | disposable task workers and sidecars | `SELECTED / QUALIFICATION REQUIRED` |
-| Root `Makefile`, JSON Schema and existing scripts | deterministic readiness, validation and evidence commands | `SELECTED`; няма custom `bgowctl` control plane |
+| Markdown тикети + Git | единствен каноничен task/run state, immutable spec refs, checkpoints, audit и recovery | `SELECTED TARGET MODEL` |
+| Един implementation host/container | общ execution substrate за manager, workers, worktrees и local verification | `GIVEN / SELECTED` |
+| Codex или Claude manager | чете dependency graph-а, claim-ва, dispatch-ва, reconciles, проверява и интегрира; логическа роля, не custom service | `SELECTED ROLE; PROVIDER NOT YET PINNED` |
+| Native subagents/CLI/SDK според избрания agent | bounded worker, repair и reviewer сесии | `QUALIFICATION REQUIRED` |
+| Git worktrees + task branches | паралелна файлова/Git изолация върху същия host; не се представя като security sandbox | `SELECTED` |
+| Campaign branch + remote Git | интеграция без per-task human merge и off-container checkpoint при push | `SELECTED` |
+| Root verification interface, Markdown schema и repo scripts | deterministic readiness, dependency, path, evidence и completion проверки | `SELECTED TARGET` |
+| Existing Git remote | required off-container state/campaign checkpoint за R4 | `EXISTING / REQUIRED FOR R4` |
+| Manifest-selected remote CI/runners + protected `main` и optional final PR | external verification за нелокални gates, publication и евентуален финален campaign review | `CONDITIONALLY REQUIRED; PR OPTIONAL` |
+| Persistent workspace/bind mount | пази checkout, worktrees, retention-controlled cache и local staging при container recreation | `PROVIDER QUALIFICATION REQUIRED FOR R4` |
+| Automatic relaunch capability | native agent/container lifecycle или thin stateless lifecycle wrapper; възстановява manager process, без task/run state | `PROVIDER QUALIFICATION REQUIRED FOR R4` |
 
-Технологиите са избрани, но не са инсталирани или активирани с този драфт.
-Exact versions/images се pin-ват, Temporal persistence/recovery се квалифицира,
-а всеки external tool получава owner, update policy, security review и rollback
-преди R0/R4 activation.
+Моделът е избран, но не се материализира или активира чрез този драфт. Exact
+agent client/version, container image, persistent path, restart policy,
+verification commands и credentials се pin-ват преди R0/R4 activation.
+Manager-ът може да бъде една продължителна сесия или поредица от bounded
+сесии; всяка нова сесия трябва да може да реконструира кампанията от Git.
 
 ### 5.1 Какво не се предлага на този етап
 
 - OpenSpec или Spec Kit като втори specification source;
-- Backlog.md или втори task tracker; GitHub е human backlog/read model, а
-  Temporal е единственият runtime workflow state;
+- GitHub Issues, GitHub Projects или друг remote task tracker;
+- двупосочна синхронизация между Markdown и външен backlog;
+- database или dashboard като втори източник на task/run истина;
+- Backlog.md като отделен state model; ако по-късно се използва, той може да е
+  само UI/CLI върху същите repo-local Markdown файлове;
 - Beans, Task Master или BMAD като втори orchestration/process модел;
 - OpenAI Symphony като runtime dependency; остава design reference, не
   паралелен scheduler/store;
+- custom Node/TypeScript coordinator service, Temporal, dedicated coordinator
+  PostgreSQL, OpenBao/SoftHSM за development-agent credentials или stateful
+  task supervisor;
+- native provider/container lifecycle е предпочитан; само ако той не може да
+  стартира отново manager-а, малък stateless wrapper може да supervise-ва
+  process liveness/backoff, но не пази queue, leases или task state;
+- mandatory nested Moby/Compose, gVisor или model proxy само за agent
+  orchestration; такъв контрол се добавя единствено след измерена нужда и ADR;
 - отделно first-party repository за всеки target component;
 - Bazel, Nx, Pants или друг тежък общ build orchestrator преди да са известни
   реалните implementation toolchains;
-- отделен custom workflow engine или task database около Temporal;
 - автоматична промяна на security-, protocol-, legal- или trust decisions.
   Имплементация на предварително одобрено и замразено решение може да стане
   допустима едва в квалифициран R4 run.
+
+Temporal/database или централен secrets broker за development-agent runtime-а
+могат да бъдат разгледани наново само ако пилотът докаже конкретна необходимост
+от multiple managers, multi-host execution, distributed locking, durable
+fine-grained timers, non-idempotent external effects, recovery SLA отвъд
+task-boundary replay или централизирано dynamic credential issuance за
+agent-ите. Това не променя отделно избрания product OpenBao/SoftHSM stack.
+Активирането на такава agent инфраструктура изисква отделен ADR,
+source-of-truth migration и rollback.
 
 ## 6. Предложена repository организация
 
@@ -242,12 +313,17 @@ Exact versions/images се pin-ват, Temporal persistence/recovery се ква
 ```text
 bg-open-wallet/
 ├── AGENTS.md
+├── CLAUDE.md                     # optional thin pointer към общите правила
 ├── Makefile
 ├── docs/                         # канонична спецификация
 ├── baseline/                     # source pins и change control
+├── backlog/
+│   ├── README.md                 # state semantics и single-writer rules
+│   ├── tasks/                    # един Markdown файл за task contract + state
+│   └── runs/                     # run Markdown: immutable manifest + mutable state
 ├── automation/
-│   ├── coordinator/              # Node.js/TypeScript/Temporal workers
-│   └── schemas/                  # task, run, result and evidence contracts
+│   ├── schemas/                  # Markdown front matter/result/evidence schemas
+│   └── validators/               # stateless readiness, graph и completion checks
 ├── apps/
 ├── services/
 ├── adapters/
@@ -261,13 +337,12 @@ bg-open-wallet/
 ├── .agents/skills/
 │   ├── project-manager/
 │   ├── implement-ticket/
-│   └── verify-ticket/
+│   └── review-ticket/
 ├── .codex/agents/
-│   ├── planner.toml
 │   ├── worker.toml
-│   ├── verifier.toml
+│   ├── reviewer.toml
 │   └── security.toml
-└── .github/
+└── .github/                       # optional remote verification/publication
     ├── CODEOWNERS
     └── workflows/verify.yml
 ```
@@ -279,51 +354,106 @@ lifecycle или отделна trust/failure boundary. Linked upstream reposito
 
 ## 7. Предложен task envelope
 
-Каноничните семантични полета остават тези в
-[task contract-а](../delivery/work-packages.md). Operational системата би
-добавила само coordination metadata, например:
+Всеки implementation ticket е отделен Markdown файл с YAML front matter.
+[Implementation work packages](../delivery/work-packages.md) определя общата
+policy/schema, DoR и DoD; конкретният ticket файл е единствената канонична task
+instance и не дублира mutable или semantic instance values другаде. Той
+съдържа immutable semantic section и минималното durable execution state,
+например:
 
 ```yaml
-task_id: BGOW-001
+---
+# Immutable task contract (digest input unless explicitly excluded)
+id: BGOW-001
 run_id: BGOW-RUN-001
-state: READY
-attempt: 1
-attempt_id: BGOW-001-A1
+campaign_branch: campaign/BGOW-RUN-001
 risk_class: L1
-spec_ref: <immutable manifest commit>
-policy_ref: <immutable assurance policy commit>
+manifest_digest: <digest на immutable validated run manifest>
+task_contract_digest: <digest на immutable semantic fields/body>
+spec_ref: <exact frozen specification commit>
+assurance_policy_ref: <immutable assurance policy commit>
 depends_on: []
-branch: codex/bgow-001-example
-base_sha: <exact campaign integration commit>
-worker_session: null
-reviewer: verifier
-claimed_at: null
-lease_expires_at: null
-fencing_token: null
-heartbeat_at: null
-workspace_id: null
-checkpoint_ref: null
+owned_paths: []
+acceptance_ids: []
 max_attempts: 3
-integration_ref: codex/run-bgow-run-001
 model_ref: <pinned role/model policy>
-output_digest: null
+
+# Mutable execution state (never task-contract digest input)
+state: READY
+attempt: 0
+attempt_id: null
+base_commit: null
+branch: null
+candidate_commit: null
+review_verdict: null
+integration_commit: null
+evidence: []
 failure_class: null
+failure_details: null
+---
 ```
+
+PID, session ID, worktree path, live queue, timer, heartbeat и stream cursor са
+ephemeral process data и не са source of truth. Не се commit-ват
+високочестотни heartbeats. `task_contract_digest` се изчислява от canonical
+serialization на immutable semantic section, но изключва собственото поле,
+`manifest_digest`, `campaign_branch` и всички mutable runtime полета. Manifest
+link-овете следователно не създават circular digest dependency. Промяна на
+scope, dependencies, acceptance или owned paths след activation е spec drift.
+
+Всеки `backlog/runs/<run_id>.md` има две schema-defined части: immutable
+manifest и mutable run state. Immutable manifest-ът съдържа run tuple,
+`campaign_branch`, task IDs + `task_contract_digest` values, dependency/scope
+closure, maximum budgets и assurance policy. `manifest_digest` е digest на
+canonical serialization само на тази immutable част, като изключва собственото
+поле `manifest_digest`; mutable run/task state и текущото budget usage не
+участват. Така `RUNNING`, `DONE` или retry transition не променя manifest-а и
+не създава self-reference.
+
+Schema/graph validator-ът налага cross-file binding за всяка task instance:
+`task.run_id == run.run_id`, `task.campaign_branch == run.campaign_branch` и
+`task.manifest_digest == run.manifest_digest`. Mismatch е fail-closed spec/state
+drift, а не поле, което manager-ът може да „поправи“ по предположение.
+
+Всички `backlog/**` runtime файлове за активен run се четат и променят само на
+записания `campaign_branch`; run Markdown файлът записва името му. При restart
+automatic lifecycle-ът подава exact `(remote, run_id, campaign_branch)` като
+bootstrap locator; manager-ът fetch-ва/check-out-ва branch-а и проверява, че
+run файлът съдържа същия tuple и manifest digest, преди да reconciles task
+state, candidate и integration commits. Locator-ът не съдържа queue/task
+state. Друг branch или chat/session state не може да бъде източник на run
+истина.
 
 Предложен lifecycle:
 
 ```text
-DRAFT → READY → CLAIMED → RUNNING → REVIEW → REWORK → RUNNING
-                    │                  └→ VERIFIED → INTEGRATED → DONE
-                    └────→ BLOCKED / FAILED / CANCELLED
+PLANNED → READY → RUNNING → VERIFYING → DONE
+                    ↑          │
+                    └─ REWORK ─┘
+                    └────────────→ BLOCKED
 ```
 
 Предложен run lifecycle:
 
 ```text
-PLANNED → VALIDATED → ACTIVATED → RUNNING → FINAL_VERIFY → COMPLETE
-                                      └────→ BLOCKED / ABORTED
+PLANNED → VALIDATED → ACTIVATED → RUNNING → FINAL_VERIFYING → COMPLETE
+                                          └──────────────→ BLOCKED / ABORTED
 ```
+
+`RUNNING` се записва и push-ва преди worker dispatch. `VERIFYING` съдържа
+immutable candidate commit. `DONE` означава, че current candidate е независимо
+проверен, приложен е върху campaign branch, resulting `integration_commit` е
+записан и приложимите integration gates са зелени. `REWORK` създава нов
+монотонен integer `attempt`; `attempt_id` е уникален derived identifier за
+конкретния `(run_id, task_id, attempt)`. `BLOCKED` съдържа точен failure class
+и residual scope. `ACTIVATED` е атомарната freeze/authorization граница и сочи
+вече commit-натия/push-нат `VALIDATED` manifest digest.
+
+`DONE` е task-level accepted state, но не е необратим преди run `COMPLETE`.
+Reparable finding при `FINAL_VERIFYING` връща засегнатия manifest task (или
+предварително декларирания integration task) в `REWORK` с нов attempt. Това не
+добавя task ID, не разширява frozen scope и не променя manifest digest-а;
+предишният candidate/integration/evidence history остава проследим.
 
 Преди `READY` семантичната част на task contract-а трябва да е замразена:
 `baseline_ref`, work package, requirement/acceptance/contract IDs,
@@ -338,19 +468,20 @@ decisions и reviewer role.
 | Роля | Отговорност | Няма право да |
 |---|---|---|
 | Human product/governance owner | приема решения и readiness за висок риск | делегира мълчаливо правно или institutional решение |
-| Coordinator | deterministic workflow service, който атомарно claim-ва, стартира, reconciles и приключва задачи | използва LLM преценка за state transitions или променя requirements/baseline |
-| Planner | проверява scope, dependencies и изпълнимост | разширява scope без ново решение |
-| Worker | имплементира само frozen task contract | пише извън owned paths или дава compliance verdict |
-| Publisher | проверява patch boundary и отваря draft PR | публикува непроверен или извън-scope patch |
-| Verifier | проверява exact commit и evidence независимо | поправя същата задача или се самоодобрява |
+| Codex/Claude manager | единствен authorized writer на mutable `backlog/**` state; reconciles Git, създава attempts/worktrees, dispatch-ва, проверява и интегрира current result | променя frozen scope или приема резултат без deterministic gates |
+| Worker | имплементира frozen task contract в собствен worktree и връща candidate commit | пише по протокола в `backlog/**`, campaign branch, извън owned paths или дава compliance verdict |
+| Independent reviewer | проверява exact candidate commit и evidence в clean context/worktree | променя candidate-а, task state или се самоодобрява |
+| Deterministic validators/CI | налагат schema, graph, path, test, evidence и completion predicates | измислят requirements или заменят reviewer judgement |
 | Security/legal/CAB/DPO reviewer | управлява приложимите human gates | приема зелено CI като достатъчно compliance доказателство |
 
-За паралелни пишещи задачи се използват отделни workspaces/tasks. Worktree е
-достатъчен за trusted Git concurrency, но недоверен container worker получава
-task-local clone/source snapshot без common Git directory, както е описано в
+За паралелни пишещи задачи се използват отделни local Git worktrees и branches
+в един implementation container. Worktree е concurrency и reproducibility
+boundary, не security sandbox; всички agents остават в един OS/provider trust
+domain, както е описано в
 [development environment draft-а](development-environment-and-agent-isolation.md#8-workspace-и-git-boundary).
-Subagents в една task сесия са подходящи основно за read-heavy проучване,
-анализ и review, а не за конкурентно писане в един checkout.
+Manager-ът не стартира едновременно задачи с припокриващи се owned paths.
+В този документ „reviewer“ и „independent reviewer“ означават една и съща
+role; „verifier“ се използва само за product verifier component/context.
 
 ## 9. Рискови класове и автономност
 
@@ -358,8 +489,8 @@ Subagents в една task сесия са подходящи основно з�
 
 | Клас | Пример | Начално ниво | В квалифициран R4 run |
 |---|---|---|---|
-| L0 | форматиране, генерирани bindings, безопасна механична промяна | automatic draft PR | autonomous integration |
-| L1 | feature по замразен contract и synthetic fixtures | automatic draft PR, human merge | autonomous implementation, rework и integration |
+| L0 | форматиране, генерирани bindings, безопасна механична промяна | candidate commit, human-approved integration | autonomous integration в campaign branch |
+| L1 | feature по замразен contract и synthetic fixtures | candidate commit, independent review и human-approved integration | autonomous implementation, rework и integration в campaign branch |
 | L2 | public contract, security, protocol, crypto или infrastructure | human plan/READY/merge и independent security review | autonomous implementation само при предварително frozen design и enhanced independent verification |
 | L3 | legal interpretation, institutional role, trust profile, production data/keys или compliance claim | agent research/evidence само | decision не се автоматизира; произтичащ код може да се имплементира само след предварително одобрение и без production authority |
 
@@ -404,36 +535,42 @@ READY scope. Планиран mid-run human gate е несъвместим с R4
   conformance fixtures и ги предава като reviewed immutable bootstrap input;
 - след това `WP-10` е единственият owner на root `AGENTS.md`, `Makefile`, Gradle
   wrapper/settings/version catalog, npm workspace/lock, Go workspace,
-  `automation/`, `.agents/`, `.codex/` и `.github/`;
-- GitHub Issues/PRs са human read model без втори tracker;
-- `WP-10` добавя versioned repo-local YAML task/run manifests, JSON Schema,
-  deterministic validator, root verification interface, CODEOWNERS и общ
-  required verification workflow;
+  `backlog/`, `automation/`, `.agents/` и приложимите agent wrappers;
+- `WP-10` добавя Markdown task/run templates с versioned front matter schema,
+  deterministic task/graph/path/completion validators, common
+  manager/worker/reviewer instructions и root verification interface;
+- GitHub Issues/Projects не се създават; manifest-selected remote CI/runners и
+  optional един финален campaign PR не са task tracker;
+- worktree/integration helper се добавя само ако избраният Codex/Claude runtime
+  не покрива нужната функция; thin lifecycle wrapper се добавя само ако native
+  provider/container lifecycle не може автоматично да рестартира manager-а;
 - bootstrap phases са последователни; един path никога няма два active owner-а;
 - R1/feature dispatch е забранен до independently verified
   `WP-10 build-foundation READY` milestone от work-package graph-а.
 
 ### R1 — интерактивен пилот
 
-- човек одобрява `READY`, плана и merge-а;
-- една задача използва един task-local workspace/clone, branch и draft PR;
-- worker и verifier са различни роли;
-- coordinator и retry/reconciliation поведението се наблюдават;
-- intentionally се тестват crash/restart, duplicate dispatch, baseline drift и
-  overlapping paths.
+- човек одобрява `READY`, плана и интеграцията;
+- една задача използва един local Git worktree, branch и candidate commit;
+- worker и independent reviewer са различни роли;
+- manager и retry/reconciliation поведението се наблюдават;
+- intentionally се тестват worker/manager crash, container restart, stale
+  attempt, baseline drift и overlapping paths.
 
 ### R2 — полуавтоматична оркестрация
 
-- coordinator наблюдава одобрените READY задачи;
-- стартира isolated workers;
-- създава draft PR и evidence manifest;
-- retries и reconciliation са persistent и idempotent;
-- merge остава човешки, освен ако отделно решение не разреши друго.
+- manager наблюдава одобрените `READY` Markdown задачи;
+- стартира workers в отделни worktrees;
+- записва candidate commit и evidence refs в task файла;
+- transitions се commit-ват/push-ват, а retries и reconciliation са
+  идемпотентни от task boundary;
+- integration в campaign branch остава човешки одобрена.
 
 ### R3 — селективна автономност
 
 - автоматизацията се увеличава по risk class и измерена reliability;
-- auto-merge се допуска първо само за тесни L0 категории;
+- autonomous integration в campaign branch се допуска първо само за тесни L0
+  категории; promotion към `main` остава отделен gate;
 - feature, security, protocol, legal и production gates не се разширяват по
   подразбиране;
 - всяко ново ниво има rollback и expiry/review дата.
@@ -445,15 +582,20 @@ READY scope. Планиран mid-run human gate е несъвместим с R4
 - manifest-ът може да покрива целия предварително определен implementation
   scope на проекта;
 - няма blocking decisions или планирани human approvals в активирания scope;
-- coordinator-ът автономно dispatch-ва, retry-ва, rework-ва, интегрира и
+- един Codex/Claude manager автономно dispatch-ва, retry-ва, rework-ва,
+  интегрира и
   reconciles пълния dependency graph;
-- state, leases, checkpoints, logs и evidence преживяват worker/coordinator
-  process restart и outer-container recreation; host restart изисква отделно
-  provider evidence;
+- Markdown task/run transitions, candidate/integration commits и evidence refs
+  преживяват worker/manager process restart и container recreation чрез
+  persistent workspace и pushed Git checkpoints; PID, live session, timer и
+  heartbeat state могат да бъдат загубени;
+- qualified automatic relaunch стартира fresh manager след process/container
+  failure; resume на disposable session е optional optimization, не correctness
+  dependency;
 - task failure блокира само зависимия subgraph, докато независимата работа
   продължава;
 - time, cost, concurrency и attempt budgets имат circuit breakers;
-- verified tasks се интегрират в campaign ref, за да не чакат human merge към
+- verified tasks се интегрират в campaign branch, за да не чакат human merge към
   protected `main`;
 - production promotion и compliance claims остават извън run-а, освен ако
   отделна policy изрично не ги разреши;
@@ -462,9 +604,22 @@ READY scope. Планиран mid-run human gate е несъвместим с R4
 - непокрит елемент или изчерпан retry budget води до `BLOCKED` с точен
   residual manifest, а не до частичен успех, представен като завършване.
 
-R4 използва at-least-once execution с idempotent външни операции, уникални
-workflow IDs, leases и fencing tokens; не предполага недоказуемо „exactly
-once“ поведение. Стар worker не може да публикува след отнет lease.
+R4 използва at-least-once task attempts с идемпотентни външни операции,
+монотонен integer `attempt` и уникален derived `attempt_id`; не предполага
+недоказуемо „exactly once“ поведение.
+Worker-ите не са authorized да пишат към campaign branch. В общия OS/Git trust
+domain това се налага чрез rejection на forbidden/non-current result и, ако е
+конфигурирано, branch protection/разделени credentials; не е hostile-process
+containment. Manager-ът приема само резултат от current attempt, така че
+закъснял стар worker може да произведе commit, но резултатът му не се
+интегрира.
+
+Required evidence за `DONE` също трябва да преживява container loss. Малки
+authoritative verdicts/attestations се commit-ват и push-ват; големи artefacts
+са или reproducibly regenerable от exact commit, или се пазят в квалифициран
+immutable off-container store с digest. Local-only evidence не поддържа
+`DONE`; при recovery липсващо required evidence връща task-а във `VERIFYING`
+или нов attempt.
 
 Failure policy различава поне:
 
@@ -472,38 +627,43 @@ Failure policy различава поне:
 - `CODE_OR_TEST_FAILURE` — bounded automatic repair върху същия task;
 - `STALE_BASE` или `MERGE_CONFLICT` — fresh integration attempt и пълна
   повторна проверка;
-- `SPEC_AMBIGUITY` или `SPEC_CONTRADICTION` — `BLOCKED_SPEC`, без retry;
+- `SPEC_AMBIGUITY` или `SPEC_CONTRADICTION` — `state: BLOCKED` със съответния
+  `failure_class`, без retry;
 - `SCOPE_OR_SECURITY_VIOLATION` — quarantine и campaign pause според severity;
 - `BUDGET_EXHAUSTED` — `BLOCKED`, а не безкраен retry.
 
-Global pause се задейства поне при spec/baseline drift, duplicate live lease,
-fencing violation, secret/PII exposure, sandbox escape, evidence mismatch,
-изчерпан campaign budget или operator kill switch. Durable state трябва да
-позволи безопасно resume след отстраняване на причината.
+Global pause се задейства поне при spec/baseline drift, duplicate manager или
+concurrent current attempt, stale-result integration attempt, secret/PII
+exposure, environment-boundary violation, evidence mismatch, изчерпан campaign
+budget или operator kill switch. Local process lock предотвратява два manager-а
+на единствения host, а Markdown + Git reconciliation позволява безопасно resume.
 
-Completion oracle-ът не проверява само дали няма отворени tickets. Той сравнява
-manifest obligations със merged implementation, tests, evidence и independent
-review; изпълнява clean bootstrap/build и пълните приложими V1–V8 проверки
-върху final integration commit; отхвърля runtime mocks, demo defaults,
-undeclared stubs и orphan requirements. Успешният резултат означава
-`ENGINEERING_COMPLETE` спрямо exact run tuple, не `COMPLIANT` или `CERTIFIED`.
+Completion oracle-ът не проверява само дали няма `READY` Markdown tasks. Той
+сравнява manifest obligations с task states, exact candidate/integration
+commits, tests, evidence и independent review; изпълнява clean bootstrap/build
+и пълните приложими V1–V8 проверки върху final campaign commit; отхвърля
+runtime mocks, demo defaults, undeclared stubs и orphan requirements. Успешният
+резултат означава `ENGINEERING_COMPLETE` спрямо exact run tuple, не `COMPLIANT`
+или `CERTIFIED`.
 
 ## 11. Qualification пилот
 
-Първият orchestration пилот трябва да използва 5–10 малки `WP-00` задачи с
+Първият agent-runtime пилот трябва да използва 5–10 малки `WP-00` задачи с
 ясни docs/schema/fixture/validator outputs. Той не трябва да започва с цял
 wallet, issuer или verifier feature.
 
 Задължителни success критерии:
 
 - нито една задача не пише извън owned paths;
-- няма duplicate merge или загубена задача след restart;
-- всеки PR сочи immutable baseline и приложими IDs;
+- няма duplicate integration, приет stale attempt или загубена задача след
+  restart;
+- всеки accepted candidate commit сочи immutable baseline и приложими IDs;
 - всяко твърдение за резултат има reproducible verification command;
-- независимият verifier може да възпроизведе резултата от clean workspace;
+- independent reviewer-ът може да възпроизведе резултата от clean workspace;
 - блокирана задача спира без скрито допускане;
 - човешките review gates не могат да бъдат заобиколени;
-- 5–10 последователни задачи приключват без неконтролирано state divergence.
+- 5–10 задачи, включително dependency chain и паралелни owned paths,
+  приключват без неконтролирано state divergence.
 
 След успешен bootstrap и достатъчно READY contracts първият feature vertical
 slice може да бъде synthetic PID issuance и remote age-over-18 presentation.
@@ -515,15 +675,17 @@ slice може да бъде synthetic PID issuance и remote age-over-18 presen
 
 - поне един пълен vertical slice;
 - реален multi-day или еквивалентен accelerated soak run без човешка намеса;
-- deliberate coordinator/worker restart и outer-container recreation; Rocky
+- deliberate manager/worker restart и implementation-container recreation;
   host restart само ако provider contract-ът позволява измерим test/evidence;
-- duplicate event/webhook, API outage, stale lease и merge-queue ejection;
-- verifier rejection и успешен автоматичен rework;
+- stale attempt, interrupted push, missing/corrupt local worktree и временен
+  Git/model API outage;
+- reviewer rejection и успешен автоматичен rework;
 - integration conflict и dependency blocker без спиране на независимия graph;
 - clean-workspace replay на крайния commit;
-- всеки deployable OCI digest минава Rocky Linux 10/Podman 5.8/Quadlet parity
-  gate с production health, failure, volume, mTLS/network и restart checks;
-- нулев false-`COMPLETE` резултат;
+- отделно, всеки task с deployable OCI claim минава приложимия Rocky Linux
+  10/Podman/Quadlet parity gate; това не е qualification на manager runtime-а;
+- нулев false-`COMPLETE` резултат в предварително декларирания qualification
+  corpus и failure-injection suite;
 - измерени manifest coverage, intervention rate, retry rate, cost и elapsed
   time.
 
@@ -531,17 +693,19 @@ slice може да бъде synthetic PID issuance и remote age-over-18 presen
 
 Пилотът се спира или връща към изцяло интерактивно изпълнение при:
 
-- повторно dispatch-ване или конкурентен claim на една задача;
+- duplicate concurrent dispatch за същия `attempt_id` или dispatch без нов
+  монотонен `attempt`;
 - промяна извън разрешения scope;
-- непроверимо evidence или разминаване между task, PR и commit;
+- непроверимо evidence или разминаване между Markdown task state, attempt
+  result и exact commit;
 - възможност worker да заобиколи required gate;
 - загуба на task state след restart;
 - automation-induced baseline или contract drift;
 - неприемлив разход, latency или operational burden.
 
-Rollback означава спиране на coordinator-а и продължаване чрез обикновени
+Rollback означава спиране на manager-а и продължаване чрез обикновени
 human-created branches/PR-и. Каноничните docs и Git историята не трябва да
-зависят от наличността на orchestration инструмента.
+зависят от наличността на конкретния agent runtime.
 
 ## 12. Избрани assurance инструменти
 
@@ -567,7 +731,8 @@ human-created branches/PR-и. Каноничните docs и Git история�
   [actions/attest](https://github.com/actions/attest) само като GitHub
   integration.
 - production-runtime parity harness за exact OCI digest върху Rocky Linux 10,
-  Podman 5.8 и rendered Quadlet units; Moby/Compose green не го заменя.
+  Podman и rendered Quadlet units; implementation-container green не го
+  заменя.
 
 Пълният избран assurance stack и причината SonarQube да не е required
 baseline са в
@@ -581,15 +746,17 @@ regulatory compliance, certification или пълна reproducibility.
 Преди този план да стане изпълним, трябва изрично да бъдат решени поне:
 
 1. точният task state machine и кой има право на всеки transition;
-2. кои GitHub features и branch protections са налични;
-3. sandbox, network, secrets и credential policy за worker и publisher според
+2. Git remote, campaign branch, checkpoint/push, manifest-selected external CI
+   gates и optional final PR policy;
+3. process/worktree, network, secrets и credential policy за manager/worker според
    [development environment draft-а](development-environment-and-agent-isolation.md);
-4. task, result и evidence schemas;
+4. Markdown task/run front matter, result и evidence schemas;
 5. retention и audit policy за prompts, logs и agent runs;
-6. началните risk classes и забранените auto-merge категории;
+6. началните risk classes и забранените autonomous-integration категории;
 7. success budget и срок на пилота;
-8. Temporal namespace, worker ownership, backup/restore и incident response;
-9. model endpoint, data-use/retention and budget policy.
+8. exact Codex/Claude runtime, manager ownership, persistent workspace,
+   container restart/recovery и incident response;
+9. model endpoint, data-use/retention и budget policy.
 
 Решенията се записват чрез приложимите `Q-##`/`DEC-###` записи и атомарни
 промени в каноничните delivery, governance, security и evidence документи.
@@ -603,7 +770,8 @@ regulatory compliance, certification или пълна reproducibility.
 3. campaign integration и protected-`main` стратегията;
 4. authority за automatic retry, rework и ограничено replanning;
 5. concurrency, time, cost и retry budgets;
-6. durable state, lease, checkpoint и restart-recovery моделът;
+6. Markdown/Git state, монотонен attempt, local manager lock, checkpoint/push
+   и container restart-recovery моделът;
 7. terminal-state и completeness predicates;
 8. incident kill switch и residual-work reporting;
 9. final independent-verification и release-candidate policy;
@@ -613,15 +781,15 @@ regulatory compliance, certification или пълна reproducibility.
 
 | Безопасно и обратимо сега | Изисква отделно решение по-късно |
 |---|---|
-| Поддържане на този concrete recommendation draft | Инсталиране/pin-ване на Temporal и Codex integration |
-| Обсъждане на рискове и schemas | Създаване на Temporal namespace и operational state |
+| Поддържане на този concrete recommendation draft | Избор/pin на Codex или Claude runtime и invocation policy |
+| Обсъждане на рискове и Markdown schemas | Създаване на `backlog/tasks/` и `backlog/runs/` operational state |
 | Уточняване на R4 run/completeness contract | Активиране на unattended campaign |
-| Уточняване на success/rollback критерии | Root `AGENTS.md`, skills и custom agents |
-| Проверка за дублиране с каноничните docs | schemas, coordinator и root `Makefile` |
-| Docs link и стандартни docs checks | Required CI, CODEOWNERS, rulesets и merge queue |
-| Отбелязване на unresolved decisions | Temporal coordinator, Codex controller/Responses proxy и publisher |
+| Уточняване на success/rollback критерии | Root `AGENTS.md`, optional `CLAUDE.md`, skills и role agents |
+| Проверка за дублиране с каноничните docs | validators, task/run templates и root verification interface |
+| Docs link и стандартни docs checks | Persistent workspace, Git checkpoint и required-for-R4 automatic relaunch configuration |
+| Отбелязване на unresolved decisions | Worktree helpers, manifest-selected external CI/runners и един optional final campaign PR |
 | — | Scaffold на implementation directories |
-| — | Feature coding или auto-merge |
+| — | Feature coding или autonomous campaign integration |
 
 ## 15. Промотиране към каноничния процес
 
@@ -633,8 +801,11 @@ runtime файлове. При решение за R0 промяната тря�
 2. tool-neutral правилата се пренасят в implementation work packages;
 3. security, credential и evidence границите се добавят към каноничните им
    страници;
-4. runtime инструкциите се материализират в `AGENTS.md`, skills и CI;
-5. инструментите се pin-ват и проверяват;
+4. runtime инструкциите се материализират в `AGENTS.md`, optional
+   `CLAUDE.md`, shared manager/worker/reviewer workflow и validators;
+5. избраният agent runtime, container, persistence, invocation,
+   manifest-selected external-gate и optional final-PR policy се pin-ват и
+   проверяват;
 6. създава се ограничен R1 pilot с owner, expiry и rollback;
 7. този документ се маркира като `SUPERSEDED` или се запазва като историческа
    обосновка.

@@ -6,13 +6,14 @@
 [Upstream reuse](../upstream/README.md) ·
 [Wiki home](../README.md)
 
-> **Статус:** TECHNOLOGY SELECTION COMPLETE — GOVERNANCE ADOPTION PENDING;
-> няма отворен технологичен A/B избор, но implementation и regulatory adoption
-> още не са разрешени
+> **Статус:** PRODUCT TECHNOLOGY SELECTION COMPLETE — GOVERNANCE ADOPTION
+> PENDING; product stack-ът няма отворен технологичен A/B избор, но exact
+> Codex/Claude development-agent client остава operational qualification
+> decision; implementation и regulatory adoption още не са разрешени
 >
-> **Версия:** 0.4
+> **Версия:** 0.5
 >
-> **Snapshot:** 18.07.2026 г.
+> **Snapshot:** 19.07.2026 г.
 >
 > **Предмет:** един конкретен OSS product stack за всички 38 project-owned
 > компонента, project-side технологията за 20 external boundaries и
@@ -24,11 +25,14 @@
 
 ## 1. Финално предложение
 
-Този драфт вече не е каталог от кандидати. За всяка функция е избрана една
-технология. Последващите security, licence, compatibility и regulatory gates
-могат да блокират версия, upstream commit или release, но не връщат скрито
-паралелни продукти в baseline-а. Смяна на избрана технология изисква ADR с
-измерима причина.
+Този драфт вече не е каталог от product-stack кандидати. За всяка product,
+production-runtime и assurance функция е избрана една технология.
+Последващите security, licence, compatibility и regulatory gates могат да
+блокират версия, upstream commit или release, но не връщат скрито паралелни
+продукти в baseline-а. Смяна на избрана product технология изисква ADR с
+измерима причина. Provider-neutral manager contract-ът е фиксиран в свързаните
+agent драфтове; exact Codex или Claude client/model/invocation policy се избира
+чрез контролирана R0 qualification преди activation.
 
 | Област | Избран baseline |
 |---|---|
@@ -46,7 +50,7 @@
 | Evidence | Kotlin evidence service, PostgreSQL metadata, HSM/Cosign-signed DSSE batches, independent verification и Ceph RGW Object Lock |
 | Quality и supply chain | language-native gates, Opengrep, Gitleaks, ORT+ScanCode+OSV, Trivy, ZAP, MobSF, zizmor, Cosign и Dependency-Track |
 | Source и CI | GitHub, pull requests, GitHub Actions и GHCR; всеки required gate има manifest-owned `make verify` target/replay contract; Linux-capable gates работят локално, а Xcode/device targets dispatch-ват към qualified runner и verify-ват evidence |
-| AI development runtime | Ubuntu 24.04 outer userspace, Node.js 24/TypeScript coordinator с Temporal SDK и Codex SDK, pinned Codex Responses API proxy, Moby Engine, Compose v2, gVisor `runsc/systrap`, PostgreSQL и отделни publisher/verifier роли |
+| AI development runtime | Един provider-managed implementation container с persistent workspace; Markdown + Git са единственото task/run state; provider-neutral manager role използва pinned и квалифициран Codex или Claude client с local Git worktrees за bounded worker/reviewer sessions; exact client е pending R0 qualification; няма custom coordinator, Temporal/database, GitHub Issues или mandatory nested runtime |
 
 ```mermaid
 flowchart LR
@@ -68,8 +72,9 @@ flowchart LR
 ### 1.1 Как е намален броят технологии
 
 - Има точно четири application languages: Kotlin за Android/backend,
-  Swift за iOS, TypeScript за web/development coordinator и Go за transparency/
-  SPIRE plugins. Python, Ruby и JavaScript-only production runtime не се добавят.
+  Swift за iOS, TypeScript за web и bounded development tooling и Go за
+  transparency/SPIRE plugins. Python, Ruby и JavaScript-only production
+  runtime не се добавят.
 - PostgreSQL поема general application relational state, idempotency,
   nonce/replay state, sessions,
   schedules, queues, state machines, outbox/inbox, audit metadata и bounded
@@ -86,8 +91,8 @@ flowchart LR
   няма production runtime роля.
 - OpenSearch изпълнява едновременно operational log search и Jaeger trace
   storage. Не добавяме Loki, Tempo или Elasticsearch.
-- Temporal се използва само от development agent coordinator-а. Wallet
-  runtime-ът използва explicit PostgreSQL state machines.
+- Agent campaign-ът използва Markdown + Git и няма отделен workflow runtime.
+  Wallet runtime-ът използва explicit PostgreSQL state machines.
 
 Поддържащи upstream основания: Node 24 е LTS линията в
 [Node release table](https://nodejs.org/en/about/previous-releases), Vite 8 е
@@ -180,8 +185,9 @@ hardening. Той не означава, че поддържаме резерв�
   Oracle и MSSQL drivers се премахват, а upstream MySQL Testcontainers тестът се
   пренася към PostgreSQL 18 sidecar с migration, locking и failover fixtures.
 - PID issuer fork-ът премахва H2 test runtime-а; database tests и migrations се
-  изпълняват срещу същия coordinator-provisioned PostgreSQL 18 contract, за да
-  проверяват реалните types, constraints и locking semantics.
+  изпълняват срещу същия manifest-declared PostgreSQL 18 test-fixture contract,
+  стартиран от approved bootstrap/provider tooling, за да проверяват реалните
+  types, constraints и locking semantics.
 - Wallet Provider запазва pinned Warden Supreme 0.15.0 + Makoto 1.0.1 attestation
   implementation и го активира mandatory в production. `NoopAttestationService`,
   MOCK mode и unauthenticated JWK/JWK-set issuance routes се премахват от
@@ -946,7 +952,7 @@ flowchart TB
 | [ADP-SUPPORT](../components/adp-support.md) | Kotlin REST adapter; ClamAV scans attachments in a separate scanner process | isolated `adapter-worker` profile |
 | [ADP-SCA](../components/adp-sca.md) | Kotlin TS12/OpenID4VP transaction-binding adapter; disabled release profile still uses this implementation | isolated `adapter-worker` profile |
 | [PKG-CONTRACTS](../components/pkg-contracts.md) | OpenAPI 3.1, AsyncAPI 3, JSON Schema 2020-12 and OpenAPI Generator 7 outputs for Kotlin/Swift/TypeScript/Go | versioned source/package with generator/config digest |
-| [PKG-TESTKIT](../components/pkg-testkit.md) | JUnit 5, Spring Test, WireMock, Playwright/MSW and manifest-declared coordinator sidecars with fixed endpoints; Testcontainers is forbidden in autonomous candidate code because worker няма runtime socket; EUDI ITB runs only in digest-pinned network-isolated `itb-conformance` Compose profile with its foreign MySQL/Redis dependencies and is destroyed after evidence export; EUDI testing application contributes scenarios/fixtures only | versioned test package/images; ITB foreign stack is test-only and excluded from production artefact count/SBOM |
+| [PKG-TESTKIT](../components/pkg-testkit.md) | JUnit 5, Spring Test, WireMock, Playwright/MSW and manifest-declared test fixtures with fixed endpoints, started by approved bootstrap/provider tooling; Testcontainers is forbidden in autonomous candidate code because worker няма runtime socket; EUDI ITB runs only in digest-pinned network-isolated `itb-conformance` Compose profile with its foreign MySQL/Redis dependencies and is destroyed after evidence export; EUDI testing application contributes scenarios/fixtures only | versioned test package/images; ITB foreign stack is test-only and excluded from production artefact count/SBOM |
 | [PKG-POLICY](../components/pkg-policy.md) | typed Kotlin rules, JSON Schema and signed versioned policy bundles | versioned Kotlin package/bundle |
 | [PKG-RP-SDK](../components/pkg-rp-sdk.md) | generated framework-neutral TypeScript/npm SDK and React example | versioned npm package |
 | [OPS-PLATFORM](../components/ops-platform.md) | Rocky Linux 10/SELinux/LUKS2/chrony, Podman/Quadlet/systemd, production gVisor validation profile, Ansible, Nginx edge/internal/egress tiers, nftables, `lego` ACME, SPIRE integration, PostgreSQL/pgBackRest, separated Ceph/cephadm clusters and BuildKit/buildx CI; external fencing, DNS and volumetric-DDoS contracts under `Q-25` | fixed Rocky Linux host fleet plus isolated CI builder |
@@ -1094,13 +1100,11 @@ portfolio monitoring без платен feature dependency.
 - GitHub/Actions/GHCR и Apple/Google platform/distribution APIs са вече
   одобрени тесни operational/platform exceptions; wallet runtime не зависи от
   техен paid cloud service.
-- `@openai/codex-sdk`, pinned Codex CLI, pinned
-  `codex-responses-api-proxy` и approved OpenAI model endpoint са изрично
-  **development-only exception**; Codex CLI/SDK/proxy source е Apache-2.0, но
-  hosted model/auth service е non-OSS и potentially paid. Credential,
-  prompt/data retention, DPA, regional endpoint и budget са controlled
-  external-service policy; нито един wallet build/runtime artefact не зависи
-  от Codex или OpenAI API.
+- Одобреният след R0 qualification pinned Codex или Claude development-agent
+  client и hosted model/auth endpoint са изрично **development-only
+  exception**. Exact client licence, credential, prompt/data retention, DPA,
+  regional endpoint и budget са controlled external-service policy; нито един
+  wallet build/runtime artefact не зависи от agent provider API.
 - Сертифициран HSM/QSCD, QTSP и CA може да струват пари, защото са външни
   regulated boundaries. OSS не може да замени изискван сертификат или
   квалифициран статус.
@@ -1114,7 +1118,7 @@ portfolio monitoring без платен feature dependency.
 | Spring MVC за нов код | WebFlux съвпада с приетите EU PID/verifier/trust forks |
 | NATS, Kafka или друг broker | PostgreSQL jobs/outbox + HTTPS покриват нужната семантика |
 | Valkey/Redis | PostgreSQL и HTTP/local caching премахват отделен state system |
-| Temporal в wallet runtime | explicit PostgreSQL state machines са достатъчни; Temporal е development-only coordinator |
+| Temporal в wallet или baseline development-agent runtime | Wallet-ът използва explicit PostgreSQL state machines, а agent campaign-ът — Markdown + Git; Temporal остава future escalation само при доказана distributed-workflow нужда |
 | Kubernetes, Helm, Argo CD, Cilium, Envoy, cert-manager и service mesh | Podman/Quadlet/systemd/Ansible покриват избрания fixed-host model с по-малко control planes |
 | OPA/Gatekeeper | typed Kotlin policy + JSON Schema и host/IAM controls |
 | Alloy, Loki, Tempo, Elasticsearch, Wazuh, Falco и втори telemetry backend | OTel Collector покрива metrics/traces, Fluent Bit само logs, а OpenSearch + Jaeger са избраните query/storage roles |
