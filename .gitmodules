@@ -508,3 +508,183 @@
 	branch = main
 	shallow = true
 	update = checkout
+[submodule "upstream/member-states/netherlands/nl-wallet"]
+	path = upstream/member-states/netherlands/nl-wallet
+	url = https://github.com/MinBZK/nl-wallet.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/sweden/wallet-app-android"]
+	path = upstream/member-states/sweden/wallet-app-android
+	url = https://github.com/diggsweden/wallet-app-android.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/sweden/wallet-app-ios"]
+	path = upstream/member-states/sweden/wallet-app-ios
+	url = https://github.com/diggsweden/wallet-app-ios.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/sweden/wallet-ecosystem"]
+	path = upstream/member-states/sweden/wallet-ecosystem
+	url = https://github.com/diggsweden/wallet-ecosystem.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/sweden/wallet-provider"]
+	path = upstream/member-states/sweden/wallet-provider
+	url = https://github.com/diggsweden/wallet-provider.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/sweden/wallet-client-gateway"]
+	path = upstream/member-states/sweden/wallet-client-gateway
+	url = https://github.com/diggsweden/wallet-client-gateway.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/sweden/wallet-account"]
+	path = upstream/member-states/sweden/wallet-account
+	url = https://github.com/diggsweden/wallet-account.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/sweden/wallet-backend-reference"]
+	path = upstream/member-states/sweden/wallet-backend-reference
+	url = https://github.com/diggsweden/wallet-backend-reference.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/italy/io-app"]
+	path = upstream/member-states/italy/io-app
+	url = https://github.com/pagopa/io-app.git
+	branch = master
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/italy/io-wallet"]
+	path = upstream/member-states/italy/io-wallet
+	url = https://github.com/pagopa/io-wallet.git
+	branch = master
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/italy/eid-wallet-it-docs"]
+	path = upstream/member-states/italy/eid-wallet-it-docs
+	url = https://github.com/italia/eid-wallet-it-docs.git
+	branch = versione-corrente
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/italy/io-react-native-wallet"]
+	path = upstream/member-states/italy/io-react-native-wallet
+	url = https://github.com/pagopa/io-react-native-wallet.git
+	branch = master
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/italy/io-eudiw-app"]
+	path = upstream/member-states/italy/io-eudiw-app
+	url = https://github.com/pagopa/io-eudiw-app.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/latvia/mobile-android"]
+	path = upstream/member-states/latvia/mobile-android
+	url = https://github.com/nobid-lsp-latvia/mobile-android.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/latvia/mobile-ios"]
+	path = upstream/member-states/latvia/mobile-ios
+	url = https://github.com/nobid-lsp-latvia/mobile-ios.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/latvia/api-wallet"]
+	path = upstream/member-states/latvia/api-wallet
+	url = https://github.com/nobid-lsp-latvia/api-wallet.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/latvia/edim-lib-android-wallet-core"]
+	path = upstream/member-states/latvia/edim-lib-android-wallet-core
+	url = https://github.com/nobid-lsp-latvia/edim-lib-android-wallet-core.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/germany/animo"]
+	path = upstream/member-states/germany/animo
+	url = https://gitlab.opencode.de/funke/animo.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/germany/ubique"]
+	path = upstream/member-states/germany/ubique
+	url = https://gitlab.opencode.de/funke/ubique.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/germany/eidas-2.0-architekturkonzept"]
+	path = upstream/member-states/germany/eidas-2.0-architekturkonzept
+	url = https://gitlab.opencode.de/bmi/eudi-wallet/eidas-2.0-architekturkonzept.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/germany/wallet-development-documentation-public"]
+	path = upstream/member-states/germany/wallet-development-documentation-public
+	url = https://gitlab.opencode.de/bmi/eudi-wallet/wallet-development-documentation-public.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/austria/valera"]
+	path = upstream/member-states/austria/valera
+	url = https://github.com/a-sit-plus/valera.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/austria/vck"]
+	path = upstream/member-states/austria/vck
+	url = https://github.com/a-sit-plus/vck.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/austria/wallet-issuing-backend"]
+	path = upstream/member-states/austria/wallet-issuing-backend
+	url = https://github.com/a-sit-plus/wallet-issuing-backend.git
+	branch = development
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/austria/wallet-relying-party"]
+	path = upstream/member-states/austria/wallet-relying-party
+	url = https://github.com/a-sit-plus/wallet-relying-party.git
+	branch = develop
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/greece/eudi-app-android-wallet-ui"]
+	path = upstream/member-states/greece/eudi-app-android-wallet-ui
+	url = https://github.com/grnet/eudi-app-android-wallet-ui.git
+	branch = deploy-okeanos-v10
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/greece/eudi-srv-web-issuing-eudiw-py"]
+	path = upstream/member-states/greece/eudi-srv-web-issuing-eudiw-py
+	url = https://github.com/grnet/eudi-srv-web-issuing-eudiw-py.git
+	branch = local-deploy-snf-74864-1.0
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/greece/eudi-web-wallet-mock"]
+	path = upstream/member-states/greece/eudi-web-wallet-mock
+	url = https://github.com/grnet/eudi-web-wallet-mock.git
+	branch = main
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/estonia/eudi-wallet-poc"]
+	path = upstream/member-states/estonia/eudi-wallet-poc
+	url = https://github.com/open-eid/eudi-wallet-poc.git
+	branch = master
+	shallow = true
+	update = checkout
+[submodule "upstream/member-states/portugal/autenticacao.gov"]
+	path = upstream/member-states/portugal/autenticacao.gov
+	url = https://github.com/amagovpt/autenticacao.gov.git
+	branch = master
+	shallow = true
+	update = checkout

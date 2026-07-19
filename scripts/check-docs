@@ -291,7 +291,11 @@ def is_placeholder(value: str) -> bool:
 
 
 def markdown_files() -> list[Path]:
-    files = [ROOT / "README.md", ROOT / "upstream/README.md"]
+    files = [
+        ROOT / "README.md",
+        ROOT / "upstream/README.md",
+        ROOT / "upstream/member-states/README.md",
+    ]
     files.extend((ROOT / "docs").rglob("*.md"))
     files.extend((ROOT / "baseline").rglob("*.md"))
     return sorted(path for path in files if path.is_file())
@@ -2639,9 +2643,13 @@ def validate_controlled_baseline(errors: list[str]) -> None:
 
     catalog_paths = set(catalog_by_path)
     module_paths = set(modules_by_path)
+    member_state_prefix = "upstream/member-states/"
+    member_state_paths = {
+        path for path in module_paths if path.startswith(member_state_prefix)
+    }
     for path in sorted(catalog_paths - module_paths):
         errors.append(f".gitmodules: missing catalog path {path!r}")
-    for path in sorted(module_paths - catalog_paths):
+    for path in sorted(module_paths - catalog_paths - member_state_paths):
         errors.append(f".gitmodules: path is absent from catalog: {path!r}")
     for path in sorted(catalog_paths & module_paths):
         item = catalog_by_path[path]
@@ -2650,6 +2658,20 @@ def validate_controlled_baseline(errors: list[str]) -> None:
             errors.append(f".gitmodules: URL mismatch for {path}")
         if module.get("branch") != item.get("default_branch"):
             errors.append(f".gitmodules: branch mismatch for {path}")
+        if module.get("shallow") != "true":
+            errors.append(f".gitmodules: shallow must be true for {path}")
+        if module.get("update") != "checkout":
+            errors.append(f".gitmodules: update must be checkout for {path}")
+
+    for path in sorted(member_state_paths):
+        module = modules_by_path[path]
+        if not re.fullmatch(r"upstream/member-states/[a-z-]+/[^/]+", path):
+            errors.append(f".gitmodules: invalid member-state path {path!r}")
+        url = module.get("url", "")
+        if not re.fullmatch(
+            r"https://(?:github\.com|gitlab\.opencode\.de)/.+\.git", url
+        ):
+            errors.append(f".gitmodules: invalid member-state URL for {path}")
         if module.get("shallow") != "true":
             errors.append(f".gitmodules: shallow must be true for {path}")
         if module.get("update") != "checkout":
@@ -2668,9 +2690,10 @@ def validate_controlled_baseline(errors: list[str]) -> None:
             if mode == "160000":
                 gitlinks[path] = commit
         gitlink_paths = set(gitlinks)
-        for path in sorted(catalog_paths - gitlink_paths):
+        allowed_gitlink_paths = catalog_paths | member_state_paths
+        for path in sorted(allowed_gitlink_paths - gitlink_paths):
             errors.append(f"Git index: catalog path is not a gitlink: {path!r}")
-        for path in sorted(gitlink_paths - catalog_paths):
+        for path in sorted(gitlink_paths - allowed_gitlink_paths):
             errors.append(f"Git index: unregistered gitlink: {path!r}")
 
     upstream_ids: Counter[str] = Counter()
@@ -2819,7 +2842,17 @@ def validate_controlled_baseline(errors: list[str]) -> None:
                     if match:
                         commit, path = match.groups()
                         parent_gitlinks[path] = commit
-                if parent_gitlinks != gitlinks:
+                controlled_gitlinks = {
+                    path: commit
+                    for path, commit in gitlinks.items()
+                    if path in catalog_paths
+                }
+                parent_catalog_gitlinks = {
+                    path: commit
+                    for path, commit in parent_gitlinks.items()
+                    if path in catalog_paths
+                }
+                if parent_catalog_gitlinks != controlled_gitlinks:
                     errors.append(
                         "baseline/versions.lock: current gitlinks differ from "
                         "observed_parent_commit snapshot"

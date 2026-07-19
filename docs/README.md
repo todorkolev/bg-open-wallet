@@ -45,7 +45,7 @@ flowchart TD
     Governance --> Risks["Рискове"]
     Compliance --> Gap["Applicability и gaps"]
     Evidence --> Trace["Traceability и evidence"]
-    Upstream --> Catalog["Linked EUDI repositories"]
+    Upstream --> Catalog["Linked EU and member-state repositories"]
 
     Sources["../baseline/ — pinned sources"] --> Baseline
     Sources --> Compliance
@@ -66,7 +66,7 @@ flowchart TD
 | `governance/` | decision register и risk register | [Governance index](governance/README.md) |
 | `compliance/` | source applicability, conformance status и gap assessment | [Compliance workspace](compliance/README.md) |
 | `evidence/` | traceability schema, mappings и бъдещи evidence artefacts | [Evidence workspace](evidence/README.md) |
-| `upstream/` | catalog, pins и update workflow за linked EUDI repositories | [Upstream repositories](upstream/README.md) |
+| `upstream/` | catalog, pins и update workflow за linked EU и member-state repositories | [Upstream repositories](upstream/README.md) |
 | `drafts/` | неканонични проучвания и предложения преди формално решение | [Работни драфтове](drafts/README.md) |
 
 ## Препоръчани маршрути

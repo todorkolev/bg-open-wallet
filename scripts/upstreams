@@ -5,7 +5,9 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(git -C "$script_dir/.." rev-parse --show-toplevel)"
 manifest="$repo_root/baseline/eu-digital-identity-wallet-repositories.json"
-org_path="upstream/eu-digital-identity-wallet"
+eu_path="upstream/eu-digital-identity-wallet"
+member_state_path="upstream/member-states"
+upstream_path="upstream"
 jobs="${UPSTREAM_JOBS:-8}"
 
 usage() {
@@ -13,11 +15,11 @@ usage() {
 Usage: ./scripts/upstreams <command>
 
 Commands:
-  init       Initialize the submodules at the commits pinned by this repository.
-  update     Fetch each configured default branch and advance local checkouts.
-  status     Show submodule state and superproject gitlink changes.
-  verify     Validate manifest, .gitmodules, gitlinks, and clean worktrees.
-  add-all    Maintainer command: add every repository in the catalog as a submodule.
+  init       Initialize all upstream submodules at the pinned commits.
+  update     Fetch each configured branch and advance all local checkouts.
+  status     Show all upstream submodule and superproject gitlink changes.
+  verify     Validate EU catalog entries and every configured upstream gitlink.
+  add-all    Maintainer command: add missing repositories from the official EU catalog.
 
 Environment:
   UPSTREAM_JOBS  Positive integer for parallel init/update jobs (default: 8).
@@ -67,18 +69,18 @@ command_update() {
   unset BGOW_UPSTREAM_JOBS
 
   printf '\nUpdated local checkouts. Review them before recording new gitlinks:\n'
-  git -C "$repo_root" status --short --ignore-submodules=none -- .gitmodules "$org_path"
-  git -C "$repo_root" diff --submodule=log -- .gitmodules "$org_path"
-  printf '\nTo record reviewed pins: git add %s\n' "$org_path"
+  git -C "$repo_root" status --short --ignore-submodules=none -- .gitmodules "$upstream_path"
+  git -C "$repo_root" diff --submodule=log -- .gitmodules "$upstream_path"
+  printf '\nTo record reviewed pins: git add %s\n' "$upstream_path"
 }
 
 command_status() {
   git -C "$repo_root" submodule status --recursive
 
   printf '\nSuperproject changes:\n'
-  git -C "$repo_root" status --short --ignore-submodules=none -- .gitmodules "$org_path"
-  git -C "$repo_root" diff --submodule=short -- .gitmodules "$org_path"
-  git -C "$repo_root" diff --cached --submodule=short -- .gitmodules "$org_path"
+  git -C "$repo_root" status --short --ignore-submodules=none -- .gitmodules "$upstream_path"
+  git -C "$repo_root" diff --submodule=short -- .gitmodules "$upstream_path"
+  git -C "$repo_root" diff --cached --submodule=short -- .gitmodules "$upstream_path"
 }
 
 command_add_all() {
@@ -121,11 +123,15 @@ command_verify() {
     exit 1
   }
 
-  local expected registered failures
+  local expected registered member_state_registered failures
   expected="$(jq -r '.repository_count' "$manifest")"
   registered="$(
     git -C "$repo_root" config -f .gitmodules --get-regexp '^submodule\..*\.path$' \
-      | wc -l | tr -d ' '
+      | awk -v prefix="$eu_path/" '$2 ~ ("^" prefix) { count++ } END { print count + 0 }'
+  )"
+  member_state_registered="$(
+    git -C "$repo_root" config -f .gitmodules --get-regexp '^submodule\..*\.path$' \
+      | awk -v prefix="$member_state_path/" '$2 ~ ("^" prefix) { count++ } END { print count + 0 }'
   )"
   failures=0
 
@@ -178,6 +184,70 @@ command_verify() {
     jq -r '.repositories[] | [.path, .url, .default_branch] | @tsv' "$manifest"
   )
 
+  while IFS= read -r path; do
+    [[ "$path" == "$member_state_path/"* ]] || continue
+
+    local actual_url actual_branch shallow update mode pinned head
+    actual_url="$(git -C "$repo_root" config -f .gitmodules --get "submodule.$path.url")"
+    actual_branch="$(git -C "$repo_root" config -f .gitmodules --get "submodule.$path.branch")"
+    shallow="$(git -C "$repo_root" config -f .gitmodules --get "submodule.$path.shallow")"
+    update="$(git -C "$repo_root" config -f .gitmodules --get "submodule.$path.update")"
+    mode="$(git -C "$repo_root" ls-files --stage -- "$path" | awk 'NR == 1 { print $1 }')"
+
+    [[ "$path" =~ ^upstream/member-states/[a-z-]+/[^/]+$ ]] || {
+      printf 'Invalid member-state path: %s\n' "$path" >&2
+      failures=1
+    }
+    [[ "$actual_url" =~ ^https://(github\.com|gitlab\.opencode\.de)/.+\.git$ ]] || {
+      printf 'Invalid member-state URL: %s (%s)\n' "$path" "$actual_url" >&2
+      failures=1
+    }
+    [[ -n "$actual_branch" ]] || {
+      printf 'Missing member-state branch: %s\n' "$path" >&2
+      failures=1
+    }
+    [[ "$shallow" == "true" ]] || {
+      printf 'Member-state submodule is not shallow: %s\n' "$path" >&2
+      failures=1
+    }
+    [[ "$update" == "checkout" ]] || {
+      printf 'Member-state update mode is not checkout: %s\n' "$path" >&2
+      failures=1
+    }
+    [[ "$mode" == "160000" ]] || {
+      printf 'Not a gitlink: %s (mode=%s)\n' "$path" "$mode" >&2
+      failures=1
+    }
+
+    if [[ -e "$repo_root/$path/.git" ]]; then
+      pinned="$(git -C "$repo_root" ls-files --stage -- "$path" | awk 'NR == 1 { print $2 }')"
+      head="$(git -C "$repo_root/$path" rev-parse HEAD)"
+      [[ "$pinned" == "$head" ]] || {
+        printf 'Checkout differs from gitlink: %s\n' "$path" >&2
+        failures=1
+      }
+      [[ -z "$(git -C "$repo_root/$path" status --porcelain)" ]] || {
+        printf 'Dirty submodule: %s\n' "$path" >&2
+        failures=1
+      }
+    else
+      printf 'Uninitialized submodule: %s\n' "$path" >&2
+      failures=1
+    fi
+  done < <(
+    git -C "$repo_root" config -f .gitmodules --get-regexp '^submodule\..*\.path$' \
+      | awk '{ print $2 }'
+  )
+
+  while IFS= read -r path; do
+    [[ "$path" == "$eu_path/"* || "$path" == "$member_state_path/"* ]] && continue
+    printf 'Unsupported upstream submodule path: %s\n' "$path" >&2
+    failures=1
+  done < <(
+    git -C "$repo_root" config -f .gitmodules --get-regexp '^submodule\..*\.path$' \
+      | awk '{ print $2 }'
+  )
+
   git -C "$repo_root" diff --check
   git -C "$repo_root" diff --cached --check
 
@@ -185,7 +255,8 @@ command_verify() {
     exit 1
   fi
 
-  printf 'Verified %s clean, initialized gitlinks.\n' "$expected"
+  printf 'Verified %s catalogued EU and %s member-state clean, initialized gitlinks.\n' \
+    "$expected" "$member_state_registered"
 }
 
 case "${1:-}" in

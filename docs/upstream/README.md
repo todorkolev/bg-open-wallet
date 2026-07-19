@@ -11,6 +11,10 @@
 >
 > **Machine-readable manifest:** [`baseline/eu-digital-identity-wallet-repositories.json`](../../baseline/eu-digital-identity-wallet-repositories.json)
 
+Конкретните реализации и прототипи от държави членки са отделни от официалния
+EC catalog и са достъпни в
+[`upstream/member-states/`](../../upstream/member-states/README.md).
+
 Всички публични repositories от организацията са включени, включително
 архивираните и fork-овете. Те са Git submodules под
 `upstream/eu-digital-identity-wallet/`: това repository пази URL и exact commit

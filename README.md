@@ -101,8 +101,9 @@ release-profile страниците по-долу.
 
 Официалните публични repositories на
 [`eu-digital-identity-wallet`](https://github.com/eu-digital-identity-wallet)
-са свързани като плитки Git submodules под
-`upstream/eu-digital-identity-wallet/`; layout-ът и правилата са в
+и конкретните публични member-state implementations/references са свързани
+като плитки Git submodules съответно под
+`upstream/eu-digital-identity-wallet/` и `upstream/member-states/`; layout-ът и правилата са в
 [`upstream/README.md`](upstream/README.md). Главното repository записва само
 URL и пинован commit за всяко upstream repository, не неговите файлове.
 

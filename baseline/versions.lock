@@ -7,7 +7,7 @@ purpose = "Observed immutable references and candidate version selections; not a
 
 [workspace]
 observed_parent_commit = "45f6b757ddeceb8061bda335a1cba91f110ed2d7"
-gitmodules_sha256 = "ffd157c92e53199f3e79f69dac7e384d789a5936867ec811f9ea14adff264326"
+gitmodules_sha256 = "c770066ac1ed26f0eaf3abf9b4b8ac9f50f8b7060ef07b3728377d4ec24b7b53"
 catalog_path = "baseline/eu-digital-identity-wallet-repositories.json"
 catalog_sha256 = "ded54c24a3ee2c48109017eb9f6f976fd645b5bd519431e9471693bf43e1e7cd"
 catalog_repository_count = 85
