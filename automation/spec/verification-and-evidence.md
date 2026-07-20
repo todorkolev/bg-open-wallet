@@ -43,15 +43,32 @@ facts must come from their declared runners.
 
 `check-completion STATE FACTS` is consequently a diagnostic pure-function
 interface. A caller can fabricate a JSON claim; a `PASS` from that command alone
-is never durable evidence and never authorizes a write. The future manager must
-load a complete canonical record set, reject duplicate evidence IDs and
-result/review/task-DoD-gate attempt tuples, validate each producer path, and
-then checkpoint the accepted state in Git.
+is never durable evidence and never authorizes a write. The checked-in
+committed-fact composer loads the complete canonical record set from one exact
+Git commit, rejects repository-wide duplicate tuples, excludes/reports stale
+attempt records, requires state-appropriate result/review/DoD records, invokes
+the readiness and execution validators and binds every consumed blob in
+deterministic provenance. Unknown extensions and records without an exact
+run/task owner are rejected. A backlog with multiple planned/historical runs is
+canonically valid but blocks reconciliation until cross-run
+snapshot/scope/readiness replay is implemented. The composer does not replay snapshot source-ref Git provenance,
+turn recorded command outputs into authenticated runner facts or checkpoint
+accepted state in Git.
 
 The checked-in activation lock still prevents a real task from becoming
 `DONE` or a run from becoming `COMPLETE`. The oracle reports whether a proposed
 transition is allowed; it is not a lifecycle state writer or qualification
 claim.
+
+The manager write boundary recomposes those committed facts under the local
+manager lock and refuses every write, checkpoint and external effect in R0.
+The separate dispatch protocol checks that a checkpoint receipt exactly binds
+the request before an adapter call, but no production checkpoint writer,
+provider adapter, candidate integrator or push implementation is present.
+Consequently a reviewed worker result is still not an integrated result.
+Recorded ancestry for an already-DONE task also cannot prove that the
+integration commit contains no additional unreviewed changes; that requires the
+future manager's reviewed merge/apply policy.
 
 `COMPLETE` requires one exact final commit and:
 

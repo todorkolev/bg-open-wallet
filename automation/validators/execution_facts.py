@@ -108,6 +108,16 @@ class _PinnedRecord:
     value: dict[str, Any]
 
 
+@dataclass(frozen=True, slots=True)
+class _ValidatedWorkerResult:
+    actual_paths: tuple[str, ...]
+    verification: Mapping[str, Mapping[str, Any]]
+    evidence_by_id: Mapping[str, Mapping[str, Any]]
+    evidence_completed: Mapping[str, tuple[datetime, int]]
+    evidence_ids: frozenset[str]
+    created_at: tuple[datetime, int]
+
+
 def _strict_json_loads(text: str, label: str) -> object:
     def reject_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
         value: dict[str, object] = {}
@@ -149,10 +159,23 @@ def _json_snapshot(label: str, value: object) -> dict[str, Any]:
     return parsed
 
 
-def _schema_validate(name: str, value: object) -> None:
+def _schema_validate(
+    name: str,
+    value: object,
+    schemas: Mapping[str, object] | None = None,
+) -> None:
     schema_path = PROJECT_ROOT / "automation/schemas" / f"{name}.schema.json"
     try:
-        schema = _strict_json_loads(schema_path.read_text(encoding="utf-8"), str(schema_path))
+        if schemas is not None:
+            if name not in schemas:
+                raise ExecutionFactsError(
+                    f"{name}: exact pinned schema is unavailable"
+                )
+            schema = schemas[name]
+        else:
+            schema = _strict_json_loads(
+                schema_path.read_text(encoding="utf-8"), str(schema_path)
+            )
         checked_json_schema.check_schema(schema)
         issues = checked_json_schema.validate(value, schema)
     except (OSError, checked_json_schema.SchemaError) as exc:
@@ -265,7 +288,11 @@ def _require_string_list(value: object, label: str, *, nonempty: bool = False) -
     return tuple(value)
 
 
-def _attempt_context(task: Mapping[str, Any]) -> AttemptContext:
+def _attempt_context(
+    task: Mapping[str, Any],
+    *,
+    allow_unchanged_candidate: bool = False,
+) -> AttemptContext:
     if task.get("schema_version") not in {3, 4} or task.get("kind") != "task":
         raise ExecutionFactsError("task: expected a schema-version 3 or 4 task envelope")
     immutable = task.get("immutable")
@@ -295,7 +322,7 @@ def _attempt_context(task: Mapping[str, Any]) -> AttemptContext:
         raise ExecutionFactsError("task: base_commit must be one full lowercase commit SHA")
     if not isinstance(candidate_commit, str) or SHA_RE.fullmatch(candidate_commit) is None:
         raise ExecutionFactsError("task: candidate_commit must be one full lowercase commit SHA")
-    if base_commit == candidate_commit:
+    if base_commit == candidate_commit and not allow_unchanged_candidate:
         raise ExecutionFactsError("task: candidate_commit must differ from base_commit")
     if state not in {"VERIFYING", "DONE"}:
         raise ExecutionFactsError(
@@ -407,6 +434,7 @@ def _git(root: Path, arguments: Sequence[str], *, allowed: set[int] | None = Non
             "GIT_OPTIONAL_LOCKS": "0",
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_NO_REPLACE_OBJECTS": "1",
+            "GIT_NO_LAZY_FETCH": "1",
             "LC_ALL": "C",
             "LANG": "C",
         }
@@ -444,6 +472,20 @@ def _validate_git_root(root: Path) -> Path:
     if reported != candidate:
         raise ExecutionFactsError(
             f"repository root must be the Git top level, got {candidate} (top level {reported})"
+        )
+    partial = _git(
+        candidate,
+        [
+            "config",
+            "--local",
+            "--get-regexp",
+            r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$",
+        ],
+        allowed={0, 1},
+    )
+    if partial.returncode == 0 and partial.stdout.strip():
+        raise ExecutionFactsError(
+            "git: partial/promisor repositories are forbidden at the execution-fact boundary"
         )
     return candidate
 
@@ -503,7 +545,13 @@ def _tree_entries(root: Path, commit: str) -> dict[str, tuple[str, str]]:
     return entries
 
 
-def _validate_git_facts(root: Path, context: AttemptContext, claimed_paths: Sequence[str]) -> tuple[str, ...]:
+def _validate_git_facts(
+    root: Path,
+    context: AttemptContext,
+    claimed_paths: Sequence[str],
+    *,
+    require_changes: bool = True,
+) -> tuple[str, ...]:
     _require_commit(root, context.base_commit, "base_commit")
     _require_commit(root, context.candidate_commit, "candidate_commit")
     ancestry = _git(
@@ -517,7 +565,7 @@ def _validate_git_facts(root: Path, context: AttemptContext, claimed_paths: Sequ
         )
 
     actual_paths = _changed_paths(root, context.base_commit, context.candidate_commit)
-    if not actual_paths:
+    if not actual_paths and require_changes:
         raise ExecutionFactsError("git: candidate has no changes relative to the exact base")
     if tuple(claimed_paths) != actual_paths:
         raise ExecutionFactsError(
@@ -604,11 +652,26 @@ def _validate_evidence(
     root: Path,
     evidence: Sequence[Mapping[str, Any]],
     context: AttemptContext,
+    *,
+    allow_empty: bool = False,
+    allowed_subject_commits: set[str] | None = None,
+    schemas: Mapping[str, object] | None = None,
 ) -> tuple[dict[str, Mapping[str, Any]], dict[str, tuple[datetime, int]]]:
+    default_subject_only = allowed_subject_commits is None
+    allowed_subjects = (
+        {context.candidate_commit}
+        if allowed_subject_commits is None
+        else set(allowed_subject_commits)
+    )
+    if not allowed_subjects or any(
+        not isinstance(subject, str) or SHA_RE.fullmatch(subject) is None
+        for subject in allowed_subjects
+    ):
+        raise ExecutionFactsError("evidence: allowed subject commit set is invalid")
     by_id: dict[str, Mapping[str, Any]] = {}
     completed: dict[str, tuple[datetime, int]] = {}
     for index, record in enumerate(evidence):
-        _schema_validate("evidence", record)
+        _schema_validate("evidence", record, schemas)
         label = f"evidence[{index}]"
         _validate_bindings(label, record, context)
         record_id = record.get("record_id")
@@ -616,9 +679,15 @@ def _validate_evidence(
             raise ExecutionFactsError(f"{label}: invalid evidence record_id")
         if record_id in by_id:
             raise ExecutionFactsError(f"evidence: duplicate record_id {record_id}")
-        if record.get("subject_commit") != context.candidate_commit:
+        subject_commit = record.get("subject_commit")
+        if subject_commit not in allowed_subjects:
             raise ExecutionFactsError(
-                f"{label}.subject_commit is not the exact candidate_commit"
+                f"{label}.subject_commit is not "
+                + (
+                    "the exact candidate_commit"
+                    if default_subject_only
+                    else "an exact accepted subject commit"
+                )
             )
         if not _valid_command(record.get("command")):
             raise ExecutionFactsError(f"{label}.command is not canonical")
@@ -627,9 +696,10 @@ def _validate_evidence(
             raise ExecutionFactsError(f"{label}.working_directory is not canonical")
         if working_directory != ".":
             assert isinstance(working_directory, str)
+            assert isinstance(subject_commit, str)
             tree_type = _git(
                 root,
-                ["cat-file", "-t", f"{context.candidate_commit}:{working_directory}"],
+                ["cat-file", "-t", f"{subject_commit}:{working_directory}"],
                 allowed={0, 1, 128},
             )
             if tree_type.returncode != 0 or tree_type.stdout.strip() != b"tree":
@@ -652,9 +722,146 @@ def _validate_evidence(
             raise ExecutionFactsError(f"{label}: completed_at precedes started_at")
         by_id[record_id] = record
         completed[record_id] = ended
-    if not by_id:
+    if not by_id and not allow_empty:
         raise ExecutionFactsError("evidence: at least one exact command record is required")
     return by_id, completed
+
+
+def validate_task_dod_facts(
+    *,
+    repo: Path,
+    task: Mapping[str, Any],
+    gates: Sequence[Mapping[str, Any]],
+    evidence: Sequence[Mapping[str, Any]],
+    schemas: Mapping[str, object] | None = None,
+) -> dict[str, Any]:
+    """Validate exact green task-level DoD gates and their command evidence.
+
+    Gate-only evidence must receive the same semantic checks as worker/reviewer
+    evidence.  The accepted subject set is derived from the current DONE task;
+    callers cannot widen it.  This report authenticates neither evaluator nor
+    command execution and cannot authorize a state mutation.
+    """
+
+    task = _json_snapshot("task", task)
+    gates = [
+        _json_snapshot(f"task_done_gate[{index}]", gate)
+        for index, gate in enumerate(tuple(gates))
+    ]
+    evidence = [
+        _json_snapshot(f"evidence[{index}]", record)
+        for index, record in enumerate(tuple(evidence))
+    ]
+    root = _validate_git_root(repo)
+    context = _attempt_context(task)
+    if context.state != "DONE":
+        raise ExecutionFactsError("task DoD facts require the exact current DONE attempt")
+    immutable = task.get("immutable", {})
+    execution = task.get("execution", {})
+    applicable = _require_string_list(
+        immutable.get("applicable_dod_ids"),
+        "task.immutable.applicable_dod_ids",
+        nonempty=True,
+    )
+    integration = execution.get("integration_commit")
+    if not isinstance(integration, str) or SHA_RE.fullmatch(integration) is None:
+        raise ExecutionFactsError("task DoD facts require an exact integration_commit")
+    _require_commit(root, integration, "integration_commit")
+    ancestry = _git(
+        root,
+        ["merge-base", "--is-ancestor", context.candidate_commit, integration],
+        allowed={0, 1},
+    )
+    if ancestry.returncode != 0:
+        raise ExecutionFactsError(
+            "task DoD integration_commit does not descend from candidate_commit"
+        )
+    accepted_subjects = {context.candidate_commit, integration}
+
+    by_id, completed = _validate_evidence(
+        root,
+        evidence,
+        context,
+        allowed_subject_commits=accepted_subjects,
+        schemas=schemas,
+    )
+    gates_by_id: dict[str, Mapping[str, Any]] = {}
+    referenced_evidence: set[str] = set()
+    for index, gate in enumerate(gates):
+        _schema_validate("task-done-gate", gate, schemas)
+        label = f"task_done_gate[{index}]"
+        _validate_bindings(label, gate, context)
+        gate_id = gate.get("gate_id")
+        if not isinstance(gate_id, str) or gate_id not in applicable:
+            raise ExecutionFactsError(f"{label}.gate_id is not frozen for the task")
+        if gate_id in gates_by_id:
+            raise ExecutionFactsError(f"task DoD facts duplicate gate_id {gate_id}")
+        if gate.get("status") != "PASS":
+            raise ExecutionFactsError(f"task DoD gate {gate_id} is not PASS")
+        subject = gate.get("subject_commit")
+        if subject not in accepted_subjects:
+            raise ExecutionFactsError(
+                f"task DoD gate {gate_id} subject is not the accepted candidate/integration"
+            )
+        if not _valid_command(gate.get("evaluated_by")):
+            raise ExecutionFactsError(f"task DoD gate {gate_id} evaluated_by is not canonical")
+        evaluated_at = _timestamp(
+            gate.get("evaluated_at"), f"task DoD gate {gate_id}.evaluated_at"
+        )
+        evidence_ids = set(
+            _require_string_list(
+                gate.get("evidence_ids"),
+                f"task DoD gate {gate_id}.evidence_ids",
+                nonempty=True,
+            )
+        )
+        missing = sorted(evidence_ids - set(by_id))
+        if missing:
+            raise ExecutionFactsError(
+                f"task DoD gate {gate_id} references missing evidence: "
+                + ", ".join(missing)
+            )
+        for record_id in evidence_ids:
+            record = by_id[record_id]
+            if record.get("subject_commit") != subject or record.get("exit_code") != 0:
+                raise ExecutionFactsError(
+                    f"task DoD evidence {record_id} is not green and bound to gate {gate_id}"
+                )
+            if completed[record_id] > evaluated_at:
+                raise ExecutionFactsError(
+                    f"task DoD gate {gate_id} was evaluated before evidence {record_id} completed"
+                )
+        referenced_evidence.update(evidence_ids)
+        gates_by_id[gate_id] = gate
+
+    if set(gates_by_id) != set(applicable):
+        missing = sorted(set(applicable) - set(gates_by_id))
+        extra = sorted(set(gates_by_id) - set(applicable))
+        raise ExecutionFactsError(
+            "task DoD gate set differs from the frozen applicable set: "
+            f"missing={missing!r}, extra={extra!r}"
+        )
+    unreferenced = sorted(set(by_id) - referenced_evidence)
+    if unreferenced:
+        raise ExecutionFactsError(
+            "unreferenced evidence records are not part of the exact task DoD fact set: "
+            + ", ".join(unreferenced)
+        )
+    return {
+        "status": "TASK_DOD_FACTS_OK",
+        "run_id": context.run_id,
+        "task_id": context.task_id,
+        "attempt": context.attempt,
+        "attempt_id": context.attempt_id,
+        "candidate_commit": context.candidate_commit,
+        "integration_commit": integration,
+        "gate_ids": sorted(gates_by_id),
+        "evidence_record_ids": sorted(referenced_evidence),
+        "producer_identity_authenticated": False,
+        "command_execution_authenticated": False,
+        "state_mutation_authorized": False,
+        "writes_performed": False,
+    }
 
 
 def _validate_claim_evidence(
@@ -663,8 +870,16 @@ def _validate_claim_evidence(
     verification: Mapping[str, Mapping[str, Any]],
     evidence_by_id: Mapping[str, Mapping[str, Any]],
     allowed_producers: set[str],
+    *,
+    require_nonempty: bool = True,
 ) -> set[str]:
-    evidence_ids = set(_require_string_list(claim.get("evidence"), f"{label}.evidence", nonempty=True))
+    evidence_ids = set(
+        _require_string_list(
+            claim.get("evidence"),
+            f"{label}.evidence",
+            nonempty=require_nonempty,
+        )
+    )
     missing = sorted(evidence_ids - set(evidence_by_id))
     if missing:
         raise ExecutionFactsError(f"{label}: references missing evidence: {', '.join(missing)}")
@@ -695,43 +910,23 @@ def _validate_claim_evidence(
     return evidence_ids
 
 
-def validate_execution_facts(
+def _validate_worker_result(
     *,
-    repo: Path,
-    task: Mapping[str, Any],
+    root: Path,
+    context: AttemptContext,
     result: Mapping[str, Any],
-    review: Mapping[str, Any],
     evidence: Sequence[Mapping[str, Any]],
-) -> dict[str, Any]:
-    """Validate one exact candidate fact set without changing any state."""
+    reject_unreferenced_evidence: bool,
+    schemas: Mapping[str, object] | None = None,
+) -> _ValidatedWorkerResult:
+    """Replay the exact current worker result without requiring a review."""
 
-    task = _json_snapshot("task", task)
-    result = _json_snapshot("result", result)
-    review = _json_snapshot("review", review)
-    evidence = [
-        _json_snapshot(f"evidence[{index}]", record)
-        for index, record in enumerate(tuple(evidence))
-    ]
-    root = _validate_git_root(repo)
-    context = _attempt_context(task)
-    _schema_validate("result", result)
-    _schema_validate("review", review)
+    _schema_validate("result", result, schemas)
     _validate_bindings("result", result, context)
-    _validate_bindings("review", review, context)
-
     if result.get("requested_outcome") != "READY_FOR_REVIEW" or result.get("blocker") is not None:
         raise ExecutionFactsError(
-            "result: a reviewed candidate requires READY_FOR_REVIEW and blocker null"
+            "result: candidate validation requires READY_FOR_REVIEW and blocker null"
         )
-    if review.get("reviewer_role") != context.reviewer_role:
-        raise ExecutionFactsError("review.reviewer_role differs from the frozen task contract")
-    task_verdict = task.get("execution", {}).get("review_verdict")
-    if task_verdict is not None and task_verdict != review.get("verdict"):
-        raise ExecutionFactsError("review.verdict differs from the recorded current-task verdict")
-    if review.get("verdict") == "PASS" and review.get("findings"):
-        raise ExecutionFactsError("review: PASS must not retain findings")
-    if review.get("verdict") == "REWORK" and not review.get("findings"):
-        raise ExecutionFactsError("review: REWORK requires at least one actionable finding")
 
     claimed_paths = _require_string_list(
         result.get("changed_paths"), "result.changed_paths", nonempty=True
@@ -744,25 +939,19 @@ def validate_execution_facts(
     actual_paths = _validate_git_facts(root, context, claimed_paths)
 
     result_verification = _verification_map("result", result.get("verification"))
-    review_verification = _verification_map("review", review.get("verification"))
-    required_commands = set(context.verification_commands)
-    for label, verification in (
-        ("result", result_verification),
-        ("review", review_verification),
-    ):
-        missing_commands = sorted(required_commands - set(verification))
-        if missing_commands:
-            raise ExecutionFactsError(
-                f"{label}: missing frozen verification command(s): {', '.join(missing_commands)}"
-            )
+    missing_commands = sorted(set(context.verification_commands) - set(result_verification))
+    if missing_commands:
+        raise ExecutionFactsError(
+            "result: missing frozen verification command(s): " + ", ".join(missing_commands)
+        )
     if any(entry.get("exit_code") != 0 for entry in result_verification.values()):
-        raise ExecutionFactsError("result: READY_FOR_REVIEW requires every verification claim to pass")
-    if review.get("verdict") == "PASS" and any(
-        entry.get("exit_code") != 0 for entry in review_verification.values()
-    ):
-        raise ExecutionFactsError("review: PASS requires every verification claim to pass")
+        raise ExecutionFactsError(
+            "result: READY_FOR_REVIEW requires every verification claim to pass"
+        )
 
-    evidence_by_id, evidence_completed = _validate_evidence(root, evidence, context)
+    evidence_by_id, evidence_completed = _validate_evidence(
+        root, evidence, context, schemas=schemas
+    )
     result_ids = _validate_claim_evidence(
         "result",
         result,
@@ -770,6 +959,257 @@ def validate_execution_facts(
         evidence_by_id,
         {"worker", "validator", "external-runner"},
     )
+    if reject_unreferenced_evidence:
+        extra = sorted(set(evidence_by_id) - result_ids)
+        if extra:
+            raise ExecutionFactsError(
+                "unreferenced evidence records are not part of the exact worker result fact set: "
+                + ", ".join(extra)
+            )
+
+    result_created = _timestamp(result.get("created_at"), "result.created_at")
+    if any(evidence_completed[record_id] > result_created for record_id in result_ids):
+        raise ExecutionFactsError("result.created_at precedes completion of its evidence")
+
+    return _ValidatedWorkerResult(
+        actual_paths=actual_paths,
+        verification=result_verification,
+        evidence_by_id=evidence_by_id,
+        evidence_completed=evidence_completed,
+        evidence_ids=frozenset(result_ids),
+        created_at=result_created,
+    )
+
+
+def validate_worker_result_facts(
+    *,
+    repo: Path,
+    task: Mapping[str, Any],
+    result: Mapping[str, Any],
+    evidence: Sequence[Mapping[str, Any]],
+    schemas: Mapping[str, object] | None = None,
+) -> dict[str, Any]:
+    """Validate one exact current worker result without review or state writes.
+
+    The caller must supply only the evidence records referenced by the worker
+    result.  This boundary authenticates neither command execution nor producer
+    identity and therefore cannot authorize a lifecycle mutation.
+    """
+
+    task = _json_snapshot("task", task)
+    result = _json_snapshot("result", result)
+    evidence = [
+        _json_snapshot(f"evidence[{index}]", record)
+        for index, record in enumerate(tuple(evidence))
+    ]
+    root = _validate_git_root(repo)
+    context = _attempt_context(task)
+    validated = _validate_worker_result(
+        root=root,
+        context=context,
+        result=result,
+        evidence=evidence,
+        reject_unreferenced_evidence=True,
+        schemas=schemas,
+    )
+
+    return {
+        "status": "WORKER_RESULT_FACTS_OK",
+        "activation_authorized": False,
+        "state_mutation_authorized": False,
+        "writes_performed": False,
+        "command_execution_authenticated": False,
+        "producer_identity_authenticated": False,
+        "durable_fact_composition_authorized": False,
+        "independent_review_validated": False,
+        "run_id": context.run_id,
+        "task_id": context.task_id,
+        "attempt": context.attempt,
+        "attempt_id": context.attempt_id,
+        "task_contract_digest": context.task_contract_digest,
+        "spec_snapshot_digest": context.spec_snapshot_digest,
+        "scope_kind": context.scope_kind,
+        "scope_digest": context.scope_digest,
+        "base_commit": context.base_commit,
+        "candidate_commit": context.candidate_commit,
+        "changed_paths": list(validated.actual_paths),
+        "requested_outcome": result.get("requested_outcome"),
+        "evidence_record_ids": sorted(validated.evidence_ids),
+    }
+
+
+def validate_blocking_result_facts(
+    *,
+    repo: Path,
+    task: Mapping[str, Any],
+    result: Mapping[str, Any],
+    evidence: Sequence[Mapping[str, Any]],
+    schemas: Mapping[str, object] | None = None,
+) -> dict[str, Any]:
+    """Validate one exact worker-reported blocker without accepting a candidate.
+
+    A blocking result may contain no changes and may report only the subset of
+    frozen verification commands reached before the blocker. Any recorded Git
+    changes, command claims and evidence are nevertheless checked exactly.
+    The report is diagnostic and grants no mutation or activation authority.
+    """
+
+    task = _json_snapshot("task", task)
+    result = _json_snapshot("result", result)
+    evidence = [
+        _json_snapshot(f"evidence[{index}]", record)
+        for index, record in enumerate(tuple(evidence))
+    ]
+    root = _validate_git_root(repo)
+    context = _attempt_context(task, allow_unchanged_candidate=True)
+    _schema_validate("result", result, schemas)
+    _validate_bindings("result", result, context)
+    blocker = result.get("blocker")
+    if result.get("requested_outcome") != "BLOCKED" or not isinstance(
+        blocker, Mapping
+    ):
+        raise ExecutionFactsError(
+            "result: blocking validation requires BLOCKED and exact blocker details"
+        )
+    if any(
+        not isinstance(blocker.get(field), str)
+        or not str(blocker.get(field)).strip()
+        or blocker.get(field) != str(blocker.get(field)).strip()
+        for field in ("class", "details")
+    ):
+        raise ExecutionFactsError("result.blocker class/details must be non-blank")
+
+    claimed_paths = _require_string_list(result.get("changed_paths"), "result.changed_paths")
+    for path in claimed_paths:
+        if _canonical_repo_path(path) is None:
+            raise ExecutionFactsError(
+                f"result.changed_paths contains invalid path {path!r}"
+            )
+    if tuple(sorted(claimed_paths)) != claimed_paths:
+        raise ExecutionFactsError("result.changed_paths must be sorted lexicographically")
+    actual_paths = _validate_git_facts(
+        root,
+        context,
+        claimed_paths,
+        require_changes=False,
+    )
+
+    verification = _verification_map("result", result.get("verification"))
+    unexpected_commands = sorted(
+        set(verification) - set(context.verification_commands)
+    )
+    if unexpected_commands:
+        raise ExecutionFactsError(
+            "result: blocking result contains command(s) outside the frozen task: "
+            + ", ".join(unexpected_commands)
+        )
+    evidence_by_id, evidence_completed = _validate_evidence(
+        root,
+        evidence,
+        context,
+        allow_empty=True,
+        schemas=schemas,
+    )
+    evidence_ids = _validate_claim_evidence(
+        "result",
+        result,
+        verification,
+        evidence_by_id,
+        {"worker", "validator", "external-runner"},
+        require_nonempty=False,
+    )
+    extra = sorted(set(evidence_by_id) - evidence_ids)
+    if extra:
+        raise ExecutionFactsError(
+            "unreferenced evidence records are not part of the exact blocking result: "
+            + ", ".join(extra)
+        )
+    created_at = _timestamp(result.get("created_at"), "result.created_at")
+    if any(evidence_completed[record_id] > created_at for record_id in evidence_ids):
+        raise ExecutionFactsError("result.created_at precedes completion of its evidence")
+
+    return {
+        "status": "BLOCKING_RESULT_FACTS_OK",
+        "activation_authorized": False,
+        "state_mutation_authorized": False,
+        "writes_performed": False,
+        "command_execution_authenticated": False,
+        "producer_identity_authenticated": False,
+        "durable_fact_composition_authorized": False,
+        "independent_review_validated": False,
+        "run_id": context.run_id,
+        "task_id": context.task_id,
+        "attempt": context.attempt,
+        "attempt_id": context.attempt_id,
+        "task_contract_digest": context.task_contract_digest,
+        "spec_snapshot_digest": context.spec_snapshot_digest,
+        "scope_kind": context.scope_kind,
+        "scope_digest": context.scope_digest,
+        "base_commit": context.base_commit,
+        "candidate_commit": context.candidate_commit,
+        "changed_paths": list(actual_paths),
+        "requested_outcome": "BLOCKED",
+        "blocker_class": blocker.get("class"),
+        "evidence_record_ids": sorted(evidence_ids),
+    }
+
+
+def validate_execution_facts(
+    *,
+    repo: Path,
+    task: Mapping[str, Any],
+    result: Mapping[str, Any],
+    review: Mapping[str, Any],
+    evidence: Sequence[Mapping[str, Any]],
+    schemas: Mapping[str, object] | None = None,
+) -> dict[str, Any]:
+    """Validate one exact candidate fact set without changing any state."""
+
+    task = _json_snapshot("task", task)
+    result = _json_snapshot("result", result)
+    review = _json_snapshot("review", review)
+    evidence = [
+        _json_snapshot(f"evidence[{index}]", record)
+        for index, record in enumerate(tuple(evidence))
+    ]
+    root = _validate_git_root(repo)
+    context = _attempt_context(task)
+    validated_result = _validate_worker_result(
+        root=root,
+        context=context,
+        result=result,
+        evidence=evidence,
+        reject_unreferenced_evidence=False,
+        schemas=schemas,
+    )
+    _schema_validate("review", review, schemas)
+    _validate_bindings("review", review, context)
+
+    if review.get("reviewer_role") != context.reviewer_role:
+        raise ExecutionFactsError("review.reviewer_role differs from the frozen task contract")
+    task_verdict = task.get("execution", {}).get("review_verdict")
+    if task_verdict is not None and task_verdict != review.get("verdict"):
+        raise ExecutionFactsError("review.verdict differs from the recorded current-task verdict")
+    if review.get("verdict") == "PASS" and review.get("findings"):
+        raise ExecutionFactsError("review: PASS must not retain findings")
+    if review.get("verdict") == "REWORK" and not review.get("findings"):
+        raise ExecutionFactsError("review: REWORK requires at least one actionable finding")
+
+    review_verification = _verification_map("review", review.get("verification"))
+    required_commands = set(context.verification_commands)
+    missing_commands = sorted(required_commands - set(review_verification))
+    if missing_commands:
+        raise ExecutionFactsError(
+            "review: missing frozen verification command(s): " + ", ".join(missing_commands)
+        )
+    if review.get("verdict") == "PASS" and any(
+        entry.get("exit_code") != 0 for entry in review_verification.values()
+    ):
+        raise ExecutionFactsError("review: PASS requires every verification claim to pass")
+
+    evidence_by_id = validated_result.evidence_by_id
+    evidence_completed = validated_result.evidence_completed
+    result_ids = set(validated_result.evidence_ids)
     review_ids = _validate_claim_evidence(
         "review",
         review,
@@ -789,7 +1229,7 @@ def validate_execution_facts(
             "unreferenced evidence records are not part of the exact fact set: " + ", ".join(extra)
         )
 
-    result_created = _timestamp(result.get("created_at"), "result.created_at")
+    result_created = validated_result.created_at
     reviewed_at = _timestamp(review.get("reviewed_at"), "review.reviewed_at")
     if reviewed_at < result_created:
         raise ExecutionFactsError("review.reviewed_at precedes result.created_at")
@@ -808,6 +1248,7 @@ def validate_execution_facts(
     return {
         "status": "EXECUTION_FACTS_OK",
         "activation_authorized": False,
+        "state_mutation_authorized": False,
         "writes_performed": False,
         "command_execution_authenticated": False,
         "producer_identity_authenticated": False,
@@ -822,7 +1263,7 @@ def validate_execution_facts(
         "scope_digest": context.scope_digest,
         "base_commit": context.base_commit,
         "candidate_commit": context.candidate_commit,
-        "changed_paths": list(actual_paths),
+        "changed_paths": list(validated_result.actual_paths),
         "review_verdict": review.get("verdict"),
         "evidence_record_ids": sorted(referenced),
     }

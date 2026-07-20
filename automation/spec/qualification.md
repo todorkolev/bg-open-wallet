@@ -21,12 +21,17 @@ termination, stale results, overlapping paths, spec contradiction, Git/model
 outage, candidate recovery, clean replay and completion-oracle failure on every
 injected residual defect.
 
-The checked-in deterministic qualification corpus currently exercises those
-control-plane decisions over synthetic fact bundles, including rejection of a
-false `COMPLETE`. That proves the pure validators' expected behavior only. It
-does not exercise a real Codex/Claude process, container, worktree dispatcher,
-restart path, credential boundary or product toolchain and therefore earns no
-qualification level.
+The checked-in deterministic qualification corpus and manager-core simulations
+exercise those control-plane decisions in temporary repositories, including
+duplicate-manager, interruption, stale/forged/out-of-scope/missing-evidence,
+an actual temporary-local-remote checkpoint push before an injected dispatch
+crash, local-bare push/clone/ref recovery simulation and false-`COMPLETE`
+rejection. That proves the pure validators and provider-neutral boundaries'
+expected behavior only. Fake adapters do not exercise a real Codex/Claude
+process, container, worktree dispatcher, restart path, credential boundary or
+product toolchain. The local-bare report explicitly leaves durable remote
+object verification false; a temporary local remote is not off-container recovery.
+These tests therefore earn no qualification level.
 
 ## Activation guard
 
@@ -36,8 +41,11 @@ pushed manifest, frozen task/readiness set, exact expiring human authorization,
 a selected/pinned agent runtime and current qualification evidence. Git
 ancestry/diff/path enforcement, result/review/evidence binding, readiness and
 completion evaluation now exist as read-only controls; they do not provide the
-missing trusted record/fact composition, manager mutation, dispatch/recovery
-runtime or measured end-to-end evidence.
+missing authenticated producer/runner facts, manager mutation/checkpoint/push,
+production provider dispatch/integration/relaunch runtime or measured
+end-to-end evidence. The committed-fact composer, local lock/atomic primitive,
+provider-neutral dispatch protocol and read-only recovery planner do not close
+those gaps.
 
 The current state remains `UNQUALIFIED`, `UNSELECTED` and `LOCKED`. The R0
 validator therefore rejects every run state after `PLANNED` and every task

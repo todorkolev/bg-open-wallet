@@ -33,3 +33,10 @@ Provider adapters may render the role text but may not change these rights.
 The manager is intentionally not a native spawnable subagent. Codex or Claude
 main session assumes it only through the `manage-campaign` skill after a valid
 run is activated.
+
+The checked-in provider-neutral manager package does not confer that role or
+activate the skill. It composes committed facts, evaluates proposals, exposes a
+checkpoint-before-invocation protocol and produces read-only reconciliation
+plans, but its write attempt is hard-blocked. A local manager lock prevents a
+second cooperating process from entering that boundary; it does not
+authenticate the holder, select a provider or grant `AE-AUTH-001` authority.

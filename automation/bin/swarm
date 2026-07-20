@@ -22,6 +22,10 @@ usage() {
   echo "       automation/bin/swarm check-completion STATE_JSON FACTS_JSON" >&2
   echo "       automation/bin/swarm check-activation AUTHORIZATION_JSON RUN_MD [--repo REPO]" >&2
   echo "       automation/bin/swarm preflight RUN_ID" >&2
+  echo "       automation/bin/swarm manager-compose RUN_ID [--repo REPO] [--commit HEAD_OR_FULL_SHA]" >&2
+  echo "       automation/bin/swarm manager-reconcile RUN_ID [--repo REPO] [--commit HEAD_OR_FULL_SHA]" >&2
+  echo "       automation/bin/swarm manager-step RUN_ID [--repo REPO]" >&2
+  echo "       automation/bin/swarm manager-recover RUN_ID --campaign-branch BRANCH [--remote REMOTE] [--repo REPO]" >&2
   exit 2
 }
 
@@ -121,6 +125,26 @@ case "$command_name" in
     [ "$#" -eq 2 ] || usage
     cd "$repo_root"
     exec python3 "$automation_dir/validators/preflight.py" "$2"
+    ;;
+  manager-compose)
+    shift
+    cd "$repo_root"
+    exec python3 -m automation.manager.cli compose "$@"
+    ;;
+  manager-reconcile)
+    shift
+    cd "$repo_root"
+    exec python3 -m automation.manager.cli reconcile "$@"
+    ;;
+  manager-step)
+    shift
+    cd "$repo_root"
+    exec python3 -m automation.manager.cli step "$@"
+    ;;
+  manager-recover)
+    shift
+    cd "$repo_root"
+    exec python3 -m automation.manager.cli recover "$@"
     ;;
   *)
     usage

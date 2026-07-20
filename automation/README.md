@@ -31,6 +31,7 @@ remain owned by their existing canonical documents.
 | [`roles/`](roles/README.md) | provider-neutral role prompts, written once | hand-maintained canonical source |
 | [`skills/`](skills/README.md) | reusable manager/worker/reviewer procedures | hand-maintained canonical source |
 | [`providers/`](providers/README.md) | deterministic mapping to native agent formats | hand-maintained configuration |
+| [`manager/`](manager/README.md) | provider-neutral committed-fact, locked-state, dispatch and read-only recovery core | fail-closed implementation; no provider or activation policy |
 | [`schemas/`](schemas/README.md) | task, run, readiness, result, review, evidence and DoD-gate contracts | versioned automation-consumer policy |
 | [`templates/`](templates/README.md) | inactive examples for new task/run records | copied only by an authorized manager/human |
 | [`generators/`](generators/README.md) | renders native agent definitions | deterministic tooling |
@@ -70,6 +71,13 @@ automation/bin/swarm verify-bootstrap-plan PLAN_DIGEST_OR_JSON
 automation/bin/swarm compile-bootstrap-scope SNAPSHOT_JSON PLAN_JSON
 automation/bin/swarm export-bootstrap-scope SNAPSHOT_JSON PLAN_JSON
 automation/bin/swarm verify-bootstrap-scope SCOPE_DIGEST_OR_JSON
+automation/bin/swarm manager-compose RUN_ID [--repo REPO] \
+  [--commit HEAD_OR_FULL_SHA]
+automation/bin/swarm manager-reconcile RUN_ID [--repo REPO] \
+  [--commit HEAD_OR_FULL_SHA]
+automation/bin/swarm manager-step RUN_ID [--repo REPO]
+automation/bin/swarm manager-recover RUN_ID --campaign-branch BRANCH \
+  [--remote REMOTE] [--repo REPO]
 automation/bin/swarm preflight BGOW-RUN-001
 automation/bin/swarm check-readiness --task TASK --snapshot SNAPSHOT \
   --scope SCOPE --record RECORD [--peer-task TASK ...]
@@ -89,9 +97,14 @@ digest bindings. Exact Git-source snapshot/scope replay is performed by
 activates a run. The checked-in lock deliberately permits
 only `PLANNED` runs and `PLANNED`/`BLOCKED` tasks even though the deterministic
 readiness, Git-fact, record-binding, lifecycle and completion checks now exist.
-Runtime selection, environment qualification, manager mutation/dispatch,
-trusted durable fact composition and a successful supervised end-to-end pilot
-remain absent.
+The provider-neutral [manager core](manager/README.md) can compose exact
+committed facts with BOOTSTRAP-plan/scope/readiness replay, evaluate proposals,
+enforce one local lock, bind
+checkpoint-before-invocation receipts and produce read-only reconciliation and
+recovery plans. It does not implement the production checkpoint writer,
+provider invocation, integration/push/relaunch or authenticated state mutation.
+Runtime selection, environment qualification and a successful supervised
+end-to-end pilot remain absent.
 
 The boundary commands are read-only except for the explicit content-addressed
 `export-scope`, `store-bootstrap-plan` and `export-bootstrap-scope` operations:
@@ -119,6 +132,17 @@ The boundary commands are read-only except for the explicit content-addressed
   `check-completion` and `check-activation` expose the corresponding
   deterministic validators without changing Markdown, Git refs or lifecycle
   state.
+
+The `manager-compose` and `manager-reconcile` commands read one exact committed
+state and report deterministic provenance/recovery actions. `manager-recover`
+is deliberately limited to a configured canonical local-bare ref and reports
+`LOCAL_BARE_REF_SIMULATION`; it neither verifies durable remote object storage
+nor permits network/helper transports. R0-forbidden states and unsupported
+cross-run semantic replay report `BLOCKED`; `manager-compose` still emits the
+diagnostic composition but exits non-zero for either condition. `manager-step` recomposes under the
+OS-held manager lock and exits non-zero with `BLOCKED`; it never writes state,
+creates a checkpoint or performs an external effect in R0. These reports are
+diagnostics, not mutation, activation or qualification authority.
 
 A successful `preflight` reports `PREFLIGHT_OK` with
 `activation_authorized: false`. It neither writes state nor creates a

@@ -212,6 +212,38 @@ class ExecutionFactsTests(unittest.TestCase):
             evidence=self.evidence,
         )
 
+    def validate_worker_result(self, evidence: list[dict] | None = None) -> dict:
+        return execution_facts.validate_worker_result_facts(
+            repo=self.repo,
+            task=self.task,
+            result=self.result,
+            evidence=[self.evidence[0]] if evidence is None else evidence,
+        )
+
+    def validate_blocking_result(self, evidence: list[dict] | None = None) -> dict:
+        return execution_facts.validate_blocking_result_facts(
+            repo=self.repo,
+            task=self.task,
+            result=self.result,
+            evidence=[] if evidence is None else evidence,
+        )
+
+    def prepare_no_change_blocker(self) -> None:
+        self.task["execution"]["candidate_commit"] = self.base
+        self.result.update(
+            {
+                "candidate_commit": self.base,
+                "changed_paths": [],
+                "verification": [],
+                "evidence": [],
+                "requested_outcome": "BLOCKED",
+                "blocker": {
+                    "class": "environment",
+                    "details": "required tool is unavailable",
+                },
+            }
+        )
+
     def write_fact_files(self) -> tuple[Path, Path, Path, list[str]]:
         facts = self.repo / ".qualification-facts"
         facts.mkdir()
@@ -245,6 +277,178 @@ class ExecutionFactsTests(unittest.TestCase):
         self.assertFalse(summary["activation_authorized"])
         self.assertFalse(summary["writes_performed"])
         self.assertEqual(before, after)
+
+    def test_worker_result_boundary_passes_without_independent_review(self) -> None:
+        before = self.git("status", "--porcelain=v1", "--untracked-files=all")
+
+        summary = self.validate_worker_result()
+
+        self.assertEqual(summary["status"], "WORKER_RESULT_FACTS_OK")
+        self.assertEqual(summary["attempt_id"], ATTEMPT_ID)
+        self.assertEqual(summary["candidate_commit"], self.candidate)
+        self.assertEqual(summary["evidence_record_ids"], ["BGOW-EVIDENCE-001"])
+        self.assertFalse(summary["independent_review_validated"])
+        self.assertFalse(summary["durable_fact_composition_authorized"])
+        self.assertFalse(summary["writes_performed"])
+        self.assertEqual(
+            before,
+            self.git("status", "--porcelain=v1", "--untracked-files=all"),
+        )
+
+    def test_explicit_pinned_schema_set_cannot_fall_back_to_checkout(self) -> None:
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "exact pinned schema is unavailable",
+        ):
+            execution_facts.validate_worker_result_facts(
+                repo=self.repo,
+                task=self.task,
+                result=self.result,
+                evidence=[self.evidence[0]],
+                schemas={},
+            )
+
+    def test_partial_promisor_repository_is_rejected_before_fact_queries(self) -> None:
+        self.git("config", "extensions.partialClone", "origin")
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "partial/promisor repositories are forbidden",
+        ):
+            self.validate()
+
+    def test_worker_result_boundary_rejects_stale_attempt_binding(self) -> None:
+        self.result["attempt"] = 2
+        self.result["attempt_id"] = f"{RUN_ID}/{TASK_ID}/2"
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "result.attempt is not bound to the exact current attempt",
+        ):
+            self.validate_worker_result()
+
+    def test_worker_result_boundary_rejects_forged_git_diff(self) -> None:
+        self.result["changed_paths"] = ["components/example/forged.txt"]
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "does not exactly equal the sorted Git diff",
+        ):
+            self.validate_worker_result()
+
+    def test_worker_result_boundary_rejects_missing_frozen_command(self) -> None:
+        self.result["verification"] = []
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "missing frozen verification command",
+        ):
+            self.validate_worker_result()
+
+    def test_worker_result_boundary_rejects_nonpassing_ready_result(self) -> None:
+        self.result["verification"][0]["exit_code"] = 1
+        self.evidence[0]["exit_code"] = 1
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "READY_FOR_REVIEW requires every verification claim to pass",
+        ):
+            self.validate_worker_result()
+
+    def test_worker_result_boundary_rejects_missing_and_extra_evidence(self) -> None:
+        with self.subTest(case="missing"):
+            with self.assertRaisesRegex(
+                execution_facts.ExecutionFactsError,
+                "at least one exact command record is required",
+            ):
+                self.validate_worker_result([])
+
+        with self.subTest(case="extra-reviewer-record"):
+            with self.assertRaisesRegex(
+                execution_facts.ExecutionFactsError,
+                "not part of the exact worker result fact set",
+            ):
+                self.validate_worker_result(self.evidence)
+
+    def test_worker_result_boundary_rejects_inconsistent_evidence_timing(self) -> None:
+        self.evidence[0]["completed_at"] = "2026-01-01T00:00:30Z"
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "result.created_at precedes completion of its evidence",
+        ):
+            self.validate_worker_result()
+
+    def test_worker_result_boundary_rejects_blocked_outcome_as_candidate(self) -> None:
+        self.result["requested_outcome"] = "BLOCKED"
+        self.result["blocker"] = {"class": "environment", "details": "tool unavailable"}
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "candidate validation requires READY_FOR_REVIEW and blocker null",
+        ):
+            self.validate_worker_result()
+
+    def test_blocking_result_accepts_exact_no_change_diagnostic_without_authority(self) -> None:
+        self.prepare_no_change_blocker()
+
+        summary = self.validate_blocking_result()
+
+        self.assertEqual(summary["status"], "BLOCKING_RESULT_FACTS_OK")
+        self.assertEqual(summary["candidate_commit"], self.base)
+        self.assertEqual(summary["changed_paths"], [])
+        self.assertEqual(summary["evidence_record_ids"], [])
+        self.assertFalse(summary["independent_review_validated"])
+        self.assertFalse(summary["state_mutation_authorized"])
+        self.assertFalse(summary["writes_performed"])
+
+    def test_blocking_result_checks_any_partial_command_and_evidence_claim(self) -> None:
+        self.prepare_no_change_blocker()
+        partial = copy.deepcopy(self.evidence[0])
+        partial.update(
+            {
+                "candidate_commit": self.base,
+                "subject_commit": self.base,
+                "exit_code": 17,
+            }
+        )
+        self.result["verification"] = [
+            {
+                "command": COMMAND,
+                "exit_code": 17,
+                "evidence_record_id": "BGOW-EVIDENCE-001",
+            }
+        ]
+        self.result["evidence"] = ["BGOW-EVIDENCE-001"]
+
+        summary = self.validate_blocking_result([partial])
+
+        self.assertEqual(summary["status"], "BLOCKING_RESULT_FACTS_OK")
+        self.assertEqual(summary["evidence_record_ids"], ["BGOW-EVIDENCE-001"])
+
+    def test_blocking_result_rejects_unknown_command_and_missing_evidence(self) -> None:
+        self.prepare_no_change_blocker()
+        self.result["verification"] = [
+            {
+                "command": "unfrozen command",
+                "exit_code": 1,
+                "evidence_record_id": "BGOW-EVIDENCE-001",
+            }
+        ]
+        self.result["evidence"] = ["BGOW-EVIDENCE-001"]
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "outside the frozen task",
+        ):
+            self.validate_blocking_result()
+
+        self.result["verification"][0]["command"] = COMMAND
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "references missing evidence",
+        ):
+            self.validate_blocking_result()
 
     def test_accepts_legacy_release_scope_task_but_records_generic_binding(self) -> None:
         self.task["schema_version"] = 3
