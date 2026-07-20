@@ -5,14 +5,25 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
+import stat
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[2]
+TOOLS_DIRECTORY = ROOT / "tools"
+if str(TOOLS_DIRECTORY) not in sys.path:
+    # Keep direct execution from ``automation/validators`` independent of the
+    # caller's PYTHONPATH.
+    sys.path.insert(0, str(TOOLS_DIRECTORY))
+
+import json_schema as checked_json_schema  # noqa: E402
+import scope_coverage
+
+
 AUTOMATION = ROOT / "automation"
 BACKLOG = ROOT / "backlog"
 ROLE_IDS = {"manager", "worker", "reviewer", "security-reviewer"}
@@ -30,8 +41,11 @@ TASK_STATES = {"PLANNED", "READY", "RUNNING", "VERIFYING", "REWORK", "BLOCKED", 
 RUN_STATES = {"PLANNED", "VALIDATED", "ACTIVATED", "RUNNING", "FINAL_VERIFYING", "COMPLETE", "BLOCKED", "ABORTED"}
 TASK_IMMUTABLE_KEYS = {
     "id", "run_id", "campaign_branch", "manifest_digest", "task_contract_digest",
-    "spec_snapshot_digest", "work_package",
-    "requirement_ids", "acceptance_ids", "contract_ids", "depends_on",
+    "spec_snapshot_digest", "release_scope_digest", "work_package",
+    "obligation_ids", "component_id", "requirement_ids", "acceptance_ids",
+    "contract_ids", "control_ids", "whole_release_gate_ids",
+    "enforced_disabled_capability_ids", "applicable_dor_ids",
+    "applicable_dod_ids", "depends_on",
     "inputs", "outputs", "blocking_decisions", "owned_paths", "forbidden_paths",
     "verification_commands", "evidence_outputs", "risk_class", "reviewer_role",
     "max_attempts", "model_ref",
@@ -42,8 +56,10 @@ TASK_EXECUTION_KEYS = {
 }
 RUN_MANIFEST_KEYS = {
     "run_id", "generation", "campaign_branch", "manifest_digest",
-    "spec_snapshot_digest", "environment_qualification_digest",
-    "runtime_selection_digest", "task_contract_digests", "task_ids",
+    "scope_kind", "release_profile_id", "spec_snapshot_digest",
+    "release_scope_digest", "coverage_digest",
+    "environment_qualification_digest", "runtime_selection_digest",
+    "task_contract_digests", "task_ids",
     "required_qualification", "max_parallelism", "max_attempts_total",
     "max_wall_time_minutes", "max_cost_units",
 }
@@ -56,30 +72,111 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 TASK_ID_RE = re.compile(r"^BGOW-[0-9]{3,}$")
 RUN_ID_RE = re.compile(r"^BGOW-RUN-[0-9]{3,}$")
+CAPABILITY_ID_RE = re.compile(r"^CAP-[0-9]{3}$")
+COMPONENT_ID_RE = re.compile(r"^(?:APP|SVC|ADP|PKG|OPS)-[A-Z0-9-]+$")
+CONTROL_ID_RE = re.compile(
+    r"^(?:WAL|SRV|INC|GOV|DAT|SEC|SUP|OPS)-[0-9]{3}-C[0-9]{2,3}$"
+)
+ACCEPTANCE_ID_RE = re.compile(r"^ACC-[0-9]{3}$")
+CONTRACT_ID_RE = re.compile(r"^CTR-[0-9]{3}$")
+DECISION_ID_RE = re.compile(r"^DEC-[0-9]{3}$")
+RELEASE_PROFILE_ID_RE = re.compile(r"^[A-Z][A-Z0-9-]{1,63}$")
+DOR_ID_RE = re.compile(r"^DOR-[0-9]{3}$")
+DOD_ID_RE = re.compile(r"^DOD-[0-9]{3}$")
+OBLIGATION_KINDS = {
+    "IMPLEMENT_CONTROL",
+    "VERIFY_ACCEPTANCE",
+    "ENFORCE_DISABLED",
+    "WHOLE_RELEASE_GATE",
+}
 PROTECTED_OWNED_SCOPES = {
     ".git/**",
+    ".github/**",
+    ".agents/**",
+    ".claude/**",
+    ".codex/**",
+    ".gitignore",
+    ".gitmodules",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "Makefile",
+    "README.md",
+    "automation/**",
     "backlog/**",
-    ".agents/skills/**",
-    ".claude/agents/**",
-    ".claude/skills/**",
-    ".codex/agents/**",
-    "automation/providers/**",
-    "automation/roles/**",
-    "automation/schemas/**",
-    "automation/skills/**",
-    "automation/spec/**",
+    "baseline/**",
+    "docs/**",
+    "scripts/**",
+    "tools/spec_bridge/**",
+    "upstream/**",
 }
 
 
 def error(errors: list[str], path: Path | str, message: str) -> None:
-    label = str(path.relative_to(ROOT)) if isinstance(path, Path) else path
+    if isinstance(path, Path):
+        try:
+            label = str(path.relative_to(ROOT))
+        except ValueError:
+            label = str(path)
+    else:
+        label = path
     errors.append(f"{label}: {message}")
 
 
-def load_json(path: Path, errors: list[str]) -> dict | None:
+def strict_json_loads(text: str) -> object:
+    """Parse the JSON subset used for durable state.
+
+    Python's default decoder accepts duplicate object names and non-finite
+    numeric constants.  Neither has a deterministic JSON meaning, so both are
+    rejected before any lifecycle validation is attempted.
+    """
+
+    def object_without_duplicates(pairs: list[tuple[str, object]]) -> dict:
+        value: dict[str, object] = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError(f"duplicate object key {key!r}")
+            value[key] = item
+        return value
+
+    def reject_non_finite(token: str) -> object:
+        raise ValueError(f"non-finite number {token!r} is not valid durable JSON")
+
+    return json.loads(
+        text,
+        object_pairs_hook=object_without_duplicates,
+        parse_constant=reject_non_finite,
+    )
+
+
+def require_regular_file(path: Path, errors: list[str]) -> bool:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        relative = path.relative_to(ROOT)
+    except ValueError:
+        error(errors, path, "canonical file must remain inside the repository")
+        return False
+    cursor = ROOT
+    for part in relative.parts[:-1]:
+        cursor /= part
+        if cursor.is_symlink():
+            error(errors, path, f"canonical file parent must not be a symlink: {cursor}")
+            return False
+    try:
+        mode = path.lstat().st_mode
+    except OSError as exc:
+        error(errors, path, f"cannot inspect canonical file: {exc}")
+        return False
+    if path.is_symlink() or not stat.S_ISREG(mode):
+        error(errors, path, "canonical state must be a regular file, not a symlink or special file")
+        return False
+    return True
+
+
+def load_json(path: Path, errors: list[str]) -> dict | None:
+    if not require_regular_file(path, errors):
+        return None
+    try:
+        value = strict_json_loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
         error(errors, path, f"invalid JSON: {exc}")
         return None
     if not isinstance(value, dict):
@@ -89,6 +186,8 @@ def load_json(path: Path, errors: list[str]) -> dict | None:
 
 
 def load_json_front_matter(path: Path, errors: list[str]) -> tuple[dict, str] | None:
+    if not require_regular_file(path, errors):
+        return None
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -99,8 +198,8 @@ def load_json_front_matter(path: Path, errors: list[str]) -> tuple[dict, str] | 
         return None
     try:
         front, body = text[4:].split("\n---\n", 1)
-        value = json.loads(front)
-    except (ValueError, json.JSONDecodeError) as exc:
+        value = strict_json_loads(front)
+    except ValueError as exc:
         error(errors, path, f"front matter must be one JSON object: {exc}")
         return None
     if not isinstance(value, dict):
@@ -109,11 +208,121 @@ def load_json_front_matter(path: Path, errors: list[str]) -> tuple[dict, str] | 
     return value, body
 
 
+_CHECKED_SCHEMA_CACHE: dict[Path, object] = {}
+
+
+def load_checked_schema(path: Path, errors: list[str]) -> object | None:
+    """Load and audit a schema once; unsupported schema evolution fails closed."""
+
+    cached = _CHECKED_SCHEMA_CACHE.get(path)
+    if cached is not None:
+        return cached
+    schema = load_json(path, errors)
+    if schema is None:
+        return None
+    try:
+        checked_json_schema.check_schema(schema)
+    except checked_json_schema.SchemaError as exc:
+        error(errors, path, f"unsupported or invalid checked-in schema: {exc}")
+        return None
+    _CHECKED_SCHEMA_CACHE[path] = schema
+    return schema
+
+
+def validate_schema_instance(
+    value: object,
+    schema_path: Path,
+    instance_path: Path,
+    errors: list[str],
+) -> bool:
+    """Append deterministic, path-rich schema findings without crashing."""
+
+    schema = load_checked_schema(schema_path, errors)
+    if schema is None:
+        return False
+    try:
+        issues = checked_json_schema.validate(value, schema)
+    except checked_json_schema.SchemaError as exc:
+        # The schema was audited above, but retain a fail-closed boundary if a
+        # future reference interaction reaches an unsupported form.
+        error(errors, schema_path, f"unsupported or invalid checked-in schema: {exc}")
+        return False
+    try:
+        schema_label = str(schema_path.relative_to(ROOT))
+    except ValueError:
+        schema_label = str(schema_path)
+    for issue in issues:
+        error(
+            errors,
+            instance_path,
+            f"schema {schema_label}: {issue}",
+        )
+    return not issues
+
+
 def canonical_digest(value: dict) -> str:
     encoded = json.dumps(
-        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        value,
+        allow_nan=False,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
     ).encode("utf-8")
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
+def checked_canonical_digest(
+    value: dict,
+    errors: list[str],
+    path: Path,
+    label: str,
+) -> str | None:
+    try:
+        return canonical_digest(value)
+    except (TypeError, ValueError) as exc:
+        error(errors, path, f"{label} is not canonical JSON: {exc}")
+        return None
+
+
+def is_finite_number(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def valid_git_branch(value: object, prefix: str | None = None) -> bool:
+    if not isinstance(value, str) or not value or (prefix and not value.startswith(prefix)):
+        return False
+    try:
+        result = subprocess.run(
+            ["git", "check-ref-format", "--branch", value],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
+def parse_scope(value: object) -> tuple[tuple[str, ...], bool] | None:
+    """Parse the only two accepted scope forms: exact/path or exact/path/**."""
+
+    if not isinstance(value, str) or not value or value.startswith(("/", "~")):
+        return None
+    if "\\" in value or "\x00" in value or value.endswith("/"):
+        return None
+    parts = value.split("/")
+    if any(not part or part in {".", ".."} for part in parts):
+        return None
+    recursive = parts[-1] == "**"
+    literals = parts[:-1] if recursive else parts
+    if not literals or any(any(token in part for token in ("*", "?", "[", "]")) for part in literals):
+        return None
+    return tuple(literals), recursive
 
 
 def required_keys(errors: list[str], path: Path, value: dict, keys: set[str]) -> None:
@@ -135,6 +344,12 @@ def validate_roles(errors: list[str]) -> dict[str, dict]:
         if loaded is None:
             continue
         metadata, body = loaded
+        validate_schema_instance(
+            metadata,
+            AUTOMATION / "schemas/role.schema.json",
+            path,
+            errors,
+        )
         required_keys(
             errors,
             path,
@@ -229,8 +444,14 @@ def validate_providers(errors: list[str], roles: dict[str, dict]) -> None:
         value = load_json(path, errors)
         if value is None:
             continue
+        validate_schema_instance(
+            value,
+            AUTOMATION / "schemas/provider.schema.json",
+            path,
+            errors,
+        )
         provider = value.get("provider")
-        if provider not in {"codex", "claude"}:
+        if not isinstance(provider, str) or provider not in {"codex", "claude"}:
             error(errors, path, f"unsupported provider: {provider!r}")
             continue
         providers.add(provider)
@@ -272,7 +493,10 @@ def validate_providers(errors: list[str], roles: dict[str, dict]) -> None:
 def validate_json_assets(errors: list[str]) -> None:
     for directory in (AUTOMATION / "schemas", AUTOMATION / "templates", AUTOMATION / "environment"):
         for path in sorted(directory.rglob("*.json")):
-            load_json(path, errors)
+            if path.name.endswith(".schema.json"):
+                load_checked_schema(path, errors)
+            else:
+                load_json(path, errors)
 
     for name in ("result", "review", "evidence"):
         schema_path = AUTOMATION / "schemas" / f"{name}.schema.json"
@@ -281,6 +505,7 @@ def validate_json_assets(errors: list[str]) -> None:
         example = load_json(example_path, errors)
         if schema is None or example is None:
             continue
+        validate_schema_instance(example, schema_path, example_path, errors)
         properties = schema.get("properties")
         required = schema.get("required")
         if not isinstance(properties, dict) or not isinstance(required, list):
@@ -304,9 +529,10 @@ def validate_json_assets(errors: list[str]) -> None:
         loaded = load_json_front_matter(template_path, errors)
         if schema is None or loaded is None:
             continue
+        validate_schema_instance(loaded[0], schema_path, template_path, errors)
         properties = schema.get("properties", {})
-        if properties.get("schema_version", {}).get("const") != 2:
-            error(errors, schema_path, "task/run schema_version must be 2")
+        if properties.get("schema_version", {}).get("const") != 3:
+            error(errors, schema_path, "task/run schema_version must be 3")
         schema_immutable = properties.get(immutable_name, {})
         schema_execution = properties.get(execution_name, {})
         if set(schema_immutable.get("required", [])) != immutable_keys:
@@ -314,12 +540,43 @@ def validate_json_assets(errors: list[str]) -> None:
         if set(schema_execution.get("required", [])) != execution_keys:
             error(errors, schema_path, f"{execution_name} required keys differ from validator")
         metadata = loaded[0]
-        if metadata.get("schema_version") != 2:
-            error(errors, template_path, "task/run template schema_version must be 2")
+        if metadata.get("schema_version") != 3:
+            error(errors, template_path, "task/run template schema_version must be 3")
         if set(metadata.get(immutable_name, {})) != immutable_keys:
             error(errors, template_path, f"{immutable_name} keys differ from validator")
         if set(metadata.get(execution_name, {})) != execution_keys:
             error(errors, template_path, f"{execution_name} keys differ from validator")
+
+
+def validate_records(errors: list[str]) -> int:
+    """Validate every durable worker/reviewer/evidence record by its shape."""
+
+    markers = {
+        "result": "requested_outcome",
+        "review": "verdict",
+        "evidence": "record_id",
+    }
+    count = 0
+    for path in sorted((BACKLOG / "records").glob("*.json")):
+        value = load_json(path, errors)
+        if value is None:
+            continue
+        matches = sorted(name for name, marker in markers.items() if marker in value)
+        if len(matches) != 1:
+            error(
+                errors,
+                path,
+                "record must unambiguously match one of result, review or evidence",
+            )
+            continue
+        validate_schema_instance(
+            value,
+            AUTOMATION / f"schemas/{matches[0]}.schema.json",
+            path,
+            errors,
+        )
+        count += 1
+    return count
 
 
 def validate_environment_state(errors: list[str]) -> None:
@@ -390,7 +647,367 @@ def validate_string_catalog(
     return set(value)
 
 
+def validate_object_catalog(
+    path: Path,
+    label: str,
+    value: object,
+    keys: set[str],
+    identifier_pattern: re.Pattern[str],
+    errors: list[str],
+    *,
+    allow_empty: bool = False,
+) -> tuple[list[dict], list[str]]:
+    if not isinstance(value, list) or (not value and not allow_empty):
+        error(errors, path, f"snapshot {label} must be {'a' if allow_empty else 'a non-empty'} object list")
+        return [], []
+    rows: list[dict] = []
+    identifiers: list[str] = []
+    for row in value:
+        if not isinstance(row, dict):
+            error(errors, path, f"snapshot {label} row must be an object")
+            continue
+        required_keys(errors, path, row, keys)
+        identifier = row.get("id")
+        if not isinstance(identifier, str) or not identifier_pattern.fullmatch(identifier):
+            error(errors, path, f"snapshot {label} row has an invalid id: {identifier!r}")
+            continue
+        rows.append(row)
+        identifiers.append(identifier)
+    if identifiers != sorted(identifiers) or len(identifiers) != len(set(identifiers)):
+        error(errors, path, f"snapshot {label} must be sorted and unique by id")
+    return rows, identifiers
+
+
+def safe_repo_file_path(value: object, *, suffix: str | None = None) -> bool:
+    parsed = parse_scope(value)
+    if parsed is None or parsed[1]:
+        return False
+    return suffix is None or (isinstance(value, str) and value.endswith(suffix))
+
+
+def validate_spec_snapshot_v2(path: Path, value: dict, errors: list[str]) -> dict | None:
+    """Validate the bridge-owned v2 consumer contract without reading docs."""
+
+    initial_error_count = len(errors)
+    validate_schema_instance(
+        value,
+        BACKLOG / "schemas/spec-snapshot.schema.json",
+        path,
+        errors,
+    )
+    required_keys(
+        errors,
+        path,
+        value,
+        {
+            "schema_version", "kind", "snapshot_digest", "source_refs",
+            "catalogs", "blockers", "baseline_artifacts", "sources",
+            "quality_gates",
+        },
+    )
+    if value.get("schema_version") != 2 or value.get("kind") != "spec-snapshot":
+        error(errors, path, "expected schema_version 2 and kind spec-snapshot")
+    digest = value.get("snapshot_digest")
+    material = {key: item for key, item in value.items() if key != "snapshot_digest"}
+    expected_digest = checked_canonical_digest(material, errors, path, "specification snapshot")
+    if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
+        error(errors, path, "snapshot_digest must be a sha256 digest")
+    elif expected_digest is not None and digest != expected_digest:
+        error(errors, path, "snapshot_digest does not match canonical snapshot content")
+    elif path.stem != digest.removeprefix("sha256:"):
+        error(errors, path, "snapshot filename must equal its digest without the sha256 prefix")
+
+    refs = value.get("source_refs")
+    if not isinstance(refs, dict):
+        error(errors, path, "source_refs must be an object")
+        refs = {}
+    else:
+        required_keys(errors, path, refs, {"spec_ref", "baseline_ref", "assurance_policy_ref"})
+        for key in ("spec_ref", "baseline_ref", "assurance_policy_ref"):
+            ref = refs.get(key)
+            if not isinstance(ref, str) or not SHA_RE.fullmatch(ref):
+                error(errors, path, f"source_refs.{key} must be a full 40-hex commit")
+
+    catalogs = value.get("catalogs")
+    expected_catalogs = {
+        "work_packages", "requirements", "acceptance_criteria", "contracts",
+        "questions", "decisions", "release_profiles", "capabilities",
+        "components", "integrations", "risks", "controls", "traceability",
+        "whole_release_gates",
+    }
+    if not isinstance(catalogs, dict):
+        error(errors, path, "catalogs must be an object")
+        return None
+    required_keys(errors, path, catalogs, expected_catalogs)
+    work_packages = validate_string_catalog(
+        path, "work_packages", catalogs.get("work_packages"), re.compile(r"WP-[0-9]{2}"), errors
+    )
+    requirements = validate_string_catalog(
+        path,
+        "requirements",
+        catalogs.get("requirements"),
+        re.compile(r"(?:WAL|SRV|INC|GOV|DAT|SEC|SUP|OPS)-[0-9]{3}"),
+        errors,
+    )
+    acceptance_rows, acceptance_ids = validate_object_catalog(
+        path,
+        "acceptance_criteria",
+        catalogs.get("acceptance_criteria"),
+        {"id", "scenario", "expected_result"},
+        re.compile(r"ACC-[0-9]{3}"),
+        errors,
+    )
+    for row in acceptance_rows:
+        for key in ("scenario", "expected_result"):
+            if not isinstance(row.get(key), str) or not row[key]:
+                error(errors, path, f"snapshot acceptance row {row['id']} has invalid {key}")
+
+    contract_rows, contract_ids = validate_object_catalog(
+        path,
+        "contracts",
+        catalogs.get("contracts"),
+        {"id", "status"},
+        re.compile(r"CTR-[0-9]{3}"),
+        errors,
+    )
+    contract_statuses = {"BLOCKED", "PLANNED", "PENDING PIN", "PENDING AUTHORITY", "READY"}
+    for row in contract_rows:
+        status = row.get("status")
+        if not isinstance(status, str) or status not in contract_statuses:
+            error(errors, path, f"invalid snapshot contract status: {status!r}")
+
+    question_rows, question_ids = validate_object_catalog(
+        path,
+        "questions",
+        catalogs.get("questions"),
+        {"id", "status", "decision_id"},
+        re.compile(r"Q-[0-9]{2}"),
+        errors,
+    )
+    linked_decisions: dict[str, str] = {}
+    for row in question_rows:
+        status = row.get("status")
+        decision_id = row.get("decision_id")
+        if not isinstance(status, str) or status not in {"OPEN", "READY", "DECIDED", "SUPERSEDED"}:
+            error(errors, path, f"invalid snapshot question status: {status!r}")
+        if decision_id is not None:
+            if not isinstance(decision_id, str) or not re.fullmatch(r"DEC-[0-9]{3}", decision_id):
+                error(errors, path, f"invalid snapshot decision link: {decision_id!r}")
+            else:
+                linked_decisions[decision_id] = row["id"]
+        if (status == "DECIDED") != (decision_id is not None):
+            error(errors, path, f"question {row['id']} decision binding differs from status")
+
+    decision_keys = {
+        "id", "question_id", "date", "owner", "consulted_parties",
+        "source_labels", "norm_references", "normative_references", "decision",
+        "scope", "effective_milestone", "evidence", "rejected_alternatives",
+        "consequences", "required_changes", "expiry_review_date",
+    }
+    decision_rows, decision_ids = validate_object_catalog(
+        path,
+        "decisions",
+        catalogs.get("decisions"),
+        decision_keys,
+        re.compile(r"DEC-[0-9]{3}"),
+        errors,
+        allow_empty=True,
+    )
+    for row in decision_rows:
+        if any(not isinstance(row.get(key), str) or not row[key] for key in decision_keys - {"id"}):
+            error(errors, path, f"snapshot decision {row['id']} has empty or non-string fields")
+        if linked_decisions.get(row["id"]) != row.get("question_id"):
+            error(errors, path, f"snapshot decision {row['id']} differs from its question link")
+    if set(linked_decisions) != set(decision_ids):
+        error(errors, path, "snapshot decisions must exactly match DECIDED question links")
+
+    row_specs = (
+        ("release_profiles", {"id", "release_profile", "target_profile", "pilot_state", "question_ids", "decision_ids", "contract_ids", "disabled_acceptance_ids", "gate_text"}, r"CAP-[0-9]{3}"),
+        ("capabilities", {"id", "profile", "owner_component_id", "collaborator_component_ids", "requirement_ids", "acceptance_ids", "contract_ids", "question_ids", "decision_ids", "blocker_reasons"}, r"CAP-[0-9]{3}"),
+        ("components", {"id", "kind", "target_path", "work_package", "status", "dossier_path"}, r"(?:APP|SVC|ADP|PKG|OPS)-[A-Z0-9-]+"),
+        ("integrations", {"id", "component_ids", "contract_ids", "question_ids", "blocker_reasons", "dossier_path"}, r"EXT-[A-Z0-9-]+"),
+        ("risks", {"id", "status", "owner", "review", "question_ids", "decision_ids", "capability_ids", "blocker_reasons"}, r"R-[0-9]{2}"),
+        (
+            "controls",
+            {
+                "id", "parent_requirement_ids", "component_ids",
+                "acceptance_ids", "test_ids", "status", "row_digests",
+            },
+            CONTROL_ID_RE.pattern,
+        ),
+    )
+    catalog_ids: dict[str, list[str]] = {}
+    catalog_rows: dict[str, list[dict]] = {}
+    for name, keys, pattern in row_specs:
+        rows, identifiers = validate_object_catalog(
+            path,
+            name,
+            catalogs.get(name),
+            keys,
+            re.compile(pattern),
+            errors,
+            allow_empty=name == "controls",
+        )
+        catalog_rows[name] = rows
+        catalog_ids[name] = identifiers
+    if catalog_ids["release_profiles"] != catalog_ids["capabilities"]:
+        error(errors, path, "release_profiles must exactly cover capabilities")
+    for row in catalog_rows["release_profiles"]:
+        disabled_ids = row.get("disabled_acceptance_ids")
+        if (
+            not isinstance(disabled_ids, list)
+            or not all(isinstance(item, str) and ACCEPTANCE_ID_RE.fullmatch(item) for item in disabled_ids)
+            or disabled_ids != sorted(disabled_ids)
+            or len(disabled_ids) != len(set(disabled_ids))
+        ):
+            error(errors, path, f"release profile {row['id']} disabled_acceptance_ids must be sorted unique ACC ids")
+            continue
+        acceptance_catalog_ids = {
+            row["id"] for row in acceptance_rows if isinstance(row.get("id"), str)
+        }
+        if set(disabled_ids) - acceptance_catalog_ids:
+            error(errors, path, f"release profile {row['id']} disabled_acceptance_ids reference unknown acceptance ids")
+
+    whole_release_gates = validate_string_catalog(
+        path,
+        "whole_release_gates",
+        catalogs.get("whole_release_gates"),
+        re.compile(r"DOD-[0-9]{3}"),
+        errors,
+    )
+    traceability = catalogs.get("traceability")
+    if not isinstance(traceability, list) or not traceability or not all(isinstance(row, dict) for row in traceability):
+        error(errors, path, "snapshot traceability must be a non-empty object list")
+
+    blockers = value.get("blockers")
+    if not isinstance(blockers, list) or not all(isinstance(row, dict) for row in blockers):
+        error(errors, path, "snapshot blockers must be an object list")
+    else:
+        for row in blockers:
+            required_keys(errors, path, row, {"code", "scope", "ids", "detail"})
+            ids = row.get("ids")
+            if (
+                not all(isinstance(row.get(key), str) and row[key] for key in ("code", "scope", "detail"))
+                or not isinstance(ids, list)
+                or not all(isinstance(item, str) and item for item in ids)
+                or len(ids) != len(set(ids))
+            ):
+                error(errors, path, "snapshot blocker has invalid fields")
+
+    baseline_artifacts = value.get("baseline_artifacts")
+    baseline_paths: list[str] = []
+    if not isinstance(baseline_artifacts, list) or not baseline_artifacts:
+        error(errors, path, "snapshot baseline_artifacts must be a non-empty list")
+    else:
+        for artifact in baseline_artifacts:
+            if not isinstance(artifact, dict):
+                error(errors, path, "snapshot baseline artifact must be an object")
+                continue
+            required_keys(errors, path, artifact, {"path", "digest"})
+            artifact_path = artifact.get("path")
+            if not safe_repo_file_path(artifact_path) or not str(artifact_path).startswith("baseline/"):
+                error(errors, path, "snapshot baseline artifact has an unsafe path")
+            else:
+                baseline_paths.append(str(artifact_path))
+            artifact_digest = artifact.get("digest")
+            if not isinstance(artifact_digest, str) or not DIGEST_RE.fullmatch(artifact_digest):
+                error(errors, path, "snapshot baseline artifact digest is invalid")
+    if baseline_paths != sorted(baseline_paths) or len(baseline_paths) != len(set(baseline_paths)):
+        error(errors, path, "snapshot baseline_artifacts must be sorted and unique by path")
+
+    gate_ids: set[str] = set()
+    gates = value.get("quality_gates")
+    if not isinstance(gates, dict):
+        error(errors, path, "quality_gates must be an object")
+    else:
+        required_keys(errors, path, gates, {"source_path", "definition_of_ready", "definition_of_done"})
+        if not safe_repo_file_path(gates.get("source_path"), suffix=".md"):
+            error(errors, path, "quality_gates source_path must be a safe repository-relative Markdown path")
+        for name, prefix in (("definition_of_ready", "DOR"), ("definition_of_done", "DOD")):
+            gate = gates.get(name)
+            if not isinstance(gate, dict):
+                error(errors, path, f"quality_gates.{name} must be an object")
+                continue
+            required_keys(errors, path, gate, {"digest", "ids"})
+            gate_digest = gate.get("digest")
+            if not isinstance(gate_digest, str) or not DIGEST_RE.fullmatch(gate_digest):
+                error(errors, path, f"quality_gates.{name}.digest is invalid")
+            gate_ids |= validate_string_catalog(
+                path, f"quality_gates.{name}.ids", gate.get("ids"), re.compile(rf"{prefix}-[0-9]{{3}}"), errors
+            )
+    if whole_release_gates and isinstance(gates, dict):
+        done_gate = gates.get("definition_of_done")
+        done_ids = set(done_gate.get("ids", [])) if isinstance(done_gate, dict) and isinstance(done_gate.get("ids"), list) else set()
+        if whole_release_gates != done_ids:
+            error(errors, path, "whole_release_gates must equal definition_of_done ids")
+
+    expected_source_ids = (
+        work_packages
+        | requirements
+        | set(acceptance_ids)
+        | set(contract_ids)
+        | set(question_ids)
+        | set(decision_ids)
+        | set(catalog_ids["capabilities"])
+        | set(catalog_ids["components"])
+        | set(catalog_ids["integrations"])
+        | set(catalog_ids["risks"])
+        | set(catalog_ids["controls"])
+        | gate_ids
+    )
+    control_source_anchors: dict[str, str] = {}
+    for control in catalog_rows["controls"]:
+        row_digests = control.get("row_digests")
+        if (
+            not isinstance(row_digests, list)
+            or not row_digests
+            or not all(
+                isinstance(item, str) and DIGEST_RE.fullmatch(item)
+                for item in row_digests
+            )
+        ):
+            error(errors, path, f"control {control['id']} has invalid row_digests")
+            continue
+        control_source_anchors[control["id"]] = (
+            "row:" + row_digests[0].removeprefix("sha256:")
+        )
+    sources = value.get("sources")
+    if not isinstance(sources, dict):
+        error(errors, path, "snapshot sources must be an object")
+    else:
+        if set(sources) != expected_source_ids:
+            error(errors, path, "snapshot sources must exactly cover every addressable catalog and quality-gate id")
+        if list(sources) != sorted(sources):
+            error(errors, path, "snapshot sources must be sorted by identifier")
+        whole_document_ids = set(decision_ids) | set(catalog_ids["components"]) | set(catalog_ids["integrations"])
+        for identifier, locator in sources.items():
+            if not isinstance(locator, dict):
+                error(errors, path, f"snapshot source {identifier!r} must be an object")
+                continue
+            required_keys(errors, path, locator, {"ref", "path", "anchor", "content_digest"})
+            ref_alias = locator.get("ref")
+            if not isinstance(ref_alias, str) or ref_alias not in refs:
+                error(errors, path, f"snapshot source {identifier!r} has an unknown ref alias")
+            source_path = locator.get("path")
+            if not safe_repo_file_path(source_path):
+                error(errors, path, f"snapshot source {identifier!r} has an unsafe path")
+            elif identifier in control_source_anchors and not str(source_path).endswith(".csv"):
+                error(errors, path, f"snapshot control source {identifier!r} must be a CSV path")
+            expected_anchor = control_source_anchors.get(
+                identifier,
+                None if identifier in whole_document_ids else str(identifier).lower(),
+            )
+            if locator.get("anchor") != expected_anchor:
+                error(errors, path, f"snapshot source {identifier!r} has an invalid anchor")
+            content_digest = locator.get("content_digest")
+            if not isinstance(content_digest, str) or not DIGEST_RE.fullmatch(content_digest):
+                error(errors, path, f"snapshot source {identifier!r} has an invalid content digest")
+    return value if len(errors) == initial_error_count else None
+
+
 def validate_spec_snapshot(path: Path, value: dict, errors: list[str]) -> dict | None:
+    if value.get("schema_version") == 2:
+        return validate_spec_snapshot_v2(path, value, errors)
     initial_error_count = len(errors)
     required_keys(
         errors,
@@ -402,9 +1019,10 @@ def validate_spec_snapshot(path: Path, value: dict, errors: list[str]) -> dict |
         error(errors, path, "expected schema_version 1 and kind spec-snapshot")
     digest = value.get("snapshot_digest")
     material = {key: item for key, item in value.items() if key != "snapshot_digest"}
+    expected_digest = checked_canonical_digest(material, errors, path, "specification snapshot")
     if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
         error(errors, path, "snapshot_digest must be a sha256 digest")
-    elif digest != canonical_digest(material):
+    elif expected_digest is not None and digest != expected_digest:
         error(errors, path, "snapshot_digest does not match canonical snapshot content")
     elif path.stem != digest.removeprefix("sha256:"):
         error(errors, path, "snapshot filename must equal its digest without the sha256 prefix")
@@ -462,8 +1080,9 @@ def validate_spec_snapshot(path: Path, value: dict, errors: list[str]) -> dict |
             error(errors, path, f"invalid snapshot contract id: {identifier!r}")
         else:
             contract_ids.append(identifier)
-        if row.get("status") not in {"BLOCKED", "PLANNED", "PENDING PIN", "PENDING AUTHORITY", "READY"}:
-            error(errors, path, f"invalid snapshot contract status: {row.get('status')!r}")
+        status = row.get("status")
+        if not isinstance(status, str) or status not in {"BLOCKED", "PLANNED", "PENDING PIN", "PENDING AUTHORITY", "READY"}:
+            error(errors, path, f"invalid snapshot contract status: {status!r}")
     if contract_ids != sorted(contract_ids) or len(contract_ids) != len(set(contract_ids)):
         error(errors, path, "snapshot contracts must be sorted and unique by id")
 
@@ -485,7 +1104,7 @@ def validate_spec_snapshot(path: Path, value: dict, errors: list[str]) -> dict |
             error(errors, path, f"invalid snapshot question id: {identifier!r}")
         else:
             question_ids.append(identifier)
-        if status not in {"OPEN", "READY", "DECIDED", "SUPERSEDED"}:
+        if not isinstance(status, str) or status not in {"OPEN", "READY", "DECIDED", "SUPERSEDED"}:
             error(errors, path, f"invalid snapshot question status: {status!r}")
         if decision_id is not None:
             if not isinstance(decision_id, str) or not re.fullmatch(r"DEC-[0-9]{3}", decision_id):
@@ -575,7 +1194,8 @@ def validate_spec_snapshot(path: Path, value: dict, errors: list[str]) -> dict |
                 error(errors, path, f"snapshot source {identifier!r} must be an object")
                 continue
             required_keys(errors, path, locator, {"ref", "path", "anchor"})
-            if locator.get("ref") not in ref_names:
+            ref_alias = locator.get("ref")
+            if not isinstance(ref_alias, str) or ref_alias not in ref_names:
                 error(errors, path, f"snapshot source {identifier!r} has an unknown ref alias")
             source_path = locator.get("path")
             if (
@@ -609,24 +1229,353 @@ def load_spec_snapshots(errors: list[str]) -> dict[str, dict]:
     return snapshots
 
 
-def static_scope_prefix(pattern: str) -> tuple[str, ...]:
-    parts: list[str] = []
-    for part in pattern.strip("/").split("/"):
-        if any(character in part for character in "*?["):
-            break
-        parts.append(part)
-    return tuple(parts)
+def snapshot_catalog_ids(snapshot: dict, name: str) -> set[str]:
+    catalogs = snapshot.get("catalogs")
+    raw = catalogs.get(name) if isinstance(catalogs, dict) else None
+    if not isinstance(raw, list):
+        return set()
+    return {
+        item if isinstance(item, str) else item.get("id")
+        for item in raw
+        if isinstance(item, str) or isinstance(item, dict)
+        if isinstance(item if isinstance(item, str) else item.get("id"), str)
+    }
+
+
+def snapshot_catalog_rows(snapshot: dict, name: str) -> dict[str, dict]:
+    catalogs = snapshot.get("catalogs")
+    raw = catalogs.get(name) if isinstance(catalogs, dict) else None
+    if not isinstance(raw, list):
+        return {}
+    return {
+        row["id"]: row
+        for row in raw
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
+    }
+
+
+def snapshot_gate_ids(snapshot: dict, name: str) -> list[str]:
+    gates = snapshot.get("quality_gates")
+    gate = gates.get(name) if isinstance(gates, dict) else None
+    ids = gate.get("ids") if isinstance(gate, dict) else None
+    return list(ids) if isinstance(ids, list) and all(isinstance(item, str) for item in ids) else []
+
+
+def validate_release_scope(
+    path: Path,
+    value: dict,
+    snapshots: dict[str, dict],
+    errors: list[str],
+) -> dict | None:
+    """Validate one blocker-free, content-addressed release-scope artifact."""
+
+    initial_error_count = len(errors)
+    validate_schema_instance(
+        value,
+        BACKLOG / "schemas/release-scope.schema.json",
+        path,
+        errors,
+    )
+    required_keys(
+        errors,
+        path,
+        value,
+        {
+            "schema_version", "kind", "status", "release_scope_digest",
+            "spec_snapshot_digest", "release_profile_id",
+            "capability_dispositions", "obligations", "blockers",
+        },
+    )
+    if value.get("schema_version") != 1 or value.get("kind") != "release-scope":
+        error(errors, path, "expected schema_version 1 and kind release-scope")
+    if value.get("status") != "READY" or value.get("blockers") != []:
+        error(errors, path, "only blocker-free READY release scopes may be consumed")
+
+    scope_digest = value.get("release_scope_digest")
+    scope_material = {
+        key: value.get(key)
+        for key in (
+            "schema_version", "spec_snapshot_digest", "release_profile_id",
+            "capability_dispositions", "obligations",
+        )
+    }
+    expected_digest = checked_canonical_digest(scope_material, errors, path, "release scope")
+    if not isinstance(scope_digest, str) or not DIGEST_RE.fullmatch(scope_digest):
+        error(errors, path, "release_scope_digest must be a sha256 digest")
+    elif expected_digest is not None and scope_digest != expected_digest:
+        error(errors, path, "release_scope_digest does not match canonical scope content")
+    elif path.stem != scope_digest.removeprefix("sha256:"):
+        error(errors, path, "release scope filename must equal its digest without the sha256 prefix")
+
+    snapshot_digest = value.get("spec_snapshot_digest")
+    if not isinstance(snapshot_digest, str) or not DIGEST_RE.fullmatch(snapshot_digest):
+        error(errors, path, "spec_snapshot_digest must be a sha256 digest")
+        snapshot = None
+    else:
+        snapshot = snapshots.get(snapshot_digest)
+        if snapshot is None:
+            error(errors, path, f"release scope references unknown snapshot {snapshot_digest}")
+        elif snapshot.get("schema_version") != 2:
+            error(errors, path, "release scope requires a normalized schema-version 2 snapshot")
+
+    profile_id = value.get("release_profile_id")
+    if not isinstance(profile_id, str) or not RELEASE_PROFILE_ID_RE.fullmatch(profile_id):
+        error(errors, path, "release_profile_id is invalid")
+        profile_id = None
+
+    dispositions = value.get("capability_dispositions")
+    disposition_map: dict[str, str] = {}
+    disposition_order: list[str] = []
+    if not isinstance(dispositions, list) or not dispositions:
+        error(errors, path, "capability_dispositions must be a non-empty list")
+    else:
+        for row in dispositions:
+            if not isinstance(row, dict):
+                error(errors, path, "capability disposition must be an object")
+                continue
+            required_keys(errors, path, row, {"capability_id", "disposition"})
+            capability_id = row.get("capability_id")
+            disposition = row.get("disposition")
+            if not isinstance(capability_id, str) or not CAPABILITY_ID_RE.fullmatch(capability_id):
+                error(errors, path, f"invalid capability disposition id: {capability_id!r}")
+                continue
+            if disposition not in {"IMPLEMENT", "ENFORCE_DISABLED"}:
+                error(errors, path, f"invalid capability disposition for {capability_id}: {disposition!r}")
+                continue
+            if capability_id in disposition_map:
+                error(errors, path, f"duplicate capability disposition: {capability_id}")
+            disposition_map[capability_id] = disposition
+            disposition_order.append(capability_id)
+        if disposition_order != sorted(disposition_order):
+            error(errors, path, "capability_dispositions must be sorted by capability_id")
+
+    if snapshot is not None:
+        capability_ids = snapshot_catalog_ids(snapshot, "capabilities")
+        if set(disposition_map) != capability_ids:
+            error(errors, path, "capability_dispositions must exactly cover the snapshot capability catalog")
+        profile_rows = snapshot_catalog_rows(snapshot, "release_profiles")
+        selected_profile_rows = {
+            identifier: row
+            for identifier, row in profile_rows.items()
+            if row.get("release_profile", "PILOT") == profile_id
+        }
+        if not selected_profile_rows:
+            error(errors, path, f"release_profile_id {profile_id!r} does not exist in the snapshot")
+        elif set(selected_profile_rows) != set(disposition_map):
+            error(errors, path, "release scope dispositions differ from the selected release profile")
+        for capability_id, disposition in disposition_map.items():
+            profile = selected_profile_rows.get(capability_id)
+            if profile is None:
+                continue
+            explicit = profile.get("disposition")
+            state = profile.get("pilot_state", profile.get("state"))
+            expected = explicit if isinstance(explicit, str) else {
+                "ENABLED": "IMPLEMENT",
+                "DISABLED": "ENFORCE_DISABLED",
+            }.get(state)
+            if expected is None:
+                error(errors, path, f"selected release-profile disposition for {capability_id} is unresolved")
+            elif disposition != expected:
+                error(errors, path, f"scope disposition for {capability_id} differs from selected release profile")
+
+    obligations = value.get("obligations")
+    obligation_ids: list[str] = []
+    obligation_rows: list[dict] = []
+    obligation_keys = {
+        "id", "kind", "capability_id", "control_id", "acceptance_id",
+        "gate_id", "component_id", "work_package", "requirement_ids", "contract_ids",
+        "decision_ids", "baseline_inputs",
+    }
+    if not isinstance(obligations, list) or not obligations:
+        error(errors, path, "obligations must be a non-empty list")
+    else:
+        for row in obligations:
+            if not isinstance(row, dict):
+                error(errors, path, "release-scope obligation must be an object")
+                continue
+            required_keys(errors, path, row, obligation_keys)
+            identifier = row.get("id")
+            kind = row.get("kind")
+            if not isinstance(identifier, str) or not identifier:
+                error(errors, path, "release-scope obligation id must be a non-empty string")
+                continue
+            if kind not in OBLIGATION_KINDS:
+                error(errors, path, f"release-scope obligation {identifier} has invalid kind {kind!r}")
+            obligation_ids.append(identifier)
+            obligation_rows.append(row)
+            for key in ("requirement_ids", "contract_ids", "decision_ids", "baseline_inputs"):
+                items = row.get(key)
+                if (
+                    not isinstance(items, list)
+                    or not all(isinstance(item, str) and item for item in items)
+                    or items != sorted(items)
+                    or len(items) != len(set(items))
+                ):
+                    error(errors, path, f"obligation {identifier} {key} must be a sorted unique string list")
+        if obligation_ids != sorted(obligation_ids) or len(obligation_ids) != len(set(obligation_ids)):
+            error(errors, path, "release-scope obligations must be sorted and unique by id")
+
+    if snapshot is not None:
+        capabilities = snapshot_catalog_rows(snapshot, "capabilities")
+        components = snapshot_catalog_rows(snapshot, "components")
+        controls = snapshot_catalog_rows(snapshot, "controls")
+        requirement_catalog_ids = snapshot_catalog_ids(snapshot, "requirements")
+        acceptance_ids = snapshot_catalog_ids(snapshot, "acceptance_criteria")
+        contract_ids = snapshot_catalog_ids(snapshot, "contracts")
+        decision_ids = snapshot_catalog_ids(snapshot, "decisions")
+        work_packages = snapshot_catalog_ids(snapshot, "work_packages")
+        baseline_paths = {
+            row.get("path")
+            for row in snapshot.get("baseline_artifacts", [])
+            if isinstance(row, dict) and isinstance(row.get("path"), str)
+        }
+        whole_release_gates = snapshot_catalog_ids(snapshot, "whole_release_gates")
+        whole_obligations: set[str] = set()
+        for row in obligation_rows:
+            identifier = row.get("id")
+            kind = row.get("kind")
+            capability_id = row.get("capability_id")
+            control_id = row.get("control_id")
+            acceptance_id = row.get("acceptance_id")
+            gate_id = row.get("gate_id")
+            component_id = row.get("component_id")
+            work_package = row.get("work_package")
+            for field, item, known_ids in (
+                ("capability_id", capability_id, set(capabilities)),
+                ("control_id", control_id, set(controls)),
+                ("acceptance_id", acceptance_id, acceptance_ids),
+                ("gate_id", gate_id, whole_release_gates),
+                ("component_id", component_id, set(components)),
+                ("work_package", work_package, work_packages),
+            ):
+                if item is not None and (not isinstance(item, str) or item not in known_ids):
+                    error(errors, path, f"obligation {identifier} {field} does not resolve in the snapshot")
+            for key, known_ids in (
+                ("requirement_ids", requirement_catalog_ids),
+                ("contract_ids", contract_ids),
+                ("decision_ids", decision_ids),
+                ("baseline_inputs", baseline_paths),
+            ):
+                items = row.get(key)
+                if isinstance(items, list) and all(isinstance(item, str) for item in items):
+                    unknown = sorted(set(items) - known_ids)
+                    if unknown:
+                        error(errors, path, f"obligation {identifier} {key} contains unknown values: {', '.join(unknown)}")
+
+            expected_identifier: str | None = None
+            if kind == "IMPLEMENT_CONTROL":
+                if not all(isinstance(item, str) for item in (capability_id, control_id, component_id, work_package)):
+                    error(errors, path, f"IMPLEMENT_CONTROL obligation {identifier} lacks its semantic owner fields")
+                if acceptance_id is not None or gate_id is not None:
+                    error(errors, path, f"IMPLEMENT_CONTROL obligation {identifier} has unrelated semantic fields")
+                if disposition_map.get(capability_id) != "IMPLEMENT":
+                    error(errors, path, f"IMPLEMENT_CONTROL obligation {identifier} is outside an IMPLEMENT capability")
+                control = controls.get(control_id, {})
+                expected_requirements = control.get("parent_requirement_ids", [])
+                if row.get("requirement_ids") != expected_requirements:
+                    error(errors, path, f"IMPLEMENT_CONTROL obligation {identifier} requirement_ids differ from its control")
+                expected_components = control.get("component_ids", [])
+                if expected_components != [component_id]:
+                    error(errors, path, f"IMPLEMENT_CONTROL obligation {identifier} component differs from its control owner")
+                expected_work_package = components.get(component_id, {}).get("work_package")
+                if work_package != expected_work_package:
+                    error(errors, path, f"IMPLEMENT_CONTROL obligation {identifier} work_package differs from its component")
+                expected_identifier = f"IMPLEMENT_CONTROL:{capability_id}:{control_id}"
+            elif kind in {"VERIFY_ACCEPTANCE", "ENFORCE_DISABLED"}:
+                if not all(
+                    isinstance(item, str)
+                    for item in (capability_id, acceptance_id, component_id, work_package)
+                ):
+                    error(errors, path, f"{kind} obligation {identifier} lacks capability/acceptance owner fields")
+                if any(item is not None for item in (control_id, gate_id)):
+                    error(errors, path, f"{kind} obligation {identifier} has unrelated semantic fields")
+                expected_disposition = "IMPLEMENT" if kind == "VERIFY_ACCEPTANCE" else "ENFORCE_DISABLED"
+                if disposition_map.get(capability_id) != expected_disposition:
+                    error(errors, path, f"{kind} obligation {identifier} differs from capability disposition")
+                capability = capabilities.get(capability_id, {})
+                expected_component = capability.get("owner_component_id")
+                if component_id != expected_component:
+                    error(errors, path, f"{kind} obligation {identifier} component differs from its capability owner")
+                expected_work_package = components.get(expected_component, {}).get("work_package")
+                if work_package != expected_work_package:
+                    error(errors, path, f"{kind} obligation {identifier} work_package differs from its component")
+                if row.get("requirement_ids") != capability.get("requirement_ids", []):
+                    error(errors, path, f"{kind} obligation {identifier} requirement_ids differ from its capability")
+                if kind == "VERIFY_ACCEPTANCE":
+                    expected_acceptance = capability.get(
+                        "acceptance_ids", []
+                    )
+                    acceptance_source = "capability acceptance_ids"
+                else:
+                    expected_acceptance = selected_profile_rows.get(
+                        capability_id, {}
+                    ).get("disabled_acceptance_ids", [])
+                    acceptance_source = "selected release-profile disabled_acceptance_ids"
+                if not isinstance(expected_acceptance, list):
+                    expected_acceptance = []
+                if acceptance_id not in expected_acceptance:
+                    error(
+                        errors,
+                        path,
+                        f"obligation {identifier} acceptance is not assigned by {acceptance_source}",
+                    )
+                expected_identifier = f"{kind}:{capability_id}:{acceptance_id}"
+            elif kind == "WHOLE_RELEASE_GATE":
+                if not isinstance(gate_id, str) or any(
+                    item is not None
+                    for item in (capability_id, control_id, acceptance_id, component_id, work_package)
+                ):
+                    error(errors, path, f"WHOLE_RELEASE_GATE obligation {identifier} has invalid semantic fields")
+                if row.get("requirement_ids") != []:
+                    error(errors, path, f"WHOLE_RELEASE_GATE obligation {identifier} has unrelated requirement_ids")
+                expected_identifier = f"WHOLE_RELEASE_GATE:{gate_id}"
+                if isinstance(gate_id, str):
+                    whole_obligations.add(gate_id)
+            if expected_identifier is not None and identifier != expected_identifier:
+                error(errors, path, f"obligation id {identifier!r} differs from its semantic identity {expected_identifier!r}")
+        if whole_obligations != whole_release_gates:
+            error(errors, path, "WHOLE_RELEASE_GATE obligations must exactly cover snapshot whole_release_gates")
+
+    return value if len(errors) == initial_error_count else None
+
+
+def load_release_scopes(
+    snapshots: dict[str, dict],
+    errors: list[str],
+) -> dict[str, dict]:
+    scopes: dict[str, dict] = {}
+    for path in sorted((BACKLOG / "scopes").glob("*.json")):
+        value = load_json(path, errors)
+        if value is None:
+            continue
+        validated = validate_release_scope(path, value, snapshots, errors)
+        if validated is None:
+            continue
+        digest = validated.get("release_scope_digest")
+        if isinstance(digest, str):
+            if digest in scopes:
+                error(errors, path, f"duplicate release scope digest {digest}")
+            else:
+                scopes[digest] = validated
+    return scopes
 
 
 def scopes_may_overlap(left: str, right: str) -> bool:
-    left_has_glob = any(character in left for character in "*?[")
-    right_has_glob = any(character in right for character in "*?[")
-    if not left_has_glob and not right_has_glob:
-        return left.rstrip("/") == right.rstrip("/")
-    left_prefix = static_scope_prefix(left)
-    right_prefix = static_scope_prefix(right)
-    limit = min(len(left_prefix), len(right_prefix))
-    return not limit or left_prefix[:limit] == right_prefix[:limit]
+    left_scope = parse_scope(left)
+    right_scope = parse_scope(right)
+    if left_scope is None or right_scope is None:
+        # Invalid scopes are rejected separately.  Treating them as overlapping
+        # prevents a malformed value from weakening a safety check meanwhile.
+        return True
+    left_parts, left_recursive = left_scope
+    right_parts, right_recursive = right_scope
+    if left_parts == right_parts:
+        return True
+    if left_recursive and right_parts[: len(left_parts)] == left_parts:
+        return True
+    if right_recursive and left_parts[: len(right_parts)] == right_parts:
+        return True
+    return False
 
 
 def validate_discovery_links(errors: list[str]) -> None:
@@ -672,11 +1621,19 @@ def validate_task(
     value: dict,
     body: str,
     snapshots: dict[str, dict],
+    scopes: dict[str, dict],
     errors: list[str],
 ) -> dict | None:
+    initial_error_count = len(errors)
+    validate_schema_instance(
+        value,
+        AUTOMATION / "schemas/task.schema.json",
+        path,
+        errors,
+    )
     required_keys(errors, path, value, {"schema_version", "kind", "immutable", "execution"})
-    if value.get("schema_version") != 2 or value.get("kind") != "task":
-        error(errors, path, "expected schema_version 2 and kind task")
+    if value.get("schema_version") != 3 or value.get("kind") != "task":
+        error(errors, path, "expected schema_version 3 and kind task")
     immutable = value.get("immutable")
     execution = value.get("execution")
     if not isinstance(immutable, dict) or not isinstance(execution, dict):
@@ -700,86 +1657,195 @@ def validate_task(
         snapshot = snapshots.get(snapshot_digest)
         if snapshot is None:
             error(errors, path, f"unknown spec snapshot: {snapshot_digest}")
+    release_scope_digest = immutable.get("release_scope_digest")
+    if not isinstance(release_scope_digest, str) or not DIGEST_RE.fullmatch(release_scope_digest):
+        error(errors, path, "release_scope_digest must be a sha256 digest")
+        release_scope = None
+    else:
+        release_scope = scopes.get(release_scope_digest)
+        if release_scope is None:
+            error(errors, path, f"unknown READY release scope: {release_scope_digest}")
+        elif release_scope.get("spec_snapshot_digest") != snapshot_digest:
+            error(errors, path, "release scope and task snapshot digests differ")
     campaign_branch = immutable.get("campaign_branch")
-    if not isinstance(campaign_branch, str) or not campaign_branch.startswith("campaign/"):
-        error(errors, path, "campaign_branch must start with campaign/")
-    if immutable.get("risk_class") not in {"L0", "L1", "L2", "L3"}:
+    if not valid_git_branch(campaign_branch, "campaign/"):
+        error(errors, path, "campaign_branch must be a valid Git branch starting with campaign/")
+    risk_class = immutable.get("risk_class")
+    if not isinstance(risk_class, str) or risk_class not in {"L0", "L1", "L2", "L3"}:
         error(errors, path, "invalid risk_class")
-    if immutable.get("reviewer_role") not in {"reviewer", "security-reviewer"}:
+    reviewer_role = immutable.get("reviewer_role")
+    if not isinstance(reviewer_role, str) or reviewer_role not in {"reviewer", "security-reviewer"}:
         error(errors, path, "invalid reviewer_role")
     if not isinstance(immutable.get("work_package"), str) or not re.fullmatch(r"WP-[0-9]{2}", immutable["work_package"]):
         error(errors, path, "invalid work_package")
     if not isinstance(immutable.get("model_ref"), str) or not immutable["model_ref"]:
         error(errors, path, "model_ref is required")
+    component_id = immutable.get("component_id")
+    if not isinstance(component_id, str) or not COMPONENT_ID_RE.fullmatch(component_id):
+        error(errors, path, "component_id must be a canonical component id")
     array_patterns = {
         "requirement_ids": re.compile(r"^(?:WAL|SRV|INC|GOV|DAT|SEC|SUP|OPS)-[0-9]{3}$"),
-        "acceptance_ids": re.compile(r"^ACC-[0-9]{3}$"),
-        "contract_ids": re.compile(r"^CTR-[0-9]{3}$"),
+        "acceptance_ids": ACCEPTANCE_ID_RE,
+        "contract_ids": CONTRACT_ID_RE,
+        "obligation_ids": re.compile(r"^[A-Z_]+:.+$"),
+        "control_ids": CONTROL_ID_RE,
+        "whole_release_gate_ids": DOD_ID_RE,
+        "enforced_disabled_capability_ids": CAPABILITY_ID_RE,
+        "applicable_dor_ids": DOR_ID_RE,
+        "applicable_dod_ids": DOD_ID_RE,
         "depends_on": TASK_ID_RE,
         "blocking_decisions": re.compile(r"^(?:Q-[0-9]{2}|DEC-[0-9]{3})$"),
     }
+    valid_arrays: dict[str, list[str]] = {}
     for key in (
-        "requirement_ids", "acceptance_ids", "contract_ids", "depends_on",
-        "inputs", "outputs", "blocking_decisions", "owned_paths",
+        "obligation_ids", "requirement_ids", "acceptance_ids", "contract_ids",
+        "control_ids", "whole_release_gate_ids",
+        "enforced_disabled_capability_ids", "applicable_dor_ids",
+        "applicable_dod_ids", "depends_on", "inputs", "outputs",
+        "blocking_decisions", "owned_paths",
         "forbidden_paths", "verification_commands", "evidence_outputs",
     ):
         items = immutable.get(key)
         valid_strings = isinstance(items, list) and all(isinstance(item, str) and item for item in items)
         if not valid_strings or len(items) != len(set(items)):
             error(errors, path, f"{key} must be a unique string list")
+            valid_arrays[key] = []
             continue
+        valid_arrays[key] = items
         pattern = array_patterns.get(key)
         if pattern and any(not pattern.fullmatch(item) for item in items):
             error(errors, path, f"{key} contains an invalid identifier")
-    if not immutable.get("owned_paths") or not immutable.get("verification_commands"):
+    if not valid_arrays["owned_paths"] or not valid_arrays["verification_commands"]:
         error(errors, path, "owned_paths and verification_commands must be non-empty")
-    if not immutable.get("requirement_ids") or not immutable.get("acceptance_ids"):
-        error(errors, path, "requirement_ids and acceptance_ids must be non-empty")
+    if not valid_arrays["obligation_ids"]:
+        error(errors, path, "obligation_ids must be non-empty")
+    assigned_obligations: list[dict] = []
+    if release_scope is not None:
+        obligations_by_id = {
+            row["id"]: row
+            for row in release_scope.get("obligations", [])
+            if isinstance(row, dict) and isinstance(row.get("id"), str)
+        }
+        for obligation_id in valid_arrays["obligation_ids"]:
+            obligation = obligations_by_id.get(obligation_id)
+            if obligation is None:
+                error(errors, path, f"obligation_ids references unknown scope obligation {obligation_id}")
+            else:
+                assigned_obligations.append(obligation)
+    assigned_kinds = {row.get("kind") for row in assigned_obligations}
+    if "IMPLEMENT_CONTROL" in assigned_kinds and not valid_arrays["requirement_ids"]:
+        error(errors, path, "IMPLEMENT_CONTROL obligations require non-empty requirement_ids")
+    if assigned_kinds & {"VERIFY_ACCEPTANCE", "ENFORCE_DISABLED"} and not valid_arrays["acceptance_ids"]:
+        error(errors, path, "acceptance obligations require non-empty acceptance_ids")
     if snapshot is not None:
         catalogs = snapshot["catalogs"]
+        acceptance_catalog = catalogs["acceptance_criteria"]
+        acceptance_ids = {
+            row["id"]
+            for row in acceptance_catalog
+            if isinstance(row, dict) and isinstance(row.get("id"), str)
+        } if acceptance_catalog and isinstance(acceptance_catalog[0], dict) else set(acceptance_catalog)
+        decision_catalog = catalogs["decisions"]
+        decision_ids = {
+            row["id"]
+            for row in decision_catalog
+            if isinstance(row, dict) and isinstance(row.get("id"), str)
+        } if decision_catalog and isinstance(decision_catalog[0], dict) else set(decision_catalog)
         known = {
             "work_package": set(catalogs["work_packages"]),
             "requirement_ids": set(catalogs["requirements"]),
-            "acceptance_ids": set(catalogs["acceptance_criteria"]),
+            "acceptance_ids": acceptance_ids,
             "contract_ids": {row["id"] for row in catalogs["contracts"]},
+            "control_ids": snapshot_catalog_ids(snapshot, "controls"),
+            "whole_release_gate_ids": snapshot_catalog_ids(snapshot, "whole_release_gates"),
+            "enforced_disabled_capability_ids": snapshot_catalog_ids(snapshot, "capabilities"),
             "blocking_decisions": (
                 {row["id"] for row in catalogs["questions"]}
-                | set(catalogs["decisions"])
+                | decision_ids
             ),
         }
         if immutable.get("work_package") not in known["work_package"]:
             error(errors, path, f"unknown snapshot work package: {immutable.get('work_package')!r}")
-        for key in ("requirement_ids", "acceptance_ids", "contract_ids", "blocking_decisions"):
+        for key in (
+            "requirement_ids", "acceptance_ids", "contract_ids", "control_ids",
+            "whole_release_gate_ids", "enforced_disabled_capability_ids",
+            "blocking_decisions",
+        ):
             for item in immutable.get(key, []) if isinstance(immutable.get(key), list) else []:
                 if item not in known[key]:
                     error(errors, path, f"{key} references unknown snapshot id {item}")
+        component_rows = snapshot_catalog_rows(snapshot, "components")
+        if component_id not in component_rows:
+            error(errors, path, f"component_id references unknown snapshot id {component_id}")
+        expected_dor_ids = snapshot_gate_ids(snapshot, "definition_of_ready")
+        expected_dod_ids = snapshot_gate_ids(snapshot, "definition_of_done")
+        if valid_arrays["applicable_dor_ids"] != expected_dor_ids:
+            error(errors, path, "applicable_dor_ids must exactly equal the snapshot Definition of Ready catalog")
+        if valid_arrays["applicable_dod_ids"] != expected_dod_ids:
+            error(errors, path, "applicable_dod_ids must exactly equal the snapshot Definition of Done catalog")
+        if release_scope is not None:
+            dispositions = {
+                row.get("capability_id"): row.get("disposition")
+                for row in release_scope.get("capability_dispositions", [])
+                if isinstance(row, dict)
+            }
+            for capability_id in valid_arrays["enforced_disabled_capability_ids"]:
+                if dispositions.get(capability_id) != "ENFORCE_DISABLED":
+                    error(errors, path, f"capability {capability_id} is not ENFORCE_DISABLED in the release scope")
         baseline_paths = {artifact["path"] for artifact in snapshot["baseline_artifacts"]}
         for item in immutable.get("inputs", []) if isinstance(immutable.get("inputs"), list) else []:
             if item.startswith("baseline/") and item not in baseline_paths:
                 error(errors, path, f"inputs references unknown snapshot baseline artifact {item}")
-    for key in ("owned_paths", "forbidden_paths"):
-        for item in immutable.get(key, []) if isinstance(immutable.get(key), list) else []:
-            path_without_glob = item.replace("**", "x").replace("*", "x")
-            if item.startswith(("/", "~")) or ".." in Path(path_without_glob).parts:
-                error(errors, path, f"unsafe {key} entry: {item!r}")
-    for owned in immutable.get("owned_paths", []):
-        for protected in PROTECTED_OWNED_SCOPES:
+    valid_scopes: dict[str, list[str]] = {"owned_paths": [], "forbidden_paths": []}
+    for key in valid_scopes:
+        for item in valid_arrays[key]:
+            if parse_scope(item) is None:
+                error(errors, path, f"unsafe {key} entry: {item!r}; expected exact/path or exact/path/**")
+            else:
+                valid_scopes[key].append(item)
+    for owned in valid_scopes["owned_paths"]:
+        for protected in sorted(PROTECTED_OWNED_SCOPES):
             if scopes_may_overlap(owned, protected):
                 error(errors, path, f"owned_paths entry overlaps protected scope {protected!r}: {owned!r}")
-        for forbidden in immutable.get("forbidden_paths", []):
+        if snapshot is not None and isinstance(component_id, str):
+            component = snapshot_catalog_rows(snapshot, "components").get(component_id)
+            target_path = component.get("target_path") if isinstance(component, dict) else None
+            normalized_target = target_path.rstrip("/") if isinstance(target_path, str) else ""
+            owned_scope = parse_scope(owned)
+            target_scope = parse_scope(normalized_target)
+            if (
+                owned_scope is not None
+                and target_scope is not None
+                and owned_scope[0][: len(target_scope[0])] != target_scope[0]
+            ):
+                error(
+                    errors,
+                    path,
+                    f"owned_paths entry is outside component {component_id} target_path "
+                    f"{normalized_target!r}: {owned!r}",
+                )
+        for forbidden in valid_scopes["forbidden_paths"]:
             if scopes_may_overlap(owned, forbidden):
                 error(errors, path, f"owned path {owned!r} overlaps forbidden path {forbidden!r}")
     digest_value = immutable.get("task_contract_digest")
-    immutable_material = {k: v for k, v in immutable.items() if k not in {"task_contract_digest", "manifest_digest", "campaign_branch"}}
+    # v3 binds the campaign branch and excludes only the digest itself plus the
+    # circular run-manifest binding.  The normalized Markdown body is frozen.
+    immutable_material = {
+        k: v
+        for k, v in immutable.items()
+        if k not in {"task_contract_digest", "manifest_digest"}
+    }
     normalized_body = body.replace("\r\n", "\n").strip() + "\n"
     material = {"immutable": immutable_material, "body": normalized_body}
-    if digest_value != canonical_digest(material):
+    expected_digest = checked_canonical_digest(material, errors, path, "immutable task contract")
+    if expected_digest is not None and digest_value != expected_digest:
         error(errors, path, "task_contract_digest does not match immutable task contract")
     if not isinstance(immutable.get("manifest_digest"), str) or not DIGEST_RE.fullmatch(immutable["manifest_digest"]):
         error(errors, path, "invalid manifest_digest")
-    state = execution.get("state")
+    state_value = execution.get("state")
+    state = state_value if isinstance(state_value, str) else ""
     if state not in TASK_STATES:
-        error(errors, path, f"invalid task state: {state!r}")
+        error(errors, path, f"invalid task state: {state_value!r}")
     if state in TASK_STATES and state not in R0_ALLOWED_TASK_STATES:
         error(errors, path, f"R0 activation is locked; task state {state} is not permitted")
     if state == "READY" and immutable.get("blocking_decisions"):
@@ -797,8 +1863,8 @@ def validate_task(
             error(errors, path, f"current attempt_id must be {expected_id}")
         if not isinstance(execution.get("base_commit"), str) or not SHA_RE.fullmatch(execution["base_commit"]):
             error(errors, path, "active/accepted task requires full base_commit")
-        if not execution.get("branch"):
-            error(errors, path, "active/accepted task requires branch")
+        if not valid_git_branch(execution.get("branch")):
+            error(errors, path, "active/accepted task requires a valid Git branch")
     if state in {"VERIFYING", "DONE"}:
         if not isinstance(execution.get("candidate_commit"), str) or not SHA_RE.fullmatch(execution["candidate_commit"]):
             error(errors, path, "VERIFYING/DONE requires candidate_commit")
@@ -824,7 +1890,27 @@ def validate_task(
         error(errors, path, f"{state} must not contain failure state")
     if state == "REWORK" and execution.get("review_verdict") != "REWORK":
         error(errors, path, "REWORK state requires REWORK reviewer verdict")
-    return value
+    optional_strings = (
+        "attempt_id", "base_commit", "branch", "candidate_commit",
+        "integration_commit", "failure_class", "failure_details",
+    )
+    for key in optional_strings:
+        if execution.get(key) is not None and not isinstance(execution.get(key), str):
+            error(errors, path, f"execution.{key} must be a string or null")
+    review_verdict = execution.get("review_verdict")
+    if review_verdict is not None and (
+        not isinstance(review_verdict, str)
+        or review_verdict not in {"PASS", "REWORK", "BLOCKED"}
+    ):
+        error(errors, path, "execution.review_verdict is invalid")
+    evidence = execution.get("evidence")
+    if (
+        not isinstance(evidence, list)
+        or not all(isinstance(item, str) and item for item in evidence)
+        or len(evidence) != len(set(evidence))
+    ):
+        error(errors, path, "execution.evidence must be a unique string list")
+    return value if len(errors) == initial_error_count else None
 
 
 def detect_cycle(tasks: dict[str, dict], errors: list[str]) -> None:
@@ -838,7 +1924,8 @@ def detect_cycle(tasks: dict[str, dict], errors: list[str]) -> None:
         if task_id in visited:
             return
         visiting.add(task_id)
-        dependencies = tasks[task_id]["immutable"].get("depends_on", [])
+        immutable = tasks.get(task_id, {}).get("immutable", {})
+        dependencies = immutable.get("depends_on", []) if isinstance(immutable, dict) else []
         for dependency in dependencies if isinstance(dependencies, list) else []:
             if dependency not in tasks:
                 error(errors, "backlog/tasks", f"{task_id} references missing dependency {dependency}")
@@ -852,7 +1939,9 @@ def detect_cycle(tasks: dict[str, dict], errors: list[str]) -> None:
 
 
 def depends_transitively(tasks: dict[str, dict], task_id: str, dependency_id: str) -> bool:
-    pending = list(tasks.get(task_id, {}).get("immutable", {}).get("depends_on", []))
+    immutable = tasks.get(task_id, {}).get("immutable", {})
+    dependencies = immutable.get("depends_on", []) if isinstance(immutable, dict) else []
+    pending = list(dependencies) if isinstance(dependencies, list) else []
     visited: set[str] = set()
     while pending:
         current = pending.pop()
@@ -861,7 +1950,14 @@ def depends_transitively(tasks: dict[str, dict], task_id: str, dependency_id: st
         if current in visited:
             continue
         visited.add(current)
-        pending.extend(tasks.get(current, {}).get("immutable", {}).get("depends_on", []))
+        current_immutable = tasks.get(current, {}).get("immutable", {})
+        current_dependencies = (
+            current_immutable.get("depends_on", [])
+            if isinstance(current_immutable, dict)
+            else []
+        )
+        if isinstance(current_dependencies, list):
+            pending.extend(current_dependencies)
     return False
 
 
@@ -876,8 +1972,18 @@ def validate_manifest_scopes(task_ids: list[str], tasks: dict[str, dict], errors
                 continue
             overlaps = any(
                 scopes_may_overlap(left_scope, right_scope)
-                for left_scope in left["immutable"].get("owned_paths", [])
-                for right_scope in right["immutable"].get("owned_paths", [])
+                for left_scope in (
+                    left.get("immutable", {}).get("owned_paths", [])
+                    if isinstance(left.get("immutable"), dict)
+                    and isinstance(left.get("immutable", {}).get("owned_paths"), list)
+                    else []
+                )
+                for right_scope in (
+                    right.get("immutable", {}).get("owned_paths", [])
+                    if isinstance(right.get("immutable"), dict)
+                    and isinstance(right.get("immutable", {}).get("owned_paths"), list)
+                    else []
+                )
             )
             ordered = (
                 depends_transitively(tasks, left_id, right_id)
@@ -896,11 +2002,19 @@ def validate_run(
     value: dict,
     tasks: dict[str, dict],
     snapshots: dict[str, dict],
+    scopes: dict[str, dict],
     errors: list[str],
 ) -> dict | None:
+    initial_error_count = len(errors)
+    validate_schema_instance(
+        value,
+        AUTOMATION / "schemas/run.schema.json",
+        path,
+        errors,
+    )
     required_keys(errors, path, value, {"schema_version", "kind", "manifest", "execution"})
-    if value.get("schema_version") != 2 or value.get("kind") != "run":
-        error(errors, path, "expected schema_version 2 and kind run")
+    if value.get("schema_version") != 3 or value.get("kind") != "run":
+        error(errors, path, "expected schema_version 3 and kind run")
     manifest = value.get("manifest")
     execution = value.get("execution")
     if not isinstance(manifest, dict) or not isinstance(execution, dict):
@@ -915,22 +2029,56 @@ def validate_run(
         error(errors, path, "filename must equal run id")
     digest_value = manifest.get("manifest_digest")
     material = {k: v for k, v in manifest.items() if k != "manifest_digest"}
-    if digest_value != canonical_digest(material):
+    expected_digest = checked_canonical_digest(material, errors, path, "immutable run manifest")
+    if expected_digest is not None and digest_value != expected_digest:
         error(errors, path, "manifest_digest does not match immutable manifest")
+    if not valid_git_branch(manifest.get("campaign_branch"), "campaign/"):
+        error(errors, path, "campaign_branch must be a valid Git branch starting with campaign/")
+    scope_kind = manifest.get("scope_kind")
+    if scope_kind != "RELEASE":
+        error(errors, path, "scope_kind must be RELEASE in run schema v3")
+    release_profile_id = manifest.get("release_profile_id")
+    if not isinstance(release_profile_id, str) or not RELEASE_PROFILE_ID_RE.fullmatch(release_profile_id):
+        error(errors, path, "release_profile_id is invalid")
     snapshot_digest = manifest.get("spec_snapshot_digest")
     if not isinstance(snapshot_digest, str) or not DIGEST_RE.fullmatch(snapshot_digest):
         error(errors, path, "spec_snapshot_digest must be a sha256 digest")
     elif snapshot_digest not in snapshots:
         error(errors, path, f"unknown spec snapshot: {snapshot_digest}")
+    release_scope_digest = manifest.get("release_scope_digest")
+    if not isinstance(release_scope_digest, str) or not DIGEST_RE.fullmatch(release_scope_digest):
+        error(errors, path, "release_scope_digest must be a sha256 digest")
+        release_scope = None
+    else:
+        release_scope = scopes.get(release_scope_digest)
+        if release_scope is None:
+            error(errors, path, f"unknown READY release scope: {release_scope_digest}")
+        else:
+            if release_scope.get("spec_snapshot_digest") != snapshot_digest:
+                error(errors, path, "run and release scope snapshot digests differ")
+            if release_scope.get("release_profile_id") != release_profile_id:
+                error(errors, path, "run and release scope profile ids differ")
+    coverage_digest = manifest.get("coverage_digest")
+    if not isinstance(coverage_digest, str) or not DIGEST_RE.fullmatch(coverage_digest):
+        error(errors, path, "coverage_digest must be a sha256 digest")
     task_ids = manifest.get("task_ids")
     digest_map = manifest.get("task_contract_digests")
-    valid_task_ids = isinstance(task_ids, list) and all(isinstance(item, str) for item in task_ids)
+    valid_task_ids = (
+        isinstance(task_ids, list)
+        and all(isinstance(item, str) and TASK_ID_RE.fullmatch(item) for item in task_ids)
+    )
     if not valid_task_ids or not task_ids or len(task_ids) != len(set(task_ids)):
         error(errors, path, "task_ids must be a non-empty unique list")
         task_ids = []
     if not isinstance(digest_map, dict) or set(digest_map) != set(task_ids):
         error(errors, path, "task_contract_digests must exactly cover task_ids")
         digest_map = {}
+    elif any(
+        not isinstance(task_digest, str) or not DIGEST_RE.fullmatch(task_digest)
+        for task_digest in digest_map.values()
+    ):
+        error(errors, path, "task_contract_digests values must be sha256 digests")
+    manifest_task_ids = set(task_ids)
     for task_id in task_ids:
         task = tasks.get(task_id)
         if task is None:
@@ -939,14 +2087,28 @@ def validate_run(
         immutable = task["immutable"]
         for key in (
             "run_id", "campaign_branch", "manifest_digest", "spec_snapshot_digest",
+            "release_scope_digest",
         ):
             expected = run_id if key == "run_id" else manifest.get(key)
             if immutable.get(key) != expected:
                 error(errors, BACKLOG / "tasks" / f"{task_id}.md", f"{key} differs from run")
         if digest_map.get(task_id) != immutable.get("task_contract_digest"):
             error(errors, path, f"task digest mismatch for {task_id}")
+        dependencies = immutable.get("depends_on", [])
+        if isinstance(dependencies, list):
+            outside = sorted(
+                dependency
+                for dependency in dependencies
+                if isinstance(dependency, str) and dependency not in manifest_task_ids
+            )
+            if outside:
+                error(
+                    errors,
+                    BACKLOG / "tasks" / f"{task_id}.md",
+                    "dependencies outside run manifest: " + ", ".join(outside),
+                )
         task_state = task.get("execution", {}).get("state")
-        if task_state in TASK_STATES and task_state not in R0_ALLOWED_TASK_STATES:
+        if isinstance(task_state, str) and task_state in TASK_STATES and task_state not in R0_ALLOWED_TASK_STATES:
             error(errors, BACKLOG / "tasks" / f"{task_id}.md", f"task state {task_state} is locked in R0")
         if task_state == "READY":
             incomplete = [
@@ -956,10 +2118,48 @@ def validate_run(
             ]
             if incomplete:
                 error(errors, BACKLOG / "tasks" / f"{task_id}.md", f"READY task has non-DONE dependencies: {', '.join(incomplete)}")
+    if release_scope is not None and task_ids:
+        exact_tasks = {
+            task_id: tasks[task_id]
+            for task_id in task_ids
+            if task_id in tasks
+        }
+        coverage_report = scope_coverage.validate_scope_coverage(
+            release_scope,
+            exact_tasks,
+            expected_run_id=run_id if isinstance(run_id, str) else None,
+        )
+        if coverage_report.get("task_ids") != sorted(task_ids):
+            error(errors, path, "coverage task set does not exactly equal manifest task_ids")
+        if coverage_report.get("status") != "READY":
+            report_errors = coverage_report.get("errors")
+            if isinstance(report_errors, list):
+                for report_error in report_errors:
+                    if not isinstance(report_error, dict):
+                        continue
+                    code = report_error.get("code", "COVERAGE_INVALID")
+                    detail = report_error.get("detail", "scope coverage is invalid")
+                    task_label = report_error.get("task_id")
+                    obligation_label = report_error.get("obligation_id")
+                    context = ", ".join(
+                        item
+                        for item in (
+                            f"task={task_label}" if isinstance(task_label, str) else "",
+                            f"obligation={obligation_label}" if isinstance(obligation_label, str) else "",
+                        )
+                        if item
+                    )
+                    suffix = f" ({context})" if context else ""
+                    error(errors, path, f"scope coverage {code}: {detail}{suffix}")
+            else:
+                error(errors, path, "scope coverage report is not READY")
+        elif coverage_report.get("coverage_digest") != coverage_digest:
+            error(errors, path, "coverage_digest does not match exact READY scope coverage")
     validate_manifest_scopes(task_ids, tasks, errors)
-    state = execution.get("state")
+    state_value = execution.get("state")
+    state = state_value if isinstance(state_value, str) else ""
     if state not in RUN_STATES:
-        error(errors, path, f"invalid run state: {state!r}")
+        error(errors, path, f"invalid run state: {state_value!r}")
     elif state not in R0_ALLOWED_RUN_STATES:
         error(errors, path, f"R0 activation is locked; run state {state} is not permitted")
     attempts_used = execution.get("attempts_used")
@@ -970,9 +2170,9 @@ def validate_run(
         error(errors, path, "attempt budget exceeded")
     cost_used = execution.get("cost_units_used")
     max_cost = manifest.get("max_cost_units")
-    if not isinstance(cost_used, (int, float)) or isinstance(cost_used, bool) or cost_used < 0:
-        error(errors, path, "cost_units_used must be non-negative")
-    elif isinstance(max_cost, (int, float)) and not isinstance(max_cost, bool) and cost_used > max_cost:
+    if not is_finite_number(cost_used) or cost_used < 0:
+        error(errors, path, "cost_units_used must be finite and non-negative")
+    elif is_finite_number(max_cost) and cost_used > max_cost:
         error(errors, path, "cost budget exceeded")
     residual_tasks = execution.get("residual_tasks")
     if (
@@ -981,7 +2181,8 @@ def validate_run(
         or len(residual_tasks) != len(set(residual_tasks))
     ):
         error(errors, path, "residual_tasks must be a unique task-id list")
-    if manifest.get("required_qualification") not in {"P0", "P1", "P2", "P3"}:
+    required_qualification = manifest.get("required_qualification")
+    if not isinstance(required_qualification, str) or required_qualification not in {"P0", "P1", "P2", "P3"}:
         error(errors, path, "required_qualification must be P0-P3")
     for key in ("environment_qualification_digest", "runtime_selection_digest"):
         if not isinstance(manifest.get(key), str) or not DIGEST_RE.fullmatch(manifest[key]):
@@ -990,8 +2191,8 @@ def validate_run(
         value_for_key = manifest.get(key)
         if type(value_for_key) is not int or value_for_key < 1:
             error(errors, path, f"{key} must be a positive integer")
-    if not isinstance(max_cost, (int, float)) or isinstance(max_cost, bool) or max_cost < 0:
-        error(errors, path, "max_cost_units must be non-negative")
+    if not is_finite_number(max_cost) or max_cost < 0:
+        error(errors, path, "max_cost_units must be finite and non-negative")
     if state == "PLANNED":
         lifecycle_keys = (
             "activated_by", "activated_at", "started_at", "finished_at",
@@ -1019,22 +2220,32 @@ def validate_run(
             error(errors, path, "COMPLETE requires final_commit")
     if state in {"BLOCKED", "ABORTED"} and not execution.get("failure_class"):
         error(errors, path, f"{state} requires failure_class")
-    return value
+    optional_strings = (
+        "activated_by", "activated_at", "started_at", "finished_at",
+        "final_commit", "failure_class", "failure_details",
+    )
+    for key in optional_strings:
+        if execution.get(key) is not None and not isinstance(execution.get(key), str):
+            error(errors, path, f"execution.{key} must be a string or null")
+    return value if len(errors) == initial_error_count else None
 
 
-def validate_backlog(errors: list[str]) -> tuple[int, int, int, int]:
+def validate_backlog(errors: list[str]) -> tuple[int, int, int, int, int]:
     snapshots = load_spec_snapshots(errors)
+    scopes = load_release_scopes(snapshots, errors)
     tasks: dict[str, dict] = {}
     for path in sorted((BACKLOG / "tasks").glob("*.md")):
         loaded = load_json_front_matter(path, errors)
         if loaded is None:
             continue
-        value = validate_task(path, loaded[0], loaded[1], snapshots, errors)
+        value = validate_task(path, loaded[0], loaded[1], snapshots, scopes, errors)
         if value is not None:
             task_id = value["immutable"].get("id")
+            if not isinstance(task_id, str):
+                continue
             if task_id in tasks:
                 error(errors, path, "duplicate task id")
-            elif isinstance(task_id, str):
+            else:
                 tasks[task_id] = value
     detect_cycle(tasks, errors)
 
@@ -1044,7 +2255,7 @@ def validate_backlog(errors: list[str]) -> tuple[int, int, int, int]:
         loaded = load_json_front_matter(path, errors)
         if loaded is None:
             continue
-        value = validate_run(path, loaded[0], tasks, snapshots, errors)
+        value = validate_run(path, loaded[0], tasks, snapshots, scopes, errors)
         if value is not None:
             run_id = value["manifest"].get("run_id")
             if run_id in runs:
@@ -1056,7 +2267,18 @@ def validate_backlog(errors: list[str]) -> tuple[int, int, int, int]:
     if active > 1:
         error(errors, "backlog/runs", "more than one active run")
 
-    referenced = {task_id for run in runs.values() for task_id in run["manifest"].get("task_ids", [])}
+    task_run_bindings: dict[str, list[str]] = {}
+    for run_id, run in runs.items():
+        for task_id in run["manifest"].get("task_ids", []):
+            task_run_bindings.setdefault(task_id, []).append(run_id)
+    multiply_bound = {
+        task_id: run_ids
+        for task_id, run_ids in task_run_bindings.items()
+        if len(run_ids) != 1
+    }
+    for task_id, run_ids in sorted(multiply_bound.items()):
+        error(errors, "backlog/runs", f"{task_id} is present in multiple runs: {', '.join(sorted(run_ids))}")
+    referenced = set(task_run_bindings)
     orphaned = set(tasks) - referenced
     if orphaned:
         error(errors, "backlog/tasks", f"tasks not present in any run: {', '.join(sorted(orphaned))}")
@@ -1076,7 +2298,7 @@ def validate_backlog(errors: list[str]) -> tuple[int, int, int, int]:
                     required_level = run["manifest"].get("required_qualification")
                     if qualified_level not in rank or required_level not in rank or rank[qualified_level] < rank[required_level]:
                         error(errors, "automation/environment/qualification.json", f"qualified level {qualified_level!r} is below active run requirement {required_level!r}")
-    return len(snapshots), len(tasks), len(runs), active
+    return len(snapshots), len(scopes), len(tasks), len(runs), active
 
 
 def validate_generated(errors: list[str]) -> None:
@@ -1120,10 +2342,11 @@ def main() -> int:
     validate_skills(errors)
     validate_providers(errors, roles)
     validate_json_assets(errors)
+    records = validate_records(errors)
     validate_environment_state(errors)
     validate_discovery_links(errors)
     validate_root_instructions(errors)
-    snapshots, tasks, runs, active = validate_backlog(errors)
+    snapshots, scopes, tasks, runs, active = validate_backlog(errors)
     validate_generated(errors)
 
     if errors:
@@ -1134,7 +2357,7 @@ def main() -> int:
     status = "no active campaign" if active == 0 else "one active campaign"
     print(
         f"Validated automation: {len(roles)} roles, {len(SKILL_NAMES)} skills, "
-        f"{snapshots} spec snapshots, "
+        f"{snapshots} spec snapshots, {scopes} READY release scopes, {records} records, "
         f"{tasks} tasks, {runs} runs; {status}."
     )
     return 0

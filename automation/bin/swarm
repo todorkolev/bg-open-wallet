@@ -7,6 +7,11 @@ repo_root=$(CDPATH= cd -- "$automation_dir/.." && pwd)
 
 usage() {
   echo "usage: automation/bin/swarm {render-agents|check-generated|check-markdown|test|validate}" >&2
+  echo "       automation/bin/swarm verify-snapshot SNAPSHOT_DIGEST" >&2
+  echo "       automation/bin/swarm compile-scope SNAPSHOT_JSON [--release-profile PROFILE]" >&2
+  echo "       automation/bin/swarm export-scope SNAPSHOT_JSON [--release-profile PROFILE]" >&2
+  echo "       automation/bin/swarm verify-scope SCOPE_DIGEST_OR_JSON" >&2
+  echo "       automation/bin/swarm preflight RUN_ID" >&2
   exit 2
 }
 
@@ -31,6 +36,31 @@ case "$command_name" in
   test)
     cd "$repo_root"
     exec python3 -m unittest discover "$automation_dir/tests" -p 'test_*.py'
+    ;;
+  verify-snapshot)
+    [ "$#" -eq 2 ] || usage
+    cd "$repo_root"
+    exec python3 -m tools.spec_bridge.export_spec_snapshot verify --snapshot-digest "$2"
+    ;;
+  compile-scope)
+    shift
+    cd "$repo_root"
+    exec python3 -m tools.spec_bridge.compile_scope compile "$@"
+    ;;
+  export-scope)
+    shift
+    cd "$repo_root"
+    exec python3 -m tools.spec_bridge.compile_scope export "$@"
+    ;;
+  verify-scope)
+    [ "$#" -eq 2 ] || usage
+    cd "$repo_root"
+    exec python3 -m tools.spec_bridge.compile_scope verify "$2"
+    ;;
+  preflight)
+    [ "$#" -eq 2 ] || usage
+    cd "$repo_root"
+    exec python3 "$automation_dir/validators/preflight.py" "$2"
     ;;
   *)
     usage

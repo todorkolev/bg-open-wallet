@@ -3,7 +3,7 @@
 > **Статус:** MATERIALIZED AS R0 CANDIDATE — GOVERNANCE ADOPTION PENDING;
 > design history and rationale only
 >
-> **Версия:** 0.5
+> **Версия:** 0.7
 >
 > **Snapshot:** 20.07.2026 г.
 >
@@ -71,8 +71,10 @@ credentials, да се промотира в production или да се зая�
 ако тези действия не са изрично разрешени чрез отделна policy.
 
 Термините в тази цел са проверими спрямо immutable run tuple
-`(run_id, release_profile, spec_ref, baseline_ref, manifest_digest,
-assurance_policy_ref)`:
+`(run_id, campaign_branch, spec_snapshot_digest, release_profile_id,
+release_scope_digest, manifest_digest)`. Snapshot-ът съдържа exact
+specification, baseline и assurance-policy refs; те не се дублират като
+самостоятелни task/run полета:
 
 | Термин | Operational значение |
 |---|---|
@@ -144,8 +146,8 @@ Post-`WP-00` feature задача не трябва да се стартира �
 - coarse requirements са разбити на достатъчно atomic child controls;
 - всеки atomic control има owner, component, test oracle, synthetic fixtures
   и evidence output;
-- всяка capability е еднозначно `ENABLED`, `DISABLED` или `OUT_OF_SCOPE`, а не
-  `PENDING`;
+- всяка capability е еднозначно `ENABLED` или `DISABLED`, а не `CONDITIONAL`
+  или `PENDING`; `DISABLED` изисква explicit negative acceptance gate;
 - външните dependencies, source inputs и контролируемите toolchain/job images
   са immutable pinned; provider-managed host image/Xcode/SDK identity се
   записва и policy-check-ва, когато digest pin не е възможен;
@@ -313,8 +315,9 @@ source-of-truth migration и rollback.
 
 ## 6. Предложена repository организация
 
-Следната структура е target proposal и **не трябва да се създава от този
-драфт**:
+Следната структура разделя вече материализирания неактивен control plane от
+бъдещите product directories. Драфтът не разрешава създаването на product
+scaffold или operational state:
 
 ```text
 bg-open-wallet/
@@ -325,11 +328,19 @@ bg-open-wallet/
 ├── baseline/                     # source pins и change control
 ├── backlog/
 │   ├── README.md                 # state semantics и single-writer rules
+│   ├── snapshots/                # content-addressed frozen spec inputs
+│   ├── scopes/                   # content-addressed READY scope closure
 │   ├── tasks/                    # един Markdown файл за task contract + state
-│   └── runs/                     # run Markdown: immutable manifest + mutable state
+│   ├── runs/                     # run Markdown: immutable manifest + mutable state
+│   ├── records/                  # small result/review/evidence records
+│   └── schemas/                  # shared snapshot/scope boundary contracts
 ├── automation/
+│   ├── spec/                     # lifecycle, authority, recovery и qualification
+│   ├── roles/                    # provider-neutral role definitions
+│   ├── skills/                   # manager/worker/reviewer procedures
 │   ├── schemas/                  # Markdown front matter/result/evidence schemas
 │   └── validators/               # stateless readiness, graph и completion checks
+├── tools/spec_bridge/            # docs/baseline → immutable snapshot boundary
 ├── apps/
 ├── services/
 ├── adapters/
@@ -377,9 +388,20 @@ risk_class: L1
 manifest_digest: <digest на immutable validated run manifest>
 task_contract_digest: <digest на immutable semantic fields/body>
 spec_snapshot_digest: <content-addressed frozen delivery snapshot>
+release_scope_digest: <compiled READY scope from snapshot + profile>
+obligation_ids: []
+component_id: <snapshot component ID>
+work_package: WP-00
+requirement_ids: []
+acceptance_ids: []
+contract_ids: []
+control_ids: []
+whole_release_gate_ids: []
+enforced_disabled_capability_ids: []
+applicable_dor_ids: []
+applicable_dod_ids: []
 depends_on: []
 owned_paths: []
-acceptance_ids: []
 max_attempts: 3
 model_ref: <pinned role/model policy>
 
@@ -402,24 +424,29 @@ PID, session ID, worktree path, live queue, timer, heartbeat и stream cursor с
 ephemeral process data и не са source of truth. Не се commit-ват
 високочестотни heartbeats. `task_contract_digest` се изчислява от canonical
 serialization на immutable semantic section, но изключва собственото поле,
-`manifest_digest`, `campaign_branch` и всички mutable runtime полета. Manifest
-link-овете следователно не създават circular digest dependency. Промяна на
+`manifest_digest` и всички mutable runtime полета. `campaign_branch` участва в
+task contract-а; изключването на `manifest_digest` предотвратява circular
+digest dependency. Промяна на
 scope, dependencies, acceptance или owned paths след activation е spec drift.
 
 Всеки `backlog/runs/<run_id>.md` има две schema-defined части: immutable
 manifest и mutable run state. Immutable manifest-ът съдържа run tuple,
-`campaign_branch`, `spec_snapshot_digest`, task IDs + `task_contract_digest`
-values, dependency/scope closure и maximum budgets. `manifest_digest` е digest на
-canonical serialization само на тази immutable част, като изключва собственото
-поле `manifest_digest`; mutable run/task state и текущото budget usage не
-участват. Така `RUNNING`, `DONE` или retry transition не променя manifest-а и
-не създава self-reference.
+`campaign_branch`, `scope_kind`, `release_profile_id`,
+`spec_snapshot_digest`, `release_scope_digest`, exact `coverage_digest`, task
+IDs + `task_contract_digest` values и maximum budgets. `manifest_digest` е
+digest на canonical serialization само на тази immutable част, като изключва
+собственото поле `manifest_digest`; mutable run/task state и текущото budget
+usage не участват. Така `RUNNING`, `DONE` или retry transition не променя
+manifest-а и не създава self-reference.
 
 Schema/graph validator-ът налага cross-file binding за всяка task instance:
 `task.run_id == run.run_id`, `task.campaign_branch == run.campaign_branch` и
 `task.manifest_digest == run.manifest_digest`, както и еднакъв
-`spec_snapshot_digest`. Mismatch е fail-closed spec/state drift, а не поле,
-което manager-ът може да „поправи“ по предположение.
+`spec_snapshot_digest` и `release_scope_digest`. Validator-ът преизчислява и
+`coverage_digest` върху exact obligation-to-task assignment. Mismatch,
+непокрита/двойно покрита obligation или dependency извън run-а е fail-closed
+spec/state drift, а не поле, което manager-ът може да „поправи“ по
+предположение.
 
 Всички `backlog/**` runtime файлове за активен run се четат и променят само на
 записания `campaign_branch`; run Markdown файлът записва името му. При restart
@@ -462,9 +489,11 @@ Reparable finding при `FINAL_VERIFYING` връща засегнатия manif
 предишният candidate/integration/evidence history остава проследим.
 
 Преди `READY` семантичната част на task contract-а трябва да е замразена:
-`baseline_ref`, work package, requirement/acceptance/contract IDs,
-owned/forbidden paths, verification commands, evidence outputs, blocking
-decisions и reviewer role.
+`spec_snapshot_digest`, `release_scope_digest`, work package, component и
+atomic-control IDs, requirement/acceptance/contract IDs, приложимите DoR/DoD
+IDs, owned/forbidden paths, verification commands, evidence outputs, blocking
+decisions и reviewer role. Baseline input се адресира само през manifest-а на
+пинования snapshot.
 
 Състоянията и преходите подлежат на отделно решение. Този драфт не създава
 реални задачи и не активира lifecycle-а.
@@ -523,19 +552,22 @@ READY scope. Планиран mid-run human gate е несъвместим с R4
 
 ## 10. Поетапно приемане
 
-### D0 — documentation-only snapshot
+### D0 — documentation-only snapshot (historически завършен)
 
-Текущият допустим етап включва само:
+Първоначалният D0 етап е съдържал само:
 
 1. този неканоничен документ;
 2. навигационен линк от индекса на драфтовете;
 3. стандартните docs validations.
 
-Той не създава runtime artefacts или project commitments.
+Той не е създавал runtime artefacts или project commitments. Текущият
+repository вече съдържа неактивен R0 candidate; тази секция остава като
+история на поетапното приемане.
 
-### R0 — orchestration bootstrap, само след изрично решение
+### R0 — материализиран orchestration candidate, без activation
 
-Фиксираният bootstrap scope е:
+Целевата bootstrap последователност е описана по-долу, но още не е изпълним
+schema v3 scope contract:
 
 - първо `WP-00` създава само `baseline/`, shared contracts/testkit/policy и
   conformance fixtures и ги предава като reviewed immutable bootstrap input;
@@ -553,6 +585,32 @@ READY scope. Планиран mid-run human gate е несъвместим с R4
 - bootstrap phases са последователни; един path никога няма два active owner-а;
 - R1/feature dispatch е забранен до independently verified
   `WP-10 build-foundation READY` milestone от work-package graph-а.
+
+Материализираният R0 candidate включва следния fail-closed hardening пакет.
+Пакетът подготвя проверимия input/task boundary, но сам по себе си не е
+достатъчен за R1/P0 activation:
+
+1. strict JSON и canonical path/ref/file boundary, включително забрана на
+   symlink state, non-finite числа и malformed input crashes;
+2. task/run schema и digest closure, при която всички dependencies принадлежат
+   на същия manifest;
+3. пълен snapshot catalog за release profiles, capabilities, components,
+   integrations, risks, atomic controls, traceability и формални decisions;
+4. официални `verify`, `resolve` и `read-baseline` операции с provenance replay;
+5. deterministic scope compiler, който превръща крайния capability profile в
+   exact obligation set и проверява 100% task coverage;
+6. versioned adversarial corpus, в който всеки path escape, forged snapshot,
+   cross-run dependency, unresolved capability и missing obligation fail-ва с
+   очаквана стабилна грешка.
+
+Schema, semantic, provenance, replay, scope и adversarial проверките се
+изпълняват от root verification interface. Този hardening пакет не отключва
+activation. Текущата run schema v3 приема само `scope_kind: RELEASE`, защото
+материализираният compiler произвежда само пълен `release-scope`. Реален
+`WP-00`/`BOOTSTRAP` run остава отложен до отделно reviewed `bootstrap-scope`
+schema и deterministic producer, които дефинират точните obligations, gates,
+ownership и coverage без да преизползват release profile-а само като етикет.
+Завършването на бъдещ bootstrap run няма да е release или project completion.
 
 ### R1 — интерактивен пилот
 
@@ -717,7 +775,9 @@ human-created branches/PR-и. Каноничните docs и Git история�
 
 Тези инструменти са избрани, но не се инсталират или активират чрез този драфт:
 
-- JSON Schema и AJV за task, component и evidence manifests;
+- JSON Schema 2020-12 за task/run, snapshot, scope и evidence manifests;
+  R0 го налага offline чрез reviewed dependency-free closed subset, а AJV
+  може по-късно да бъде независим cross-check, не втори source of truth;
 - OpenAPI 3.1 и [oasdiff](https://github.com/oasdiff/oasdiff) за HTTP contract
   compatibility;
 - [AsyncAPI CLI](https://github.com/asyncapi/cli) за event contracts;
@@ -787,34 +847,35 @@ regulatory compliance, certification или пълна reproducibility.
 
 | Безопасно и обратимо сега | Изисква отделно решение по-късно |
 |---|---|
-| Поддържане на този concrete recommendation draft | Избор/pin на Codex или Claude runtime и invocation policy |
-| Обсъждане на рискове и Markdown schemas | Създаване на `backlog/tasks/` и `backlog/runs/` operational state |
-| Уточняване на R4 run/completeness contract | Активиране на unattended campaign |
-| Уточняване на success/rollback критерии | Root `AGENTS.md`, optional `CLAUDE.md`, skills и role agents |
-| Проверка за дублиране с каноничните docs | validators, task/run templates и root verification interface |
-| Docs link и стандартни docs checks | Persistent workspace, Git checkpoint и required-for-R4 automatic relaunch configuration |
-| Отбелязване на unresolved decisions | Worktree helpers, manifest-selected external CI/runners и един optional final campaign PR |
-| — | Scaffold на implementation directories |
-| — | Feature coding или autonomous campaign integration |
+| Hardening на materialized R0 schemas, validators и snapshot bridge при запазен activation lock | Избор/pin на Codex или Claude runtime и invocation policy |
+| Synthetic release-scope fixtures и deterministic scope/coverage compiler | Отделен bootstrap-scope producer и създаване/активиране на реален run |
+| Формални decision/control templates без измисляне на product решения | Product, legal, institutional или protocol decision |
+| Adversarial validation и provenance replay | Persistent lifecycle/relaunch и P2/P3 qualification |
+| Синхронизиране на този historical draft с `automation/spec/` | Feature coding или autonomous campaign integration |
+| Планиран, неактивен release candidate след пълен preflight | Реален `WP-00` bootstrap candidate, promotion към protected `main` или production |
 
 ## 15. Промотиране към каноничния процес
 
-Този драфт не става задължителен чрез постепенното добавяне на отделни
-runtime файлове. При решение за R0 промяната трябва да бъде review-ната като
-един съгласуван governance пакет:
+R0 candidate вече е материализиран под `automation/`, но не става нормативен
+или активен само чрез наличието на runtime файловете. Governance adoption
+трябва да review-не един съгласуван пакет:
 
 1. избраните решения се записват в decision register;
 2. tool-neutral правилата се пренасят в implementation work packages;
 3. security, credential и evidence границите се добавят към каноничните им
    страници;
-4. runtime инструкциите се материализират в `AGENTS.md`, optional
-   `CLAUDE.md`, shared manager/worker/reviewer workflow и validators;
+4. материализираните `AGENTS.md`, optional `CLAUDE.md`, shared
+   manager/worker/reviewer workflow и validators се проверяват срещу
+   каноничната policy;
 5. избраният agent runtime, container, persistence, invocation,
    manifest-selected external-gate и optional final-PR policy се pin-ват и
    проверяват;
-6. създава се ограничен R1 pilot с owner, expiry и rollback;
-7. този документ се маркира като `SUPERSEDED` или се запазва като историческа
+6. activation lock-ът се премахва само чрез отделна reviewed implementation с
+   Git/result/evidence/completion и qualification failure tests;
+7. създава се ограничен R1/P0 pilot с owner, expiry и rollback;
+8. този документ се маркира като `SUPERSEDED` или се запазва като историческа
    обосновка.
 
-До такова решение допустимото състояние остава D0: документиран план без
-активна agent orchestration или автоматична имплементация.
+До такова решение допустимото състояние е неактивен R0 candidate: tooling и
+празна Markdown/Git state структура без активна agent orchestration или
+автоматична product имплементация.

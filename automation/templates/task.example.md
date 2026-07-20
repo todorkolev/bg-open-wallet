@@ -1,18 +1,26 @@
 ---
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "kind": "task",
   "immutable": {
     "id": "BGOW-001",
     "run_id": "BGOW-RUN-001",
     "campaign_branch": "campaign/BGOW-RUN-001",
-    "manifest_digest": "sha256:REPLACE_WITH_64_HEX_CHARACTERS",
-    "task_contract_digest": "sha256:REPLACE_WITH_64_HEX_CHARACTERS",
-    "spec_snapshot_digest": "sha256:REPLACE_WITH_64_HEX_CHARACTERS",
+    "manifest_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "task_contract_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "spec_snapshot_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "release_scope_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
     "work_package": "WP-00",
+    "obligation_ids": ["IMPLEMENT_CONTROL:CAP-001:GOV-001-C01"],
+    "component_id": "PKG-TESTKIT",
     "requirement_ids": ["GOV-001"],
     "acceptance_ids": ["ACC-001"],
     "contract_ids": [],
+    "control_ids": ["GOV-001-C01"],
+    "whole_release_gate_ids": [],
+    "enforced_disabled_capability_ids": [],
+    "applicable_dor_ids": ["DOR-001"],
+    "applicable_dod_ids": ["DOD-001"],
     "depends_on": [],
     "inputs": [],
     "outputs": [],
@@ -46,3 +54,10 @@
 
 Describe only the task-specific objective and non-duplicated context. Refer to
 canonical requirements, acceptance criteria and contracts by stable ID.
+
+The v3 `task_contract_digest` covers the normalized Markdown body and every
+immutable field except `task_contract_digest` itself and the circular
+`manifest_digest` binding. In particular, it binds `campaign_branch`.
+
+All-zero digests are schema-valid sentinels, not computed values. Every one
+must be replaced before this example is copied into `backlog/tasks/`.

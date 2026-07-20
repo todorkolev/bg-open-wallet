@@ -1,16 +1,20 @@
 ---
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "kind": "run",
   "manifest": {
     "run_id": "BGOW-RUN-001",
     "generation": 1,
     "campaign_branch": "campaign/BGOW-RUN-001",
-    "manifest_digest": "sha256:REPLACE_WITH_64_HEX_CHARACTERS",
-    "spec_snapshot_digest": "sha256:REPLACE_WITH_64_HEX_CHARACTERS",
-    "environment_qualification_digest": "sha256:REPLACE_WITH_64_HEX_CHARACTERS",
-    "runtime_selection_digest": "sha256:REPLACE_WITH_64_HEX_CHARACTERS",
-    "task_contract_digests": {"BGOW-001": "sha256:REPLACE_WITH_64_HEX_CHARACTERS"},
+    "manifest_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "scope_kind": "RELEASE",
+    "release_profile_id": "PILOT",
+    "spec_snapshot_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "release_scope_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "coverage_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "environment_qualification_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "runtime_selection_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "task_contract_digests": {"BGOW-001": "sha256:0000000000000000000000000000000000000000000000000000000000000000"},
     "task_ids": ["BGOW-001"],
     "required_qualification": "P0",
     "max_parallelism": 1,
@@ -40,3 +44,7 @@ This template is never an R0 authorization record. After every placeholder is
 replaced and the digest is correct, R0 can validate only the `PLANNED`
 structure; `VALIDATED`, `ACTIVATED` and all later states remain rejected until
 the reviewed activation implementation replaces the lock.
+
+All-zero digests are schema-valid sentinels, not computed values. Every one
+must be replaced with its independently computed content digest before this
+example is copied into `backlog/runs/`.

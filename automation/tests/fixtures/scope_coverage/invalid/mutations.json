@@ -1,0 +1,6 @@
+{
+  "conditional_capability_id": "CAP-001",
+  "missing_task_id": "BGOW-003",
+  "duplicate_obligation_id": "VERIFY_ACCEPTANCE:CAP-001:ACC-001",
+  "unknown_obligation_id": "IMPLEMENT_CONTROL:CAP-999:GOV-999-C01"
+}

@@ -72,10 +72,12 @@ assumption в approved baseline.
 
 ## Component delivery contract
 
-`COMPONENT.yaml`, задължителните component files, exact verification targets,
-Definition of Ready и Definition of Done се поддържат еднократно в
-[quality-gates.md](quality-gates.md); component contract-ът и dependency graph-ът
-са в [Implementation work packages](work-packages.md#component-repository-contract).
+`COMPONENT.yaml`, задължителните component files и exact verification targets
+се поддържат еднократно в
+[Implementation work packages](work-packages.md#component-repository-contract),
+а Definition of Ready и Definition of Done — в
+[quality-gates.md](quality-gates.md). Component ownership и dependency graph-ът
+също са в implementation work packages.
 Тази страница определя общите verification нива, roadmap и release evidence.
 
 ## Agent delivery workflow

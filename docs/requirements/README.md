@@ -25,6 +25,15 @@ controlled таблиците не създава скрито untraced requirem
 
 Тези 82 ID са coarse controlled requirement groups, а не твърдение, че всяка таблична клетка вече е една независимо имплементируема/оценима норма. `WAL-009`, `WAL-024`, `WAL-028`–`WAL-035`, `SRV-021`–`SRV-032`, `DAT-001`, `SEC-001`, `OPS-001` и всеки друг conjunctive ред се разбиват в child control/requirement IDs в `WP-00`, преди feature задача или parent status над `PLANNED`. Parent може да стане `VERIFIED`/`COMPLIANT` само след всички приложими children. Ако elaboration не може да бъде мапнато без скрит partial status, първо се добавя нов ID/child ID и traceability row.
 
+Child control ID използва формата `<parent>-C<NN>`, например
+`WAL-009-C01` или `SRV-021-C03`. Един autonomous implementation control е
+валиден само ако canonical traceability row записва точно един accountable
+component, parent requirement, приложимите acceptance IDs, test oracle,
+baseline inputs и очаквано evidence. `PENDING`, празен `control_id`, повече от
+един accountable component или липсващ acceptance/test mapping е
+`SPEC_FROZEN` blocker. Coarse parent ID не може да замести липсващите child
+controls в agent task graph.
+
 ## Normative strength
 
 - `ТРЯБВА` / `НЕ ТРЯБВА` са MUST / MUST NOT;

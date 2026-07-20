@@ -17,6 +17,28 @@ whitespace, fences, tables and local links/anchors. Cross-package links are
 checked for target existence without reading another package's Markdown
 semantics.
 
+[`preflight.py`](preflight.py) is the composite, exact-run operator gate. For
+one canonical `backlog/runs/BGOW-RUN-NNN.md` in `PLANNED`, it runs the
+repository structural validator, verifies the content-addressed snapshot by
+replaying its pinned Git sources, verifies the release scope by deterministic
+recompilation and checks that both artifacts match the run's snapshot/profile/
+scope tuple. Structural validation also recomputes exact task coverage and its
+`coverage_digest`.
+
+Preflight is race-conscious and fail-closed: before structural validation it
+pins the exact bytes of the run and every canonical task named by its manifest,
+then compares all of them after structural validation and again after replay.
+It rejects unsafe run/task IDs, missing, symlinked or non-regular records,
+mutation or deletion during either phase, any tuple mismatch and every state
+other than `PLANNED`. Its `PREFLIGHT_OK` result always contains
+`activation_authorized: false`; it is evidence about an immutable plan, never
+an activation transition or authorization.
+
+The exact-run boundary also requires `scope_kind: RELEASE` in schema version 3.
+`BOOTSTRAP` remains reserved until a dedicated scope producer and coverage
+contract exist, so changing only the manifest label cannot narrow a release
+scope.
+
 R0 is intentionally not an execution or completion oracle. The validator
 permits only `PLANNED` runs and `PLANNED`/`BLOCKED` tasks. It rejects readiness,
 active, accepted and terminal implementation states until full DoR,

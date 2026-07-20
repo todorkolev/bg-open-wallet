@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tools.spec_bridge import compile_scope as scope_compiler  # noqa: E402
 from tools.spec_bridge import export_spec_snapshot as exporter  # noqa: E402
 
 
@@ -170,13 +171,77 @@ def validate_shared_assets(errors: list[str]) -> None:
         return
     if schema.get("$schema") != "https://json-schema.org/draft/2020-12/schema":
         errors.append("backlog/schemas/spec-snapshot.schema.json: expected JSON Schema 2020-12")
+    properties = schema.get("properties")
+    version = properties.get("schema_version") if isinstance(properties, dict) else None
+    if not isinstance(version, dict) or version.get("const") != 2:
+        errors.append("backlog/schemas/spec-snapshot.schema.json: expected snapshot schema_version 2")
+        return
+    expected_top_level = {
+        "schema_version", "kind", "snapshot_digest", "source_refs", "catalogs",
+        "blockers", "baseline_artifacts", "sources", "quality_gates",
+    }
+    if set(schema.get("required", [])) != expected_top_level:
+        errors.append("backlog/schemas/spec-snapshot.schema.json: v2 top-level required keys differ")
+    catalogs = properties.get("catalogs")
+    expected_catalogs = {
+        "work_packages", "requirements", "acceptance_criteria", "contracts",
+        "questions", "decisions", "release_profiles", "capabilities",
+        "components", "integrations", "risks", "controls", "traceability",
+        "whole_release_gates",
+    }
+    if not isinstance(catalogs, dict) or set(catalogs.get("required", [])) != expected_catalogs:
+        errors.append("backlog/schemas/spec-snapshot.schema.json: v2 catalog contract differs")
+    definitions = schema.get("$defs")
+    profile = definitions.get("releaseProfile") if isinstance(definitions, dict) else None
+    if not isinstance(profile, dict) or "disabled_acceptance_ids" not in profile.get("required", []):
+        errors.append(
+            "backlog/schemas/spec-snapshot.schema.json: release profiles require disabled_acceptance_ids"
+        )
 
 
 def validate_stored_snapshots(errors: list[str]) -> None:
     reader = exporter.GitReader(ROOT)
-    for path in sorted((ROOT / "backlog/snapshots").glob("*.json")):
+    try:
+        directory = exporter.strict_worktree_path(
+            ROOT, "backlog/snapshots", require_file=False
+        )
+    except ValueError as exc:
+        errors.append(f"backlog/snapshots: {exc}")
+        return
+    if directory.exists() and not directory.is_dir():
+        errors.append("backlog/snapshots: canonical snapshot location must be a directory")
+        return
+    for path in sorted(directory.glob("*.json")):
         try:
             exporter.validate_snapshot_file(path, reader)
+        except ValueError as exc:
+            errors.append(f"{path.relative_to(ROOT)}: {exc}")
+
+
+def validate_stored_scopes(errors: list[str]) -> None:
+    """Deterministically replay every durable scope from its Git-pinned snapshot."""
+
+    reader = exporter.GitReader(ROOT)
+    try:
+        directory = exporter.strict_worktree_path(
+            ROOT, "backlog/scopes", require_file=False
+        )
+        snapshot_directory = exporter.strict_worktree_path(
+            ROOT, "backlog/snapshots", require_file=False
+        )
+    except ValueError as exc:
+        errors.append(f"backlog/scopes: {exc}")
+        return
+    if directory.exists() and not directory.is_dir():
+        errors.append("backlog/scopes: canonical scope location must be a directory")
+        return
+    for path in sorted(directory.glob("*.json")):
+        try:
+            scope_compiler.validate_scope_file(
+                path,
+                snapshot_directory=snapshot_directory,
+                snapshot_reader=reader,
+            )
         except ValueError as exc:
             errors.append(f"{path.relative_to(ROOT)}: {exc}")
 
@@ -199,6 +264,7 @@ def main() -> int:
     validate_package_boundary(errors)
     validate_shared_assets(errors)
     validate_stored_snapshots(errors)
+    validate_stored_scopes(errors)
     validate_diff(errors)
     if errors:
         for item in errors:

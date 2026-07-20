@@ -30,6 +30,17 @@ target architecture; `CONDITIONAL` не може да се третира кат
 одобрение. Промяна на state или gate изисква записано решение и едновременна
 актуализация на тази матрица.
 
+Отрицателен acceptance gate, който доказва, че `DISABLED` capability остава
+реално изключена, се свързва само чрез точния token
+`DISABLED-GATE: ACC-###` в колоната `Governing decision / profile gate`.
+Token-ът е допустим само в ред със state `DISABLED`; при повече от един gate
+се повтаря изцяло за всеки `ACC-###`. Всеки ID трябва вече да съществува в
+каноничния acceptance catalog и да описва отрицателно поведение. Обикновена
+препратка към `ACC-###` не се приема за disabled gate, а непознат, повторен или
+неправилно форматиран token кара specification bridge да откаже snapshot-а.
+Липсата на такъв token означава празен `disabled_acceptance_ids`, без
+автоматично извеждане от положителните acceptance criteria на capability-то.
+
 ## Pilot capability matrix
 
 Всички `Q-##` идентификатори сочат към каноничните decision briefs в
