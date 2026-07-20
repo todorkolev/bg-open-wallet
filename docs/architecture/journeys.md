@@ -188,7 +188,11 @@ reason; отказаното storage approval не персистира credenti
 association е default; real-world attributes в Wallet Provider account са допустими
 само ако изрично одобрен PID-activation policy го изисква.
 Участникът `Act` остава PID Provider или Wallet Provider според бъдещото
-[Q-06](../governance/decision-register.md#q-06) решение; диаграмата не избира endpoint.
+[Q-06](../governance/decision-register.md#q-06) решение; диаграмата не избира
+endpoint. Ако `SVC-PID` е owner, activation операцията се включва в `CTR-002`;
+ако е `SVC-WP` или външна authority boundary, първо се регистрира отделен
+contract. Account/recovery и допустимият opaque account/PID link се решават по
+[Q-29](../governance/decision-register.md#q-29).
 
 При ordinary issuance на или след `validFrom` issuer PID и Wallet Unit
 lifecycle transitions настъпват при issuance, независимо от local activation
@@ -199,6 +203,48 @@ gate-а. Pre-provisioned `ISSUED` преди `validFrom` остава отдел
 > Този поток използва synthetic identity и synthetic authentic-source adapter,
 > докато няма изрично разрешение за real identities и одобрена DPIA с notices,
 > access controls, incident и support процеси.
+
+### Onboarding orchestration и binding model
+
+Тази секция свързва и elaborates `J-01` и `J-02`; тя не създава нов ARF
+issuer/Wallet Unit state machine. Маркерите по-долу са transaction phases за contract/test oracle и не
+се публикуват като нормативни wallet states.
+
+```mermaid
+flowchart LR
+    I["Installed wallet"] --> K["Fresh device key + CTR-043 evidence"]
+    K --> A["Pseudonymous account + independent recovery enrolled"]
+    A --> U["WIA/KA issued; Wallet Unit OPERATIONAL"]
+    U --> P["Purpose-bound LoA High proofing result"]
+    P --> S["Authoritative source result bound to the same transaction/key"]
+    S --> C["PID issued and user-approved storage"]
+    C --> G["Local ACTIVATION_PENDING gate"]
+    G --> X["Q-06-approved activation success"]
+    X --> V["PID locally ACTIVATED"]
+```
+
+| Transaction phase | Required correlation and success marker | Failure/retry behavior | Canonical boundary/gate |
+|---|---|---|---|
+| provider/device bootstrap | app authenticates the configured Wallet Provider; provider validates a fresh, audience-bound signed challenge plus bounded `CTR-043` device/key evidence | wrong provider/app/key binding, expired challenge, replay, unsupported device/profile or missing user control leaves the unit `INSTALLED`; retry uses the same idempotency contract or a newly linked challenge | `CTR-001`, `CTR-043`, Q-04, Q-07 |
+| account/recovery bootstrap | pseudonymous account association plus confirmed enrollment of at least one approved authentication/recovery method independent of the Wallet Unit/device | duplicate, cancelled or abandoned enrollment creates no second active account/unit; no transition to `OPERATIONAL` without the independent method | `CTR-001`, `CTR-024`, Q-29 |
+| Wallet Unit activation | every selected keystore/key passes the approved evidence and user-control gate; required WIA and per-keystore KA are returned and validated | partial WIA/KA or evidence result is not success; private-key/software fallback is forbidden | `CTR-001`, Q-04, Q-07 |
+| PID proofing | successful normalized result pins provider/profile, purpose, audience, state, nonce, issuer transaction, issue/expiry time and opaque subject/evidence references | cancel, expiry, replay, wrong binding, downgrade, ambiguity or remediation-required stays non-success | `CTR-004`, `CTR-029`, Q-06 |
+| authentic-source lookup and issuance | `CTR-003` result, current WIA/KA, target wallet key, issuance transaction and the normalized proofing result when required by the initial/reissuance profile resolve to one consistent canonical record and provenance decision | partial/stale/ambiguous/mismatched source result, missing applicable proofing binding or cross-session substitution blocks issuance; idempotent retry cannot create an extra credential event | `CTR-002`–`CTR-004`, Q-05–Q-07 |
+| local PID activation | stored credential remains unusable until an exact request-/credential-/wallet-key-bound success from the Q-06-selected operation | timeout/outage/ambiguous result remains `ACTIVATION_PENDING`; wrong binding/replay fails closed; idempotent retry creates no second activation event | `CTR-002` when PID-owned, otherwise a future registered boundary; Q-06/Q-29 |
+
+The proofing subject, authentic-source record, wallet key and issuance transaction
+are correlated through opaque, purpose-bound handles inside the bounded
+transaction. This does not authorise a durable account-to-civil-identity graph.
+`SVC-WP` keeps pseudonymous account/unit ownership; `SVC-PID` keeps proofing,
+canonical mapping and issuance truth. PID attributes, raw proofing artefacts and
+reusable authentic-source identifiers do not cross into the Wallet Provider
+account. A Q-06/Q-29-approved activation confirmation, if needed, contains only
+the minimum one-time binding/result fields defined by its controlled contract.
+
+The executable synthetic-to-provider sequence, scenario manifest and promotion
+gates are maintained in the
+[onboarding implementation plan](../delivery/onboarding-implementation-plan.md),
+not duplicated in this lifecycle catalog.
 
 ## Online presentation
 

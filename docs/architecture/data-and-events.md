@@ -71,6 +71,16 @@ schemas, error codes, versions и protocol profiles живеят само в
 | Operational telemetry and protected security audit | `OPS-OBS` | Operators/SOC; immutable evidence reference under policy | Operational log, trace and security audit are separate; no body sampling or user usage graph. |
 | Immutable test, release, review, recovery and compliance evidence | `OPS-EVIDENCE` | `PKG-TESTKIT` as synthetic producer plus verification/legal/security/CAB roles through controlled access | Digest-addressed artefact with provenance; evidence registry/status remains in `docs/evidence`, not in runtime store. |
 
+Onboarding correlation does not merge the `SVC-WP` account/unit aggregate with
+the `SVC-PID` proofing/canonical-subject aggregate. `CTR-003` and, whenever the
+selected issuance profile requires proofing, `CTR-004` bind their source and
+proofing results to the issuer transaction and target wallet key by opaque,
+purpose-bound references. A Q-06/Q-29-approved activation confirmation
+to `SVC-WP`, if selected, is a one-time bounded result under an explicit
+contract; it contains no PID attributes, raw proofing artefacts, authentic-source
+identifier or reusable cross-service person key. Retry/reconciliation uses the
+transaction/idempotency reference and does not create a durable subject graph.
+
 ## Store and projection model
 
 ```mermaid

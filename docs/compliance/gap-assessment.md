@@ -8,7 +8,7 @@ current living assessment; Git history is the dated change record.
 
 > **Заключение:** документацията е по-добре структурирана за бъдеща оценка, но
 > проектът **не е оценен като compliant, certified или production-ready**.
-> Всички 86 controlled requirement groups и 260 candidate source mappings са
+> Всички 86 controlled requirement groups и 264 candidate source mappings са
 > `NOT_ASSESSED`, техническият profile е
 > `PENDING`, 14 регистрирани sources без trace row са управлявани като
 > `PENDING_REVIEW`, а implementation и evidence още липсват. Това е engineering
@@ -18,7 +18,7 @@ current living assessment; Git history is the dated change record.
 
 ```mermaid
 flowchart LR
-    Sources["Official-source register<br/>наличен"] --> Mapping["86 controlled requirement groups / 260 source mappings<br/>NOT_ASSESSED"]
+    Sources["Official-source register<br/>наличен"] --> Mapping["86 controlled requirement groups / 264 source mappings<br/>NOT_ASSESSED"]
     Mapping --> Profile["Conformance profile<br/>PENDING"]
     Profile --> Build["Implementation<br/>not started"]
     Build --> Evidence["Test evidence<br/>missing"]
@@ -52,7 +52,7 @@ flowchart LR
 | Retention, transfers и statistics | Pilot log durations, EU location или aggregate metric можеха да изглеждат като одобрени privacy решения | Pilot durations са само synthetic capacity candidates; registrar ten-year records са отделени; dataset deletion/backup/legal-hold, processor/subprocessor/Chapter V/egress и small-cell/repeated-query statistics gates са explicit Q-14/Q-25 blockers |
 | Dashboard deletion | Minimum retention беше описан като забрана за user deletion | User може да изтрие всеки transaction след warning; non-user/capacity deletion има отделни ограничения и export guidance |
 | Certification wording | Evidence pack можеше да изглежда като certification result | Pack-ът е само certification-relevant; TOE и verdict се определят от приложимата схема/CAB |
-| Full-target decomposition | Pilot-focused pages не даваха проверима спецификация на всеки system/component/external boundary | 86 controlled requirement groups, 57 system capabilities, 38 component dossiers, 20 integration dossiers, 42 contracts, 27 journeys и system-to-component crosswalk описват target-а; release profile отделя pilot intent от readiness/compliance |
+| Full-target decomposition | Pilot-focused pages не даваха проверима спецификация на всеки system/component/external boundary | 86 controlled requirement groups, 57 system capabilities, 38 component dossiers, 20 integration dossiers, 43 contracts, 27 journeys и system-to-component crosswalk описват target-а; release profile отделя pilot intent от readiness/compliance |
 | Provider/catalogue authority | Provider registry, TS2 notification и TS11 catalogue можеха да се четат като една authority функция | `CTR-030`, `CTR-040` и `CTR-031` разделят registry/admin/discovery, allowlisted TS2 dispatch и externally governed catalogue mirror; local record не създава qualification/certification |
 | Payment SCA legal boundary | Bespoke factor/provider-result flow можеше да замести TS12 SCA Attestation/OID4VP модела и да изглежда като PSD2 compliance доказателство | `WAL-032`/`SRV-031`/`ACC-050` вече изискват external ASPSP/PSP-issued SCA Attestation, category/type/schema/disclosure/JAR validation и HAIP KB-JWT response; PSP запазва applicability, exemption, payment outcome и compliance решението |
 | Qualified signature/seal/preservation | Holder QES, legal-entity seal и evidence retention не бяха достатъчно разделени, а optional preservation failure можеше да скрие валиден seal success | `WAL-035`/`ACC-060` забраняват credential-role substitution; `SRV-032`/`ACC-061`/`CTR-041` държат preservation като отделна external qualified service, не приписват статуса на `OPS-EVIDENCE` и отчитат seal и preservation резултатите независимо |
@@ -95,7 +95,7 @@ national legal authority.
 
 1. `WP-00` decomposition на coarse parent groups до независимо оценими child
    controls, без промяна на source meaning.
-2. Human legal и technical review на 86-те primary реда и всички 260 source-mapping реда в
+2. Human legal и technical review на 86-те primary реда и всички 264 source-mapping реда в
    [`traceability.csv`](../evidence/traceability.csv),
    както и на 14-те `PENDING_REVIEW` source dispositions от
    [`legal-sources.md`](../../baseline/legal-sources.md) в [evidence

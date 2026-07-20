@@ -20,7 +20,7 @@ slice е `READY` само когато всички приложими gate-ов
 | <a id="dor-002"></a>`DOR-002` | Има ясни входове, изходи и owner на всяко поле. |
 | <a id="dor-003"></a>`DOR-003` | Има test oracle, включително positive, negative, privacy и failure-path acceptance tests. |
 | <a id="dor-004"></a>`DOR-004` | Има synthetic fixtures; реални данни се използват само когато DPIA и legal authority изрично го разрешават. |
-| <a id="dor-005"></a>`DOR-005` | Зависимостите са известни и необходимият mock/simulator е наличен. |
+| <a id="dor-005"></a>`DOR-005` | Зависимостите са известни и необходимият mock/simulator е наличен по същия reviewed contract, visibly synthetic profile и deterministic manifest; production exclusion/fallback behavior е част от oracle-а. |
 | <a id="dor-006"></a>`DOR-006` | Security и privacy constraints са изрично записани. |
 | <a id="dor-007"></a>`DOR-007` | Migration и backward-compatibility очакванията са изрично записани. |
 | <a id="dor-008"></a>`DOR-008` | Всяка open institutional dependency има owner. |
@@ -47,9 +47,13 @@ isolated synthetic fixtures преди всички feature gates, но това
 | <a id="dod-006"></a>`DOD-006` | Приложимите docs и runbook са актуализирани. |
 | <a id="dod-007"></a>`DOD-007` | Traceability matrix сочи exact test evidence. |
 | <a id="dod-008"></a>`DOD-008` | Integration CI е зелен на Android и iOS consumers, когато contract-ът ги засяга. |
-| <a id="dod-009"></a>`DOD-009` | Няма secrets, PII fixtures или debug endpoints. |
+| <a id="dod-009"></a>`DOD-009` | Няма secrets, PII fixtures, debug endpoints, runtime mock fallback, test roots/credentials или synthetic endpoints/provider IDs в production artefact/configuration; startup/admission rejection evidence е приложено. |
 | <a id="dod-010"></a>`DOD-010` | Security-critical кодът е review-нат от различен owner. |
 | <a id="dod-011"></a>`DOD-011` | Deployable OCI digest минава contract suite върху adopted production runtime/units; каноничният technology baseline изисква Rocky Linux 10, Podman 5.8 и rendered Quadlet, а Moby/Compose green не е production-runtime evidence. |
 
 `DONE` е engineering state. То не установява `COMPLIANT`, certification,
 notification или институционално приемане.
+
+Simulator availability удовлетворява само test dependency. То не затваря
+governing decision, production provider admission или real-data gate и никога
+не променя `BLOCKED` contract на `READY` без reviewed artifact/profile/tests.

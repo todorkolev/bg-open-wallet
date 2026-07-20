@@ -96,12 +96,13 @@ flowchart TD
 11. [Upstream reuse assessment](upstream/README.md#candidate-component-adoption-map)
 12. [Интерфейси и договори](architecture/interfaces.md)
 13. [Implementation work packages](delivery/work-packages.md)
-14. [QTSP implementation plan](delivery/qtsp-implementation-plan.md)
-15. [Agent delivery automation](../automation/README.md)
-16. [Acceptance criteria](requirements/acceptance-criteria.md)
-17. [Operations и resilience](delivery/operations.md)
-18. [Compliance и traceability](compliance/README.md)
-19. [Evidence workspace](evidence/README.md)
+14. [Onboarding implementation plan](delivery/onboarding-implementation-plan.md)
+15. [QTSP implementation plan](delivery/qtsp-implementation-plan.md)
+16. [Agent delivery automation](../automation/README.md)
+17. [Acceptance criteria](requirements/acceptance-criteria.md)
+18. [Operations и resilience](delivery/operations.md)
+19. [Compliance и traceability](compliance/README.md)
+20. [Evidence workspace](evidence/README.md)
 
 ### За governance, legal и assurance review
 
@@ -127,6 +128,7 @@ flowchart TD
 | External authorities, providers and trust dependencies | [Integration catalog](integrations/README.md) |
 | Protocol и internal service contracts | [Интерфейси и договори](architecture/interfaces.md) |
 | User journeys и lifecycle semantics | [Потоци и жизнени цикли](architecture/journeys.md) |
+| Synthetic onboarding, provider admission и promotion gates | [Onboarding implementation plan](delivery/onboarding-implementation-plan.md) |
 | УЕП/QES signing profile и authorization invariants | [QES и signing architecture](architecture/qes.md) |
 | QTSP ownership, trust-service boundaries и target evolution | [QTSP architecture](architecture/qtsp.md) |
 | Data, privacy, threat model и security controls | [Сигурност и поверителност](architecture/security-and-privacy.md) |

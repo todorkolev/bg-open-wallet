@@ -22,21 +22,21 @@ result and never becomes a new authentic source or long-term identity store.
 |---|---|---|
 | `CAP-ADP-REG-001` | A source request is routed only through an approved, immutable connector/profile version. | `SRV-001`, `ACC-002` |
 | `CAP-ADP-REG-002` | Discovery metadata and endpoint choice are validated, freshness-bounded and recorded. | `SRV-001`, `SRV-021`, `ACC-002`, `ACC-046` |
-| `CAP-ADP-REG-003` | Authorisation, purpose, schema and provenance are verified before source access. | `SRV-001`, `SRV-021`, `ACC-002`, `ACC-046` |
-| `CAP-ADP-REG-004` | Source replies become deterministic exact, partial, ambiguous or not-found results. | `SRV-001`, `SRV-021`, `ACC-002`, `ACC-046` |
+| `CAP-ADP-REG-003` | Authorisation, purpose, opaque issuance-transaction binding, schema and provenance are verified before source access. | `SRV-001`, `SRV-021`, `ACC-002`, `ACC-046` |
+| `CAP-ADP-REG-004` | Source replies become deterministic exact, partial, ambiguous or not-found results bound to the same purpose and opaque issuance transaction. | `SRV-001`, `SRV-021`, `ACC-002`, `ACC-046` |
 | `CAP-ADP-REG-005` | Audit and remediation references are emitted without source attribute values. | `SRV-001`, `SRV-021`, `ACC-002`, `ACC-046` |
 
 | Element ID | Element | Responsibility |
 |---|---|---|
 | `ELM-ADP-REG-001` | Connector runtime | Isolates source-specific transport, authentication and retry policy. |
 | `ELM-ADP-REG-002` | Profile and endpoint cache | Holds only signed, approved and freshness-bounded discovery material. |
-| `ELM-ADP-REG-003` | Result normaliser | Applies schema/provenance checks and produces the canonical result. |
+| `ELM-ADP-REG-003` | Result normaliser | Applies purpose/transaction/schema/provenance checks and produces the bound canonical result. |
 
 ## Interfaces and dependencies
 
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
-| `CTR-003` | `SVC-PID/SVC-ATTEST ↔ ADP-REG ↔ EXT-AUTH-SOURCE` | `001`–`005` | Unknown source/profile, stale metadata, ambiguous result or failed provenance blocks the requesting issuer. |
+| `CTR-003` | `SVC-PID/SVC-ATTEST ↔ ADP-REG ↔ EXT-AUTH-SOURCE` | `001`–`005` | Unknown source/profile, missing or wrong purpose/issuance-transaction binding, stale metadata, ambiguous result or failed provenance blocks the requesting issuer. |
 | `CTR-031` | `SVC-CATALOG → SVC-PID/SVC-ATTEST` | dependency only | The caller pins the exact catalogue/schema snapshot; the adapter must not bypass `SVC-CATALOG`. |
 | `CTR-035`, `CTR-037` | `OPS-IAM`, `OPS-OBS` | all | Missing workload authority fails closed; telemetry outside the allowlist is rejected. |
 
@@ -48,14 +48,15 @@ reviewed.
 ## State, data and trust
 
 Attribute values are transient. Durable records contain source ID, schema and
-policy versions, request/purpose reference, timestamps and a signed or otherwise
+policy versions, opaque request/purpose/issuance-transaction reference, timestamps and a signed or otherwise
 verifiable provenance result—not a replicated population register. Every source
 has a separately approved controller/processor, lawful-purpose and retention map.
 
 ## Security, privacy and failure handling
 
 Unknown schema, stale discovery data, unavailable source, ambiguous/partial
-match, failed signature or missing authorisation fail closed. Retry is bounded
+match, failed signature, missing authorisation or wrong/missing transaction
+binding fails closed. Retry is bounded
 and idempotent; manual remediation cannot silently convert an ambiguous result
 to a positive match.
 
@@ -69,7 +70,8 @@ disabled until the relevant DPIA and institutional authority are approved.
 
 Contract fixtures cover exact/not-found/partial/ambiguous results, schema drift,
 replay, expired authorisation, source outage, provenance tampering and absence of
-attribute values in logs. An independent test proves no cached result is treated
+attribute values in logs. Fixtures also reject missing, substituted or
+cross-session issuance-transaction/purpose bindings. An independent test proves no cached result is treated
 as fresh beyond its source policy.
 
 Primary coverage: `SRV-001`, `SRV-021`, `ACC-002`, `ACC-046`, `J-02`, `J-14`,

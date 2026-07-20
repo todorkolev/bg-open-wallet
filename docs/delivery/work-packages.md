@@ -7,11 +7,12 @@
 > Feature task или independently owned work-package slice не се стартира, ако
 > приложимият domain-specific readiness projection по-долу не е изпълнен. Един
 > package може да движи готовите си slices, докато отделен decision-gated final
-> pass остава unassigned. `WP-00` е semantic bootstrap package: той приема
-> изрично регистрирани gaps като вход и завършва само когато създаде reviewed
-> baseline/contracts/testkit. След приемането му `WP-10` изпълнява отделния
-> build/automation bootstrap; двата owner-а не пишат едновременно по shared
-> root paths.
+> pass остава unassigned. `WP-00` е semantic bootstrap package: първият му
+> independently reviewed semantic-foundation milestone съдържа controlled
+> baseline, candidate contracts/profile и dependency-light oracle и отключва
+> `WP-10`. След `WP-10 build-foundation READY` същият `WP-00` owner довършва
+> protocol testkit/simulator slice; целият `WP-00` не е prerequisite за старта
+> на `WP-10`. Двата owner-а не пишат едновременно по shared root paths.
 
 Тази страница разделя целевото решение на независимо притежавани промени.
 Първият pilot release profile е интеграционен етап, а не граница на target
@@ -37,7 +38,8 @@
 
 ```mermaid
 flowchart LR
-    WP00[WP-00 Baseline, contracts, testkit]
+    WP00A["WP-00 semantic foundation"]
+    WP00B["WP-00 protocol-simulator continuation"]
     WP10[WP-10 Build and platform]
     B10{"WP-10 build-foundation READY"}
     WP20[WP-20 Android wallet]
@@ -51,8 +53,10 @@ flowchart LR
     WP90[WP-90 Evidence, security and operations]
     WP99[WP-99 Integrated pilot release]
 
-    WP00 --> WP10
+    WP00A --> WP10
     WP10 --> B10
+    WP00A --> WP00B
+    B10 --> WP00B
     B10 --> WP20
     B10 --> WP21
     B10 --> WP30
@@ -79,6 +83,13 @@ flowchart LR
     WP90 --> WP99
 ```
 
+`WP-00 semantic-foundation READY` е междинен milestone в `WP-00`: reviewed
+controlled documentation, candidate shared schemas/profile и dependency-light
+semantic oracle. Той отключва `WP-10`, без да твърди, че целият `WP-00` или
+protocol simulator suite е завършен. След `WP-10 build-foundation READY`
+същият `WP-00` owner материализира protocol simulator continuation под
+`packages/testkit/`; така няма цикъл `WP-00 ↔ WP-10`.
+
 `WP-10 build-foundation READY` е междинен, independently verified milestone,
 не завършване на целия `WP-10`. Той изисква root Gradle/npm/Go workspaces,
 `Makefile`, agent task/run schemas, canonical roles/skills, generated native
@@ -92,12 +103,12 @@ Production hosting, edge, backup/DR и Q-25-gated slices на `WP-10` продъ
 
 | ID | Резултат | Primary ownership | Основни gates |
 |---|---|---|---|
-| <a id="wp-00"></a>`WP-00` | exact-pinned baseline, linked-upstream governance, decomposition на coarse requirement groups, shared schemas, simulators и negative fixtures | `baseline/`, `scripts/`, `upstream/`, `packages/contracts/`, `packages/testkit/`, `packages/policy-model/`, `tools/conformance/` | M0; child-control traceability; contract review; `GOV-004` exact enabled-profile suites and executable disabled-profile gates |
+| <a id="wp-00"></a>`WP-00` | first a headless semantic foundation with exact-pinned baseline, linked-upstream governance, decomposition, candidate shared schemas and provider-neutral onboarding profile/oracle; after the WP-10 build foundation, protocol simulators and negative fixtures | `baseline/`, `scripts/`, `upstream/`, `packages/contracts/`, `packages/testkit/`, `packages/policy-model/`, `tools/conformance/` | M0; explicit semantic-foundation milestone before WP-10; child-control traceability; contract review; `GOV-004` exact enabled-profile suites and executable disabled-profile gates; synthetic profiles never unlock feature packages |
 | <a id="wp-10"></a>`WP-10` | възпроизводими build, CI, SBOM/licence/provenance, release-controller candidate inputs, runtime/edge foundation и platform backup/DR mechanics | root `AGENTS.md`, `CLAUDE.md`, `Makefile`, Gradle wrapper/settings/version catalog and `gradle/`, npm workspace/lock, Go workspace; `automation/`, `backlog/`, `.agents/`, `.claude/`, `.codex/`, `.github/`, `infra/platform/local/`, `infra/platform/staging/`, `infra/platform/pilot/`, `infra/platform/production/`, `infra/platform/edge/`, `infra/platform/backup-dr/`, `tools/sbom/`, `tools/provenance/` | V1; `GOV-001`/`ACC-026` source-and-licence disposition; producer-side `SUP-001` inputs and `ACC-015`/`ACC-043`/`ACC-058`; clean bootstrap and exercised restore; full ACC-014 release inclusion/checkpoint/witness verdict remains WP-90/WP-99; production zones remain blocked until Q-25 |
 | <a id="wp-20"></a>`WP-20` | Android wallet shell, secure storage и общ wallet-domain contract | `apps/android-wallet/` | WAL requirements; `ACC-066` Android backup/screen/clipboard/export-residue slice; platform security tests |
 | <a id="wp-21"></a>`WP-21` | iOS wallet shell, secure storage и общ wallet-domain contract | `apps/ios-wallet/` | WAL requirements; `ACC-066` iOS backup/screen/clipboard/export-residue slice; platform security tests |
-| <a id="wp-30"></a>`WP-30` | onboarding, optional Wallet Unit Service, wallet-unit activation, WUA/WIA/KA, lifecycle и validation mechanisms | `services/wallet-provider/`, `services/wallet-unit-services/` | ACC-001/008/039/044/056; ACC-011 only when the matching disabled-by-default `CAP-050` WUA type is enabled; Q-13/DEC-013 blocks the final multiple-unit pass; SVC-WUS remains disabled until its privacy/certification/degraded-mode gate; independent recovery authentication, LoA-High-certified WSCA/WSCD evidence and per-keystore KA/key-control matrix |
-| <a id="wp-40"></a>`WP-40` | canonical PID и generic attestations, authoritative-source/proofing/matching, issuance, approved ordinary reissuance, activation и revocation | `services/pid-provider/`, `services/attestation-provider/`, `adapters/authentic-sources/`, `adapters/identity-proofing/`, `adapters/identity-matching/`, `integration/attestation/` | ACC-002/016/019/039/046/054/059; ACC-011 only when the matching disabled-by-default `CAP-050` PID type is enabled; separately pinned PID versus generic-attestation trigger/rulebook policies; orthogonal issuer/unit/activation lifecycle; proofing-negative/remediation, matching and QEAA gates |
+| <a id="wp-30"></a>`WP-30` | onboarding, optional Wallet Unit Service, wallet-unit activation, WUA/WIA/KA, lifecycle и validation mechanisms | `services/wallet-provider/`, `services/wallet-unit-services/` | ACC-001/008/038/039/044/055/056; ACC-011 only when the matching disabled-by-default `CAP-050` WUA type is enabled; Q-13/DEC-013 blocks the final multiple-unit pass; Q-29 gates account/recovery bootstrap; SVC-WUS remains disabled until its privacy/certification/degraded-mode gate; `CTR-043` device evidence, independent recovery authentication, LoA-High-certified WSCA/WSCD evidence and per-keystore KA/key-control matrix |
+| <a id="wp-40"></a>`WP-40` | canonical PID и generic attestations, authoritative-source/proofing/matching, issuance, approved ordinary reissuance, activation и revocation; cross-component onboarding test orchestration without taking consumer/component ownership | `services/pid-provider/`, `services/attestation-provider/`, `adapters/authentic-sources/`, `adapters/identity-proofing/`, `adapters/identity-matching/`, `integration/onboarding/`, `integration/attestation/` | ACC-002/016/019/039/046/054/059; ACC-011 only when the matching disabled-by-default `CAP-050` PID type is enabled; Q-06 selects proofing/activation owner and contract, Q-29 gates any account confirmation; separately pinned PID versus generic-attestation trigger/rulebook policies; positive applicable-proofing/source/key transaction binding, orthogonal issuer/unit/activation lifecycle, negative/remediation, matching and QEAA gates |
 | <a id="wp-50"></a>`WP-50` | RP/provider registration, TS2/TS11 catalogues, verifier backend/reference app/RP SDK, signed registry data и separate certificate-provider contracts | `apps/verifier/`, `services/verifier/`, `services/rp-registry/`, `services/provider-registry/`, `services/catalogue/`, `adapters/rp-access-ca/`, `adapters/rp-registration-ca/`, `adapters/provider-notifications/`, `packages/rp-sdk/`, `integration/verifier/`, `integration/provider-registry-catalogue/` | ACC-003/004/005/020/025/040/047/048/051/052/053/062/063/067/069; provider/registrar authority, request-manifest, intermediary-zero-persistence and controller/processor gates; CA keys remain outside registry custody |
 | <a id="wp-60"></a>`WP-60` | online/proximity/browser/W2W/combined/ZKP/representation presentation, local history, trust/status и pseudonyms | `services/trust-publication/`, `services/status-service/`, `integration/presentation/` | ACC-003–007/017/018/024/027/028/030/032/036/039/047/048/049/051/063/064; transcript-collusion and no-phone-home gates; Q-26 blocks W2W completion; conditional capabilities require disabled-gate tests |
 | <a id="wp-70"></a>`WP-70` | core validation report plus disabled-by-default future external-QES enrollment/signature, qualified seal, qualified preservation and payment-SCA slices; QTSP transparency is independently conditional | `adapters/qtsp/`, `adapters/payment-sca/`, `services/validation-service/`, `integration/qes/`, `integration/payment-sca/` | Active V1 runs only the applicable validation slice and proves external QES disabled. Future V1-B requires at least two independently accepted external providers, equal admission criteria, neutral explicit user choice and no switch/downgrade; WAL-027/WAL-032/WAL-035, SRV-032; ACC-009/010/032/034/037/038/050/060/061 only for selected domain profiles and otherwise their disabled/gate results; ACC-011 only when the matching disabled-by-default `CAP-050` QES/qseal type is enabled; ACC-031 only if `DEC-011` enables it; consumes WP-50 RP/payment-SCA and WP-60 trust/status/representation contracts; evaluated SAD/SAM enforcement, DEC-020 optional legacy-evidence disposition, typed seal/mandate and `CTR-041` preservation gates plus pinned CSC/ETSI/TS12 profiles |
@@ -147,6 +158,24 @@ tests, а не втори owner на component code. Consumer commits в mobile 
 промените в Wallet Provider остават собственост на `WP-30`. Integration owner-ът ги
 разделя в последователни commits, за да няма едновременно ownership върху един
 path.
+
+## Onboarding implementation track
+
+[Onboarding implementation plan](onboarding-implementation-plan.md) дефинира
+`G0`–`G6` за semantic freeze, synthetic contracts/lab, mobile vertical slice,
+provider sandbox, real-data/pre-production и production admission. Gates са
+bounded subtrack, а не нови stable `WP-*` identifiers.
+
+| Onboarding slice | Existing work-package integration point |
+|---|---|
+| G0–G2 — decisions, contracts, synthetic profile, oracle and simulators | `WP-00`; its semantic-foundation milestone unlocks WP-10, then HTTP/protocol simulators continue after the WP-10 build foundation; unresolved Q/contract remains blocked |
+| G3 — Android/iOS + self-care → Wallet Provider → PID synthetic vertical slice | consumer code остава `WP-20`/`WP-21`; account/Wallet Unit semantics са `WP-30`; proofing/source/PID semantics и `integration/onboarding/` test orchestration са `WP-40`; independent self-care/lost-unit consumer остава `WP-80` |
+| G4 — provider sandbox | exact adapter остава `WP-40` за proofing/source и съответният mobile `WP-20`/`WP-21` за `CTR-043`; shared contract/profile change се връща към `WP-00` |
+| G5–G6 — real-data/pre-production/production evidence | `WP-90` проверява privacy/security/operations evidence; `WP-99` взема integrated release decision без да relabel-ва synthetic/sandbox result |
+
+До G0/G1 няма feature implementation permission. Няма one-off provider branch,
+production `mock=true` или automatic simulator fallback; provider profile-ът
+заменя само adapter/configuration слоя и минава същата portable suite.
 
 ## Own-QTSP implementation track
 

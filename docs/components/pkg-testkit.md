@@ -1,6 +1,7 @@
 # PKG-TESTKIT — Conformance and Integration Test Kit
 
-[← Component catalog](README.md) · [Delivery assurance](../delivery/README.md)
+[← Component catalog](README.md) · [Delivery assurance](../delivery/README.md) ·
+[Onboarding lab plan](../delivery/onboarding-implementation-plan.md)
 
 | Field | Value |
 |---|---|
@@ -19,9 +20,9 @@ support, not a production identity, issuer, verifier, QTSP or trust authority.
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-PKG-TESTKIT-001` | pinned schema/profile | visibly synthetic valid, linked/unlinked and adversarial processing, presentation, status, metadata, backup, export, rights and deletion fixtures are generated | `SEC-001`, `SUP-001`, `DAT-002`, `DAT-003`, `SRV-033`, `WAL-036` | `ACC-035`, `ACC-041`, `ACC-042`, `ACC-062`–`ACC-070` |
-| `CAP-PKG-TESTKIT-002` | component, shared-contract or enabled-profile conformance run | issuer, verifier, wallet-provider, CA, QTSP, ZKP or external-service simulator follows its declared state machine, privacy invariants and exact-pinned contract/profile compatibility rules | `GOV-003`, `GOV-004`, `SRV-015`, `SUP-001`, `DAT-002`, `DAT-003`, `SRV-033`, `WAL-036` | `ACC-002`, `ACC-017`, `ACC-032`, `ACC-033`, `ACC-036`, `ACC-039`, `ACC-041`, `ACC-046`–`ACC-070` |
-| `CAP-PKG-TESTKIT-003` | interoperability, downgrade, replay, resilience, privacy-adversary or disabled-profile scenario | protocol, clock, network, observer, collusion, backup/restore, intermediary crash and dependency failures are injected reproducibly and an unapproved/disabled profile remains unreachable | `GOV-004`, `SEC-001`, `SUP-001`, `DAT-002`, `DAT-003`, `SRV-033`, `WAL-036` | `ACC-017`, `ACC-032`, `ACC-035`, `ACC-036`, `ACC-039`, `ACC-046`–`ACC-070` |
+| `CAP-PKG-TESTKIT-001` | pinned schema/profile | visibly synthetic valid, linked/unlinked and adversarial onboarding, processing, presentation, status, metadata, backup, export, rights and deletion fixtures are generated | `SEC-001`, `SUP-001`, `DAT-002`, `DAT-003`, `SRV-033`, `WAL-036` | `ACC-001`, `ACC-002`, `ACC-016`, `ACC-035`, `ACC-041`, `ACC-042`, `ACC-055`, `ACC-059`, `ACC-062`–`ACC-070` |
+| `CAP-PKG-TESTKIT-002` | component, shared-contract or enabled-profile conformance run | device-evidence, holder-auth/recovery, identity-proofing, authentic-source, PID-activation, issuer, verifier, wallet-provider, CA, QTSP, ZKP or external-service simulator follows its declared state machine, privacy invariants and exact-pinned contract/profile compatibility rules | `GOV-003`, `GOV-004`, `SRV-015`, `SUP-001`, `DAT-002`, `DAT-003`, `SRV-033`, `WAL-036` | `ACC-001`, `ACC-002`, `ACC-016`, `ACC-017`, `ACC-032`, `ACC-033`, `ACC-036`, `ACC-039`, `ACC-041`, `ACC-046`–`ACC-070` |
+| `CAP-PKG-TESTKIT-003` | interoperability, downgrade, replay, resilience, privacy-adversary or disabled-profile scenario | protocol, clock, network, observer, collusion, onboarding cancellation/abandonment, dependency outage, backup/restore, intermediary crash and other failures are injected reproducibly and an unapproved/disabled profile remains unreachable | `GOV-004`, `SEC-001`, `SUP-001`, `DAT-002`, `DAT-003`, `SRV-033`, `WAL-036` | `ACC-001`, `ACC-002`, `ACC-016`, `ACC-017`, `ACC-032`, `ACC-035`, `ACC-036`, `ACC-039`, `ACC-046`–`ACC-070` |
 | `CAP-PKG-TESTKIT-004` | completed test execution | signed result, profile/gate verdict, control-level coverage and privacy-minimised immutable evidence manifest are produced without raw subject identifiers or payloads | `GOV-003`, `GOV-004`, `SUP-001`, `DAT-002`, `DAT-003`, `SRV-033`, `WAL-036` | `ACC-002`, `ACC-017`, `ACC-032`, `ACC-036`, `ACC-039`, `ACC-041`, `ACC-042`, `ACC-050`, `ACC-062`–`ACC-070` |
 | `CAP-PKG-TESTKIT-005` | approved defect reproduction request | redacted synthetic replay bundle recreates the scenario without production data, stable identifiers or secrets | `SEC-001`, `SUP-001` | `ACC-035`, `ACC-042` |
 
@@ -51,6 +52,9 @@ Fixtures are synthetic and visibly namespaced per run and actor. Production
 keys, accounts, endpoints and personal data are prohibited. Correlation labels
 exist only inside the isolated oracle and are stripped from published evidence.
 Test roots and certificates cannot be accepted by production configurations.
+The onboarding profile additionally pins a fixed clock/seed, contract/profile
+digests, initial state, injected failure, expected state trace/result code and
+applicable requirement/ACC IDs for every scenario.
 
 ## Security, privacy and failure handling
 
@@ -58,7 +62,27 @@ Non-determinism, hidden network dependency, unpinned clock/randomness, fixture
 schema drift, test-only trust in production or missing negative coverage block a
 testkit release. Production packet captures, identifiers and payloads are never
 accepted as fixture shortcuts. Simulator success is not evidence of an external
-provider's production enforcement.
+provider's production enforcement. There is no production runtime `mock=true`
+branch or automatic fallback: production admission rejects simulator images and
+routes, `.test` endpoints, synthetic provider/profile identifiers, test trust
+roots and synthetic credentials before serving traffic.
+
+### Synthetic onboarding profile
+
+The provider-neutral lab uses the same reviewed schemas and stable failure
+vocabulary as future provider adapters. Its isolated roles are device evidence,
+holder authentication/recovery, identity proofing, authentic source and PID
+activation. The semantic oracle can exist under `tools/conformance/onboarding/`
+during WP-00; protocol simulators under `packages/testkit/onboarding/v1/` start
+only after the WP-10 build foundation is ready. Exact topology, mandatory
+scenarios, promotion stages and provider-integration package are defined in the
+[onboarding implementation plan](../delivery/onboarding-implementation-plan.md).
+
+An onboarding run is invalid unless its manifest records fixed clock/random
+seed, all contract/profile digests, synthetic namespace/roots, initial state,
+injected failure, expected state trace/result code and control/acceptance
+coverage. Published evidence retains those digests and verdicts but strips the
+oracle-only subject-correlation labels.
 
 ## Deployment and operations
 
@@ -77,9 +101,10 @@ reconstruction and the absence of any `CAP-050` identity call, queue, retry,
 precompute, membership check or substitute telemetry in a disabled profile. At
 least one independent implementation target is required for protocol claims.
 
-Primary coverage: `GOV-003`, `GOV-004`, `SEC-001`, `SUP-001`, `ACC-002`,
-`ACC-017`, `ACC-032`, `ACC-033`, `ACC-035`, `ACC-036`, `ACC-039`,
-`ACC-041`, `ACC-042`, `ACC-046`–`ACC-070`, `J-27`, `CTR-020` and `CTR-042`.
+Primary coverage: `GOV-003`, `GOV-004`, `SEC-001`, `SUP-001`, `ACC-001`,
+`ACC-002`, `ACC-016`, `ACC-017`, `ACC-032`, `ACC-033`, `ACC-035`, `ACC-036`,
+`ACC-039`, `ACC-041`, `ACC-042`, `ACC-046`–`ACC-070`, `J-02`, `J-27`,
+`CTR-001`–`CTR-004`, `CTR-020`, `CTR-024`, `CTR-029`, `CTR-043`.
 
 ## Decisions, risks and deviations
 

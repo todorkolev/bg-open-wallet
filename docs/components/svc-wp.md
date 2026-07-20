@@ -7,7 +7,7 @@
 | Kind / ownership | domain service / Wallet Provider operator |
 | Target path / work package | `services/wallet-provider/` / `WP-30` |
 | Specification status | `DRAFT` |
-| Governing decisions | `Q-01`, `Q-04`, `Q-07`, `Q-13`, `Q-14`, `Q-16`, `Q-25` |
+| Governing decisions | `Q-01`, `Q-04`, `Q-07`, `Q-13`, `Q-14`, `Q-16`, `Q-25`, `Q-29` |
 | Primary contracts | `CTR-001`, disabled identity branch of `CTR-013`, `CTR-015`, `CTR-022`; planned `CTR-024`, `CTR-025`, `CTR-042` |
 
 ## Purpose and boundary
@@ -38,7 +38,7 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-SVC-WP-001` | solution/unit registration or activation | policy-approved unit/account record and WIA/KA authorization; no server-generated unit key | `SRV-004`, `SRV-020`, `WAL-001` | `ACC-001`, `ACC-038`, `ACC-039` |
+| `CAP-SVC-WP-001` | solution/unit registration, recovery bootstrap or activation | policy-approved pseudonymous account/unit record, confirmed independent recovery enrollment and WIA/KA authorization; no server-generated unit key or civil-identity inference | `SRV-004`, `SRV-020`, `SRV-029`, `WAL-001` | `ACC-001`, `ACC-038`, `ACC-039`, `ACC-055` |
 | `CAP-SVC-WP-002` | lost-device, self-care, hold, revocation, replacement, controller-scoped account right or unit-scoped QES-entitlement request | authenticated, auditable lifecycle/entitlement or account-data disposition with terminal revocation, no key transfer and explicit partial/retained/deletion state | `SRV-005`, `SRV-029`, `SRV-033`, `WAL-010`, `WAL-021`, `DAT-001` | `ACC-008`, `ACC-033`, `ACC-034`, `ACC-040`, `ACC-042`, `ACC-055`, `ACC-062`, `ACC-068`, `ACC-069` |
 | `CAP-SVC-WP-003` | unit status change | privacy-preserving status projection and independent-channel user notice | `SRV-017`, `SRV-020` | `ACC-039`, `ACC-044` |
 | `CAP-SVC-WP-004` | validation artefact request | public, free artefact/endpoint without user tracking | `SRV-006` | `ACC-013`, `ACC-032` |
@@ -57,13 +57,13 @@ flowchart LR
 
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
-| `CTR-001` | bidirectional | `APP-AND`, `APP-IOS` | `001`, `002` | invalid prerequisite leaves unit unactivated; idempotent retry |
+| `CTR-001` | bidirectional | `APP-AND`, `APP-IOS` | `001`, `002` | invalid device/key/account/recovery prerequisite leaves unit unactivated; duplicate/replayed/cancelled/abandoned bootstrap is reconciled idempotently |
 | `CTR-025` | bidirectional | `SVC-WUS` | `001`–`003` | ambiguous delegation cannot advance authoritative state |
 | `CTR-010` | publish | `SVC-STATUS` | `003` | status publication failure blocks claims requiring fresh status |
 | `CTR-013` | conditional outbound | `SVC-TLOG` | `006` | WP is the default WUA producer; an explicit exact-transaction `CTR-025` delegation makes `SVC-WUS` the sole producer and WP does not prepare/finalize again. When the type is disabled no WUA log call is made; the core release producer is `OPS-PLATFORM` |
 | `CTR-015` | outbound | `ADP-NOTIF` | `003` | delivery status is separate from revocation result |
 | `CTR-022`, `CTR-034` | bidirectional | `SVC-INCIDENT`, `ADP-INCIDENT-NOTIF` | `005` | deadlines remain visible; adapter/service never invents authority decision |
-| `CTR-024` | inbound | `APP-SELFCARE` | `002`, `003` | unauthenticated or replayed command rejected |
+| `CTR-024` | inbound | `APP-SELFCARE` | `001`–`003` | unauthenticated, replayed, wrong-account, factor-unavailable or rate-limited enrollment/recovery/lifecycle command is rejected; terminal revocation is never reversed |
 | `CTR-042` | bidirectional | wallet/self-care/alternative requester and this controller's stores/processors | `002` | intake is available without an account; disclosure/mutation is scoped behind risk-proportionate controller verification, while active-store, processor, backup-erasure and retained-with-basis states stay explicit; no credential/presentation aggregation |
 
 ## State, data and trust
@@ -133,4 +133,7 @@ account or unit-data resurrection before service traffic.
   the exact transaction/database delegation; authoritative lifecycle state and
   semantic ownership remain with `SVC-WP`.
 - Q-13 gates multiple simultaneous valid units and entitlement effects.
+- Q-29 gates the production account/recovery method, bootstrap/change/loss
+  ceremony and any account-bound PID activation confirmation; the account
+  remains pseudonymous by default.
 - National suspension/revocation authority and production operator remain Q-01/Q-16 gates.

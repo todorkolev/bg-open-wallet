@@ -7,7 +7,7 @@
 | Kind / ownership | web application / project-owned |
 | Target path / work package | `apps/selfcare-portal/` / `WP-80` |
 | Specification status | `DRAFT` |
-| Governing decisions | `Q-01`, `Q-13`, `Q-14`, `Q-16` |
+| Governing decisions | `Q-01`, `Q-13`, `Q-14`, `Q-16`, `Q-29` |
 | Primary contracts | planned `CTR-024`, `CTR-042` |
 
 ## Purpose and boundary
@@ -37,7 +37,7 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-APP-SELFCARE-001` | independent account authentication | short-lived, risk-evaluated portal session | `WAL-001`, `WAL-010`, `SRV-005`, `SRV-029` | `ACC-001`, `ACC-008`, `ACC-038`, `ACC-055` |
+| `CAP-APP-SELFCARE-001` | independent account authentication or recovery-method lifecycle action | short-lived, risk-evaluated portal session and authoritative enrollment/change receipt without relying on the Wallet Unit | `WAL-001`, `WAL-010`, `SRV-005`, `SRV-029` | `ACC-001`, `ACC-008`, `ACC-038`, `ACC-055` |
 | `CAP-APP-SELFCARE-002` | unit list/lost-device action | authoritative unit status is shown; accepted action returns a receipt, not a guessed state | `WAL-010`, `SRV-005`, `SRV-017`, `SRV-029` | `ACC-008`, `ACC-044`, `ACC-055` |
 | `CAP-APP-SELFCARE-003` | recovery/support navigation | user receives approved recovery, migration and support routes | `WAL-023`, `WAL-024`, `SRV-029`, `OPS-001` | `ACC-022`, `ACC-023`, `ACC-043`, `ACC-055` |
 | `CAP-APP-SELFCARE-004` | notice, controller-scoped rights request or receipt view | payload-minimised notices and per-controller request/disposition receipts are shown under approved retention without collecting returned data or activity history | `SRV-017`, `SRV-033`, `DAT-001` | `ACC-013`, `ACC-042`, `ACC-044`, `ACC-062`, `ACC-068`, `ACC-069` |
@@ -52,7 +52,7 @@ flowchart LR
 
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
-| `CTR-024` | bidirectional | `SVC-WP` | `001`, `002` | timeout/ambiguity leaves action pending; portal never invents revocation success |
+| `CTR-024` | bidirectional | `SVC-WP` | `001`, `002` | timeout/ambiguity leaves enrollment/action pending; replay, wrong-account, factor-unavailable and rate-limit fail closed; portal never invents enrollment, recovery or revocation success |
 | `CTR-015` | read/indirect | `ADP-NOTIF` | `004` | delivery failure is distinct from lifecycle result |
 | `CTR-016` | outbound | `ADP-SUPPORT` | `003` | payload minimisation and explicit attachment selection/authorization |
 | `CTR-042` | bidirectional/handoff | each accountable controller endpoint under signed policy | `004` | intake remains available without wallet/account; verification before disclosure/mutation and scope are controller-specific and risk-proportionate; hand-off/accepted/partial/retained/processor-pending/completed remain distinct and returned data is never cached by the portal |
@@ -101,7 +101,8 @@ Profile-specific child controls remain `OPEN`.
 
 ## Decisions, risks and deviations
 
-- `OPEN`: recovery LoA, session/retention profile,
+- `OPEN` under Q-29: recovery assurance/methods, bootstrap/change/loss ceremony,
+  session/retention profile,
   accessibility targets, permitted notice history and per-controller rights
   authentication/routes/receipt retention.
 - Q-13 continues to gate multi-unit semantics; the portal does not decide them.

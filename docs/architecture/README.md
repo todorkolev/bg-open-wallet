@@ -297,6 +297,7 @@ qualification boundary за собствен доставчик е в
 │   ├── observability/
 │   └── evidence/
 ├── integration/
+│   ├── onboarding/
 │   ├── attestation/
 │   ├── presentation/
 │   ├── verifier/

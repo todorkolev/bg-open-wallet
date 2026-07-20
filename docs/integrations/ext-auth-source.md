@@ -14,7 +14,9 @@ The wallet project does not copy that authority by normalising a response.
 
 Per source: mandate, attribute/schema/purpose map, controller roles, endpoint and
 auth profile, service identity, provenance/signature, freshness, retention,
-support/incident contacts, test data and correction/remediation procedure.
+support/incident contacts, test data and correction/remediation procedure. The
+versioned artefacts, sandbox promotion and exit evidence follow the shared
+[provider integration package](../delivery/onboarding-implementation-plan.md#provider-integration-package).
 
 ## Trust
 

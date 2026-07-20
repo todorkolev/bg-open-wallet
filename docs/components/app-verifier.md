@@ -8,7 +8,7 @@
 | Target path / work package | `apps/verifier/` / `WP-50` |
 | Specification status | `DRAFT` |
 | Governing decisions | `Q-03`, `Q-10`, `Q-14`, `Q-15`, `Q-21`, `Q-26` |
-| Primary contracts | planned `CTR-027`, `CTR-028`, `CTR-042`; existing `CTR-008` |
+| Primary contracts | planned `CTR-027`, `CTR-028`, `CTR-042`, `CTR-043`; existing `CTR-008` |
 
 ## Purpose and boundary
 
@@ -36,7 +36,7 @@ flowchart LR
     VAPP --> SDK[Embedded PKG-RP-SDK]
     SDK -->|CTR-027| VER[SVC-VERIFIER]
     VAPP -->|CTR-008| Wallet[APP-AND / APP-IOS]
-    VAPP -->|client-to-reader boundary OPEN| Reader[Reader OS / secure keystore]
+    VAPP -->|CTR-043| Reader[Reader OS / secure keystore]
     VER -->|CTR-028| Assurance[SVC-TRUST / SVC-STATUS / SVC-VAL]
     VAPP -->|CTR-028 approved cached/online branch| Assurance
     VER --> RPREG[SVC-RPREG]
@@ -70,7 +70,7 @@ flowchart LR
 | `CTR-028` | direct/read for local proximity; indirect through `SVC-VERIFIER` for online sessions | trust/status/validation projections | `002`, `003`, `006` | only exact-version approved cached artefacts may serve an offline decision; unknown/stale/error/policy conflict is never coerced to valid or online-fresh |
 | `CTR-031` | direct/read or approved cache | `SVC-CATALOG` | `001`, `003`, `006` | unknown/stale/conflicting schema or rulebook blocks/risk-gates the exact profile |
 | `CTR-042` | controller-scoped lifecycle | RP/controller endpoint and its stores/processors | `002` | access/export/expiry/deletion is exact-RP scoped; partial/retained/processor/backup state remains explicit without cross-RP subject search |
-| client↔reader boundary `OPEN` | bidirectional/local or RP-controlled signer call | `EXT-DEVICE` reader OS, secure keystore or approved RP signer | `001`, `003` | missing, revoked, wrong-instance, non-approved or exportable key/certificate blocks request signing; no test-key fallback |
+| `CTR-043` | bidirectional/local or RP-controlled signer call | `EXT-DEVICE` reader OS, secure keystore or approved RP signer | `001`, `003` | missing, revoked, stale, wrong-instance, non-approved or exportable key/certificate blocks request signing; no test-key fallback |
 
 The RP controls reader-instance key custody and certificate use. A configured
 certificate is not proof of registration or validity: status and RP bindings are
@@ -129,7 +129,8 @@ Controlled coverage includes `SRV-022`, `CTR-027`, `CTR-028`,
 `ACC-024`, `ACC-025`, `ACC-027`, `ACC-029`, `ACC-030`, `ACC-032`,
 `ACC-035`, `ACC-036`, `ACC-041`, `ACC-042`, `ACC-047`–`ACC-049`,
 `ACC-051` and `ACC-053`. End-to-end views are `J-03`, `J-04`, `J-15`, `J-16`,
-`J-23`, `J-24` and `J-27`; rights/deletion uses `CTR-042`.
+`J-23`, `J-24` and `J-27`; rights/deletion uses `CTR-042`, while reader
+key/device evidence uses `CTR-043`.
 
 Tests additionally cover wrong/revoked/expired reader certificate, wrong RP or
 reader-instance binding, key non-export, rotation, signer outage and proof that a
@@ -138,8 +139,9 @@ CA key or demo signing key is never loaded by the application.
 ## Decisions, risks and deviations
 
 - `OPEN`: reference-only versus reusable product scope, RP controller/retention
-  profile, offline device support, exact SDK boundary and the client↔reader
-  OS/secure-keystore contract.
+  profile, offline device support, exact SDK boundary, Q-10 RP certificate/key
+  binding and the reader device/key profile required to make its `CTR-043`
+  branch ready.
 - W2W verifier-wallet behavior remains disabled until Q-26 is decided.
 - `ACC-017` is not allocated to the generic conformance capability; a future
   APP-side W2W capability requires its own approved profile, contract and dossier update.

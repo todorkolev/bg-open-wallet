@@ -5,12 +5,12 @@
 > [!IMPORTANT]
 > Описаните временни defaults разрешават само `WP-00` documentation,
 > schema, contract и isolated synthetic-fixture work. Те не разрешават feature
-> implementation, integration с real identities или release claim. Четиринадесет
-> P0 въпроса все още блокират legal authority, production profile или core
-> integration. Default не е институционално решение.
+> implementation, integration с real identities или release claim. Петнадесет
+> P0 въпроса все още блокират legal authority,
+> production profile или core integration. Default не е институционално решение.
 >
 > **Каноничен регистър:** тази страница е единственият live регистър за
-> Q-01…Q-28, техните временни defaults и връзките към приетите или бъдещите
+> Q-01…Q-29, техните временни defaults и връзките към приетите или бъдещите
 > `DEC-###` записи.
 >
 > **Свързани каталози:** [Controlled requirements](../requirements/README.md) и
@@ -34,7 +34,7 @@ pilot release profile. P2 не премахва capability от target architect
 
 ```mermaid
 flowchart LR
-    A[Q-01..03, Q-14<br/>owner, baseline, pilot, privacy authority] --> B[Q-04..07<br/>device, PID and WUA profiles]
+    A[Q-01..03, Q-14<br/>owner, baseline, pilot, privacy authority] --> B[Q-04..07, Q-29<br/>device, account/recovery, PID and WUA profiles]
     A --> C[Q-10..12<br/>RP, QTSP, certification]
     B --> D[Q-08, Q-09, Q-20<br/>transparency, TEE, signing authorization]
     C --> D
@@ -51,6 +51,9 @@ isolated synthetic fixtures, без production-like/real data. Q-08/Q-09/Q-20 с
 disabled/gate test; всяко бъдещо enablement остава блокирано от решението и
 пълния acceptance profile. Q-28 вече е `DECIDED` за product-family слоя чрез
 `DEC-028`; то не затваря exact pin/evidence blocker-а по Q-02.
+Q-04–Q-07 и Q-29 остават отделни P0 gates за executable onboarding: synthetic
+WP-00 artefacts не разрешават mobile/backend feature slice, докато приложимите
+решения, owners и contracts не са приети.
 
 ## Компактен индекс
 
@@ -87,6 +90,7 @@ disabled/gate test; всяко бъдещо enablement остава блокир
 | [Q-26](#q-26) | Wallet-to-wallet verifier authentication profile |
 | [Q-27](#q-27) | TS10 Migration Object representability |
 | [Q-28](#q-28) | V1 technology product-family baseline |
+| [Q-29](#q-29) | Holder account authentication, recovery bootstrap и PID/account binding |
 
 ## Decision process
 
@@ -335,8 +339,9 @@ One-page Pilot Charter: cohort, use cases, data class, environments, support, en
 - кои device/key attestation roots и verdicts се приемат;
 - кое evidence доказва приложимата LoA-High certification на поне един
   WSCA/WSCD и как се пинова security level за всеки допълнителен keystore;
-- как се доказват per-keystore KA coverage, private-key protection/user control
-  и recovery authentication, независим от Wallet Unit/device;
+- как се доказват per-keystore KA coverage и private-key protection/user
+  control; holder-account/recovery method semantics и независимостта им от
+  Wallet Unit/device се решават отделно по [Q-29](#q-29);
 - policy за rooted/jailbroken/debug devices;
 - fallback за устройства без необходимия hardware profile;
 - supported device list или capability tiers.
@@ -424,6 +429,14 @@ delivery и activation при:
 - foreign/cross-border user;
 - assisted/on-site fallback.
 
+Решението определя и exact activation owner/endpoint, request/result contract,
+idempotency, replay, timeout/outage и retry behavior. Ако `SVC-PID` е activation
+endpoint, операцията се пинова в `CTR-002`; ако е `SVC-WP` или външна authority
+boundary, преди implementation се регистрира отделен contract. Всеки допустим
+account/PID activation link е opaque, purpose-/transaction-bound и съвместим с
+Q-29; PID attributes и reusable authentic-source identifier не се копират в
+Wallet Provider account по подразбиране.
+
 Това решение е отделно от Wallet Unit activation, която установява
 Wallet-Provider/Wallet-Instance trust и WIA/KA, без автоматично да доказва civil
 identity. Трябва да се реши дали еАвтентикация е identity-proofing bridge,
@@ -435,8 +448,10 @@ authentication channel, fallback или извън пилота.
 
 ### Необходими доказателства
 
-LoA mapping, ordinary-reissuance trigger/idempotency matrix, fraud controls,
-liveness/document verification evidence, recovery threat model, privacy notice.
+LoA mapping, activation owner/contract and retry matrix, ordinary-reissuance
+trigger/idempotency matrix, fraud controls, liveness/document verification
+evidence, recovery threat model, privacy notice and positive proofing-to-source-
+to-wallet-key transaction-binding fixtures.
 
 ---
 
@@ -1390,11 +1405,75 @@ repository documentation checks.
 
 ---
 
+<a id="q-29"></a>
+
+## Q-29 — Holder account authentication, recovery bootstrap и PID/account binding
+
+- **Приоритет:** P0
+- **Blocker:** Wallet Unit activation, independent self-care/recovery и всяко account-bound PID activation решение
+- **Статус:** OPEN
+- **Отговорник:** UNASSIGNED
+- **Decision record:** —
+- **Срок / следващ преглед:** UNSCHEDULED
+
+### Решение, което е нужно
+
+- как се създава pseudonymous Wallet Provider account и как duplicate,
+  replayed, cancelled и abandoned bootstrap опити се reconcile-ват;
+- кои holder authentication/recovery methods са допустими и как се доказва,
+  че поне един е enrolled преди Wallet Unit да стане `OPERATIONAL` и остава
+  независим от конкретния unit и изгубения user device;
+- какви са phishing resistance, step-up, rate-limit, anti-enumeration,
+  notification и accessibility правилата за enrollment, replacement, loss,
+  revocation и high-risk reset;
+- как self-care автентикира holder-а без достъп до изгубения Wallet Unit и без
+  да използва `OPS-IAM` workforce identity като holder identity;
+- дали PID activation изобщо изисква account-bound confirmation към
+  `SVC-WP`; ако изисква, кой го издава/консумира, как се пинова в Q-06 contract
+  allocation-а и как се избягва central reusable person graph;
+- как account closure, terminal unit revocation, replacement/reissuance и
+  mandatory security/audit retention остават различими.
+
+### Предложена стойност по подразбиране
+
+Wallet Provider account остава pseudonymous. WP-00 synthetic profile моделира
+поне един visibly synthetic, phishing-resistant independent factor и доказва
+enrollment преди `OPERATIONAL`; factor, наличен само в същия Wallet Unit/device,
+както и SMS/e-mail knowledge самостоятелно, не се приемат като достатъчна
+independent recovery гаранция. Exact production method не се избира с този
+default. PID proofing/result остава в issuer domain; към `SVC-WP` не се копират
+PID attributes или authentic-source identifier. Ако Q-06 изисква activation
+confirmation, candidate contract-ът използва еднократен opaque,
+purpose-/audience-/transaction-bound handle с кратък срок и explicit replay/
+idempotency semantics.
+
+Default-ът разрешава само WP-00 documentation, contract/schema design и
+isolated synthetic fixtures. Той не разрешава production account enrollment,
+real holder data, recovery feature implementation или activation endpoint.
+
+### Необходими доказателства
+
+Holder-account/recovery threat model, approved authentication-method and
+assurance matrix, account/unit data model, controller/retention map,
+enrollment/replacement/loss/high-risk-reset ceremonies, anti-enumeration and
+phishing tests, independent-channel notification evidence, duplicate/abandoned
+onboarding fixtures, accessibility review and Q-06 account/PID binding decision.
+
+### Минимален изход
+
+Accepted `DEC-029`, reviewed `CTR-001`/`CTR-024` recovery semantics, Q-06
+activation-allocation alignment, provider-neutral holder-account/recovery
+profile and positive/negative synthetic fixtures for `ACC-001` and `ACC-055`.
+
+---
+
 ## Следващо действие
 
 Започнете с Q-01, Q-02 и Q-03. За всеки от тях създайте отделен
 `docs/governance/decisions/DEC-###.md` с owner, evidence и expiry; след одобрение
-актуализирайте baseline, requirements, засегнатите diagrams и traceability. Работният
+актуализирайте baseline, requirements, засегнатите diagrams и traceability.
+След институционалното allocation незабавно назначете owners и review dates за
+Q-04–Q-07 и Q-29; те са общият semantic freeze gate за onboarding. Работният
 Q-01 отговор е:
 
 ```text

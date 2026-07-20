@@ -7,7 +7,7 @@
 | Kind / ownership | Android application / project-owned |
 | Target path / work package | `apps/android-wallet/` / `WP-20` |
 | Specification status | `DRAFT` |
-| Governing decisions | `Q-04`, `Q-06`, `Q-11`, `Q-13`, `Q-14`, `Q-15`, `Q-20`, `Q-23`, `Q-26`, `Q-27` |
+| Governing decisions | `Q-04`, `Q-06`, `Q-11`, `Q-13`, `Q-14`, `Q-15`, `Q-20`, `Q-23`, `Q-26`, `Q-27`, `Q-29` |
 | Upstream candidates | [Upstream adoption map](../upstream/README.md#candidate-component-adoption-map) |
 
 ## Purpose and boundary
@@ -28,6 +28,7 @@ protocolите и пази local history.
 ```mermaid
 flowchart LR
     User[User] --> AND[APP-AND]
+    AND -->|CTR-043| Device[Android OS / WSCA / WSCD]
     AND -->|CTR-001| WP[SVC-WP]
     AND -->|CTR-025| WUS[SVC-WUS]
     AND -->|CTR-002| PID[SVC-PID]
@@ -41,7 +42,7 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-APP-AND-001` | install, activation or recovery | unit is locally gated until approved activation/key prerequisites succeed | `WAL-001`, `WAL-002`, `WAL-010`, `WAL-017`, `WAL-022`, `WAL-023`, `SRV-023` | `ACC-001`, `ACC-008`, `ACC-016`, `ACC-021`, `ACC-022`, `ACC-038`, `ACC-043`, `ACC-056` |
+| `CAP-APP-AND-001` | install, activation or recovery | unit stays locally gated until `CTR-001` confirms approved key/activation prerequisites and successful idempotent enrollment of an independent recovery method; duplicate, cancelled or abandoned bootstrap remains non-operational; the app never persists/logs/exports factor secrets, and a factor available only in this unit/device cannot count as independent | `WAL-001`, `WAL-002`, `WAL-010`, `WAL-017`, `WAL-022`, `WAL-023`, `SRV-023` | `ACC-001`, `ACC-008`, `ACC-016`, `ACC-021`, `ACC-022`, `ACC-038`, `ACC-043`, `ACC-055`, `ACC-056` |
 | `CAP-APP-AND-002` | PID/EAA issuance offer or local credential-deletion request | validated credential is stored or removed locally under the correct issuer/status/policy profile without implying issuer revocation | `WAL-003`, `WAL-017`, `WAL-025`, `WAL-034`, `SRV-021`, `SRV-026` | `ACC-002`, `ACC-016`, `ACC-024`, `ACC-039`, `ACC-046`, `ACC-053`, `ACC-059` |
 | `CAP-APP-AND-003` | native, browser, combined, intermediary, proximity, W2W, ZKP or representation request | trusted request, separated actors/purposes, minimisation and fresh wallet disclosure authorization precede disclosure; no stable protocol metadata or presentation-triggered control-plane/status/telemetry call is emitted | `WAL-004`–`WAL-008`, `WAL-016`, `WAL-018`, `WAL-025`, `WAL-026`, `WAL-029`–`WAL-031`, `WAL-033`, `DAT-002` | `ACC-003`–`ACC-007`, `ACC-017`, `ACC-025`, `ACC-027`, `ACC-030`, `ACC-036`, `ACC-048`, `ACC-049`, `ACC-051`, `ACC-063`, `ACC-064`, `ACC-067` |
 | `CAP-APP-AND-004` | qualified signature or conditional seal request | typed credential/role, transaction-bound authorization, WYSIWYS and final validation gate the result | `WAL-011`, `WAL-012`, `WAL-015`, `WAL-021`, `WAL-027`, `WAL-035` | `ACC-009`, `ACC-010`, `ACC-031`, `ACC-034`, `ACC-037`, `ACC-060` |
@@ -62,7 +63,8 @@ flowchart LR
 
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
-| `CTR-001`, `CTR-025` | bidirectional | `SVC-WP`, `SVC-WUS` | `001` | activation/lifecycle fails closed; no invented unit state |
+| `CTR-001`, `CTR-025` | bidirectional | `SVC-WP`, `SVC-WUS` | `001` | missing/ambiguous recovery-enrollment confirmation, duplicate/cancel/abandon or activation failure leaves the unit non-operational; no factor secret or invented unit state |
+| `CTR-043` | local/platform boundary | `EXT-DEVICE` Android OS/WSCA/WSCD/keystore | `001`, `006` | unsupported API/profile, stale/invalid evidence, wrong app/key binding, failed user control or test/software fallback leaves the sensitive operation unavailable; private key never crosses |
 | `CTR-002`, `CTR-026`, `CTR-031`, `CTR-039` | bidirectional/read | `SVC-PID`, `SVC-ATTEST`, external attestation issuers, `SVC-CATALOG` | `002` | invalid issuer/status/schema/catalogue or activation blocks use |
 | `CTR-006`–`CTR-011` | bidirectional/local-read | RP request plus signed registry, CA, trust, status and validation artefacts | `003` | unknown, stale, revoked or policy mismatch blocks/risk-gates accurately; all control artefacts are prefetched independently and there is no per-use CA/registry/trust/status lookup or telemetry |
 | `CTR-012`, `CTR-015` | bidirectional | `ADP-QTSP`, notification boundary | `004` | no signature/seal success before typed authorization and final validation |
@@ -120,8 +122,9 @@ explicitly narrows a platform capability. Cross-cutting gates are `GOV-003`,
 `DAT-001`, `SEC-001`, `SUP-001` and `OPS-001`; evidence is recorded through
 their mapped `ACC-013`, `ACC-014`, `ACC-026`, `ACC-029`, `ACC-035`,
 `ACC-038`, `ACC-041`–`ACC-043`, `ACC-046`, `ACC-048`–`ACC-051`,
-`ACC-053` and `ACC-056` results. New end-to-end views are `J-14`, `J-15`,
-`J-17`, `J-23`, `J-24`, `J-25` and `J-27`; rights/deletion uses `CTR-042`.
+`ACC-053`, `ACC-055` and `ACC-056` results. New end-to-end views are `J-14`, `J-15`,
+`J-17`, `J-23`, `J-24`, `J-25` and `J-27`; rights/deletion uses `CTR-042`,
+while device/key evidence uses `CTR-043`.
 Physical-device evidence includes Android backup extraction/device-transfer,
 packet capture proving no presentation-triggered phone-home, colluding-verifier
 transcript comparison, export cancel/wrong-key/tamper and post-delete filesystem
@@ -131,5 +134,5 @@ inspection covering database auxiliaries and share/cache remnants.
 
 - `OPEN`: Android-specific platform matrix, exact biometric/user-authentication
   profiles, background status behavior and offline limits.
-- No dossier statement closes `Q-04`, `Q-23`, `Q-26` or `Q-27`.
+- No dossier statement closes `Q-04`, `Q-23`, `Q-26`, `Q-27` or `Q-29`.
 - Any upstream divergence requires an explicit ADR/deviation and new evidence.

@@ -14,7 +14,10 @@ integrates an approved result into PID issuance.
 
 Requires institutional mandate, LoA/profile mapping, controller/processor roles,
 metadata/endpoints/keys, test tenant, callback/redirect allowlists, assurance
-method catalogue, incident contacts and retention agreement.
+method catalogue, incident contacts and retention agreement. These inputs are
+materialised through the shared
+[provider integration package](../delivery/onboarding-implementation-plan.md#provider-integration-package)
+and the same portable scenarios used by the synthetic onboarding profile.
 
 ## Trust
 

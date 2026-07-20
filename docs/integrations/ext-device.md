@@ -13,12 +13,16 @@ profile, but neither can redefine vendor hardware guarantees or certification.
 
 ## Contract boundary
 
-The concrete `APP-AND`/`APP-IOS`↔OS/WSCA/WSCD and
-`APP-VERIFIER`↔reader-OS/secure-keystore contracts are `OPEN`. `CTR-001` and
+`CTR-043` registers the concrete `APP-AND`/`APP-IOS`↔OS/WSCA/WSCD and
+`APP-VERIFIER`↔reader-OS/secure-keystore boundary, but remains `BLOCKED`. The
+wallet branch waits for Q-04 and iOS-specific Q-23 platform/assurance choices;
+the verifier-reader branch waits for Q-10 RP certificate/key binding and a
+separately approved reader device/key profile. `CTR-001` and
 `CTR-025` carry bounded device evidence through project services but do not
-define or cross this external client-to-device API boundary. Until the missing
-contract pins operations, error states, API versions and assurance evidence,
-production code must not infer permission to call an arbitrary platform API.
+define or cross this external client-to-device API boundary. Until `CTR-043`
+pins operations, error states, API versions, roots/freshness and assurance
+evidence, production code must not infer permission to call an arbitrary
+platform API.
 
 ## Onboarding
 
@@ -26,7 +30,9 @@ Each wallet device/OS/WSCA/WSCD/keystore and verifier reader/OS/secure-keystore
 combination requires an approved support matrix, certification/assurance
 mapping, API version, patch baseline, attestation roots, supported signing and
 verification operations, and end-of-support policy. Hardware-backed marketing
-labels alone are not approval evidence.
+labels alone are not approval evidence. The versioned admission package and
+portable synthetic/provider test sequence follow the
+[onboarding implementation plan](../delivery/onboarding-implementation-plan.md#provider-integration-package).
 
 ## Trust
 

@@ -37,9 +37,9 @@ class SpecificationBridgeTests(unittest.TestCase):
         self.assertEqual(snapshot["schema_version"], 2)
         self.assertEqual(len(catalogs["requirements"]), 86)
         self.assertEqual(len(catalogs["acceptance_criteria"]), 70)
-        self.assertEqual(len(catalogs["contracts"]), 42)
+        self.assertEqual(len(catalogs["contracts"]), 43)
         self.assertEqual(len(catalogs["work_packages"]), 12)
-        self.assertEqual(len(catalogs["questions"]), 28)
+        self.assertEqual(len(catalogs["questions"]), 29)
         self.assertEqual(
             [decision["id"] for decision in catalogs["decisions"]],
             ["DEC-028"],
@@ -49,9 +49,9 @@ class SpecificationBridgeTests(unittest.TestCase):
         self.assertEqual(len(catalogs["capabilities"]), 57)
         self.assertEqual(len(catalogs["components"]), 38)
         self.assertEqual(len(catalogs["integrations"]), 20)
-        self.assertEqual(len(catalogs["risks"]), 28)
-        self.assertEqual(len(catalogs["controls"]), 54)
-        self.assertEqual(len(catalogs["traceability"]), 260)
+        self.assertEqual(len(catalogs["risks"]), 29)
+        self.assertEqual(len(catalogs["controls"]), 60)
+        self.assertEqual(len(catalogs["traceability"]), 264)
         self.assertEqual(catalogs["whole_release_gates"], [f"DOD-{number:03d}" for number in range(1, 12)])
         self.assertEqual(
             [blocker["code"] for blocker in snapshot["blockers"]],
@@ -85,10 +85,10 @@ class SpecificationBridgeTests(unittest.TestCase):
             if blocker["code"] == "RISK_BLOCKED"
         )
         self.assertEqual(
-            risk_blocker["ids"], [f"R-{number:02d}" for number in range(1, 29)]
+            risk_blocker["ids"], [f"R-{number:02d}" for number in range(1, 30)]
         )
         self.assertEqual(len(snapshot["baseline_artifacts"]), 7)
-        self.assertEqual(len(snapshot["sources"]), 459)
+        self.assertEqual(len(snapshot["sources"]), 468)
 
     def test_disabled_profile_does_not_infer_positive_acceptance_as_negative_gate(self) -> None:
         catalogs = self.build()["catalogs"]
@@ -206,7 +206,7 @@ class SpecificationBridgeTests(unittest.TestCase):
             assurance_policy_ref=ref,
         )
         controls = snapshot["catalogs"]["controls"]
-        self.assertEqual(len(controls), 260)
+        self.assertEqual(len(controls), 264)
         self.assertEqual(
             {blocker["code"] for blocker in snapshot["blockers"]},
             {"INTEGRATION_BLOCKED", "RISK_BLOCKED"},

@@ -19,7 +19,7 @@ integration.
 
 | ID | Integration | Participating project components | Contract / gate |
 |---|---|---|---|
-| `EXT-DEVICE` | [Device, OS and secure subsystems](ext-device.md) | `APP-AND`, `APP-IOS`, `APP-VERIFIER`, `SVC-WP`, `SVC-WUS` | client↔OS/WSCA/WSCD/reader boundary `OPEN`; `CTR-001`/`CTR-025` are internal dependencies only; Q-04/Q-23 assurance profile |
+| `EXT-DEVICE` | [Device, OS and secure subsystems](ext-device.md) | `APP-AND`, `APP-IOS`, `APP-VERIFIER`, `SVC-WP`, `SVC-WUS` | `CTR-043` remains `BLOCKED`; wallet branch needs Q-04 and iOS-specific Q-23, verifier-reader branch needs Q-10 plus an approved reader profile; exact profiles remain `OPEN`; `CTR-001`/`CTR-025` are internal only |
 | `EXT-DISTRIBUTION` | [Mobile distribution and update channels](ext-distribution.md) | `APP-AND`, `APP-IOS`, `OPS-PLATFORM`, `OPS-KEYS`, `OPS-EVIDENCE` | `CTR-021`, `CTR-036`, `CTR-038`; distribution contract `OPEN` |
 | `EXT-IDPROOF` | [LoA High identity-proofing authority](ext-idproof.md) | `ADP-IDPROOF`, `SVC-PID`, `SVC-ATTEST` | external boundary `CTR-029`; internal normalized result `CTR-004` |
 | `EXT-AUTH-SOURCE` | [Authentic sources](ext-auth-source.md) | `ADP-REG`, `SVC-PID`, `SVC-ATTEST`, `ADP-MATCH` | `CTR-003`, `CTR-032` |
@@ -48,3 +48,10 @@ enablement изисква named owner, approved contract/profile, controller/pro
 map, security/privacy review, test tenant, incident contacts and exercised
 degradation/exit path. Upstream reference implementation никога не замества
 договор, institutional mandate, certification или production assurance.
+
+За onboarding-related `EXT-DEVICE`, `EXT-IDPROOF` и `EXT-AUTH-SOURCE`
+admission общият versioned provider package, portable scenario suite и
+synthetic→sandbox→production promotion rules са дефинирани еднократно в
+[onboarding implementation plan](../delivery/onboarding-implementation-plan.md#provider-integration-package).
+Dossier-ите остават authoritative за всяка external boundary; delivery plan-ът
+не избира provider и не отслабва governing Q/contract gates.

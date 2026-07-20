@@ -70,6 +70,14 @@ artefact остава **candidate baseline** и не отключва post-`WP-0
 packages. Календарната дата сама по себе си никога не превръща working
 assumption в approved baseline.
 
+За onboarding M1 има два строго разделени резултата. Докато Q-04–Q-07/Q-29 или
+приложимите contracts са отворени, допустим е само WP-00 headless contract/
+semantic-oracle slice с isolated synthetic fixtures. Android/iOS, SVC-WP и
+SVC-PID vertical slice започва след WP-10 build foundation и normal DoR gates;
+дори тогава резултатът е `SYNTHETIC_ONLY`, без LoA High, certified WSCD или
+WIA/KA-conformance claim. Exact sequence е в
+[onboarding implementation plan](onboarding-implementation-plan.md).
+
 ## Component delivery contract
 
 `COMPONENT.yaml`, задължителните component files и exact verification targets
@@ -221,6 +229,7 @@ Q-22 започва едва след стабилен PID/RP vertical slice и,
 ## Свързани страници
 
 - [Implementation work packages](work-packages.md)
+- [Onboarding implementation plan](onboarding-implementation-plan.md)
 - [Поетапен план за имплементация на собствен QTSP](qtsp-implementation-plan.md)
 - [Definition of Ready и Definition of Done](quality-gates.md)
 - [Agent delivery automation](../../automation/README.md)
