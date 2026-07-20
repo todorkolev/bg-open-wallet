@@ -72,10 +72,11 @@ assumption в approved baseline.
 
 За onboarding M1 има два строго разделени резултата. Докато Q-04–Q-07/Q-29 или
 приложимите contracts са отворени, допустим е само WP-00 headless contract/
-semantic-oracle slice с isolated synthetic fixtures. Android/iOS, SVC-WP и
-SVC-PID vertical slice започва след WP-10 build foundation и normal DoR gates;
-дори тогава резултатът е `SYNTHETIC_ONLY`, без LoA High, certified WSCD или
-WIA/KA-conformance claim. Exact sequence е в
+profile/reference-trace slice с data-only synthetic fixtures. Executable oracle
+и simulator-ите се материализират заедно в `PKG-TESTKIT` след WP-10 build
+foundation. Android/iOS, SVC-WP и SVC-PID vertical slice допълнително изисква
+normal DoR gates; дори тогава резултатът е `SYNTHETIC_ONLY`, без LoA High,
+certified WSCD или WIA/KA-conformance claim. Exact sequence е в
 [onboarding implementation plan](onboarding-implementation-plan.md).
 
 ## Component delivery contract

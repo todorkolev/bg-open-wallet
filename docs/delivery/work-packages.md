@@ -9,10 +9,11 @@
 > package може да движи готовите си slices, докато отделен decision-gated final
 > pass остава unassigned. `WP-00` е semantic bootstrap package: първият му
 > independently reviewed semantic-foundation milestone съдържа controlled
-> baseline, candidate contracts/profile и dependency-light oracle и отключва
-> `WP-10`. След `WP-10 build-foundation READY` същият `WP-00` owner довършва
-> protocol testkit/simulator slice; целият `WP-00` не е prerequisite за старта
-> на `WP-10`. Двата owner-а не пишат едновременно по shared root paths.
+> baseline, candidate contracts/profile и deterministic reference traces и
+> отключва `WP-10`. След `WP-10 build-foundation READY` същият `WP-00` owner
+> довършва executable oracle/simulator slice под `packages/testkit/`; целият
+> `WP-00` не е prerequisite за старта на `WP-10`. Двата owner-а не пишат
+> едновременно по shared root paths.
 
 Тази страница разделя целевото решение на независимо притежавани промени.
 Първият pilot release profile е интеграционен етап, а не граница на target
@@ -39,7 +40,7 @@
 ```mermaid
 flowchart LR
     WP00A["WP-00 semantic foundation"]
-    WP00B["WP-00 protocol-simulator continuation"]
+    WP00B["WP-00 executable onboarding testkit"]
     WP10[WP-10 Build and platform]
     B10{"WP-10 build-foundation READY"}
     WP20[WP-20 Android wallet]
@@ -84,11 +85,12 @@ flowchart LR
 ```
 
 `WP-00 semantic-foundation READY` е междинен milestone в `WP-00`: reviewed
-controlled documentation, candidate shared schemas/profile и dependency-light
-semantic oracle. Той отключва `WP-10`, без да твърди, че целият `WP-00` или
-protocol simulator suite е завършен. След `WP-10 build-foundation READY`
-същият `WP-00` owner материализира protocol simulator continuation под
-`packages/testkit/`; така няма цикъл `WP-00 ↔ WP-10`.
+controlled documentation, candidate shared schemas/profile, data-only scenario
+manifests and deterministic reference traces. Той отключва `WP-10`, без да
+твърди, че целият `WP-00` или executable onboarding lab е завършен. След
+`WP-10 build-foundation READY` същият `WP-00` owner материализира semantic
+oracle и protocol simulators заедно под `packages/testkit/onboarding/v1/`; така
+няма цикъл `WP-00 ↔ WP-10` и няма отделен onboarding runtime под `tools/`.
 
 `WP-10 build-foundation READY` е междинен, independently verified milestone,
 не завършване на целия `WP-10`. Той изисква root Gradle/npm/Go workspaces,
@@ -103,7 +105,7 @@ Production hosting, edge, backup/DR и Q-25-gated slices на `WP-10` продъ
 
 | ID | Резултат | Primary ownership | Основни gates |
 |---|---|---|---|
-| <a id="wp-00"></a>`WP-00` | first a headless semantic foundation with exact-pinned baseline, linked-upstream governance, decomposition, candidate shared schemas and provider-neutral onboarding profile/oracle; after the WP-10 build foundation, protocol simulators and negative fixtures | `baseline/`, `scripts/`, `upstream/`, `packages/contracts/`, `packages/testkit/`, `packages/policy-model/`, `tools/conformance/` | M0; explicit semantic-foundation milestone before WP-10; child-control traceability; contract review; `GOV-004` exact enabled-profile suites and executable disabled-profile gates; synthetic profiles never unlock feature packages |
+| <a id="wp-00"></a>`WP-00` | first a headless semantic foundation with exact-pinned baseline, linked-upstream governance, decomposition, candidate shared schemas, provider-neutral onboarding profile and reference traces; after the WP-10 build foundation, versioned semantic oracle, protocol simulators and negative fixtures | `baseline/`, `scripts/`, `upstream/`, `packages/contracts/`, `packages/testkit/`, `packages/policy-model/` | M0; explicit semantic-foundation milestone before WP-10; child-control traceability; contract review; `GOV-004` exact enabled-profile suites and executable disabled-profile gates; synthetic profiles never unlock feature packages |
 | <a id="wp-10"></a>`WP-10` | възпроизводими build, CI, SBOM/licence/provenance, release-controller candidate inputs, runtime/edge foundation и platform backup/DR mechanics | root `AGENTS.md`, `CLAUDE.md`, `Makefile`, Gradle wrapper/settings/version catalog and `gradle/`, npm workspace/lock, Go workspace; `automation/`, `backlog/`, `.agents/`, `.claude/`, `.codex/`, `.github/`, `infra/platform/local/`, `infra/platform/staging/`, `infra/platform/pilot/`, `infra/platform/production/`, `infra/platform/edge/`, `infra/platform/backup-dr/`, `tools/sbom/`, `tools/provenance/` | V1; `GOV-001`/`ACC-026` source-and-licence disposition; producer-side `SUP-001` inputs and `ACC-015`/`ACC-043`/`ACC-058`; clean bootstrap and exercised restore; full ACC-014 release inclusion/checkpoint/witness verdict remains WP-90/WP-99; production zones remain blocked until Q-25 |
 | <a id="wp-20"></a>`WP-20` | Android wallet shell, secure storage и общ wallet-domain contract | `apps/android-wallet/` | WAL requirements; `ACC-066` Android backup/screen/clipboard/export-residue slice; platform security tests |
 | <a id="wp-21"></a>`WP-21` | iOS wallet shell, secure storage и общ wallet-domain contract | `apps/ios-wallet/` | WAL requirements; `ACC-066` iOS backup/screen/clipboard/export-residue slice; platform security tests |
@@ -125,12 +127,14 @@ outcomes and performs the integrated distribution/handoff decision. Likewise,
 `WP-30`, `WP-40` and `WP-70` do not depend on transparency unless their
 separately gated `CAP-050` event type is enabled.
 
-Shared-root ownership е изчерпателно: `WP-00` притежава `baseline/`, shared
-contract/testkit/policy source и `tools/conformance/`; `WP-10` притежава root
+Shared-root ownership е изчерпателно: `WP-00` притежава `baseline/` и shared
+contract/testkit/policy source; `WP-10` притежава root
 build/workspace/verification files, agent-delivery automation и GitHub
-configuration. Feature WP не редактира тези paths директно: предлага отделен
-commit към съответния owner, след което променя своя consumer path. Няма
-bootstrap handoff на един и същ path и няма паралелен owner.
+configuration. Onboarding oracle/simulator semantics live only under
+`packages/testkit/onboarding/`, не под `tools/` или `integration/`. Feature WP
+не редактира тези paths директно: предлага отделен commit към съответния owner,
+след което променя своя consumer path. Няма bootstrap handoff на един и същ path
+и няма паралелен owner.
 
 Таблицата описва и текущите shared agent-delivery paths, и бъдещите product
 paths. R0 automation/backlog scaffold-ът е operationally inactive; създаването
@@ -153,11 +157,12 @@ registry/schema changes остават human-controlled; feature agents и indep
 reviewers връщат само reviewable proposals и immutable evidence outputs.
 
 `integration/` директориите съдържат orchestration, cross-component contracts и
-tests, а не втори owner на component code. Consumer commits в mobile apps за
-`WP-60`, `WP-70` и `WP-80` остават собственост на `WP-20`/`WP-21`; consumer
-промените в Wallet Provider остават собственост на `WP-30`. Integration owner-ът ги
-разделя в последователни commits, за да няма едновременно ownership върху един
-path.
+tests, а не втори owner на component code или reusable testkit assets. Shared
+oracles, fixtures, manifests and simulators остават в owning package. Consumer
+commits в mobile apps за `WP-60`, `WP-70` и `WP-80` остават собственост на
+`WP-20`/`WP-21`; consumer промените в Wallet Provider остават собственост на
+`WP-30`. Integration owner-ът ги разделя в последователни commits, за да няма
+едновременно ownership върху един path.
 
 ## Onboarding implementation track
 
@@ -168,7 +173,8 @@ bounded subtrack, а не нови stable `WP-*` identifiers.
 
 | Onboarding slice | Existing work-package integration point |
 |---|---|
-| G0–G2 — decisions, contracts, synthetic profile, oracle and simulators | `WP-00`; its semantic-foundation milestone unlocks WP-10, then HTTP/protocol simulators continue after the WP-10 build foundation; unresolved Q/contract remains blocked |
+| G0–G1 — decisions, contracts, synthetic profile, manifests and reference traces | `WP-00`; its headless semantic-foundation milestone unlocks WP-10; unresolved Q/contract remains blocked |
+| G2 — executable semantic oracle and protocol simulators | `WP-00`; materialised together under `packages/testkit/onboarding/v1/` after the WP-10 build foundation |
 | G3 — Android/iOS + self-care → Wallet Provider → PID synthetic vertical slice | consumer code остава `WP-20`/`WP-21`; account/Wallet Unit semantics са `WP-30`; proofing/source/PID semantics и `integration/onboarding/` test orchestration са `WP-40`; independent self-care/lost-unit consumer остава `WP-80` |
 | G4 — provider sandbox | exact adapter остава `WP-40` за proofing/source и съответният mobile `WP-20`/`WP-21` за `CTR-043`; shared contract/profile change се връща към `WP-00` |
 | G5–G6 — real-data/pre-production/production evidence | `WP-90` проверява privacy/security/operations evidence; `WP-99` взема integrated release decision без да relabel-ва synthetic/sandbox result |

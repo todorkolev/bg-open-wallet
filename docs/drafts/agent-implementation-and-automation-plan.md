@@ -360,7 +360,6 @@ bg-open-wallet/
 │   └── policy-model/
 ├── integration/
 ├── infra/
-├── tools/conformance/
 ├── .agents/skills/
 │   ├── project-manager/
 │   ├── implement-ticket/

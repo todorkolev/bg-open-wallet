@@ -311,8 +311,7 @@ qualification boundary за собствен доставчик е в
 ├── upstream/
 └── tools/
     ├── sbom/
-    ├── provenance/
-    └── conformance/
+    └── provenance/
 ```
 
 Непромененият upstream код остава под

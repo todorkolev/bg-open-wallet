@@ -12,9 +12,10 @@
 
 ## Purpose and boundary
 
-`PKG-TESTKIT` provides deterministic synthetic fixtures, simulators, protocol
-drivers, negative cases and result schemas. It is evidence-producing test
-support, not a production identity, issuer, verifier, QTSP or trust authority.
+`PKG-TESTKIT` provides deterministic semantic oracles, synthetic fixtures,
+simulators, protocol drivers, negative cases and result schemas. It is
+evidence-producing test support, not a production identity, issuer, verifier,
+QTSP or trust authority.
 
 ## Capabilities and internal elements
 
@@ -32,6 +33,7 @@ support, not a production identity, issuer, verifier, QTSP or trust authority.
 | `ELM-PKG-TESTKIT-002` | Protocol simulators | expose deterministic peer state machines | isolated test containers |
 | `ELM-PKG-TESTKIT-003` | Scenario and observer orchestrator | controls clock, network, edge logs, colluding actors, ordering, backup images and failure injection | local/CI runner |
 | `ELM-PKG-TESTKIT-004` | Result and replay packager | signs privacy-minimised manifests and creates redacted synthetic reproduction bundles | immutable evidence artefacts |
+| `ELM-PKG-TESTKIT-005` | Semantic oracle | evaluates reviewed contract/profile rules, state transitions and expected results without exposing a network endpoint | versioned local/CI test library |
 
 ## Interfaces and dependencies
 
@@ -72,11 +74,22 @@ roots and synthetic credentials before serving traffic.
 The provider-neutral lab uses the same reviewed schemas and stable failure
 vocabulary as future provider adapters. Its isolated roles are device evidence,
 holder authentication/recovery, identity proofing, authentic source and PID
-activation. The semantic oracle can exist under `tools/conformance/onboarding/`
-during WP-00; protocol simulators under `packages/testkit/onboarding/v1/` start
-only after the WP-10 build foundation is ready. Exact topology, mandatory
-scenarios, promotion stages and provider-integration package are defined in the
+activation. The semantic oracle, manifests, scenarios, fixtures and protocol
+simulators are versioned together under `packages/testkit/onboarding/v1/` and
+their executable implementation starts only after the WP-10 build foundation
+is ready. Before that milestone, G1 may prepare only data-only manifests and
+reference traces under the same package ownership.
+
+The oracle is a pure evaluator used to check scenario and state semantics. The
+prototype calls the simulator endpoints, not the oracle. Cross-component
+startup and end-to-end composition belong under `integration/onboarding/` and
+consume the testkit without becoming a second owner of its semantics. Exact
+topology, mandatory scenarios, promotion stages and provider-integration
+package are defined in the
 [onboarding implementation plan](../delivery/onboarding-implementation-plan.md).
+The same versioned lab is reused for prototype development, local and CI runs
+and portable provider-sandbox tests; it is not discarded after the first
+vertical slice.
 
 An onboarding run is invalid unless its manifest records fixed clock/random
 seed, all contract/profile digests, synthetic namespace/roots, initial state,
@@ -91,8 +104,9 @@ parallel executions use isolated tenants/namespaces and reproducible seeds.
 
 ## Verification and traceability
 
-Self-tests validate fixture validity/invalidity, simulator state machines,
-repeatability, result signatures, coverage mapping and absence of secrets/PII.
+Self-tests validate oracle/reference-trace consistency, fixture
+validity/invalidity, simulator state machines, repeatability, result signatures,
+coverage mapping and absence of secrets/PII.
 Required adversarial suites cover colluding RP/verifier/intermediary transcripts,
 network capture proving no presentation-triggered phone-home, status
 enumeration/size/timing oracles, Android/iOS backup and plaintext-export leakage,

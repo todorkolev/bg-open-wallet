@@ -106,8 +106,9 @@ national legal authority.
    включително observer/linkability и telemetry/statistics properties.
 5. Approved DPIA/data inventory/roles/bases/notices/retention/transfers и
    explicit expiring synthetic-to-real-data gate.
-6. `WP-00` contracts/testkit, след което implementation work packages по
-   [dependency graph](../delivery/work-packages.md).
+6. `WP-00` headless contracts/profile/reference traces, след това `WP-10` build
+   foundation; executable `WP-00` testkit и приложимите implementation work
+   packages продължават по [dependency graph](../delivery/work-packages.md).
 7. Independent verification, CAB/DPO/legal review и само тогава ограничени
    status/claim updates с evidence URI.
 

@@ -39,7 +39,7 @@ delivery текст и controlled catalog се разминават, controlled 
 | protocol/service/device boundaries | [interfaces](../architecture/interfaces.md) | target artefact order и portable suite |
 | authority, LoA, device, WIA/KA и recovery choices | [decision register](../governance/decision-register.md) | closure dependencies за Q-04–Q-07/Q-29 |
 | external provider ownership/trust/data/outage | [integration dossiers](../integrations/README.md) | общ provider-admission package |
-| synthetic fixtures/simulators/evidence | [PKG-TESTKIT](../components/pkg-testkit.md) | onboarding topology и manifest profile |
+| synthetic oracle/fixtures/simulators/evidence | [PKG-TESTKIT](../components/pkg-testkit.md) | onboarding topology и manifest profile |
 | real-data admission | `DAT-001`, Q-14 и `ACC-042` | stage gate, не ново правно основание |
 
 ## Target execution model
@@ -64,16 +64,17 @@ account↔person graph, PID attributes в `SVC-WP` и reusable source identifier
 | Gate | Резултат | Зависимости | Exit condition |
 |---|---|---|---|
 | `G0 — semantic freeze` | reviewed flow/bindings, atomic project controls, Q/contract allocation и owner matrix | WP-00; current controlled docs | docs/spec-bridge green; Q-04–Q-07/Q-29 имат owner, review date и minimum output; unresolved choices остават visibly blocked |
-| `G1 — synthetic contracts` | candidate schemas, error/state vocabulary, valid/invalid examples и `onboarding-synthetic-v1` profile | G0 | schema/meta/compatibility tests; profile/contract digests; `production_use: PROHIBITED` |
-| `G2 — deterministic lab` | semantic oracle, scenario manifests и isolated simulators | G1; protocol servers only after WP-10 build foundation | repeatable positive/negative/replay/outage suite with immutable state trace |
+| `G1 — synthetic contracts` | candidate schemas, error/state vocabulary, valid/invalid examples, deterministic reference traces и `onboarding-synthetic-v1` profile | G0 | schema/meta/compatibility tests; profile/contract digests; `production_use: PROHIBITED` |
+| `G2 — deterministic lab` | versioned semantic oracle, scenario manifests и isolated protocol simulators in `PKG-TESTKIT` | G1; WP-10 build foundation for every executable lab artefact | repeatable positive/negative/replay/outage suite with immutable state trace |
 | `G3 — synthetic vertical slice` | Android+iOS + independent self-care → SVC-WP → SVC-PID → synthetic external roles | G2; WP-10 and applicable feature WPs `READY`; `DOR-001`–`DOR-012`; selected Q-04–Q-07/Q-29 decisions accepted; every invoked contract `READY` | both mobile consumers pass deep-link/callback/retry; `CTR-024` lost-unit/recovery path passes independently; no LoA High, certified WSCD or WIA/KA conformance claim |
 | `G4 — provider sandbox` | provider-specific profiles/adapters and test tenant | G3; accepted relevant Q-04–Q-07/Q-29 decisions; every invoked contract `READY`; provider package complete | portable suite passes with synthetic sandbox identities plus provider-specific cases |
 | `G5 — real-data/pre-production` | approved data processing and real device/provider evidence | G4, Q-14, `ACC-042`, institutional authority | DPIA/roles/retention/incident/support/rollback and independent review accepted |
 | `G6 — production admission` | production configuration/artifact contains only approved providers/roots/routes | G5, `DOD-009` and all release gates | startup/admission and SBOM/config checks reject every simulator/test artefact; staged rollout/rollback exercised |
 
-Calendar milestones do not skip a gate. If G0/G1 is incomplete, M1 remains a
-WP-00 headless contract/oracle result; Android/iOS or backend feature code does
-not become ready merely because a simulator exists.
+Calendar milestones do not skip a gate. If G0/G1 is incomplete at M1, the
+available result remains a WP-00 headless contract/profile/reference-trace
+slice; Android/iOS or backend feature code does not become ready merely because
+a simulator exists.
 
 ## G0 semantic freeze
 
@@ -95,7 +96,8 @@ Before schemas or feature code, WP-00 records:
   external activation authority/provider; an external choice requires its own
   controlled `EXT-*` dossier and `CTR-*` before G4;
 - atomic child-control owner/test/evidence mappings for every executable slice;
-- positive and negative binding oracle for proofing→source→wallet-key→issuance.
+- positive and negative expected binding traces for
+  proofing→source→wallet-key→issuance.
 
 `UNASSIGNED`, `UNSCHEDULED`, `PENDING` and `BLOCKED` remain valid visible
 outputs. G0 never converts an unresolved institutional choice into an
@@ -121,6 +123,10 @@ baseline/test-profiles/onboarding-synthetic-v1.yaml
 Paths are targets, not evidence that artefacts exist. A synthetic schema can be
 reviewed while its production contract remains `BLOCKED`; passing the lab never
 marks a decision-gated contract `READY`.
+
+G1 may add data-only scenario manifests and deterministic reference traces under
+`packages/testkit/onboarding/v1/`. They define inputs and expected results but
+are not an executable oracle, a network mock or evidence that the G2 lab exists.
 
 If Q-29 selects an external holder-authentication/recovery provider, G1 first
 registers its dedicated contract and dossier; only then may a target such as
@@ -149,20 +155,16 @@ branch on a provider name.
 
 ## G2 deterministic onboarding lab
 
-The first artefact is a dependency-light semantic oracle under:
-
-```text
-tools/conformance/onboarding/
-```
-
-After the WP-10 build foundation is `READY`, protocol simulators can be
-materialised under:
+The reusable, versioned and non-production onboarding lab belongs to
+`PKG-TESTKIT`. After the WP-10 build foundation is `READY`, its executable
+artefacts are materialised together under:
 
 ```text
 packages/testkit/onboarding/v1/
-  fixtures/
-  scenarios/
+  oracle/
   manifests/
+  scenarios/
+  fixtures/
   simulators/
     device-evidence/
     holder-auth/
@@ -170,6 +172,19 @@ packages/testkit/onboarding/v1/
     authentic-source/
     pid-activation/
 ```
+
+The semantic oracle is a pure evaluator of contract/profile rules, state
+transitions and expected results. It exposes no provider endpoint and is not
+called by the phone or backend. The protocol simulators are the mock systems
+that expose HTTP/OIDC/device/source endpoints consumed by the prototype and by
+contract tests. Both are maintained test assets rather than temporary
+implementation-process scripts, and neither is production code.
+
+Cross-component composition stays separate under
+`integration/onboarding/synthetic-v1/`: it starts the selected apps, services
+and simulator images and runs the end-to-end vertical slice, but owns no oracle
+or simulator semantics. An optional convenience launcher may live under
+`scripts/`, provided it remains a thin wrapper around the versioned testkit.
 
 The implementation follows the selected test stack in the
 [technology baseline](../architecture/implementation-technology-stack.md):
@@ -231,8 +246,9 @@ satisfy those gates or unlock feature code. Ownership stays:
 | shared contracts, profiles, oracle and simulators | WP-00 |
 | immutable result/evidence review | WP-90; integrated decision in WP-99 |
 
-The `WP-40` integration owner coordinates `integration/onboarding/` scenarios but does
-not take ownership of component code. Consumer changes remain separate commits
+The `WP-40` integration owner coordinates composition and end-to-end scenarios
+under `integration/onboarding/` but does not take ownership of the reusable
+oracle/simulators or component code. Consumer changes remain separate commits
 owned by their component WP. A green slice is labelled `SYNTHETIC_ONLY` and
 does not claim LoA High identification, certified WSCD, conformant WIA/KA or
 production provider enforcement.
@@ -267,7 +283,7 @@ adapters/holder-auth/<provider-id>/        # only after the Q-29 external bounda
 adapters/identity-proofing/<provider-id>/
 adapters/authentic-sources/<source-id>/
 adapters/pid-activation/<provider-id>/     # only after the Q-06 external boundary exists
-integration/onboarding/<profile-id>/
+integration/onboarding/<profile-id>/       # composition and E2E orchestration only
 ```
 
 The same portable suite from G2 runs against the provider sandbox using
@@ -345,5 +361,5 @@ requires:
    exact evidence pack.
 
 Failure of any item keeps the dependent feature slice `BLOCKED`; it does not
-invalidate useful WP-00 contract/oracle work and does not invite an ad-hoc
-provider branch.
+invalidate useful WP-00 contract/profile, reference-trace or G2 testkit work and
+does not invite an ad-hoc provider branch.
