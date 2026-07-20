@@ -31,13 +31,14 @@ regenerable from the exact commit or stored immutably off-container with a
 digest. Lifecycle facts are reconstructed from those canonical records and
 qualified-runner outputs; arbitrary caller JSON is diagnostic input only.
 
-The R0 manager core implements the local read/durability primitives without
-claiming this target behavior is operational: sanitized exact-commit Git reads,
-one nonblocking OS-held `flock`, atomic file replacement, committed-fact
-composition and a checkpoint-before-invocation receipt protocol. The production
-checkpoint writer, commit/push transaction, candidate integration and
-credential/network policy are absent, and the locked state boundary performs
-no write.
+One atomic cooperative claim under the Git common directory excludes a second
+well-behaved local manager for the same run across linked worktrees. It is
+disposable coordination state, not task/run truth, identity authentication or
+mutation authority. The claim is held across reconcile, checkpoint and the
+following external effect. An interrupted manager leaves a fail-closed claim;
+the first supervised trial requires explicit confirmation that the old manager
+stopped before exact-owner release. Automatic stale-claim takeover remains a
+later measured recovery capability.
 
 ## Restart
 
@@ -51,18 +52,6 @@ After restart the manager reconstructs the run from pushed Markdown/Git,
 continues a valid `VERIFYING` result or opens a new monotonic attempt, rejects
 stale results and recomputes readiness. Resuming an old model session is an
 optimization, never a correctness dependency.
-
-The checked-in reconciliation/recovery command is a read-only precursor to
-that flow. Its current boundary reads only a canonical local-bare branch ref,
-requires the ref target in the checkout object database, verifies the immutable
-manifest branch and returns recovery actions derived from committed state. It
-reports `LOCAL_BARE_REF_SIMULATION` and explicitly does not verify object
-availability in durable remote/off-container storage. With the checked-in
-`LOCKED`/`UNSELECTED`/`UNQUALIFIED`
-records, any active/accepted/terminal checkpoint is reported `BLOCKED`, even if
-its lower-level records can be reconstructed. It deliberately does not fetch, check out, clean a
-worktree, mutate records, integrate, push or relaunch a manager. Those effects
-depend on unresolved provider, credentials and checkpoint policy.
 
 Exact image, UID/capabilities, resource budgets, runtime/client versions,
 credential policy and relaunch behavior remain qualification inputs. Missing

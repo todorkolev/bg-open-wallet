@@ -2,5 +2,5 @@
   "schema_version": 1,
   "status": "LOCKED",
   "unlock_implementation": "NOT_IMPLEMENTED",
-  "reason": "R0 control-plane checks and the provider-neutral manager core remain non-authorizing. READY/VALIDATED, active, accepted and terminal states remain forbidden until a runtime is selected and qualified, authenticated activation/state mutation plus production checkpoint/push/provider dispatch/integration/recovery are implemented, and a supervised end-to-end pilot produces reviewed evidence."
+  "reason": "R0 remains locked. A separately approved SUPERVISED_TRIAL may begin only after runtime selection, trial-ready environment evidence, a frozen preparation plan and reviewed checkpoint/integration procedure; that trial produces P0 evidence. P0 is required for later unattended activation, not as a circular prerequisite for the trial itself."
 }

@@ -1032,6 +1032,10 @@ def main(argv: list[str] | None = None) -> int:
         command_parser = subparsers.add_parser(command)
         command_parser.add_argument("snapshot", type=Path)
         command_parser.add_argument("plan", type=Path)
+    build_plan_parser = subparsers.add_parser("build-plan")
+    build_plan_parser.add_argument("draft", type=Path)
+    build_plan_parser.add_argument("--reviewer", required=True)
+    build_plan_parser.add_argument("--reviewed-at", required=True)
     store_plan_parser = subparsers.add_parser("store-plan")
     store_plan_parser.add_argument("plan", type=Path)
     verify_plan_parser = subparsers.add_parser("verify-plan")
@@ -1041,6 +1045,23 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "build-plan":
+            draft = _load_json(args.draft)
+            if not isinstance(draft, dict) or set(draft) != {
+                "spec_snapshot_digest",
+                "obligations",
+            }:
+                raise ValueError(
+                    "foundation plan draft must contain only spec_snapshot_digest and obligations"
+                )
+            plan = build_reviewed_plan(
+                spec_snapshot_digest=draft["spec_snapshot_digest"],
+                obligations=draft["obligations"],
+                reviewer=args.reviewer,
+                reviewed_at=args.reviewed_at,
+            )
+            print(serialized_document(plan), end="")
+            return 0
         if args.command == "store-plan":
             plan = validate_reviewed_plan(_load_json(args.plan))
             validate_plan_snapshot(plan)

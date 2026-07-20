@@ -1,4 +1,7 @@
-.PHONY: verify verify-docs verify-spec-bridge verify-automation
+.PHONY: install-dev verify verify-docs verify-spec-bridge verify-automation
+
+install-dev:
+	python3 -m pip install --requirement requirements-dev.txt
 
 verify: verify-docs verify-spec-bridge verify-automation
 

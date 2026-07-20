@@ -10,6 +10,11 @@
   `automation/roles/` and `automation/skills/`.
 - `.codex/agents/` and `.claude/agents/` are generated adapters. Do not edit
   them directly.
+- When the user says "start implementation", "започни имплементацията", or
+  asks to resume it, the main Codex/Claude session follows
+  `automation/skills/manage-campaign/SKILL.md`. Preparation and the later
+  manager role stay in the main session, not a spawned agent or repository
+  service.
 - `backlog/**` is the only task/run state. During an activated run, only the
   active manager may change it.
 - R0 is activation-locked: do not start an autonomous campaign. Runs may only

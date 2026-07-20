@@ -29,6 +29,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import json_schema as checked_json_schema  # noqa: E402
+import readiness  # noqa: E402
 
 
 RUN_ID_RE = re.compile(r"^BGOW-RUN-[0-9]{3,}$")
@@ -109,6 +110,12 @@ class _PinnedRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class _PinnedTask:
+    record: _PinnedRecord
+    body: str
+
+
+@dataclass(frozen=True, slots=True)
 class _ValidatedWorkerResult:
     actual_paths: tuple[str, ...]
     verification: Mapping[str, Mapping[str, Any]]
@@ -159,23 +166,12 @@ def _json_snapshot(label: str, value: object) -> dict[str, Any]:
     return parsed
 
 
-def _schema_validate(
-    name: str,
-    value: object,
-    schemas: Mapping[str, object] | None = None,
-) -> None:
+def _schema_validate(name: str, value: object) -> None:
     schema_path = PROJECT_ROOT / "automation/schemas" / f"{name}.schema.json"
     try:
-        if schemas is not None:
-            if name not in schemas:
-                raise ExecutionFactsError(
-                    f"{name}: exact pinned schema is unavailable"
-                )
-            schema = schemas[name]
-        else:
-            schema = _strict_json_loads(
-                schema_path.read_text(encoding="utf-8"), str(schema_path)
-            )
+        schema = _strict_json_loads(
+            schema_path.read_text(encoding="utf-8"), str(schema_path)
+        )
         checked_json_schema.check_schema(schema)
         issues = checked_json_schema.validate(value, schema)
     except (OSError, checked_json_schema.SchemaError) as exc:
@@ -496,6 +492,64 @@ def _require_commit(root: Path, sha: str, label: str) -> None:
         raise ExecutionFactsError(f"git: {label} {sha} does not exist as a commit object")
 
 
+def _head_commit(root: Path) -> str:
+    result = _git(root, ["rev-parse", "--verify", "HEAD^{commit}"])
+    try:
+        commit = result.stdout.decode("ascii").strip()
+    except UnicodeDecodeError as exc:
+        raise ExecutionFactsError("git: HEAD is not a canonical commit SHA") from exc
+    if SHA_RE.fullmatch(commit) is None:
+        raise ExecutionFactsError("git: HEAD is not a canonical commit SHA")
+    return commit
+
+
+def _require_head_unchanged(root: Path, expected: str) -> None:
+    observed = _head_commit(root)
+    if observed != expected:
+        raise ExecutionFactsError(
+            "git: HEAD changed during worker-result validation: "
+            f"expected {expected}, observed {observed}"
+        )
+
+
+def _canonical_task_path(value: str) -> str:
+    if Path(value).is_absolute():
+        raise ExecutionFactsError(
+            "task: --task must be a repository-relative canonical backlog task path"
+        )
+    normalized = _canonical_repo_path(value)
+    if normalized is None or re.fullmatch(r"backlog/tasks/BGOW-[0-9]{3,}\.md", normalized) is None:
+        raise ExecutionFactsError(
+            "task: --task must be backlog/tasks/<canonical-task-id>.md"
+        )
+    return normalized
+
+
+def _committed_blob_bytes(root: Path, commit: str, relative_path: str) -> bytes:
+    listing = _git(
+        root,
+        ["ls-tree", "-z", "--full-tree", commit, "--", relative_path],
+    )
+    rows = [row for row in listing.stdout.split(b"\x00") if row]
+    if len(rows) != 1:
+        raise ExecutionFactsError(
+            f"task: {relative_path} must exist exactly once as a regular file at HEAD"
+        )
+    try:
+        metadata, encoded_path = rows[0].split(b"\t", 1)
+        mode, object_type, object_id = metadata.decode("ascii").split(" ", 2)
+        observed_path = encoded_path.decode("utf-8")
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ExecutionFactsError("git: committed task tree entry is malformed") from exc
+    if observed_path != relative_path:
+        raise ExecutionFactsError("git: committed task path differs from the requested path")
+    if mode not in {"100644", "100755"} or object_type != "blob" or SHA_RE.fullmatch(object_id) is None:
+        raise ExecutionFactsError(
+            f"task: {relative_path} must be a regular Git blob at HEAD"
+        )
+    return _git(root, ["cat-file", "blob", object_id]).stdout
+
+
 def _changed_paths(root: Path, base: str, candidate: str) -> tuple[str, ...]:
     result = _git(
         root,
@@ -655,7 +709,6 @@ def _validate_evidence(
     *,
     allow_empty: bool = False,
     allowed_subject_commits: set[str] | None = None,
-    schemas: Mapping[str, object] | None = None,
 ) -> tuple[dict[str, Mapping[str, Any]], dict[str, tuple[datetime, int]]]:
     default_subject_only = allowed_subject_commits is None
     allowed_subjects = (
@@ -671,7 +724,7 @@ def _validate_evidence(
     by_id: dict[str, Mapping[str, Any]] = {}
     completed: dict[str, tuple[datetime, int]] = {}
     for index, record in enumerate(evidence):
-        _schema_validate("evidence", record, schemas)
+        _schema_validate("evidence", record)
         label = f"evidence[{index}]"
         _validate_bindings(label, record, context)
         record_id = record.get("record_id")
@@ -727,143 +780,6 @@ def _validate_evidence(
     return by_id, completed
 
 
-def validate_task_dod_facts(
-    *,
-    repo: Path,
-    task: Mapping[str, Any],
-    gates: Sequence[Mapping[str, Any]],
-    evidence: Sequence[Mapping[str, Any]],
-    schemas: Mapping[str, object] | None = None,
-) -> dict[str, Any]:
-    """Validate exact green task-level DoD gates and their command evidence.
-
-    Gate-only evidence must receive the same semantic checks as worker/reviewer
-    evidence.  The accepted subject set is derived from the current DONE task;
-    callers cannot widen it.  This report authenticates neither evaluator nor
-    command execution and cannot authorize a state mutation.
-    """
-
-    task = _json_snapshot("task", task)
-    gates = [
-        _json_snapshot(f"task_done_gate[{index}]", gate)
-        for index, gate in enumerate(tuple(gates))
-    ]
-    evidence = [
-        _json_snapshot(f"evidence[{index}]", record)
-        for index, record in enumerate(tuple(evidence))
-    ]
-    root = _validate_git_root(repo)
-    context = _attempt_context(task)
-    if context.state != "DONE":
-        raise ExecutionFactsError("task DoD facts require the exact current DONE attempt")
-    immutable = task.get("immutable", {})
-    execution = task.get("execution", {})
-    applicable = _require_string_list(
-        immutable.get("applicable_dod_ids"),
-        "task.immutable.applicable_dod_ids",
-        nonempty=True,
-    )
-    integration = execution.get("integration_commit")
-    if not isinstance(integration, str) or SHA_RE.fullmatch(integration) is None:
-        raise ExecutionFactsError("task DoD facts require an exact integration_commit")
-    _require_commit(root, integration, "integration_commit")
-    ancestry = _git(
-        root,
-        ["merge-base", "--is-ancestor", context.candidate_commit, integration],
-        allowed={0, 1},
-    )
-    if ancestry.returncode != 0:
-        raise ExecutionFactsError(
-            "task DoD integration_commit does not descend from candidate_commit"
-        )
-    accepted_subjects = {context.candidate_commit, integration}
-
-    by_id, completed = _validate_evidence(
-        root,
-        evidence,
-        context,
-        allowed_subject_commits=accepted_subjects,
-        schemas=schemas,
-    )
-    gates_by_id: dict[str, Mapping[str, Any]] = {}
-    referenced_evidence: set[str] = set()
-    for index, gate in enumerate(gates):
-        _schema_validate("task-done-gate", gate, schemas)
-        label = f"task_done_gate[{index}]"
-        _validate_bindings(label, gate, context)
-        gate_id = gate.get("gate_id")
-        if not isinstance(gate_id, str) or gate_id not in applicable:
-            raise ExecutionFactsError(f"{label}.gate_id is not frozen for the task")
-        if gate_id in gates_by_id:
-            raise ExecutionFactsError(f"task DoD facts duplicate gate_id {gate_id}")
-        if gate.get("status") != "PASS":
-            raise ExecutionFactsError(f"task DoD gate {gate_id} is not PASS")
-        subject = gate.get("subject_commit")
-        if subject not in accepted_subjects:
-            raise ExecutionFactsError(
-                f"task DoD gate {gate_id} subject is not the accepted candidate/integration"
-            )
-        if not _valid_command(gate.get("evaluated_by")):
-            raise ExecutionFactsError(f"task DoD gate {gate_id} evaluated_by is not canonical")
-        evaluated_at = _timestamp(
-            gate.get("evaluated_at"), f"task DoD gate {gate_id}.evaluated_at"
-        )
-        evidence_ids = set(
-            _require_string_list(
-                gate.get("evidence_ids"),
-                f"task DoD gate {gate_id}.evidence_ids",
-                nonempty=True,
-            )
-        )
-        missing = sorted(evidence_ids - set(by_id))
-        if missing:
-            raise ExecutionFactsError(
-                f"task DoD gate {gate_id} references missing evidence: "
-                + ", ".join(missing)
-            )
-        for record_id in evidence_ids:
-            record = by_id[record_id]
-            if record.get("subject_commit") != subject or record.get("exit_code") != 0:
-                raise ExecutionFactsError(
-                    f"task DoD evidence {record_id} is not green and bound to gate {gate_id}"
-                )
-            if completed[record_id] > evaluated_at:
-                raise ExecutionFactsError(
-                    f"task DoD gate {gate_id} was evaluated before evidence {record_id} completed"
-                )
-        referenced_evidence.update(evidence_ids)
-        gates_by_id[gate_id] = gate
-
-    if set(gates_by_id) != set(applicable):
-        missing = sorted(set(applicable) - set(gates_by_id))
-        extra = sorted(set(gates_by_id) - set(applicable))
-        raise ExecutionFactsError(
-            "task DoD gate set differs from the frozen applicable set: "
-            f"missing={missing!r}, extra={extra!r}"
-        )
-    unreferenced = sorted(set(by_id) - referenced_evidence)
-    if unreferenced:
-        raise ExecutionFactsError(
-            "unreferenced evidence records are not part of the exact task DoD fact set: "
-            + ", ".join(unreferenced)
-        )
-    return {
-        "status": "TASK_DOD_FACTS_OK",
-        "run_id": context.run_id,
-        "task_id": context.task_id,
-        "attempt": context.attempt,
-        "attempt_id": context.attempt_id,
-        "candidate_commit": context.candidate_commit,
-        "integration_commit": integration,
-        "gate_ids": sorted(gates_by_id),
-        "evidence_record_ids": sorted(referenced_evidence),
-        "producer_identity_authenticated": False,
-        "command_execution_authenticated": False,
-        "state_mutation_authorized": False,
-        "writes_performed": False,
-    }
-
-
 def _validate_claim_evidence(
     label: str,
     claim: Mapping[str, Any],
@@ -917,11 +833,10 @@ def _validate_worker_result(
     result: Mapping[str, Any],
     evidence: Sequence[Mapping[str, Any]],
     reject_unreferenced_evidence: bool,
-    schemas: Mapping[str, object] | None = None,
 ) -> _ValidatedWorkerResult:
     """Replay the exact current worker result without requiring a review."""
 
-    _schema_validate("result", result, schemas)
+    _schema_validate("result", result)
     _validate_bindings("result", result, context)
     if result.get("requested_outcome") != "READY_FOR_REVIEW" or result.get("blocker") is not None:
         raise ExecutionFactsError(
@@ -949,9 +864,7 @@ def _validate_worker_result(
             "result: READY_FOR_REVIEW requires every verification claim to pass"
         )
 
-    evidence_by_id, evidence_completed = _validate_evidence(
-        root, evidence, context, schemas=schemas
-    )
+    evidence_by_id, evidence_completed = _validate_evidence(root, evidence, context)
     result_ids = _validate_claim_evidence(
         "result",
         result,
@@ -987,7 +900,6 @@ def validate_worker_result_facts(
     task: Mapping[str, Any],
     result: Mapping[str, Any],
     evidence: Sequence[Mapping[str, Any]],
-    schemas: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
     """Validate one exact current worker result without review or state writes.
 
@@ -1010,7 +922,6 @@ def validate_worker_result_facts(
         result=result,
         evidence=evidence,
         reject_unreferenced_evidence=True,
-        schemas=schemas,
     )
 
     return {
@@ -1044,7 +955,6 @@ def validate_blocking_result_facts(
     task: Mapping[str, Any],
     result: Mapping[str, Any],
     evidence: Sequence[Mapping[str, Any]],
-    schemas: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
     """Validate one exact worker-reported blocker without accepting a candidate.
 
@@ -1062,7 +972,7 @@ def validate_blocking_result_facts(
     ]
     root = _validate_git_root(repo)
     context = _attempt_context(task, allow_unchanged_candidate=True)
-    _schema_validate("result", result, schemas)
+    _schema_validate("result", result)
     _validate_bindings("result", result, context)
     blocker = result.get("blocker")
     if result.get("requested_outcome") != "BLOCKED" or not isinstance(
@@ -1108,7 +1018,6 @@ def validate_blocking_result_facts(
         evidence,
         context,
         allow_empty=True,
-        schemas=schemas,
     )
     evidence_ids = _validate_claim_evidence(
         "result",
@@ -1161,7 +1070,6 @@ def validate_execution_facts(
     result: Mapping[str, Any],
     review: Mapping[str, Any],
     evidence: Sequence[Mapping[str, Any]],
-    schemas: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
     """Validate one exact candidate fact set without changing any state."""
 
@@ -1180,9 +1088,8 @@ def validate_execution_facts(
         result=result,
         evidence=evidence,
         reject_unreferenced_evidence=False,
-        schemas=schemas,
     )
-    _schema_validate("review", review, schemas)
+    _schema_validate("review", review)
     _validate_bindings("review", review, context)
 
     if review.get("reviewer_role") != context.reviewer_role:
@@ -1311,6 +1218,245 @@ def _pin_json(root: Path, value: str, *, front_matter: bool = False) -> _PinnedR
     return _PinnedRecord(path=path, content=content, value=parsed)
 
 
+def _task_from_bytes(path: Path, content: bytes) -> _PinnedTask:
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ExecutionFactsError(f"{path}: input is not UTF-8") from exc
+    if not text.startswith("---\n") or "\n---\n" not in text[4:]:
+        raise ExecutionFactsError(f"{path}: task has invalid JSON front matter")
+    front_matter, body = text[4:].split("\n---\n", 1)
+    parsed = _strict_json_loads(front_matter, str(path))
+    if not isinstance(parsed, dict):
+        raise ExecutionFactsError(f"{path}: top-level value must be an object")
+    return _PinnedTask(
+        record=_PinnedRecord(path=path, content=content, value=parsed),
+        body=body,
+    )
+
+
+def _pin_task(root: Path, value: str) -> _PinnedTask:
+    path, content = _regular_file_bytes(root, value)
+    return _task_from_bytes(path, content)
+
+
+def _normalized_task_body(body: str) -> str:
+    return body.replace("\r\n", "\n").strip() + "\n"
+
+
+def _validate_task_contract(label: str, task: Mapping[str, Any], body: str) -> None:
+    """Replay the checked-in v4 schema and immutable/body contract digest."""
+
+    _schema_validate("task", task)
+    immutable = task.get("immutable")
+    if not isinstance(immutable, Mapping):
+        raise ExecutionFactsError(f"{label}: immutable must be an object")
+    immutable_material = {
+        key: value
+        for key, value in immutable.items()
+        if key not in {"task_contract_digest", "manifest_digest"}
+    }
+    try:
+        expected = readiness.canonical_digest(
+            {
+                "immutable": immutable_material,
+                "body": _normalized_task_body(body),
+            }
+        )
+    except (TypeError, ValueError) as exc:
+        raise ExecutionFactsError(
+            f"{label}: immutable task contract is not canonical JSON: {exc}"
+        ) from exc
+    if immutable.get("task_contract_digest") != expected:
+        raise ExecutionFactsError(
+            f"{label}: task_contract_digest does not match immutable task contract"
+        )
+
+
+def _validate_current_running_task(root: Path, task: Mapping[str, Any]) -> None:
+    immutable = task.get("immutable")
+    execution = task.get("execution")
+    if not isinstance(immutable, Mapping) or not isinstance(execution, Mapping):
+        raise ExecutionFactsError("committed task: immutable and execution must be objects")
+    if execution.get("state") != "RUNNING":
+        raise ExecutionFactsError(
+            "committed task: exact HEAD task must be in the current RUNNING attempt"
+        )
+    task_id = immutable.get("id")
+    run_id = immutable.get("run_id")
+    attempt = execution.get("attempt")
+    if type(attempt) is not int or attempt < 1 or attempt > immutable.get("max_attempts", 0):
+        raise ExecutionFactsError("committed task: RUNNING attempt is invalid or exhausted")
+    expected_attempt_id = f"{run_id}/{task_id}/{attempt}"
+    if execution.get("attempt_id") != expected_attempt_id:
+        raise ExecutionFactsError(
+            f"committed task: current attempt_id must be {expected_attempt_id}"
+        )
+    base_commit = execution.get("base_commit")
+    if not isinstance(base_commit, str) or SHA_RE.fullmatch(base_commit) is None:
+        raise ExecutionFactsError("committed task: RUNNING requires an exact base_commit")
+    _require_commit(root, base_commit, "committed task base_commit")
+    branch = execution.get("branch")
+    if not isinstance(branch, str) or not branch:
+        raise ExecutionFactsError("committed task: RUNNING requires a task branch")
+    checked_branch = _git(
+        root,
+        ["check-ref-format", "--branch", branch],
+        allowed={0, 1, 128},
+    )
+    if checked_branch.returncode != 0:
+        raise ExecutionFactsError("committed task: RUNNING task branch is invalid")
+    contaminated = [
+        field
+        for field in ("candidate_commit", "review_verdict", "integration_commit")
+        if execution.get(field) is not None
+    ]
+    if execution.get("evidence") != []:
+        contaminated.append("evidence")
+    if any(execution.get(field) is not None for field in ("failure_class", "failure_details")):
+        contaminated.append("failure state")
+    if contaminated:
+        raise ExecutionFactsError(
+            "committed task: RUNNING checkpoint is contaminated: "
+            + ", ".join(contaminated)
+        )
+
+
+def _validate_current_verifying_task(root: Path, task: Mapping[str, Any]) -> None:
+    """Require the exact review checkpoint consumed by full verification."""
+
+    execution_value = task.get("execution")
+    if not isinstance(execution_value, Mapping) or execution_value.get("state") != "VERIFYING":
+        raise ExecutionFactsError(
+            "committed task: full verification requires the exact current VERIFYING checkpoint"
+        )
+    context = _attempt_context(task)
+    immutable = task.get("immutable")
+    execution = task.get("execution")
+    assert isinstance(immutable, Mapping)
+    assert isinstance(execution, Mapping)
+    max_attempts = immutable.get("max_attempts")
+    if type(max_attempts) is not int or context.attempt > max_attempts:
+        raise ExecutionFactsError(
+            "committed task: VERIFYING attempt is invalid or exhausted"
+        )
+    branch = execution.get("branch")
+    if not isinstance(branch, str) or not branch:
+        raise ExecutionFactsError("committed task: VERIFYING requires a task branch")
+    checked_branch = _git(
+        root,
+        ["check-ref-format", "--branch", branch],
+        allowed={0, 1, 128},
+    )
+    if checked_branch.returncode != 0:
+        raise ExecutionFactsError("committed task: VERIFYING task branch is invalid")
+    contaminated = [
+        field
+        for field in ("review_verdict", "integration_commit")
+        if execution.get(field) is not None
+    ]
+    if execution.get("evidence") != []:
+        contaminated.append("evidence")
+    if any(execution.get(field) is not None for field in ("failure_class", "failure_details")):
+        contaminated.append("failure state")
+    if contaminated:
+        raise ExecutionFactsError(
+            "committed task: VERIFYING checkpoint is contaminated: "
+            + ", ".join(contaminated)
+        )
+
+
+def _validate_proposed_worker_transition(
+    *,
+    current: Mapping[str, Any],
+    proposed: Mapping[str, Any],
+    result: Mapping[str, Any],
+) -> str:
+    """Bind a proposed worker transition to the exact committed RUNNING task."""
+
+    current_immutable = current.get("immutable")
+    proposed_immutable = proposed.get("immutable")
+    if current_immutable != proposed_immutable:
+        raise ExecutionFactsError(
+            "proposed task: immutable contract differs from the exact committed HEAD task"
+        )
+    current_execution = current.get("execution")
+    proposed_execution = proposed.get("execution")
+    if not isinstance(current_execution, Mapping) or not isinstance(
+        proposed_execution, Mapping
+    ):
+        raise ExecutionFactsError(
+            "proposed task: current and proposed execution state must be objects"
+        )
+    for field in (
+        "attempt",
+        "attempt_id",
+        "base_commit",
+        "branch",
+        "readiness_record_digest",
+    ):
+        if proposed_execution.get(field) != current_execution.get(field):
+            raise ExecutionFactsError(
+                f"proposed task: execution.{field} differs from the exact current RUNNING attempt"
+            )
+
+    requested_outcome = result.get("requested_outcome")
+    if requested_outcome == "READY_FOR_REVIEW":
+        if proposed_execution.get("state") != "VERIFYING":
+            raise ExecutionFactsError(
+                "proposed task: READY_FOR_REVIEW permits only RUNNING to VERIFYING"
+            )
+        if proposed_execution.get("candidate_commit") != result.get("candidate_commit"):
+            raise ExecutionFactsError(
+                "proposed task: VERIFYING candidate_commit differs from the worker result"
+            )
+        for field in ("review_verdict", "integration_commit", "failure_class", "failure_details"):
+            if proposed_execution.get(field) is not None:
+                raise ExecutionFactsError(
+                    f"proposed task: VERIFYING must not pre-record execution.{field}"
+                )
+        if proposed_execution.get("evidence") != current_execution.get("evidence"):
+            raise ExecutionFactsError(
+                "proposed task: VERIFYING must not pre-accept evidence before review"
+            )
+        return "VERIFYING"
+
+    if requested_outcome == "BLOCKED":
+        if proposed_execution.get("state") != "BLOCKED":
+            raise ExecutionFactsError(
+                "proposed task: BLOCKED result permits only RUNNING to BLOCKED"
+            )
+        blocker = result.get("blocker")
+        if not isinstance(blocker, Mapping):
+            raise ExecutionFactsError("proposed task: BLOCKED result lacks blocker details")
+        if proposed_execution.get("candidate_commit") != current_execution.get(
+            "candidate_commit"
+        ):
+            raise ExecutionFactsError(
+                "proposed task: RUNNING to BLOCKED must not persist a candidate commit"
+            )
+        for field in ("review_verdict", "integration_commit"):
+            if proposed_execution.get(field) is not None:
+                raise ExecutionFactsError(
+                    f"proposed task: worker BLOCKED must not pre-record execution.{field}"
+                )
+        if proposed_execution.get("evidence") != current_execution.get("evidence"):
+            raise ExecutionFactsError(
+                "proposed task: worker BLOCKED must not pre-accept evidence"
+            )
+        if proposed_execution.get("failure_class") != blocker.get("class") or proposed_execution.get(
+            "failure_details"
+        ) != blocker.get("details"):
+            raise ExecutionFactsError(
+                "proposed task: BLOCKED failure state differs from exact worker blocker details"
+            )
+        return "BLOCKED"
+
+    raise ExecutionFactsError(
+        "result: worker-only validation requires READY_FOR_REVIEW or BLOCKED"
+    )
+
+
 def _require_pins_unchanged(root: Path, pins: Sequence[_PinnedRecord]) -> None:
     for pin in pins:
         _path, current = _regular_file_bytes(root, str(pin.path))
@@ -1326,22 +1472,134 @@ def validate_files(
     review_path: str,
     evidence_paths: Sequence[str],
 ) -> dict[str, Any]:
-    """Pin file inputs, validate them, then reject any concurrent mutation."""
+    """Validate a full review set against the task committed at exact HEAD."""
 
     root = _validate_git_root(repo)
-    task = _pin_json(root, task_path, front_matter=True)
+    relative_task_path = _canonical_task_path(task_path)
+    head = _head_commit(root)
+    working_task = _pin_task(root, relative_task_path)
+    committed_content = _committed_blob_bytes(root, head, relative_task_path)
+    committed_task = _task_from_bytes(root / relative_task_path, committed_content)
     result = _pin_json(root, result_path)
     review = _pin_json(root, review_path)
     evidence = [_pin_json(root, path) for path in evidence_paths]
-    pins = [task, result, review, *evidence]
+    pins = [working_task.record, result, review, *evidence]
+
+    if working_task.record.content != committed_content:
+        raise ExecutionFactsError(
+            "task: working record differs from the exact committed HEAD task"
+        )
+    _validate_task_contract(
+        "committed task",
+        committed_task.record.value,
+        committed_task.body,
+    )
+    immutable = committed_task.record.value.get("immutable", {})
+    task_id = immutable.get("id") if isinstance(immutable, Mapping) else None
+    if relative_task_path != f"backlog/tasks/{task_id}.md":
+        raise ExecutionFactsError(
+            "task: canonical path does not match the committed task id"
+        )
+    _validate_current_verifying_task(root, committed_task.record.value)
+
     summary = validate_execution_facts(
         repo=root,
-        task=task.value,
+        task=committed_task.record.value,
         result=result.value,
         review=review.value,
         evidence=[record.value for record in evidence],
     )
     _require_pins_unchanged(root, pins)
+    _require_head_unchanged(root, head)
+    summary["committed_task_path"] = relative_task_path
+    summary["current_task_commit"] = head
+    summary["committed_task_state"] = "VERIFYING"
+    return summary
+
+
+def validate_worker_files(
+    *,
+    repo: Path,
+    task_path: str,
+    result_path: str,
+    evidence_paths: Sequence[str],
+) -> dict[str, Any]:
+    """Validate a proposed transition from the exact task committed at HEAD.
+
+    ``task_path`` is the repository-relative canonical task path.  Its working
+    tree bytes are the proposed manager-owned record; the same path at exact
+    ``HEAD`` is the authoritative current ``RUNNING`` checkpoint.
+    """
+
+    root = _validate_git_root(repo)
+    relative_task_path = _canonical_task_path(task_path)
+    head = _head_commit(root)
+    proposed_task = _pin_task(root, relative_task_path)
+    committed_content = _committed_blob_bytes(root, head, relative_task_path)
+    committed_task = _task_from_bytes(root / relative_task_path, committed_content)
+    result = _pin_json(root, result_path)
+    evidence = [_pin_json(root, path) for path in evidence_paths]
+    pins = [proposed_task.record, result, *evidence]
+
+    _validate_task_contract(
+        "committed task",
+        committed_task.record.value,
+        committed_task.body,
+    )
+    _validate_task_contract(
+        "proposed task",
+        proposed_task.record.value,
+        proposed_task.body,
+    )
+    committed_immutable = committed_task.record.value.get("immutable", {})
+    task_id = committed_immutable.get("id") if isinstance(committed_immutable, Mapping) else None
+    if relative_task_path != f"backlog/tasks/{task_id}.md":
+        raise ExecutionFactsError(
+            "task: canonical path does not match the committed task id"
+        )
+    if _normalized_task_body(committed_task.body) != _normalized_task_body(
+        proposed_task.body
+    ):
+        raise ExecutionFactsError(
+            "proposed task: frozen Markdown body differs from the exact committed HEAD task"
+        )
+    _validate_current_running_task(root, committed_task.record.value)
+    transition = _validate_proposed_worker_transition(
+        current=committed_task.record.value,
+        proposed=proposed_task.record.value,
+        result=result.value,
+    )
+
+    if transition == "VERIFYING":
+        summary = validate_worker_result_facts(
+            repo=root,
+            task=proposed_task.record.value,
+            result=result.value,
+            evidence=[record.value for record in evidence],
+        )
+    else:
+        # The durable BLOCKED record deliberately does not persist a candidate.
+        # Build a detached fact context solely to replay any partial worker Git
+        # result and evidence against the committed current attempt.
+        fact_task = _json_snapshot("blocking fact task", proposed_task.record.value)
+        fact_task["execution"]["state"] = "VERIFYING"
+        fact_task["execution"]["candidate_commit"] = result.value.get(
+            "candidate_commit"
+        )
+        fact_task["execution"]["failure_class"] = None
+        fact_task["execution"]["failure_details"] = None
+        summary = validate_blocking_result_facts(
+            repo=root,
+            task=fact_task,
+            result=result.value,
+            evidence=[record.value for record in evidence],
+        )
+
+    _require_pins_unchanged(root, pins)
+    _require_head_unchanged(root, head)
+    summary["committed_task_path"] = relative_task_path
+    summary["current_task_commit"] = head
+    summary["proposed_task_state"] = transition
     return summary
 
 
@@ -1349,29 +1607,52 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Read-only validation of one exact worker/review/evidence fact set."
     )
+    parser.add_argument(
+        "--worker-only",
+        action="store_true",
+        help="validate the worker result before an independent review exists",
+    )
     parser.add_argument("--repo", default=".", help="exact Git repository top level")
     parser.add_argument("--task", required=True, help="task Markdown with JSON front matter")
     parser.add_argument("--result", required=True, help="worker result JSON")
-    parser.add_argument("--review", required=True, help="review verdict JSON")
+    parser.add_argument("--review", help="review verdict JSON")
     parser.add_argument(
         "--evidence",
         action="append",
-        required=True,
-        help="evidence JSON; repeat for every referenced record",
+        default=[],
+        help=(
+            "evidence JSON; repeat for every referenced record "
+            "(a no-evidence worker BLOCKED result may omit it)"
+        ),
     )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not args.worker_only and not args.review:
+        parser.error("--review is required unless --worker-only is selected")
+    if not args.worker_only and not args.evidence:
+        parser.error("at least one --evidence is required for full verification")
     try:
-        summary = validate_files(
-            repo=Path(args.repo),
-            task_path=args.task,
-            result_path=args.result,
-            review_path=args.review,
-            evidence_paths=args.evidence,
-        )
+        if args.worker_only:
+            if args.review:
+                parser.error("--review cannot be used with --worker-only")
+            summary = validate_worker_files(
+                repo=Path(args.repo),
+                task_path=args.task,
+                result_path=args.result,
+                evidence_paths=args.evidence,
+            )
+        else:
+            summary = validate_files(
+                repo=Path(args.repo),
+                task_path=args.task,
+                result_path=args.result,
+                review_path=args.review,
+                evidence_paths=args.evidence,
+            )
     except ExecutionFactsError as exc:
         for finding in exc.findings:
             print(f"ERROR: {finding}", file=sys.stderr)

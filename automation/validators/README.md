@@ -42,7 +42,10 @@ The remaining validators are also read-only:
   standalone PASS is diagnostic and composite preflight remains required;
 - [`execution_facts.py`](execution_facts.py) verifies Git ancestry and changed
   tree entries, ownership boundaries and exact result/review/evidence
-  bindings for one attempt;
+  bindings for one attempt. Both operational CLI paths bind the canonical task
+  to exact committed `HEAD`: `verify-worker-result` permits only the proposed
+  `RUNNING → VERIFYING/BLOCKED` delta, while full `verify-execution` consumes a
+  committed current `VERIFYING` checkpoint;
 - [`lifecycle_oracle.py`](lifecycle_oracle.py) is a pure transition and final
   completion evaluator over an already validated fact bundle, including exact
   evidence for every frozen task-level DoD gate;

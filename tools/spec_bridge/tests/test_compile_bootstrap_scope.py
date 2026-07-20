@@ -125,6 +125,33 @@ class BootstrapScopeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bootstrap_plan_digest"):
             compiler.validate_reviewed_plan(plan)
 
+    def test_build_plan_cli_seals_an_approved_draft_without_writing(self) -> None:
+        draft = {
+            "spec_snapshot_digest": self.snapshot["snapshot_digest"],
+            "obligations": [self.obligation()],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "foundation-plan-input.json"
+            path.write_text(json.dumps(draft), encoding="utf-8")
+            stdout = StringIO()
+            stderr = StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                result = compiler.main(
+                    [
+                        "build-plan",
+                        str(path),
+                        "--reviewer",
+                        "Human Reviewer",
+                        "--reviewed-at",
+                        "2026-07-20T12:00:00Z",
+                    ]
+                )
+
+        self.assertEqual(result, 0, stderr.getvalue())
+        plan = compiler.validate_reviewed_plan(json.loads(stdout.getvalue()))
+        self.assertEqual(plan["review"]["reviewer"], "Human Reviewer")
+        self.assertEqual(plan["obligations"][0]["id"], "BOOT-001")
+
     def test_review_identity_and_timestamp_are_fail_closed(self) -> None:
         with self.assertRaisesRegex(ValueError, "non-placeholder"):
             self.plan(reviewer="TBD")

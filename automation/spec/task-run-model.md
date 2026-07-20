@@ -27,14 +27,9 @@ The machine-readable contracts live under [`schemas/`](../schemas/README.md);
 inactive examples live under [`templates/`](../templates/README.md).
 Evidence IDs and exact result/review attempt tuples are repository-wide unique;
 the structural validator rejects conflicting duplicate records. Git history is
-the durable checkpoint. The activation-locked manager composer now derives
-lifecycle facts only from canonical records at one exact Git commit, never from
-an arbitrary caller-supplied JSON bundle. It emits deterministic per-input
-provenance, rejects missing/duplicate/inconsistent tuples, and excludes and
-reports stale attempt records rather than accepting them as current. It also
-replays BOOTSTRAP reviewed-plan/scope and semantic readiness bindings, but it
-does not replay snapshot source-ref Git provenance, authenticate producer
-identity or prove that recorded commands ran.
+the durable checkpoint. The manager derives lifecycle facts only from canonical
+committed records and validated Git state, never from an arbitrary
+caller-supplied JSON bundle.
 
 ## Immutable task contract
 
@@ -174,18 +169,19 @@ manifest values.
 R0 can prepare only `PLANNED` runs and `PLANNED`/`BLOCKED` tasks. The checked-in
 activation lock deliberately rejects even `VALIDATED`/`READY` although DoR,
 Git/result/review/evidence and lifecycle/completion evaluation are now
-implemented read-only. The provider-neutral manager core adds committed fact
-composition, an OS-held local lock, atomic-write and checkpoint-before-effect
-primitives and read-only reconciliation/recovery planning. Unlocking still
-requires a selected runtime, measured environment/runtime qualification, an
-authenticated manager-only state-mutation/checkpoint/push path, exact human
-authorization and successful supervised end-to-end evidence.
+implemented read-only. Unlocking still requires a selected runtime, measured
+environment/runtime qualification, a reviewed manager-only
+checkpoint/integration path, exact human authorization and successful
+supervised end-to-end evidence.
 
 ## Single writer
 
 Only the active manager is authorized to change mutable `backlog/**` state and
 the campaign branch. Workers return candidate commits; reviewers return
 verdict records. This is an acceptance protocol within one shared OS trust
-domain, not containment against a hostile process. The local `flock` rejects a
-second cooperating manager process; it neither supplies authorization nor acts
-as a distributed or hostile-process security boundary.
+domain, not containment against a hostile process. Before reconciling or
+checkpointing an activated run, the main session atomically acquires the
+repository-local cooperative claim bound to that run. Any second repository
+manager claim fails without
+waiting. The claim spans reconcile, checkpoint and the following external
+effect; it authenticates neither its holder nor state mutation authority.

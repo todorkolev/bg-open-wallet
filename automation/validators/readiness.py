@@ -317,25 +317,14 @@ def active_ownership_material(
 
 def _schema_findings(
     record: object,
-    schema_path: Path | None,
+    schema_path: Path,
     *,
     code_prefix: str = "READINESS",
-    schema: object | None = None,
 ) -> list[Finding]:
     try:
-        resolved_schema = (
-            schema
-            if schema is not None
-            else strict_json_loads(
-                schema_path.read_text(encoding="utf-8"), str(schema_path)
-            )
-            if schema_path is not None
-            else None
-        )
-        if resolved_schema is None:
-            raise ReadinessError("schema object/path is unavailable")
-        checked_json_schema.check_schema(resolved_schema)
-        issues = checked_json_schema.validate(record, resolved_schema)
+        schema = strict_json_loads(schema_path.read_text(encoding="utf-8"), str(schema_path))
+        checked_json_schema.check_schema(schema)
+        issues = checked_json_schema.validate(record, schema)
     except (OSError, checked_json_schema.SchemaError, ReadinessError) as exc:
         return [_finding(f"{code_prefix}_SCHEMA_UNAVAILABLE", str(exc))]
     return [
@@ -855,8 +844,6 @@ def evaluate_readiness(
     *,
     peer_tasks: object = (),
     schema_path: Path | None = None,
-    task_schema: object | None = None,
-    record_schema: object | None = None,
 ) -> dict[str, Any]:
     """Replay one record and return a deterministic fail-closed report."""
 
@@ -900,12 +887,9 @@ def evaluate_readiness(
             task_object,
             ROOT / "automation/schemas/task.schema.json",
             code_prefix="TASK",
-            schema=task_schema,
         )
     )
-    findings.extend(
-        _schema_findings(record_object, schema_path, schema=record_schema)
-    )
+    findings.extend(_schema_findings(record_object, schema_path))
     if _placeholder(record_object.get("assessed_by")):
         findings.append(
             _finding(

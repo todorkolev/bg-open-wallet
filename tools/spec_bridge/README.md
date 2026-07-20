@@ -6,6 +6,16 @@
 This package is the only machine-readable bridge from the system specification
 to agent execution. It reads canonical project sources and emits an immutable,
 content-addressed JSON snapshot. It does not import or invoke `automation/`.
+It is an internal integrity boundary: a normal operator starts with
+`automation/bin/swarm status`, and the main agent runs these commands during
+foundation preparation.
+
+Install its pinned Python verification dependency before running the repository
+checks:
+
+```bash
+make install-dev
+```
 
 ```bash
 python3 tools/spec_bridge/export_spec_snapshot.py check
@@ -36,6 +46,11 @@ python3 tools/spec_bridge/compile_scope.py export \
 
 python3 tools/spec_bridge/compile_scope.py verify \
   sha256:<release-scope-digest>
+
+python3 tools/spec_bridge/compile_bootstrap_scope.py build-plan \
+  path/to/foundation-plan-input.json \
+  --reviewer "Approved reviewer" \
+  --reviewed-at 2026-07-20T12:00:00Z
 
 python3 tools/spec_bridge/compile_bootstrap_scope.py store-plan \
   path/to/reviewed-bootstrap-plan.json
@@ -69,7 +84,10 @@ diagnostic. `verify` validates the scope schema and self-digest, Git-replays its
 exact snapshot and requires deterministic scope replay to produce identical
 canonical bytes. Scope compilation is still preparation, not activation.
 
-`compile_bootstrap_scope.py` is a separate, narrower producer. A reviewed plan
+`compile_bootstrap_scope.py` is a separate, narrower producer. `build-plan`
+turns the small foundation-plan input into canonical reviewed bytes and computes
+both digests; it records, but cannot authenticate, the supplied approval.
+A reviewed plan
 binds one exact Git-replayable snapshot, `WP-00`/`WP-10` preparation
 obligations, frozen component ownership roots, dependencies and executable
 acceptance checks. `store-plan` accepts only canonical content whose review

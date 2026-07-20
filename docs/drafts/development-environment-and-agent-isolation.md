@@ -26,13 +26,6 @@ candidate, както и explicit `UNQUALIFIED`/activation-lock status, са в
 [`automation/spec/`](../../automation/spec/environment-and-recovery.md).
 Формалното governance adoption остава pending.
 
-Activation-locked provider-neutral manager core вече материализира exact
-committed Git reads/fact composition, local `flock`, atomic primitive,
-checkpoint-before-invocation interface и read-only reconciliation/recovery
-planning. Това е implementation precursor, не измерено environment evidence:
-production write/checkpoint/push/integration, Codex/Claude invocation,
-relaunch и authenticated activation остават липсващи и lock-нати.
-
 ## 1. Избрана среда, която трябва да квалифицираме
 
 Practical baseline-ът е:
@@ -495,11 +488,6 @@ Qualification tests покриват поне:
 - disk/PID/memory pressure и bounded cleanup;
 - clean-worktree replay на accepted result.
 
-Checked-in manager tests симулират част от тези failure classes само в
-temporary repositories с deterministic fake adapters и local remotes. Те не
-демонстрират real process/container recreation, provider credentials,
-off-container storage или selected runtime и не покриват P0/P2/P3 gate.
-
 Rocky host restart не може да бъде гарантиран само от проекта. Той изисква
 provider contract, storage semantics и измеримо recovery evidence.
 
@@ -630,7 +618,7 @@ reproducibility, intervention, retry, cost и elapsed-time резултати. R
 | `DEV-ENV-01` | Какъв exact persistence/restart/host-recovery contract дава provider-ът? | Multi-day recovery |
 | `DEV-ENV-02` | Кои pinned container image, UID/capabilities, resource limits и toolchains използваме? | Environment activation |
 | `DEV-ENV-03` | Codex или Claude е manager runtime-ът и как се pin-ват client/model/invocation rules? | Agent activation |
-| `DEV-ENV-04` | Provider-neutral locked core вече има committed-fact composition, local lock/atomic primitives, dispatch interface и read-only recovery plan; как се имплементират authenticated manager-only mutation, checkpoint/push/integration, real provider dispatch и relaunch? | Operational state |
+| `DEV-ENV-04` | Как се имплементират manager-only checkpoint/integration, provider invocation и recovery? | Operational state |
 | `DEV-ENV-05` | Какви са max parallelism, owned-path и cleanup budgets? | Parallel workers |
 | `DEV-ENV-06` | Кога се push-ват checkpoints и използваме ли remote CI/един final PR? | Off-container recovery/publication |
 | `DEV-ENV-07` | Какви model/Git credentials, endpoints, retention, DPA, cost и kill-switch правила важат? | Agent/model access |

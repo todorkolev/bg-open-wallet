@@ -6,32 +6,29 @@ automation_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 repo_root=$(CDPATH= cd -- "$automation_dir/.." && pwd)
 
 usage() {
-  echo "usage: automation/bin/swarm {render-agents|check-generated|check-markdown|test|validate}" >&2
-  echo "       automation/bin/swarm verify-snapshot SNAPSHOT_DIGEST" >&2
-  echo "       automation/bin/swarm compile-scope SNAPSHOT_JSON [--release-profile PROFILE]" >&2
-  echo "       automation/bin/swarm export-scope SNAPSHOT_JSON [--release-profile PROFILE]" >&2
-  echo "       automation/bin/swarm verify-scope SCOPE_DIGEST_OR_JSON" >&2
-  echo "       automation/bin/swarm store-bootstrap-plan PLAN_JSON" >&2
-  echo "       automation/bin/swarm verify-bootstrap-plan PLAN_DIGEST_OR_JSON" >&2
-  echo "       automation/bin/swarm compile-bootstrap-scope SNAPSHOT_JSON PLAN_JSON" >&2
-  echo "       automation/bin/swarm export-bootstrap-scope SNAPSHOT_JSON PLAN_JSON" >&2
-  echo "       automation/bin/swarm verify-bootstrap-scope SCOPE_DIGEST_OR_JSON" >&2
-  echo "       automation/bin/swarm check-readiness --task TASK --snapshot SNAPSHOT --scope SCOPE --record RECORD [--peer-task TASK]" >&2
-  echo "       automation/bin/swarm verify-execution --task TASK --result RESULT --review REVIEW --evidence EVIDENCE [--evidence EVIDENCE] [--repo REPO]" >&2
-  echo "       automation/bin/swarm check-transition PREVIOUS_JSON PROPOSED_JSON FACTS_JSON" >&2
-  echo "       automation/bin/swarm check-completion STATE_JSON FACTS_JSON" >&2
-  echo "       automation/bin/swarm check-activation AUTHORIZATION_JSON RUN_MD [--repo REPO]" >&2
+  echo "usage: automation/bin/swarm status [RUN_ID] [--repo REPO]" >&2
+  echo "       automation/bin/swarm validate" >&2
   echo "       automation/bin/swarm preflight RUN_ID" >&2
-  echo "       automation/bin/swarm manager-compose RUN_ID [--repo REPO] [--commit HEAD_OR_FULL_SHA]" >&2
-  echo "       automation/bin/swarm manager-reconcile RUN_ID [--repo REPO] [--commit HEAD_OR_FULL_SHA]" >&2
-  echo "       automation/bin/swarm manager-step RUN_ID [--repo REPO]" >&2
-  echo "       automation/bin/swarm manager-recover RUN_ID --campaign-branch BRANCH [--remote REMOTE] [--repo REPO]" >&2
+  echo "       automation/bin/swarm internal-help" >&2
   exit 2
+}
+
+internal_help() {
+  echo "Internal/CI commands:"
+  echo "  render-agents check-generated check-markdown test"
+  echo "  verify-snapshot compile-scope export-scope verify-scope"
+  echo "  build-foundation-plan store-bootstrap-plan verify-bootstrap-plan"
+  echo "  compile-bootstrap-scope export-bootstrap-scope verify-bootstrap-scope"
+  echo "  manager-claim check-readiness verify-worker-result verify-execution"
+  echo "  check-transition check-completion check-activation"
 }
 
 command_name=${1:-}
 
 case "$command_name" in
+  internal-help)
+    internal_help
+    ;;
   render-agents)
     exec python3 "$automation_dir/generators/render_agent_definitions.py"
     ;;
@@ -76,6 +73,11 @@ case "$command_name" in
     cd "$repo_root"
     exec python3 -m tools.spec_bridge.compile_bootstrap_scope store-plan "$2"
     ;;
+  build-foundation-plan)
+    shift
+    cd "$repo_root"
+    exec python3 -m tools.spec_bridge.compile_bootstrap_scope build-plan "$@"
+    ;;
   verify-bootstrap-plan)
     [ "$#" -eq 2 ] || usage
     cd "$repo_root"
@@ -106,6 +108,11 @@ case "$command_name" in
     cd "$repo_root"
     exec python3 "$automation_dir/validators/execution_facts.py" "$@"
     ;;
+  verify-worker-result)
+    shift
+    cd "$repo_root"
+    exec python3 "$automation_dir/validators/execution_facts.py" --worker-only "$@"
+    ;;
   check-transition)
     shift
     cd "$repo_root"
@@ -126,25 +133,15 @@ case "$command_name" in
     cd "$repo_root"
     exec python3 "$automation_dir/validators/preflight.py" "$2"
     ;;
-  manager-compose)
+  status)
     shift
     cd "$repo_root"
-    exec python3 -m automation.manager.cli compose "$@"
+    exec python3 "$automation_dir/status.py" "$@"
     ;;
-  manager-reconcile)
+  manager-claim)
     shift
     cd "$repo_root"
-    exec python3 -m automation.manager.cli reconcile "$@"
-    ;;
-  manager-step)
-    shift
-    cd "$repo_root"
-    exec python3 -m automation.manager.cli step "$@"
-    ;;
-  manager-recover)
-    shift
-    cd "$repo_root"
-    exec python3 -m automation.manager.cli recover "$@"
+    exec python3 "$automation_dir/manager_claim.py" "$@"
     ;;
   *)
     usage

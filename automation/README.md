@@ -1,176 +1,143 @@
-# Agent delivery automation
+# Implementation workflow
 
 [Project home](../README.md) · [Delivery model](../docs/delivery/README.md) ·
-[Mutable backlog](../backlog/README.md)
+[Implementation state](../backlog/README.md)
 
-> **Policy status:** R0 CANDIDATE SPECIFICATION MATERIALIZED — GOVERNANCE
-> ADOPTION PENDING
->
-> **Operational status:** INACTIVE — no run is active and no unattended
-> implementation is authorized by this scaffold alone
+> **Current status:** no implementation run exists. Unattended execution is
+> locked until a runtime and environment have been qualified.
 
-This directory is the single implementation source for the candidate
-project-specific workflow used by coding agents. It deliberately sits outside
-`docs/`: `docs/` specifies the wallet system and its delivery obligations,
-while `automation/` specifies how agents would execute already-approved work.
-The executable automation package does not parse the internal system-doc layout.
-It consumes the content-addressed interface under
-[`backlog/snapshots/`](../backlog/README.md).
+This directory contains the small provider-neutral workflow used by the main
+Codex or Claude session. The main session prepares the plan and becomes the
+manager only after activation; there is no Python supervisor, workflow service
+or provider SDK in the repository.
 
-The earlier drafts under `docs/drafts/` remain design history and rationale.
-For the materialized R0 scaffold, this directory is the non-duplicated source;
-formal workflow-policy adoption still requires the project's governance path.
-Product requirements, architecture, human decisions and compliance claims
-remain owned by their existing canonical documents.
+## How to start
 
-## Ownership map
+Tell a main Codex or Claude session:
 
-| Path | Purpose | Edit rule |
-|---|---|---|
-| [`spec/`](spec/lifecycle.md) | lifecycle, state, authority, recovery, evidence and qualification policy | reviewed project policy |
-| [`roles/`](roles/README.md) | provider-neutral role prompts, written once | hand-maintained canonical source |
-| [`skills/`](skills/README.md) | reusable manager/worker/reviewer procedures | hand-maintained canonical source |
-| [`providers/`](providers/README.md) | deterministic mapping to native agent formats | hand-maintained configuration |
-| [`manager/`](manager/README.md) | provider-neutral committed-fact, locked-state, dispatch and read-only recovery core | fail-closed implementation; no provider or activation policy |
-| [`schemas/`](schemas/README.md) | task, run, readiness, result, review, evidence and DoD-gate contracts | versioned automation-consumer policy |
-| [`templates/`](templates/README.md) | inactive examples for new task/run records | copied only by an authorized manager/human |
-| [`generators/`](generators/README.md) | renders native agent definitions | deterministic tooling |
-| [`validators/`](validators/README.md) | validates layout, state and generated drift | deterministic tooling |
-| [`environment/`](environment/README.md) | provider preflight and lifecycle requirements | qualification evidence, not assumed facts |
-| [`runners/`](runners/README.md) | contracts for optional non-local verification | empty until a gate requires one |
-| [`tests/`](tests/README.md) | validation and qualification fixtures | no product test data |
-| [`bin/swarm`](bin/swarm) | stable operator/CI entry point | thin command dispatcher |
+> Start the implementation.
 
-Native discovery paths are adapters, not additional sources of truth:
-
-- `.agents/skills/*` and `.claude/skills/*` point to `automation/skills/*`;
-- `.codex/agents/*.toml` and `.claude/agents/*.md` are generated from
-  `automation/roles/*` plus `automation/providers/*`;
-- root [`AGENTS.md`](../AGENTS.md) and [`CLAUDE.md`](../CLAUDE.md) only route
-  agents to the canonical policy.
-
-The producer/consumer boundary and mutable execution state are intentionally
-separate under [`backlog/`](../backlog/README.md). The shared snapshot schema
-lives there; neither `docs/` nor `automation/` privately owns it. There is no
-GitHub Issues mirror, workflow database or second task tracker.
-
-## Stable commands
+The repository instructions route that request to
+[`manage-campaign`](skills/manage-campaign/SKILL.md). The main session first runs:
 
 ```bash
-automation/bin/swarm render-agents
-automation/bin/swarm check-generated
-automation/bin/swarm check-markdown
-automation/bin/swarm test
-automation/bin/swarm validate
-automation/bin/swarm verify-snapshot SNAPSHOT_DIGEST
-automation/bin/swarm compile-scope SNAPSHOT_JSON --release-profile PILOT
-automation/bin/swarm export-scope SNAPSHOT_JSON --release-profile PILOT
-automation/bin/swarm verify-scope SCOPE_DIGEST_OR_JSON
-automation/bin/swarm store-bootstrap-plan PLAN_JSON
-automation/bin/swarm verify-bootstrap-plan PLAN_DIGEST_OR_JSON
-automation/bin/swarm compile-bootstrap-scope SNAPSHOT_JSON PLAN_JSON
-automation/bin/swarm export-bootstrap-scope SNAPSHOT_JSON PLAN_JSON
-automation/bin/swarm verify-bootstrap-scope SCOPE_DIGEST_OR_JSON
-automation/bin/swarm manager-compose RUN_ID [--repo REPO] \
-  [--commit HEAD_OR_FULL_SHA]
-automation/bin/swarm manager-reconcile RUN_ID [--repo REPO] \
-  [--commit HEAD_OR_FULL_SHA]
-automation/bin/swarm manager-step RUN_ID [--repo REPO]
-automation/bin/swarm manager-recover RUN_ID --campaign-branch BRANCH \
-  [--remote REMOTE] [--repo REPO]
-automation/bin/swarm preflight BGOW-RUN-001
-automation/bin/swarm check-readiness --task TASK --snapshot SNAPSHOT \
-  --scope SCOPE --record RECORD [--peer-task TASK ...]
-automation/bin/swarm verify-execution --task TASK --result RESULT \
-  --review REVIEW --evidence EVIDENCE [--evidence EVIDENCE ...]
-automation/bin/swarm check-transition PREVIOUS_JSON PROPOSED_JSON FACTS_JSON
-automation/bin/swarm check-completion STATE_JSON FACTS_JSON
-automation/bin/swarm check-activation AUTHORIZATION_JSON RUN_MD
+automation/bin/swarm status
 ```
 
-`validate` is offline and fail-closed. It validates the R0 layout, canonical
-roles/skills, generated adapters, package Markdown and any tasks/runs that
-exist. It validates stored artifacts structurally and recomputes exact scope
-coverage, content-addressed readiness assessments and environment/runtime
-digest bindings. Exact Git-source snapshot/scope replay is performed by
-`verify-spec-bridge` and the composite `preflight` command. Neither path
-activates a run. The checked-in lock deliberately permits
-only `PLANNED` runs and `PLANNED`/`BLOCKED` tasks even though the deterministic
-readiness, Git-fact, record-binding, lifecycle and completion checks now exist.
-The provider-neutral [manager core](manager/README.md) can compose exact
-committed facts with BOOTSTRAP-plan/scope/readiness replay, evaluate proposals,
-enforce one local lock, bind
-checkpoint-before-invocation receipts and produce read-only reconciliation and
-recovery plans. It does not implement the production checkpoint writer,
-provider invocation, integration/push/relaunch or authenticated state mutation.
-Runtime selection, environment qualification and a successful supervised
-end-to-end pilot remain absent.
+It then either explains the exact blocking prerequisites, prepares the missing
+reviewable plan, or points to the exact read-only preflight for a committed
+`PLANNED` run. The current status command never recommends dispatch or reports
+completion. It never treats chat history as durable state and it never invents
+a product, legal, security or institutional decision.
 
-The boundary commands are read-only except for the explicit content-addressed
-`export-scope`, `store-bootstrap-plan` and `export-bootstrap-scope` operations:
+## The whole model
 
-- `verify-snapshot` asks the specification bridge to rebuild one exact stored
-  snapshot from its pinned Git commits and compare canonical bytes;
-- `compile-scope` prints the deterministic closure for one schema-version 2
-  snapshot and profile, returning a non-zero status while blockers remain;
-- `export-scope` accepts only a canonical, Git-replayed stored snapshot and
-  stores its closure under `backlog/scopes/<digest>.json` only when it is
-  blocker-free and `READY`;
-- `verify-scope` Git-replays the bound snapshot, recompiles one stored scope
-  from that exact snapshot/profile and compares the complete canonical
-  artifact;
-- the bootstrap plan/scope commands store or replay a human-reviewed,
-  content-addressed `PREPARATION_ONLY` plan for `WP-00`/`WP-10`; every compiled
-  bootstrap scope has `authorizes_release: false` and cannot substitute for a
-  release scope;
-- `preflight` composes repository structural validation, exact snapshot Git
-  replay, exact BOOTSTRAP or RELEASE scope replay, readiness replay and the
-  immutable run tuple for one named `PLANNED` run; it pins and rechecks the
-  run, every task/readiness record and both environment/runtime records across
-  the complete check;
-- `check-readiness`, `verify-execution`, `check-transition`,
-  `check-completion` and `check-activation` expose the corresponding
-  deterministic validators without changing Markdown, Git refs or lifecycle
-  state.
+There are four concepts:
 
-The `manager-compose` and `manager-reconcile` commands read one exact committed
-state and report deterministic provenance/recovery actions. `manager-recover`
-is deliberately limited to a configured canonical local-bare ref and reports
-`LOCAL_BARE_REF_SIMULATION`; it neither verifies durable remote object storage
-nor permits network/helper transports. R0-forbidden states and unsupported
-cross-run semantic replay report `BLOCKED`; `manager-compose` still emits the
-diagnostic composition but exits non-zero for either condition. `manager-step` recomposes under the
-OS-held manager lock and exits non-zero with `BLOCKED`; it never writes state,
-creates a checkpoint or performs an external effect in R0. These reports are
-diagnostics, not mutation, activation or qualification authority.
+1. **Specification.** `docs/` and `baseline/` are the product truth at an exact
+   Git commit.
+2. **Plan.** A reviewed foundation or release scope is split into bounded tasks
+   with dependencies, owned paths and verification commands.
+3. **Manager loop.** The main session checkpoints one attempt, invokes one
+   native worker, invokes an independent native reviewer, verifies the exact
+   candidate and integrates it.
+4. **Evidence.** Git commits plus result/review records prove what was accepted.
+   A run is complete only when every manifest task and required gate closes.
 
-A successful `preflight` reports `PREFLIGHT_OK` with
-`activation_authorized: false`. It neither writes state nor creates a
-`VALIDATED`, `READY` or active state. That distinction is an enforced R0
-boundary, not an operator convention.
+The first run is intentionally serial. Parallel scheduling, automatic
+relaunch, a resident daemon and distributed coordination are deferred until a
+measured need exists.
 
-Task/run schema version 4 uses one generic `scope_kind` + `scope_digest` tuple.
-`RELEASE` remains bound to a release profile and its complete compiled
-obligation closure. `BOOTSTRAP` is instead bound to a separately reviewed plan
-and compiler, accepts only `WP-00`/`WP-10` preparation obligations and cannot
-carry release-authority fields.
+For an activated run, the main session holds one atomic repository-local
+cooperative claim across reconciliation, checkpointing and the following agent
+effect. It rejects a second well-behaved local manager across worktrees without
+adding a daemon. It does not authenticate the holder or authorize activation.
 
-Task write ownership is component-bounded: a task must name one snapshot
-component and every owned path must be below that component's frozen target
-path. Documentation, baseline, backlog and the complete automation/control
-plane are protected from worker ownership.
+## Foundation scope (formerly described as bootstrap)
 
-`make verify-automation` validates this package and backlog state without
-reading system-spec files. `make verify-docs` validates the system package,
-`make verify-spec-bridge` validates their explicit interface, and root
-`make verify` aggregates the three independent gates. Product build targets
-will be added only with their qualified toolchains.
+`BOOTSTRAP` is a historical machine-readable name for a small
+**foundation/preparation scope**. It is not an agent and it does not start the
+system. It contains reviewed `WP-00`/`WP-10` tasks such as contracts, test
+fixtures and build foundations. It always has `authorizes_release: false`.
+
+The main agent is the Codex or Claude session that receives the user's start
+request. Workers and reviewers are short-lived native subagents created by that
+session for one exact task and candidate.
+
+## Specification bridge
+
+The bridge under [`tools/spec_bridge/`](../tools/spec_bridge/README.md) converts
+the document set at an exact Git commit into an immutable ID/source index. It
+exists so deterministic validators do not need to understand the internal
+layout of more than one hundred system documents.
+
+The bridge is not part of the normal operator loop. The manager sees a plan and
+task files; snapshot and scope digests are internal integrity checks. We keep
+the bridge for exact coverage and release closure, but do not add another
+manager abstraction around it.
+
+## Normal commands
+
+```bash
+# Committed-state orientation; always diagnostic and non-authorizing.
+automation/bin/swarm status [RUN_ID]
+
+# Repository and contract validation.
+automation/bin/swarm validate
+
+# Exact frozen-input replay for a planned run. This does not activate it.
+automation/bin/swarm preflight BGOW-RUN-001
+
+# Main-agent cooperative exclusion for an already activated run.
+automation/bin/swarm manager-claim acquire BGOW-RUN-001 --owner SESSION_ID
+automation/bin/swarm manager-claim check BGOW-RUN-001
+automation/bin/swarm manager-claim release BGOW-RUN-001 --owner SESSION_ID
+
+# Exact worker candidate/result/review/evidence verification.
+automation/bin/swarm verify-worker-result --task TASK --result RESULT \
+  --evidence EVIDENCE
+automation/bin/swarm verify-execution --task TASK --result RESULT \
+  --review REVIEW --evidence EVIDENCE
+
+# Final manifest-closure oracle. Caller JSON alone is not authority.
+automation/bin/swarm check-completion STATE_JSON FACTS_JSON
+```
+
+Low-level snapshot/scope and lifecycle commands remain available for CI and
+debugging; see the command usage and the bridge README. They are not separate
+workflow steps the user must operate manually.
+
+## Durable and disposable state
+
+Durable state is committed under `backlog/` together with candidate,
+integration, result, review and evidence commits. Disposable state includes
+chat history, process IDs, worktree paths and provider sessions. Recovery starts
+from Git and Markdown, then rejects stale attempts or missing evidence.
+
+Only the main manager changes `backlog/`. A worker changes only its assigned
+branch and owned paths. A reviewer evaluates the exact candidate in an
+independent context and never repairs it.
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| [`skills/`](skills/README.md) | canonical main/worker/reviewer procedures |
+| [`roles/`](roles/README.md) | provider-neutral role definitions |
+| [`providers/`](providers/README.md) | generated Codex/Claude adapter mapping |
+| [`schemas/`](schemas/README.md) | portable task, run, result, review and evidence contracts |
+| [`validators/`](validators/README.md) | deterministic safety and closure checks |
+| [`environment/`](environment/README.md) | runtime, qualification and activation status |
+| [`bin/swarm`](bin/swarm) | thin CLI entry point |
+
+`.codex/agents/` and `.claude/agents/` are generated adapters. The canonical
+procedures above are shared by both providers.
 
 ## Current boundary
 
-This package materializes the R0 candidate control plane only. Its deterministic
-tests are not Codex/Claude/container qualification evidence. It does not select
-a manager runtime, pin an invocation policy, qualify the implementation
-container, create a plan/task/run, activate a campaign, scaffold product
-components or claim P0–P3/R4. Those actions require the gates in
-[qualification](spec/qualification.md).
+The repository is still `UNSELECTED`, `UNQUALIFIED` and activation-locked, and
+`backlog/` contains no run. Deterministic tests are simulation, not Codex,
+Claude, container or product-toolchain qualification. This workflow therefore
+does not claim that an unattended campaign can start today. Its purpose is to
+make the next supervised, explicitly approved foundation run simple: one main
+session, one task at a time, one independent review, exact Git evidence.

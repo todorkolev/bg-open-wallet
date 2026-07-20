@@ -15,23 +15,27 @@
 | `PLATFORM` | required Rocky/macOS/device runners qualified for the selected claims | corresponding deployable/mobile claims |
 | `FAIL` | a required state, recovery, scope, credential or verification control cannot be enforced | no autonomous implementation |
 
+The first supervised trial has a separate entry gate and is not pre-labelled
+`P0`. It requires an explicitly approved preparation-only plan, selected
+runtime, measured trial-ready environment basics and the reviewed serial
+checkpoint/review/integration procedure. Its output is the evidence evaluated
+for `P0`. A later unattended run requires the resulting P0 evidence; the trial
+does not require its own result in advance.
+
 Qualification records measured environment facts; it cannot be granted by
 editing a status label alone. At minimum the pilot exercises worker and manager
 termination, stale results, overlapping paths, spec contradiction, Git/model
 outage, candidate recovery, clean replay and completion-oracle failure on every
 injected residual defect.
 
-The checked-in deterministic qualification corpus and manager-core simulations
-exercise those control-plane decisions in temporary repositories, including
-duplicate-manager, interruption, stale/forged/out-of-scope/missing-evidence,
-an actual temporary-local-remote checkpoint push before an injected dispatch
-crash, local-bare push/clone/ref recovery simulation and false-`COMPLETE`
-rejection. That proves the pure validators and provider-neutral boundaries'
-expected behavior only. Fake adapters do not exercise a real Codex/Claude
+The checked-in deterministic qualification corpus exercises those control-plane
+decisions over synthetic facts, including stale, forged, out-of-scope and
+missing-evidence rejection and false-`COMPLETE` failure. That proves the pure
+validators' expected behavior only. A temporary-repository contention test also
+proves the cooperative manager claim rejects a second local claimant; it does
+not prove stale-claim recovery or process identity. None of this exercises a real Codex/Claude
 process, container, worktree dispatcher, restart path, credential boundary or
-product toolchain. The local-bare report explicitly leaves durable remote
-object verification false; a temporary local remote is not off-container recovery.
-These tests therefore earn no qualification level.
+product toolchain and therefore earns no qualification level.
 
 ## Activation guard
 
@@ -41,13 +45,11 @@ pushed manifest, frozen task/readiness set, exact expiring human authorization,
 a selected/pinned agent runtime and current qualification evidence. Git
 ancestry/diff/path enforcement, result/review/evidence binding, readiness and
 completion evaluation now exist as read-only controls; they do not provide the
-missing authenticated producer/runner facts, manager mutation/checkpoint/push,
-production provider dispatch/integration/relaunch runtime or measured
-end-to-end evidence. The committed-fact composer, local lock/atomic primitive,
-provider-neutral dispatch protocol and read-only recovery planner do not close
-those gaps.
+missing reviewed manager checkpoint/integration path, qualified provider
+invocation/recovery behavior or measured end-to-end evidence.
 
-The current state remains `UNQUALIFIED`, `UNSELECTED` and `LOCKED`. The R0
+The current state remains `UNQUALIFIED`, `UNSELECTED` and `LOCKED`; the
+`SUPERVISED_TRIAL` entry decision has not been adopted. The R0
 validator therefore rejects every run state after `PLANNED` and every task
 state except `PLANNED`/`BLOCKED`, even if a status label is manually edited.
 The first possible P0 evidence must come from a separately authorized,

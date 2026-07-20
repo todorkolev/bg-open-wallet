@@ -17,24 +17,20 @@ rejection, exact-run preflight, activation-authorization binding and the
 read-only lifecycle CLI. The contract-integration suite constructs complete
 schema-valid BOOTSTRAP and synthetic RELEASE task/readiness/coverage/run tuples
 and proves their digest graph closes end to end.
-Manager-core suites use only temporary repositories and deterministic fake
-adapters. They cover hardened exact-commit reads, duplicate-manager rejection,
-including a separate competing process, atomic replacement, committed-fact
-provenance/current-attempt selection, reviewed-plan and semantic-readiness
-replay, state-required records, locked transition refusal and
-checkpoint-before-invocation ordering. The injected post-checkpoint crash pushes
-and verifies the exact checkpoint in a temporary local bare remote before any
-fake adapter call, including a replay of the exact state/proposal/dispatch
-tuple. Recovery tests push and clone through a temporary local bare repository,
-then exercise the separately labelled local-bare-ref read. They are simulation,
-not proof of durable remote object storage, container recreation or
-off-container recovery.
+The focused status suite exercises the small committed, diagnostic-only
+operator view, including dirty-tree isolation, hostile Git-environment
+sanitization, empty/ambiguous state, malformed and duplicate JSON, dependency
+validation and rejection of label-only activation or post-R0 states.
+The manager-claim suite exercises atomic two-contender exclusion shared across
+linked worktrees, serialized replacement, concurrent-HEAD rejection, strict
+malformed-record handling and exact-owner release. Execution-fact tests bind
+both worker-only and full review gates to the exact committed task checkpoint.
 `fixtures/qualification/corpus-v1.json` declares
 deterministic worker/manager interruption, stale-result, overlapping-scope,
 rework, missing-evidence, budget and false-`COMPLETE` control-plane scenarios.
 
-Those corpora and fakes test pure logic and local operational boundaries with
-synthetic facts. They are not evidence that a Codex or Claude client,
+Those tests exercise pure logic with synthetic facts. They are not evidence
+that a Codex or Claude client,
 container, restart mechanism, credentials or product toolchain is qualified.
 Runtime qualification remains absent in R0. P0 needs a supervised 5–10-task
 run; P1–P3 add real concurrency, recovery and soak evidence.

@@ -1,0 +1,26 @@
+{
+  "spec_snapshot_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "obligations": [
+    {
+      "id": "BOOT-001",
+      "kind": "PREPARE_COMPONENT",
+      "component_id": "PKG-CONTRACTS",
+      "work_package_id": "WP-00",
+      "objective": "Replace with one bounded foundation objective",
+      "ownership_roots": [
+        "packages/contracts"
+      ],
+      "referenced_ids": [
+        "PKG-CONTRACTS",
+        "WP-00"
+      ],
+      "depends_on": [],
+      "acceptance_checks": [
+        {
+          "id": "CHECK-001",
+          "command": "make verify"
+        }
+      ]
+    }
+  ]
+}

@@ -32,13 +32,6 @@ read-only. Runtime-ът остава `UNSELECTED`,
 environment-ът `UNQUALIFIED`, activation lock-ът `LOCKED`, а `backlog/` не
 съдържа plan, task, run или campaign state.
 
-Следващият activation-locked tranche добавя provider-neutral manager core за
-exact committed-fact composition, local `flock`/atomic primitives,
-checkpoint-before-invocation interface и read-only reconciliation/recovery
-planning. Това не е избран provider, operational state writer, real dispatch,
-integration/push/relaunch или qualification evidence; write boundary-ът
-остава hard-blocked.
-
 Като оригинален draft този документ **не е разрешавал**:
 
 - създава `backlog/tasks/`, `backlog/runs/`, manager instructions, worktrees
@@ -368,16 +361,20 @@ bg-open-wallet/
 ├── integration/
 ├── infra/
 ├── .agents/skills/
-│   ├── project-manager/
-│   ├── implement-ticket/
-│   └── review-ticket/
+│   ├── manage-campaign/
+│   ├── implement-task/
+│   └── review-task/
 ├── .codex/agents/
-│   ├── worker.toml
-│   ├── reviewer.toml
-│   └── security.toml
+│   ├── bgow-worker.toml
+│   ├── bgow-reviewer.toml
+│   └── bgow-security-reviewer.toml
+├── .claude/agents/
+│   ├── bgow-worker.md
+│   ├── bgow-reviewer.md
+│   └── bgow-security-reviewer.md
 └── .github/                       # optional remote verification/publication
     ├── CODEOWNERS
-    └── workflows/verify.yml
+    └── workflows/docs.yml
 ```
 
 First-party code остава в modular monorepo, докато конкретен компонент не
@@ -646,26 +643,19 @@ repository вече съдържа неактивен R0 candidate; тази с�
     records, така че applicability metadata да не може да заобиколи gate;
 11. pure lifecycle-transition и completion oracle с qualification corpus,
     който fail-ва при false `COMPLETE` и никога не дава mutation authority;
-12. exact expiring activation-authorization validator, който query-ва текущия
-    remote branch head и изисква reviewed manifest commit-ът да е негов
-    ancestor, плюс Git replace/config hardening; authorization digest-ът не
-    bind-ва exact observed remote SHA и при текущия lock винаги оставя
+12. exact expiring activation-authorization validator с remote branch SHA и
+    Git replace/config hardening, който при текущия lock винаги оставя
     `activation_authorized: false`.
 13. атомарни content-addressed BOOTSTRAP writes и schema-valid end-to-end
     BOOTSTRAP/синтетичен RELEASE contract-closure tests.
-14. provider-neutral activation-locked manager core с exact committed-record
-    provenance, stale/duplicate/missing fact rejection, local manager lock,
-    atomic primitive, proposal/validation/write separation,
-    checkpoint-before-effect dispatch interface и read-only Git recovery plan.
 
 Schema, semantic, provenance, replay, scope и adversarial проверките се
 изпълняват от root verification interface. Този hardening пакет не отключва
 activation. Schema v4 поддържа отделни BOOTSTRAP и RELEASE semantics;
 завършването на бъдещ bootstrap run няма да е release или project completion.
-Не са избрани runtime/container. Committed-fact и locked manager primitives са
-имплементирани, но authenticated state mutation, real checkpoint/push,
-Codex/Claude dispatch, candidate integration, relaunch и activation path не са;
-не е проведен supervised P0 run.
+Не са избрани runtime/container, не е имплементиран trusted manager
+checkpoint/integration/provider/recovery path и не е проведен supervised P0
+run.
 
 ### R1 — интерактивен пилот
 
@@ -765,9 +755,8 @@ consumer: Git/result/evidence validator-ът и declared runners трябва
 върху exact final commit. Успешният
 резултат означава `ENGINEERING_COMPLETE` спрямо exact run tuple, не `COMPLIANT`
 или `CERTIFIED`. Arbitrary caller-supplied facts могат да произведат само
-diagnostic report. Checked-in manager composer-ът чете canonical committed
-records и отхвърля stale/duplicate/missing tuples, но qualified runner outputs,
-producer identity и записаното command execution още не са authenticated.
+diagnostic report; бъдещият manager трябва да ги композира от canonical
+committed records и qualified runner outputs.
 
 ## 11. Qualification пилот
 
@@ -918,7 +907,7 @@ regulatory compliance, certification или пълна reproducibility.
 | Hardening на materialized R0 schemas, validators и snapshot bridge при запазен activation lock | Избор/pin на Codex или Claude runtime и invocation policy |
 | Synthetic RELEASE/BOOTSTRAP fixtures и deterministic scope/coverage/readiness compiler | Създаване и human approval на exact bootstrap plan/tasks/run |
 | Формални decision/control templates без измисляне на product решения | Product, legal, institutional или protocol decision |
-| Exact committed-fact composition, local lock/atomic primitives, locked proposal evaluation, provider-neutral dispatch interface и read-only recovery simulations | Authenticated manager mutation, real checkpoint/push/integration, Codex/Claude dispatch/relaunch и реална P0–P3 qualification |
+| Git/record/lifecycle/completion validators и adversarial control-plane corpus | Manager checkpoint/integration/provider/recovery path и реална P0–P3 qualification |
 | Синхронизиране на този historical draft с `automation/spec/` | Feature coding или autonomous campaign integration |
 | Планиран, неактивен candidate след пълен read-only preflight | Реален `WP-00` run, promotion към protected `main` или production |
 

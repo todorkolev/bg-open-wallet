@@ -5,6 +5,7 @@
 
 These files are examples, not live state:
 
+- [Foundation-plan input](foundation-plan-input.example.json)
 - [Task template](task.example.md)
 - [Run template](run.example.md)
 - [`result.example.json`](result.example.json)

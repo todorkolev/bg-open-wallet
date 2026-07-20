@@ -120,8 +120,10 @@ legal clearance; transitive dependencies, notices, SBOM и distribution model
 
 ## Клониране и обновяване
 
-Локални prerequisites: Python 3.11+ и Ruby с `yaml` stdlib за
-`./scripts/check-docs`, Git и `jq` за `./scripts/upstreams verify`/`add-all`.
+Локални prerequisites: Python 3.11+ с dependencies от
+`requirements-dev.txt` за repository verification, Git и `jq` за
+`./scripts/upstreams verify`/`add-all`. Инсталирайте Python dependencies с
+`make install-dev`.
 `check-docs` работи и в shallow clone с неинициализирани submodules: current
 gitlinks, lock и catalog остават задължителни, а historical parent comparison
 се изпълнява само ако записаният commit object е наличен. Полето

@@ -30,6 +30,7 @@ SNAPSHOT_DIGEST = "sha256:" + "2" * 64
 SCOPE_DIGEST = "sha256:" + "3" * 64
 EMPTY_DIGEST = "sha256:" + "0" * 64
 COMMAND = "python -m unittest"
+TASK_BODY = "# Qualification task\n"
 
 
 class ExecutionFactsTests(unittest.TestCase):
@@ -93,31 +94,71 @@ class ExecutionFactsTests(unittest.TestCase):
         return result.stdout.strip()
 
     def make_task(self) -> dict:
-        return {
+        task = {
             "schema_version": 4,
             "kind": "task",
             "immutable": {
                 "id": TASK_ID,
                 "run_id": RUN_ID,
+                "campaign_branch": "campaign/qualification-test",
+                "manifest_digest": "sha256:" + "4" * 64,
                 "task_contract_digest": TASK_DIGEST,
                 "spec_snapshot_digest": SNAPSHOT_DIGEST,
                 "scope_kind": "BOOTSTRAP",
                 "scope_digest": SCOPE_DIGEST,
+                "work_package": "WP-00",
+                "obligation_ids": ["BOOT-001"],
+                "component_id": "PKG-CONTRACTS",
+                "referenced_ids": [],
+                "requirement_ids": [],
+                "acceptance_ids": [],
+                "contract_ids": [],
+                "control_ids": [],
+                "whole_release_gate_ids": [],
+                "enforced_disabled_capability_ids": [],
+                "applicable_dor_ids": ["DOR-001", "DOR-011", "DOR-012"],
+                "applicable_dod_ids": ["DOD-001"],
+                "depends_on": [],
+                "inputs": [],
+                "outputs": [],
+                "blocking_decisions": [],
                 "owned_paths": ["components/example/**"],
                 "forbidden_paths": [],
                 "verification_commands": [COMMAND],
+                "evidence_outputs": [],
+                "risk_class": "L0",
                 "reviewer_role": "reviewer",
+                "max_attempts": 2,
+                "model_ref": "qualification-test-model",
             },
             "execution": {
                 "state": "VERIFYING",
                 "attempt": 1,
                 "attempt_id": ATTEMPT_ID,
                 "base_commit": self.base,
+                "branch": "task/BGOW-001/1",
                 "candidate_commit": self.candidate,
                 "review_verdict": None,
+                "integration_commit": None,
+                "readiness_record_digest": "sha256:" + "5" * 64,
                 "evidence": [],
+                "failure_class": None,
+                "failure_details": None,
             },
         }
+        immutable = task["immutable"]
+        material = {
+            "immutable": {
+                key: value
+                for key, value in immutable.items()
+                if key not in {"task_contract_digest", "manifest_digest"}
+            },
+            "body": TASK_BODY,
+        }
+        immutable["task_contract_digest"] = execution_facts.readiness.canonical_digest(
+            material
+        )
+        return task
 
     def common_binding(self) -> dict:
         return {
@@ -125,7 +166,7 @@ class ExecutionFactsTests(unittest.TestCase):
             "task_id": TASK_ID,
             "attempt": 1,
             "attempt_id": ATTEMPT_ID,
-            "task_contract_digest": TASK_DIGEST,
+            "task_contract_digest": self.task["immutable"]["task_contract_digest"],
             "spec_snapshot_digest": SNAPSHOT_DIGEST,
             "scope_kind": "BOOTSTRAP",
             "scope_digest": SCOPE_DIGEST,
@@ -244,16 +285,36 @@ class ExecutionFactsTests(unittest.TestCase):
             }
         )
 
-    def write_fact_files(self) -> tuple[Path, Path, Path, list[str]]:
-        facts = self.repo / ".qualification-facts"
-        facts.mkdir()
-        task_path = facts / "task.md"
+    def write_fact_files(
+        self,
+        *,
+        current_state: str = "VERIFYING",
+        commit_task: bool = True,
+    ) -> tuple[str, Path, Path, list[str]]:
+        task_value = copy.deepcopy(self.task)
+        task_value["execution"]["state"] = current_state
+        relative_task_path = f"backlog/tasks/{TASK_ID}.md"
+        task_path = self.repo / relative_task_path
+        task_path.parent.mkdir(parents=True, exist_ok=True)
         task_path.write_text(
             "---\n"
-            + json.dumps(self.task, sort_keys=True)
-            + "\n---\n\n# Qualification task\n",
+            + json.dumps(task_value, sort_keys=True)
+            + "\n---\n\n"
+            + TASK_BODY,
             encoding="utf-8",
         )
+        if commit_task:
+            self.git("add", relative_task_path)
+            self.git(
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "test: checkpoint verifying task",
+            )
+
+        facts = self.repo / ".qualification-facts"
+        facts.mkdir(exist_ok=True)
         result_path = facts / "result.json"
         result_path.write_text(json.dumps(self.result), encoding="utf-8")
         review_path = facts / "review.json"
@@ -263,7 +324,61 @@ class ExecutionFactsTests(unittest.TestCase):
             path = facts / f"evidence-{index}.json"
             path.write_text(json.dumps(value), encoding="utf-8")
             evidence_paths.append(str(path))
-        return task_path, result_path, review_path, evidence_paths
+        return relative_task_path, result_path, review_path, evidence_paths
+
+    def write_worker_transition_files(
+        self,
+        *,
+        current_state: str = "RUNNING",
+    ) -> tuple[str, Path, list[str]]:
+        task_path = self.repo / f"backlog/tasks/{TASK_ID}.md"
+        task_path.parent.mkdir(parents=True, exist_ok=True)
+        current = copy.deepcopy(self.task)
+        current_execution = current["execution"]
+        current_execution.update(
+            {
+                "state": current_state,
+                "candidate_commit": None,
+                "review_verdict": None,
+                "integration_commit": None,
+                "evidence": [],
+                "failure_class": None,
+                "failure_details": None,
+            }
+        )
+        task_path.write_text(
+            "---\n"
+            + json.dumps(current, sort_keys=True)
+            + "\n---\n\n"
+            + TASK_BODY,
+            encoding="utf-8",
+        )
+        self.git("add", f"backlog/tasks/{TASK_ID}.md")
+        self.git(
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "test: checkpoint running task",
+        )
+
+        task_path.write_text(
+            "---\n"
+            + json.dumps(self.task, sort_keys=True)
+            + "\n---\n\n"
+            + TASK_BODY,
+            encoding="utf-8",
+        )
+        facts = self.repo / ".qualification-facts"
+        facts.mkdir(exist_ok=True)
+        result_path = facts / "result.json"
+        result_path.write_text(json.dumps(self.result), encoding="utf-8")
+        evidence_paths: list[str] = []
+        for index, value in enumerate(self.evidence, start=1):
+            path = facts / f"evidence-{index}.json"
+            path.write_text(json.dumps(value), encoding="utf-8")
+            evidence_paths.append(str(path))
+        return f"backlog/tasks/{TASK_ID}.md", result_path, evidence_paths
 
     def test_passes_exact_candidate_without_writing_repository_state(self) -> None:
         before = self.git("status", "--porcelain=v1", "--untracked-files=all")
@@ -294,19 +409,6 @@ class ExecutionFactsTests(unittest.TestCase):
             before,
             self.git("status", "--porcelain=v1", "--untracked-files=all"),
         )
-
-    def test_explicit_pinned_schema_set_cannot_fall_back_to_checkout(self) -> None:
-        with self.assertRaisesRegex(
-            execution_facts.ExecutionFactsError,
-            "exact pinned schema is unavailable",
-        ):
-            execution_facts.validate_worker_result_facts(
-                repo=self.repo,
-                task=self.task,
-                result=self.result,
-                evidence=[self.evidence[0]],
-                schemas={},
-            )
 
     def test_partial_promisor_repository_is_rejected_before_fact_queries(self) -> None:
         self.git("config", "extensions.partialClone", "origin")
@@ -486,11 +588,405 @@ class ExecutionFactsTests(unittest.TestCase):
 
         self.assertEqual(exit_code, 0, stderr.getvalue())
         self.assertEqual(stderr.getvalue(), "")
-        self.assertEqual(json.loads(stdout.getvalue())["status"], "EXECUTION_FACTS_OK")
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(report["status"], "EXECUTION_FACTS_OK")
+        self.assertEqual(report["committed_task_path"], task_path)
+        self.assertEqual(report["current_task_commit"], self.git("rev-parse", "HEAD"))
+        self.assertEqual(report["committed_task_state"], "VERIFYING")
         self.assertEqual(
             before,
             self.git("status", "--porcelain=v1", "--untracked-files=all"),
         )
+
+    def test_full_cli_rejects_absolute_or_noncanonical_task_path(self) -> None:
+        task_path, result_path, review_path, evidence_paths = self.write_fact_files()
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "repository-relative canonical backlog task path",
+        ):
+            execution_facts.validate_files(
+                repo=self.repo,
+                task_path=str(self.repo / task_path),
+                result_path=str(result_path),
+                review_path=str(review_path),
+                evidence_paths=evidence_paths,
+            )
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "backlog/tasks/<canonical-task-id>.md",
+        ):
+            execution_facts.validate_files(
+                repo=self.repo,
+                task_path=".qualification-facts/task.md",
+                result_path=str(result_path),
+                review_path=str(review_path),
+                evidence_paths=evidence_paths,
+            )
+
+    def test_full_cli_rejects_task_not_committed_at_head(self) -> None:
+        task_path, result_path, review_path, evidence_paths = self.write_fact_files(
+            commit_task=False
+        )
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "must exist exactly once as a regular file at HEAD",
+        ):
+            execution_facts.validate_files(
+                repo=self.repo,
+                task_path=task_path,
+                result_path=str(result_path),
+                review_path=str(review_path),
+                evidence_paths=evidence_paths,
+            )
+
+    def test_full_cli_rejects_uncommitted_task_mutation_after_checkpoint(self) -> None:
+        task_path, result_path, review_path, evidence_paths = self.write_fact_files()
+        mutated = copy.deepcopy(self.task)
+        mutated["execution"]["attempt"] = 2
+        mutated["execution"]["attempt_id"] = f"{RUN_ID}/{TASK_ID}/2"
+        (self.repo / task_path).write_text(
+            "---\n"
+            + json.dumps(mutated, sort_keys=True)
+            + "\n---\n\n"
+            + TASK_BODY,
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "working record differs from the exact committed HEAD task",
+        ):
+            execution_facts.validate_files(
+                repo=self.repo,
+                task_path=task_path,
+                result_path=str(result_path),
+                review_path=str(review_path),
+                evidence_paths=evidence_paths,
+            )
+
+    def test_full_cli_rejects_non_verifying_or_forged_committed_task(self) -> None:
+        with self.subTest(case="state"):
+            task_path, result_path, review_path, evidence_paths = self.write_fact_files(
+                current_state="RUNNING"
+            )
+            with self.assertRaisesRegex(
+                execution_facts.ExecutionFactsError,
+                "requires the exact current VERIFYING checkpoint",
+            ):
+                execution_facts.validate_files(
+                    repo=self.repo,
+                    task_path=task_path,
+                    result_path=str(result_path),
+                    review_path=str(review_path),
+                    evidence_paths=evidence_paths,
+                )
+
+        with self.subTest(case="contract-digest"):
+            self.task["immutable"]["task_contract_digest"] = "sha256:" + "f" * 64
+            task_path, result_path, review_path, evidence_paths = self.write_fact_files()
+            with self.assertRaisesRegex(
+                execution_facts.ExecutionFactsError,
+                "task_contract_digest does not match immutable task contract",
+            ):
+                execution_facts.validate_files(
+                    repo=self.repo,
+                    task_path=task_path,
+                    result_path=str(result_path),
+                    review_path=str(review_path),
+                    evidence_paths=evidence_paths,
+                )
+
+    def test_full_cli_rejects_review_not_bound_to_committed_candidate(self) -> None:
+        task_path, result_path, review_path, evidence_paths = self.write_fact_files()
+        forged_review = copy.deepcopy(self.review)
+        forged_review["candidate_commit"] = self.base
+        review_path.write_text(json.dumps(forged_review), encoding="utf-8")
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "review.candidate_commit is not bound to the exact current attempt",
+        ):
+            execution_facts.validate_files(
+                repo=self.repo,
+                task_path=task_path,
+                result_path=str(result_path),
+                review_path=str(review_path),
+                evidence_paths=evidence_paths,
+            )
+
+    def test_full_cli_rejects_result_or_evidence_not_bound_to_checkpoint(self) -> None:
+        with self.subTest(record="result"):
+            task_path, result_path, review_path, evidence_paths = self.write_fact_files()
+            forged_result = copy.deepcopy(self.result)
+            forged_result["attempt"] = 2
+            forged_result["attempt_id"] = f"{RUN_ID}/{TASK_ID}/2"
+            result_path.write_text(json.dumps(forged_result), encoding="utf-8")
+            with self.assertRaisesRegex(
+                execution_facts.ExecutionFactsError,
+                "result.attempt is not bound to the exact current attempt",
+            ):
+                execution_facts.validate_files(
+                    repo=self.repo,
+                    task_path=task_path,
+                    result_path=str(result_path),
+                    review_path=str(review_path),
+                    evidence_paths=evidence_paths,
+                )
+
+        with self.subTest(record="evidence"):
+            task_path, result_path, review_path, evidence_paths = self.write_fact_files()
+            forged_evidence = copy.deepcopy(self.evidence[0])
+            forged_evidence["subject_commit"] = self.base
+            Path(evidence_paths[0]).write_text(
+                json.dumps(forged_evidence), encoding="utf-8"
+            )
+            with self.assertRaisesRegex(
+                execution_facts.ExecutionFactsError,
+                "subject_commit is not the exact candidate_commit",
+            ):
+                execution_facts.validate_files(
+                    repo=self.repo,
+                    task_path=task_path,
+                    result_path=str(result_path),
+                    review_path=str(review_path),
+                    evidence_paths=evidence_paths,
+                )
+
+    def test_worker_only_cli_validates_before_review_exists(self) -> None:
+        task_path, result_path, evidence_paths = self.write_worker_transition_files()
+        before = self.git("status", "--porcelain=v1", "--untracked-files=all")
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        arguments = [
+            "--worker-only",
+            "--repo",
+            str(self.repo),
+            "--task",
+            str(task_path),
+            "--result",
+            str(result_path),
+            "--evidence",
+            evidence_paths[0],
+        ]
+
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            exit_code = execution_facts.main(arguments)
+
+        self.assertEqual(exit_code, 0, stderr.getvalue())
+        self.assertEqual(
+            json.loads(stdout.getvalue())["status"],
+            "WORKER_RESULT_FACTS_OK",
+        )
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(report["committed_task_path"], task_path)
+        self.assertEqual(report["current_task_commit"], self.git("rev-parse", "HEAD"))
+        self.assertEqual(report["proposed_task_state"], "VERIFYING")
+        self.assertEqual(
+            before,
+            self.git("status", "--porcelain=v1", "--untracked-files=all"),
+        )
+
+    def test_worker_only_cli_rejects_absolute_or_noncanonical_task_path(self) -> None:
+        task_path, result_path, evidence_paths = self.write_worker_transition_files()
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "repository-relative canonical backlog task path",
+        ):
+            execution_facts.validate_worker_files(
+                repo=self.repo,
+                task_path=str(self.repo / task_path),
+                result_path=str(result_path),
+                evidence_paths=[evidence_paths[0]],
+            )
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "backlog/tasks/<canonical-task-id>.md",
+        ):
+            execution_facts.validate_worker_files(
+                repo=self.repo,
+                task_path=".qualification-facts/task.md",
+                result_path=str(result_path),
+                evidence_paths=[evidence_paths[0]],
+            )
+
+    def test_worker_only_cli_rejects_self_consistent_uncommitted_contract_mutation(self) -> None:
+        task_path, result_path, evidence_paths = self.write_worker_transition_files()
+        mutated = copy.deepcopy(self.task)
+        mutated["immutable"]["owned_paths"] = ["components/other/**"]
+        immutable = mutated["immutable"]
+        immutable["task_contract_digest"] = execution_facts.readiness.canonical_digest(
+            {
+                "immutable": {
+                    key: value
+                    for key, value in immutable.items()
+                    if key not in {"task_contract_digest", "manifest_digest"}
+                },
+                "body": TASK_BODY,
+            }
+        )
+        (self.repo / task_path).write_text(
+            "---\n"
+            + json.dumps(mutated, sort_keys=True)
+            + "\n---\n\n"
+            + TASK_BODY,
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "immutable contract differs from the exact committed HEAD task",
+        ):
+            execution_facts.validate_worker_files(
+                repo=self.repo,
+                task_path=task_path,
+                result_path=str(result_path),
+                evidence_paths=[evidence_paths[0]],
+            )
+
+    def test_worker_only_cli_replays_contract_digest_from_frozen_body(self) -> None:
+        task_path, result_path, evidence_paths = self.write_worker_transition_files()
+        (self.repo / task_path).write_text(
+            "---\n"
+            + json.dumps(self.task, sort_keys=True)
+            + "\n---\n\n# Caller-mutated contract body\n",
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(
+            execution_facts.ExecutionFactsError,
+            "task_contract_digest does not match immutable task contract",
+        ):
+            execution_facts.validate_worker_files(
+                repo=self.repo,
+                task_path=task_path,
+                result_path=str(result_path),
+                evidence_paths=[evidence_paths[0]],
+            )
+
+    def test_worker_only_cli_rejects_uncommitted_attempt_base_or_command_mutation(self) -> None:
+        for field in ("attempt", "base_commit", "verification_commands"):
+            with self.subTest(field=field):
+                task_path, result_path, evidence_paths = self.write_worker_transition_files()
+                mutated = copy.deepcopy(self.task)
+                if field == "attempt":
+                    mutated["execution"]["attempt"] = 2
+                    mutated["execution"]["attempt_id"] = f"{RUN_ID}/{TASK_ID}/2"
+                elif field == "base_commit":
+                    mutated["execution"]["base_commit"] = self.candidate
+                else:
+                    mutated["immutable"]["verification_commands"] = [
+                        "python -m unittest --failfast"
+                    ]
+                    immutable = mutated["immutable"]
+                    immutable["task_contract_digest"] = execution_facts.readiness.canonical_digest(
+                        {
+                            "immutable": {
+                                key: value
+                                for key, value in immutable.items()
+                                if key
+                                not in {"task_contract_digest", "manifest_digest"}
+                            },
+                            "body": TASK_BODY,
+                        }
+                    )
+                (self.repo / task_path).write_text(
+                    "---\n"
+                    + json.dumps(mutated, sort_keys=True)
+                    + "\n---\n\n"
+                    + TASK_BODY,
+                    encoding="utf-8",
+                )
+
+                expected = (
+                    "execution.attempt differs from the exact current RUNNING attempt"
+                    if field == "attempt"
+                    else (
+                        "execution.base_commit differs from the exact current RUNNING attempt"
+                        if field == "base_commit"
+                        else "immutable contract differs from the exact committed HEAD task"
+                    )
+                )
+                with self.assertRaisesRegex(
+                    execution_facts.ExecutionFactsError,
+                    expected,
+                ):
+                    execution_facts.validate_worker_files(
+                        repo=self.repo,
+                        task_path=task_path,
+                        result_path=str(result_path),
+                        evidence_paths=[evidence_paths[0]],
+                    )
+                self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_worker_only_cli_rejects_non_running_head_or_wrong_proposed_state(self) -> None:
+        with self.subTest(case="head-not-running"):
+            task_path, result_path, evidence_paths = self.write_worker_transition_files(
+                current_state="VERIFYING"
+            )
+            with self.assertRaisesRegex(
+                execution_facts.ExecutionFactsError,
+                "exact HEAD task must be in the current RUNNING attempt",
+            ):
+                execution_facts.validate_worker_files(
+                    repo=self.repo,
+                    task_path=task_path,
+                    result_path=str(result_path),
+                    evidence_paths=[evidence_paths[0]],
+                )
+
+        with self.subTest(case="proposal-skips-verifying"):
+            self.task["execution"]["state"] = "DONE"
+            self.task["execution"]["review_verdict"] = "PASS"
+            self.task["execution"]["integration_commit"] = self.candidate
+            task_path, result_path, evidence_paths = self.write_worker_transition_files()
+            with self.assertRaisesRegex(
+                execution_facts.ExecutionFactsError,
+                "permits only RUNNING to VERIFYING",
+            ):
+                execution_facts.validate_worker_files(
+                    repo=self.repo,
+                    task_path=task_path,
+                    result_path=str(result_path),
+                    evidence_paths=[evidence_paths[0]],
+                )
+
+    def test_worker_only_cli_accepts_exact_running_to_blocked_without_candidate(self) -> None:
+        self.prepare_no_change_blocker()
+        self.task["execution"].update(
+            {
+                "state": "BLOCKED",
+                "candidate_commit": None,
+                "failure_class": self.result["blocker"]["class"],
+                "failure_details": self.result["blocker"]["details"],
+            }
+        )
+        task_path, result_path, _evidence_paths = self.write_worker_transition_files()
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            exit_code = execution_facts.main(
+                [
+                    "--worker-only",
+                    "--repo",
+                    str(self.repo),
+                    "--task",
+                    task_path,
+                    "--result",
+                    str(result_path),
+                ]
+            )
+        self.assertEqual(exit_code, 0, stderr.getvalue())
+        summary = json.loads(stdout.getvalue())
+
+        self.assertEqual(summary["status"], "BLOCKING_RESULT_FACTS_OK")
+        self.assertEqual(summary["proposed_task_state"], "BLOCKED")
+        self.assertEqual(summary["candidate_commit"], self.base)
 
     def test_rejects_stale_worker_attempt(self) -> None:
         self.result["attempt"] = 2
