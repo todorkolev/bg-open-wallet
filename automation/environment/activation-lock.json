@@ -2,5 +2,5 @@
   "schema_version": 1,
   "status": "LOCKED",
   "unlock_implementation": "NOT_IMPLEMENTED",
-  "reason": "R0 validates planned structure only. READY/VALIDATED, active, accepted and terminal implementation states remain forbidden until full DoR, qualification, record binding, Git-object, path-diff and completion gates are implemented and reviewed."
+  "reason": "R0 control-plane readiness, Git/record and lifecycle/completion checks are read-only. READY/VALIDATED, active, accepted and terminal states remain forbidden until a runtime is selected and qualified, trusted durable fact composition plus activation/state mutation and dispatch/recovery are implemented, and a supervised end-to-end pilot produces reviewed evidence."
 }

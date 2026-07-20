@@ -11,9 +11,11 @@ remote issue tracker or agent session is authoritative.
 ```text
 backlog/tasks/<task-id>.md       immutable task contract + mutable execution state
 backlog/runs/<run-id>.md         immutable manifest + mutable run state
-backlog/records/                 small durable result/review/evidence records
+backlog/records/                 readiness/result/review/evidence records
 backlog/snapshots/<digest>.json  immutable system-spec input contract
 backlog/scopes/<digest>.json     immutable compiled READY release scope
+backlog/bootstrap-plans/<digest>.json   immutable reviewed preparation plan
+backlog/bootstrap-scopes/<digest>.json  immutable compiled READY preparation scope
 Git commits and refs             candidate and integration facts
 ```
 
@@ -23,6 +25,11 @@ with the Python standard library and no additional parser dependency.
 
 The machine-readable contracts live under [`schemas/`](../schemas/README.md);
 inactive examples live under [`templates/`](../templates/README.md).
+Evidence IDs and exact result/review attempt tuples are repository-wide unique;
+the structural validator rejects conflicting duplicate records. Git history is
+the durable checkpoint. A future manager must compose lifecycle facts only from
+the canonical committed records, never from an arbitrary caller-supplied JSON
+bundle.
 
 ## Immutable task contract
 
@@ -30,7 +37,8 @@ At minimum it binds:
 
 - task/run IDs and campaign branch;
 - exact content-addressed specification snapshot digest;
-- exact compiled release-scope digest and assigned obligation IDs;
+- generic `scope_kind` + exact compiled `scope_digest`, assigned obligation
+  IDs and BOOTSTRAP `referenced_ids` where applicable;
 - component, work package, atomic-control, requirement, acceptance, contract,
   disabled-capability and whole-release-gate IDs;
 - the exact applicable Definition of Ready and Definition of Done IDs;
@@ -51,25 +59,28 @@ a malformed task tries to claim them.
 
 ## Mutable execution state
 
-Runtime fields include only state, current attempt/ID, exact base/branch,
-candidate and integration commits, reviewer verdict, evidence refs and failure
+Runtime fields include only state, the exact manifest-pinned
+`readiness_record_digest`, current attempt/ID, exact base/branch, candidate and
+integration commits, reviewer verdict, evidence refs and failure
 classification. Process handles, worktree paths, heartbeats, live queues,
 stream cursors and model thoughts are deliberately disposable.
 
 ## Immutable run manifest
 
-The manifest pins the run ID/generation, campaign branch, `scope_kind`, release
-profile, one frozen `spec_snapshot_digest`, one derived
-`release_scope_digest`, the exact `coverage_digest`, all task IDs and
-task-contract digests, maximum budgets, required qualification level and exact
-qualification/runtime selection digests. `manifest_digest` covers only that
-canonical immutable section and excludes its own field.
+The schema-version 4 manifest pins the run ID/generation, campaign branch,
+generic `scope_kind` + `scope_digest`, one frozen `spec_snapshot_digest`, the
+exact `coverage_digest`, all task IDs, task-contract and readiness-record
+digest maps, maximum budgets, required qualification level and exact canonical
+qualification/runtime-selection digests. `release_profile_id` is required for
+`RELEASE` and null for `BOOTSTRAP`. `manifest_digest` covers only that canonical
+immutable section and excludes its own field.
 
-Run schema version 3 accepts exactly `scope_kind: RELEASE`, because its only
-implemented producer is the deterministic `release-scope` compiler below.
-`BOOTSTRAP` is reserved and deliberately rejected until a separately reviewed
-`bootstrap-scope` producer defines exact obligations, gates, ownership and
-coverage without overloading release-profile semantics.
+`RELEASE` binds the deterministic release-scope compiler below. `BOOTSTRAP`
+binds a distinct reviewed plan and scope compiler: only `WP-00`/`WP-10`,
+`PREPARATION_ONLY`, frozen component ownership/dependencies/acceptance checks
+and `authorizes_release: false`. A bootstrap plan's review attestation binds
+its exact content but does not authenticate the reviewer's external identity.
+The two scope kinds cannot be substituted by changing a manifest label.
 
 The schema-version 2 snapshot contains the exact specification, baseline and
 assurance-policy commit refs, normalized catalogs for release profiles,
@@ -94,8 +105,8 @@ Baseline inputs use the same boundary: a task names a repository-relative
 checked against the recorded digest. No unlisted baseline file is a frozen task
 input.
 
-The deterministic scope compiler maps one exact snapshot and release profile
-to capability dispositions and four obligation kinds:
+The deterministic RELEASE scope compiler maps one exact snapshot and release
+profile to capability dispositions and four obligation kinds:
 `IMPLEMENT_CONTROL`, `VERIFY_ACCEPTANCE`, `ENFORCE_DISABLED` and
 `WHOLE_RELEASE_GATE`. Only a blocker-free `READY` result may be stored under
 `backlog/scopes/`; a blocked compilation is diagnostic output. Conditional
@@ -103,10 +114,18 @@ capabilities, missing atomic controls, unresolved decisions/contracts,
 missing explicit negative gates for disabled capabilities or snapshot
 blockers prevent a `READY` scope rather than being guessed by an agent.
 
+The BOOTSTRAP compiler instead maps one content-addressed reviewed plan to
+`PREPARE_COMPONENT` obligations. It rejects unknown snapshot references,
+ownership roots outside the frozen component target, cycles and overlapping
+roots that are not transitively ordered. Its exact coverage oracle requires
+every obligation once, derives task requirement/acceptance/contract/control
+and decision fields from `referenced_ids`, and keeps all release-authority
+fields empty.
+
 Before a run can be considered structurally valid, every scope obligation has
 exactly one task owner, every scope-derived task field agrees exactly with the
 union of its assigned obligations, all dependencies stay inside the same run
-and the graph is acyclic. Those derived fields are `requirement_ids`,
+and the graph is acyclic. For RELEASE, those derived fields are `requirement_ids`,
 `acceptance_ids`, `contract_ids`, `control_ids`,
 `whole_release_gate_ids`, `enforced_disabled_capability_ids`, and the
 `baseline/**` subset of `inputs`. Task-authored owned paths, outputs,
@@ -117,22 +136,43 @@ obligation-to-task assignment. Extra, missing or multiply owned obligations
 fail closed.
 
 `environment_qualification_digest` and `runtime_selection_digest` are SHA-256
-digests of the canonical JSON objects used at activation (UTF-8, keys sorted,
-no insignificant whitespace). They prevent a later environment/runtime label
-edit from silently changing the substrate of an existing manifest.
+digests of the exact checked-in canonical JSON objects (UTF-8, keys sorted, no
+insignificant whitespace). Structural validation and preflight recompute them;
+they prevent a later environment/runtime label edit from silently changing the
+substrate of an existing manifest.
+
+`readiness_record_digests` exactly covers the manifest task set. Every task
+repeats its own digest, and the corresponding content-addressed record under
+`backlog/records/<digest>.readiness.json` must replay all `DOR-001` through
+`DOR-012` against the exact task, snapshot, scope and peer-task ownership set.
+A `PASS` string without that record and replay has no authority. The standalone
+readiness command also validates the v4 task shape, but only composite preflight
+has already checked the Markdown body digest and all structural invariants; its
+standalone report never authorizes a state transition.
+
+`applicable_dor_ids` may be a reviewed subset, but `DOR-011` and `DOR-012` are
+always mandatory. `DOR-005`, `DOR-009` and `DOR-010` become mandatory whenever
+the frozen task/scope has dependencies, baseline inputs or question/decision
+bindings respectively. `applicable_dod_ids` equals the complete snapshot-pinned
+DoD catalog. Before `DONE`, the lifecycle evaluator requires one exact green
+task-level gate record and durable exact-attempt evidence for every ID in that
+set.
 
 The Markdown body is frozen task context and therefore participates in the task
 digest; execution fields do not. Mutable run state and current budget usage do
 not affect the manifest digest. Every task
 must bind to the same `run_id`, `campaign_branch` and `manifest_digest`; a
 mismatch is fail-closed drift. The task's `spec_snapshot_digest` and
-`release_scope_digest` must also equal the run manifest values.
+`scope_kind`, `scope_digest` and readiness digest must also equal the run
+manifest values.
 
 R0 can prepare only `PLANNED` runs and `PLANNED`/`BLOCKED` tasks. The checked-in
-activation lock deliberately rejects even `VALIDATED`/`READY`, because the
-complete project DoR is not executable yet, as well as all execution,
-acceptance and terminal completion states. Unlocking requires implemented and
-tested Git, evidence, qualification and completion controls.
+activation lock deliberately rejects even `VALIDATED`/`READY` although DoR,
+Git/result/review/evidence and lifecycle/completion evaluation are now
+implemented read-only. Unlocking still requires a selected runtime, measured
+environment/runtime qualification, an implemented manager state-mutation and
+recovery and trusted fact-composition path, exact human authorization and
+successful supervised end-to-end evidence.
 
 ## Single writer
 

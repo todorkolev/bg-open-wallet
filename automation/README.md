@@ -31,7 +31,7 @@ remain owned by their existing canonical documents.
 | [`roles/`](roles/README.md) | provider-neutral role prompts, written once | hand-maintained canonical source |
 | [`skills/`](skills/README.md) | reusable manager/worker/reviewer procedures | hand-maintained canonical source |
 | [`providers/`](providers/README.md) | deterministic mapping to native agent formats | hand-maintained configuration |
-| [`schemas/`](schemas/README.md) | task, run and result contracts | versioned automation-consumer policy |
+| [`schemas/`](schemas/README.md) | task, run, readiness, result, review, evidence and DoD-gate contracts | versioned automation-consumer policy |
 | [`templates/`](templates/README.md) | inactive examples for new task/run records | copied only by an authorized manager/human |
 | [`generators/`](generators/README.md) | renders native agent definitions | deterministic tooling |
 | [`validators/`](validators/README.md) | validates layout, state and generated drift | deterministic tooling |
@@ -65,18 +65,36 @@ automation/bin/swarm verify-snapshot SNAPSHOT_DIGEST
 automation/bin/swarm compile-scope SNAPSHOT_JSON --release-profile PILOT
 automation/bin/swarm export-scope SNAPSHOT_JSON --release-profile PILOT
 automation/bin/swarm verify-scope SCOPE_DIGEST_OR_JSON
+automation/bin/swarm store-bootstrap-plan PLAN_JSON
+automation/bin/swarm verify-bootstrap-plan PLAN_DIGEST_OR_JSON
+automation/bin/swarm compile-bootstrap-scope SNAPSHOT_JSON PLAN_JSON
+automation/bin/swarm export-bootstrap-scope SNAPSHOT_JSON PLAN_JSON
+automation/bin/swarm verify-bootstrap-scope SCOPE_DIGEST_OR_JSON
 automation/bin/swarm preflight BGOW-RUN-001
+automation/bin/swarm check-readiness --task TASK --snapshot SNAPSHOT \
+  --scope SCOPE --record RECORD [--peer-task TASK ...]
+automation/bin/swarm verify-execution --task TASK --result RESULT \
+  --review REVIEW --evidence EVIDENCE [--evidence EVIDENCE ...]
+automation/bin/swarm check-transition PREVIOUS_JSON PROPOSED_JSON FACTS_JSON
+automation/bin/swarm check-completion STATE_JSON FACTS_JSON
+automation/bin/swarm check-activation AUTHORIZATION_JSON RUN_MD
 ```
 
 `validate` is offline and fail-closed. It validates the R0 layout, canonical
 roles/skills, generated adapters, package Markdown and any tasks/runs that
-exist. It does not activate a run. R0 deliberately permits only `PLANNED` runs and
-`PLANNED`/`BLOCKED` tasks; even `VALIDATED` and `READY` remain locked because
-the complete project Definition of Ready is not yet executable. Qualification,
-Git-object/path-diff checks, result/review/evidence binding and the completion
-oracle must be implemented and reviewed before that lock can be removed.
+exist. It validates stored artifacts structurally and recomputes exact scope
+coverage, content-addressed readiness assessments and environment/runtime
+digest bindings. Exact Git-source snapshot/scope replay is performed by
+`verify-spec-bridge` and the composite `preflight` command. Neither path
+activates a run. The checked-in lock deliberately permits
+only `PLANNED` runs and `PLANNED`/`BLOCKED` tasks even though the deterministic
+readiness, Git-fact, record-binding, lifecycle and completion checks now exist.
+Runtime selection, environment qualification, manager mutation/dispatch,
+trusted durable fact composition and a successful supervised end-to-end pilot
+remain absent.
 
-The boundary commands are also read-only unless `export-scope` is selected:
+The boundary commands are read-only except for the explicit content-addressed
+`export-scope`, `store-bootstrap-plan` and `export-bootstrap-scope` operations:
 
 - `verify-snapshot` asks the specification bridge to rebuild one exact stored
   snapshot from its pinned Git commits and compare canonical bytes;
@@ -88,20 +106,30 @@ The boundary commands are also read-only unless `export-scope` is selected:
 - `verify-scope` Git-replays the bound snapshot, recompiles one stored scope
   from that exact snapshot/profile and compares the complete canonical
   artifact;
+- the bootstrap plan/scope commands store or replay a human-reviewed,
+  content-addressed `PREPARATION_ONLY` plan for `WP-00`/`WP-10`; every compiled
+  bootstrap scope has `authorizes_release: false` and cannot substitute for a
+  release scope;
 - `preflight` composes repository structural validation, exact snapshot Git
-  replay, exact scope replay and the immutable run tuple for one named
-  `PLANNED` run; it pins and rechecks the run plus every task named by that
-  manifest across the complete check.
+  replay, exact BOOTSTRAP or RELEASE scope replay, readiness replay and the
+  immutable run tuple for one named `PLANNED` run; it pins and rechecks the
+  run, every task/readiness record and both environment/runtime records across
+  the complete check;
+- `check-readiness`, `verify-execution`, `check-transition`,
+  `check-completion` and `check-activation` expose the corresponding
+  deterministic validators without changing Markdown, Git refs or lifecycle
+  state.
 
 A successful `preflight` reports `PREFLIGHT_OK` with
 `activation_authorized: false`. It neither writes state nor creates a
 `VALIDATED`, `READY` or active state. That distinction is an enforced R0
 boundary, not an operator convention.
 
-Run schema version 3 accepts only `scope_kind: RELEASE`. A `BOOTSTRAP` run is
-fail-closed and deferred until a distinct deterministic bootstrap-scope
-contract is reviewed; the release-scope compiler is not reused as a label-only
-substitute.
+Task/run schema version 4 uses one generic `scope_kind` + `scope_digest` tuple.
+`RELEASE` remains bound to a release profile and its complete compiled
+obligation closure. `BOOTSTRAP` is instead bound to a separately reviewed plan
+and compiler, accepts only `WP-00`/`WP-10` preparation obligations and cannot
+carry release-authority fields.
 
 Task write ownership is component-bounded: a task must name one snapshot
 component and every owned path must be below that component's frozen target
@@ -116,7 +144,9 @@ will be added only with their qualified toolchains.
 
 ## Current boundary
 
-This commit materializes the R0 candidate control surface only. It does not select a
-Codex-versus-Claude manager, pin a model, qualify the implementation container,
-create a task, activate a run, scaffold product components or claim P0–P3/R4.
-Those actions require the gates in [qualification](spec/qualification.md).
+This package materializes the R0 candidate control plane only. Its deterministic
+tests are not Codex/Claude/container qualification evidence. It does not select
+a manager runtime, pin an invocation policy, qualify the implementation
+container, create a plan/task/run, activate a campaign, scaffold product
+components or claim P0–P3/R4. Those actions require the gates in
+[qualification](spec/qualification.md).

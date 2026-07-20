@@ -15,13 +15,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS_DIRECTORY = ROOT / "tools"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 if str(TOOLS_DIRECTORY) not in sys.path:
     # Keep direct execution from ``automation/validators`` independent of the
     # caller's PYTHONPATH.
     sys.path.insert(0, str(TOOLS_DIRECTORY))
 
 import json_schema as checked_json_schema  # noqa: E402
+import bootstrap_coverage
+import readiness
 import scope_coverage
+from spec_bridge import compile_bootstrap_scope
 
 
 AUTOMATION = ROOT / "automation"
@@ -41,8 +46,8 @@ TASK_STATES = {"PLANNED", "READY", "RUNNING", "VERIFYING", "REWORK", "BLOCKED", 
 RUN_STATES = {"PLANNED", "VALIDATED", "ACTIVATED", "RUNNING", "FINAL_VERIFYING", "COMPLETE", "BLOCKED", "ABORTED"}
 TASK_IMMUTABLE_KEYS = {
     "id", "run_id", "campaign_branch", "manifest_digest", "task_contract_digest",
-    "spec_snapshot_digest", "release_scope_digest", "work_package",
-    "obligation_ids", "component_id", "requirement_ids", "acceptance_ids",
+    "spec_snapshot_digest", "scope_kind", "scope_digest", "work_package",
+    "obligation_ids", "component_id", "referenced_ids", "requirement_ids", "acceptance_ids",
     "contract_ids", "control_ids", "whole_release_gate_ids",
     "enforced_disabled_capability_ids", "applicable_dor_ids",
     "applicable_dod_ids", "depends_on",
@@ -52,14 +57,15 @@ TASK_IMMUTABLE_KEYS = {
 }
 TASK_EXECUTION_KEYS = {
     "state", "attempt", "attempt_id", "base_commit", "branch", "candidate_commit",
-    "review_verdict", "integration_commit", "evidence", "failure_class", "failure_details",
+    "review_verdict", "integration_commit", "readiness_record_digest", "evidence",
+    "failure_class", "failure_details",
 }
 RUN_MANIFEST_KEYS = {
     "run_id", "generation", "campaign_branch", "manifest_digest",
     "scope_kind", "release_profile_id", "spec_snapshot_digest",
-    "release_scope_digest", "coverage_digest",
+    "scope_digest", "coverage_digest",
     "environment_qualification_digest", "runtime_selection_digest",
-    "task_contract_digests", "task_ids",
+    "task_contract_digests", "readiness_record_digests", "task_ids",
     "required_qualification", "max_parallelism", "max_attempts_total",
     "max_wall_time_minutes", "max_cost_units",
 }
@@ -498,7 +504,14 @@ def validate_json_assets(errors: list[str]) -> None:
             else:
                 load_json(path, errors)
 
-    for name in ("result", "review", "evidence"):
+    for name in (
+        "result",
+        "review",
+        "evidence",
+        "task-done-gate",
+        "readiness-assessment",
+        "activation-authorization",
+    ):
         schema_path = AUTOMATION / "schemas" / f"{name}.schema.json"
         example_path = AUTOMATION / "templates" / f"{name}.example.json"
         schema = load_json(schema_path, errors)
@@ -531,8 +544,8 @@ def validate_json_assets(errors: list[str]) -> None:
             continue
         validate_schema_instance(loaded[0], schema_path, template_path, errors)
         properties = schema.get("properties", {})
-        if properties.get("schema_version", {}).get("const") != 3:
-            error(errors, schema_path, "task/run schema_version must be 3")
+        if properties.get("schema_version", {}).get("const") != 4:
+            error(errors, schema_path, "task/run schema_version must be 4")
         schema_immutable = properties.get(immutable_name, {})
         schema_execution = properties.get(execution_name, {})
         if set(schema_immutable.get("required", [])) != immutable_keys:
@@ -540,8 +553,8 @@ def validate_json_assets(errors: list[str]) -> None:
         if set(schema_execution.get("required", [])) != execution_keys:
             error(errors, schema_path, f"{execution_name} required keys differ from validator")
         metadata = loaded[0]
-        if metadata.get("schema_version") != 3:
-            error(errors, template_path, "task/run template schema_version must be 3")
+        if metadata.get("schema_version") != 4:
+            error(errors, template_path, "task/run template schema_version must be 4")
         if set(metadata.get(immutable_name, {})) != immutable_keys:
             error(errors, template_path, f"{immutable_name} keys differ from validator")
         if set(metadata.get(execution_name, {})) != execution_keys:
@@ -549,7 +562,7 @@ def validate_json_assets(errors: list[str]) -> None:
 
 
 def validate_records(errors: list[str]) -> int:
-    """Validate every durable worker/reviewer/evidence record by its shape."""
+    """Validate every durable readiness/result/review/evidence/DoD record."""
 
     markers = {
         "result": "requested_outcome",
@@ -557,16 +570,23 @@ def validate_records(errors: list[str]) -> int:
         "evidence": "record_id",
     }
     count = 0
+    evidence_ids: dict[str, Path] = {}
+    result_tuples: dict[tuple[object, ...], Path] = {}
+    review_tuples: dict[tuple[object, ...], Path] = {}
+    done_gate_tuples: dict[tuple[object, ...], Path] = {}
     for path in sorted((BACKLOG / "records").glob("*.json")):
         value = load_json(path, errors)
         if value is None:
             continue
-        matches = sorted(name for name, marker in markers.items() if marker in value)
+        if value.get("kind") in {"readiness-assessment", "task-done-gate"}:
+            matches = [str(value["kind"])]
+        else:
+            matches = sorted(name for name, marker in markers.items() if marker in value)
         if len(matches) != 1:
             error(
                 errors,
                 path,
-                "record must unambiguously match one of result, review or evidence",
+                "record must unambiguously match result, review, evidence, task-done-gate or readiness-assessment",
             )
             continue
         validate_schema_instance(
@@ -575,8 +595,92 @@ def validate_records(errors: list[str]) -> int:
             path,
             errors,
         )
+        if matches[0] == "evidence":
+            record_id = value.get("record_id")
+            if isinstance(record_id, str):
+                previous = evidence_ids.get(record_id)
+                if previous is not None:
+                    error(errors, path, f"duplicate evidence record_id {record_id}; first seen in {previous}")
+                else:
+                    evidence_ids[record_id] = path
+        elif matches[0] == "result":
+            identity = (
+                value.get("run_id"),
+                value.get("task_id"),
+                value.get("attempt_id"),
+                value.get("candidate_commit"),
+            )
+            previous = result_tuples.get(identity)
+            if previous is not None:
+                error(errors, path, f"duplicate result binding tuple; first seen in {previous}")
+            else:
+                result_tuples[identity] = path
+        elif matches[0] == "review":
+            identity = (
+                value.get("run_id"),
+                value.get("task_id"),
+                value.get("attempt_id"),
+                value.get("candidate_commit"),
+                value.get("reviewer_role"),
+            )
+            previous = review_tuples.get(identity)
+            if previous is not None:
+                error(errors, path, f"duplicate review binding tuple; first seen in {previous}")
+            else:
+                review_tuples[identity] = path
+        elif matches[0] == "task-done-gate":
+            identity = (
+                value.get("run_id"),
+                value.get("task_id"),
+                value.get("attempt_id"),
+                value.get("candidate_commit"),
+                value.get("gate_id"),
+            )
+            previous = done_gate_tuples.get(identity)
+            if previous is not None:
+                error(errors, path, f"duplicate task DoD gate binding tuple; first seen in {previous}")
+            else:
+                done_gate_tuples[identity] = path
+        if matches[0] == "readiness-assessment":
+            try:
+                expected_digest = readiness.record_digest(value)
+            except readiness.ReadinessError as exc:
+                error(errors, path, f"readiness record is not canonical JSON: {exc}")
+            else:
+                if value.get("readiness_record_digest") != expected_digest:
+                    error(errors, path, "readiness_record_digest does not match canonical record content")
+                expected_name = expected_digest.removeprefix("sha256:") + ".readiness.json"
+                if path.name != expected_name:
+                    error(errors, path, f"readiness record filename must be {expected_name}")
         count += 1
     return count
+
+
+def load_readiness_records(errors: list[str]) -> dict[str, dict]:
+    """Load only canonical content-addressed readiness assessments."""
+
+    records: dict[str, dict] = {}
+    schema_path = AUTOMATION / "schemas/readiness-assessment.schema.json"
+    for path in sorted((BACKLOG / "records").glob("*.readiness.json")):
+        value = load_json(path, errors)
+        if value is None or value.get("kind") != "readiness-assessment":
+            continue
+        if not validate_schema_instance(value, schema_path, path, errors):
+            continue
+        try:
+            digest = readiness.record_digest(value)
+        except readiness.ReadinessError as exc:
+            error(errors, path, f"readiness record is not canonical JSON: {exc}")
+            continue
+        if value.get("readiness_record_digest") != digest:
+            continue
+        if path.name != digest.removeprefix("sha256:") + ".readiness.json":
+            continue
+        if digest in records:
+            error(errors, path, f"duplicate readiness record digest {digest}")
+            continue
+        records[digest] = value
+    return records
 
 
 def validate_environment_state(errors: list[str]) -> None:
@@ -1560,6 +1664,40 @@ def load_release_scopes(
     return scopes
 
 
+def load_bootstrap_scopes(
+    snapshots: dict[str, dict],
+    errors: list[str],
+) -> dict[str, dict]:
+    """Load blocker-free, content-addressed preparation scopes.
+
+    Git/source replay remains the spec bridge's responsibility.  This
+    structural layer validates the exact stored envelope and snapshot binding
+    before a task or run may consume it.
+    """
+
+    scopes: dict[str, dict] = {}
+    for path in sorted((BACKLOG / "bootstrap-scopes").glob("*.json")):
+        value = load_json(path, errors)
+        if value is None:
+            continue
+        try:
+            validated = compile_bootstrap_scope.validate_ready_scope(value, path)
+        except (OSError, TypeError, ValueError) as exc:
+            error(errors, path, f"invalid READY bootstrap scope: {exc}")
+            continue
+        digest = validated.get("bootstrap_scope_digest")
+        snapshot_digest = validated.get("spec_snapshot_digest")
+        if not isinstance(snapshot_digest, str) or snapshot_digest not in snapshots:
+            error(errors, path, f"bootstrap scope references unknown snapshot {snapshot_digest!r}")
+            continue
+        if isinstance(digest, str):
+            if digest in scopes:
+                error(errors, path, f"duplicate bootstrap scope digest {digest}")
+            else:
+                scopes[digest] = validated
+    return scopes
+
+
 def scopes_may_overlap(left: str, right: str) -> bool:
     left_scope = parse_scope(left)
     right_scope = parse_scope(right)
@@ -1632,8 +1770,8 @@ def validate_task(
         errors,
     )
     required_keys(errors, path, value, {"schema_version", "kind", "immutable", "execution"})
-    if value.get("schema_version") != 3 or value.get("kind") != "task":
-        error(errors, path, "expected schema_version 3 and kind task")
+    if value.get("schema_version") != 4 or value.get("kind") != "task":
+        error(errors, path, "expected schema_version 4 and kind task")
     immutable = value.get("immutable")
     execution = value.get("execution")
     if not isinstance(immutable, dict) or not isinstance(execution, dict):
@@ -1657,16 +1795,23 @@ def validate_task(
         snapshot = snapshots.get(snapshot_digest)
         if snapshot is None:
             error(errors, path, f"unknown spec snapshot: {snapshot_digest}")
-    release_scope_digest = immutable.get("release_scope_digest")
-    if not isinstance(release_scope_digest, str) or not DIGEST_RE.fullmatch(release_scope_digest):
-        error(errors, path, "release_scope_digest must be a sha256 digest")
-        release_scope = None
+    scope_kind = immutable.get("scope_kind")
+    if scope_kind not in {"BOOTSTRAP", "RELEASE"}:
+        error(errors, path, "scope_kind must be BOOTSTRAP or RELEASE")
+    scope_digest = immutable.get("scope_digest")
+    if not isinstance(scope_digest, str) or not DIGEST_RE.fullmatch(scope_digest):
+        error(errors, path, "scope_digest must be a sha256 digest")
+        selected_scope = None
     else:
-        release_scope = scopes.get(release_scope_digest)
-        if release_scope is None:
-            error(errors, path, f"unknown READY release scope: {release_scope_digest}")
-        elif release_scope.get("spec_snapshot_digest") != snapshot_digest:
-            error(errors, path, "release scope and task snapshot digests differ")
+        selected_scope = scopes.get(scope_digest)
+        if selected_scope is None:
+            error(errors, path, f"unknown READY {scope_kind} scope: {scope_digest}")
+        else:
+            expected_kind = "bootstrap-scope" if scope_kind == "BOOTSTRAP" else "release-scope"
+            if selected_scope.get("kind") != expected_kind:
+                error(errors, path, f"scope_kind {scope_kind} differs from stored scope kind")
+            if selected_scope.get("spec_snapshot_digest") != snapshot_digest:
+                error(errors, path, "scope and task snapshot digests differ")
     campaign_branch = immutable.get("campaign_branch")
     if not valid_git_branch(campaign_branch, "campaign/"):
         error(errors, path, "campaign_branch must be a valid Git branch starting with campaign/")
@@ -1687,7 +1832,7 @@ def validate_task(
         "requirement_ids": re.compile(r"^(?:WAL|SRV|INC|GOV|DAT|SEC|SUP|OPS)-[0-9]{3}$"),
         "acceptance_ids": ACCEPTANCE_ID_RE,
         "contract_ids": CONTRACT_ID_RE,
-        "obligation_ids": re.compile(r"^[A-Z_]+:.+$"),
+        "obligation_ids": re.compile(r"^(?:BOOT-[0-9]{3}|[A-Z_]+:.+)$"),
         "control_ids": CONTROL_ID_RE,
         "whole_release_gate_ids": DOD_ID_RE,
         "enforced_disabled_capability_ids": CAPABILITY_ID_RE,
@@ -1698,7 +1843,7 @@ def validate_task(
     }
     valid_arrays: dict[str, list[str]] = {}
     for key in (
-        "obligation_ids", "requirement_ids", "acceptance_ids", "contract_ids",
+        "obligation_ids", "referenced_ids", "requirement_ids", "acceptance_ids", "contract_ids",
         "control_ids", "whole_release_gate_ids",
         "enforced_disabled_capability_ids", "applicable_dor_ids",
         "applicable_dod_ids", "depends_on", "inputs", "outputs",
@@ -1720,10 +1865,10 @@ def validate_task(
     if not valid_arrays["obligation_ids"]:
         error(errors, path, "obligation_ids must be non-empty")
     assigned_obligations: list[dict] = []
-    if release_scope is not None:
+    if selected_scope is not None:
         obligations_by_id = {
             row["id"]: row
-            for row in release_scope.get("obligations", [])
+            for row in selected_scope.get("obligations", [])
             if isinstance(row, dict) and isinstance(row.get("id"), str)
         }
         for obligation_id in valid_arrays["obligation_ids"]:
@@ -1733,10 +1878,24 @@ def validate_task(
             else:
                 assigned_obligations.append(obligation)
     assigned_kinds = {row.get("kind") for row in assigned_obligations}
-    if "IMPLEMENT_CONTROL" in assigned_kinds and not valid_arrays["requirement_ids"]:
+    if scope_kind == "RELEASE" and "IMPLEMENT_CONTROL" in assigned_kinds and not valid_arrays["requirement_ids"]:
         error(errors, path, "IMPLEMENT_CONTROL obligations require non-empty requirement_ids")
-    if assigned_kinds & {"VERIFY_ACCEPTANCE", "ENFORCE_DISABLED"} and not valid_arrays["acceptance_ids"]:
+    if scope_kind == "RELEASE" and assigned_kinds & {"VERIFY_ACCEPTANCE", "ENFORCE_DISABLED"} and not valid_arrays["acceptance_ids"]:
         error(errors, path, "acceptance obligations require non-empty acceptance_ids")
+    if scope_kind == "RELEASE" and valid_arrays["referenced_ids"]:
+        error(errors, path, "RELEASE task referenced_ids must be empty; release semantics come from obligation fields")
+    if scope_kind == "BOOTSTRAP":
+        authority_fields = (
+            "whole_release_gate_ids", "enforced_disabled_capability_ids",
+        )
+        populated = [key for key in authority_fields if valid_arrays[key]]
+        if populated:
+            error(
+                errors,
+                path,
+                "BOOTSTRAP task must leave release-authority fields empty: "
+                + ", ".join(populated),
+            )
     if snapshot is not None:
         catalogs = snapshot["catalogs"]
         acceptance_catalog = catalogs["acceptance_criteria"]
@@ -1774,19 +1933,54 @@ def validate_task(
             for item in immutable.get(key, []) if isinstance(immutable.get(key), list) else []:
                 if item not in known[key]:
                     error(errors, path, f"{key} references unknown snapshot id {item}")
+        if scope_kind == "BOOTSTRAP":
+            sources = snapshot.get("sources")
+            source_ids = set(sources) if isinstance(sources, dict) else set()
+            for item in valid_arrays["referenced_ids"]:
+                if item not in source_ids:
+                    error(errors, path, f"referenced_ids references unknown snapshot source {item}")
         component_rows = snapshot_catalog_rows(snapshot, "components")
         if component_id not in component_rows:
             error(errors, path, f"component_id references unknown snapshot id {component_id}")
         expected_dor_ids = snapshot_gate_ids(snapshot, "definition_of_ready")
         expected_dod_ids = snapshot_gate_ids(snapshot, "definition_of_done")
-        if valid_arrays["applicable_dor_ids"] != expected_dor_ids:
-            error(errors, path, "applicable_dor_ids must exactly equal the snapshot Definition of Ready catalog")
+        applicable_dor_ids = valid_arrays["applicable_dor_ids"]
+        if not applicable_dor_ids or not set(applicable_dor_ids).issubset(expected_dor_ids):
+            error(errors, path, "applicable_dor_ids must be a non-empty subset of the snapshot Definition of Ready catalog")
+        missing_safety_dor = sorted({"DOR-011", "DOR-012"} - set(applicable_dor_ids))
+        if missing_safety_dor:
+            error(errors, path, "applicable_dor_ids must include mandatory safety gates: " + ", ".join(missing_safety_dor))
+        conditional_dor_ids: set[str] = set()
+        if valid_arrays["depends_on"]:
+            conditional_dor_ids.add("DOR-005")
+        if any(item.startswith("baseline/") for item in valid_arrays["inputs"]):
+            conditional_dor_ids.add("DOR-009")
+        decision_bindings = set(valid_arrays["blocking_decisions"])
+        for obligation in assigned_obligations:
+            for key in ("decision_ids", "referenced_ids"):
+                values = obligation.get(key)
+                if isinstance(values, list):
+                    decision_bindings.update(
+                        item
+                        for item in values
+                        if isinstance(item, str) and item.startswith(("Q-", "DEC-"))
+                    )
+        if decision_bindings:
+            conditional_dor_ids.add("DOR-010")
+        missing_conditional_dor = sorted(conditional_dor_ids - set(applicable_dor_ids))
+        if missing_conditional_dor:
+            error(
+                errors,
+                path,
+                "applicable_dor_ids omits conditionally mandatory gates: "
+                + ", ".join(missing_conditional_dor),
+            )
         if valid_arrays["applicable_dod_ids"] != expected_dod_ids:
             error(errors, path, "applicable_dod_ids must exactly equal the snapshot Definition of Done catalog")
-        if release_scope is not None:
+        if scope_kind == "RELEASE" and selected_scope is not None:
             dispositions = {
                 row.get("capability_id"): row.get("disposition")
-                for row in release_scope.get("capability_dispositions", [])
+                for row in selected_scope.get("capability_dispositions", [])
                 if isinstance(row, dict)
             }
             for capability_id in valid_arrays["enforced_disabled_capability_ids"]:
@@ -1828,7 +2022,8 @@ def validate_task(
             if scopes_may_overlap(owned, forbidden):
                 error(errors, path, f"owned path {owned!r} overlaps forbidden path {forbidden!r}")
     digest_value = immutable.get("task_contract_digest")
-    # v3 binds the campaign branch and excludes only the digest itself plus the
+    # v4 binds the campaign branch and generic scope tuple, and excludes only
+    # the digest itself plus the
     # circular run-manifest binding.  The normalized Markdown body is frozen.
     immutable_material = {
         k: v
@@ -1848,8 +2043,6 @@ def validate_task(
         error(errors, path, f"invalid task state: {state_value!r}")
     if state in TASK_STATES and state not in R0_ALLOWED_TASK_STATES:
         error(errors, path, f"R0 activation is locked; task state {state} is not permitted")
-    if state == "READY" and immutable.get("blocking_decisions"):
-        error(errors, path, "READY task must not contain blocking_decisions")
     attempt = execution.get("attempt")
     max_attempts = immutable.get("max_attempts")
     if type(attempt) is not int or attempt < 0:
@@ -1897,6 +2090,12 @@ def validate_task(
     for key in optional_strings:
         if execution.get(key) is not None and not isinstance(execution.get(key), str):
             error(errors, path, f"execution.{key} must be a string or null")
+    readiness_record_digest = execution.get("readiness_record_digest")
+    if (
+        not isinstance(readiness_record_digest, str)
+        or not DIGEST_RE.fullmatch(readiness_record_digest)
+    ):
+        error(errors, path, "execution.readiness_record_digest must be a sha256 digest")
     review_verdict = execution.get("review_verdict")
     if review_verdict is not None and (
         not isinstance(review_verdict, str)
@@ -2004,6 +2203,7 @@ def validate_run(
     snapshots: dict[str, dict],
     scopes: dict[str, dict],
     errors: list[str],
+    readiness_records: dict[str, dict] | None = None,
 ) -> dict | None:
     initial_error_count = len(errors)
     validate_schema_instance(
@@ -2013,8 +2213,8 @@ def validate_run(
         errors,
     )
     required_keys(errors, path, value, {"schema_version", "kind", "manifest", "execution"})
-    if value.get("schema_version") != 3 or value.get("kind") != "run":
-        error(errors, path, "expected schema_version 3 and kind run")
+    if value.get("schema_version") != 4 or value.get("kind") != "run":
+        error(errors, path, "expected schema_version 4 and kind run")
     manifest = value.get("manifest")
     execution = value.get("execution")
     if not isinstance(manifest, dict) or not isinstance(execution, dict):
@@ -2035,34 +2235,41 @@ def validate_run(
     if not valid_git_branch(manifest.get("campaign_branch"), "campaign/"):
         error(errors, path, "campaign_branch must be a valid Git branch starting with campaign/")
     scope_kind = manifest.get("scope_kind")
-    if scope_kind != "RELEASE":
-        error(errors, path, "scope_kind must be RELEASE in run schema v3")
+    if scope_kind not in {"BOOTSTRAP", "RELEASE"}:
+        error(errors, path, "scope_kind must be BOOTSTRAP or RELEASE")
     release_profile_id = manifest.get("release_profile_id")
-    if not isinstance(release_profile_id, str) or not RELEASE_PROFILE_ID_RE.fullmatch(release_profile_id):
-        error(errors, path, "release_profile_id is invalid")
+    if scope_kind == "RELEASE":
+        if not isinstance(release_profile_id, str) or not RELEASE_PROFILE_ID_RE.fullmatch(release_profile_id):
+            error(errors, path, "RELEASE run requires a valid release_profile_id")
+    elif release_profile_id is not None:
+        error(errors, path, "BOOTSTRAP run requires release_profile_id null")
     snapshot_digest = manifest.get("spec_snapshot_digest")
     if not isinstance(snapshot_digest, str) or not DIGEST_RE.fullmatch(snapshot_digest):
         error(errors, path, "spec_snapshot_digest must be a sha256 digest")
     elif snapshot_digest not in snapshots:
         error(errors, path, f"unknown spec snapshot: {snapshot_digest}")
-    release_scope_digest = manifest.get("release_scope_digest")
-    if not isinstance(release_scope_digest, str) or not DIGEST_RE.fullmatch(release_scope_digest):
-        error(errors, path, "release_scope_digest must be a sha256 digest")
-        release_scope = None
+    scope_digest = manifest.get("scope_digest")
+    if not isinstance(scope_digest, str) or not DIGEST_RE.fullmatch(scope_digest):
+        error(errors, path, "scope_digest must be a sha256 digest")
+        selected_scope = None
     else:
-        release_scope = scopes.get(release_scope_digest)
-        if release_scope is None:
-            error(errors, path, f"unknown READY release scope: {release_scope_digest}")
+        selected_scope = scopes.get(scope_digest)
+        if selected_scope is None:
+            error(errors, path, f"unknown READY {scope_kind} scope: {scope_digest}")
         else:
-            if release_scope.get("spec_snapshot_digest") != snapshot_digest:
-                error(errors, path, "run and release scope snapshot digests differ")
-            if release_scope.get("release_profile_id") != release_profile_id:
+            expected_scope_kind = "bootstrap-scope" if scope_kind == "BOOTSTRAP" else "release-scope"
+            if selected_scope.get("kind") != expected_scope_kind:
+                error(errors, path, f"scope_kind {scope_kind} differs from stored scope kind")
+            if selected_scope.get("spec_snapshot_digest") != snapshot_digest:
+                error(errors, path, "run and scope snapshot digests differ")
+            if scope_kind == "RELEASE" and selected_scope.get("release_profile_id") != release_profile_id:
                 error(errors, path, "run and release scope profile ids differ")
     coverage_digest = manifest.get("coverage_digest")
     if not isinstance(coverage_digest, str) or not DIGEST_RE.fullmatch(coverage_digest):
         error(errors, path, "coverage_digest must be a sha256 digest")
     task_ids = manifest.get("task_ids")
     digest_map = manifest.get("task_contract_digests")
+    readiness_digest_map = manifest.get("readiness_record_digests")
     valid_task_ids = (
         isinstance(task_ids, list)
         and all(isinstance(item, str) and TASK_ID_RE.fullmatch(item) for item in task_ids)
@@ -2078,6 +2285,16 @@ def validate_run(
         for task_digest in digest_map.values()
     ):
         error(errors, path, "task_contract_digests values must be sha256 digests")
+    if not isinstance(readiness_digest_map, dict) or set(readiness_digest_map) != set(task_ids):
+        error(errors, path, "readiness_record_digests must exactly cover task_ids")
+        readiness_digest_map = {}
+    elif any(
+        not isinstance(readiness_digest, str) or not DIGEST_RE.fullmatch(readiness_digest)
+        for readiness_digest in readiness_digest_map.values()
+    ):
+        error(errors, path, "readiness_record_digests values must be sha256 digests")
+    elif len(set(readiness_digest_map.values())) != len(readiness_digest_map):
+        error(errors, path, "readiness_record_digests must be unique per task")
     manifest_task_ids = set(task_ids)
     for task_id in task_ids:
         task = tasks.get(task_id)
@@ -2087,13 +2304,22 @@ def validate_run(
         immutable = task["immutable"]
         for key in (
             "run_id", "campaign_branch", "manifest_digest", "spec_snapshot_digest",
-            "release_scope_digest",
+            "scope_kind", "scope_digest",
         ):
             expected = run_id if key == "run_id" else manifest.get(key)
             if immutable.get(key) != expected:
                 error(errors, BACKLOG / "tasks" / f"{task_id}.md", f"{key} differs from run")
         if digest_map.get(task_id) != immutable.get("task_contract_digest"):
             error(errors, path, f"task digest mismatch for {task_id}")
+        task_readiness_digest = task.get("execution", {}).get("readiness_record_digest")
+        if readiness_digest_map.get(task_id) != task_readiness_digest:
+            error(errors, path, f"readiness record digest mismatch for {task_id}")
+        if (
+            readiness_records is not None
+            and isinstance(task_readiness_digest, str)
+            and task_readiness_digest not in readiness_records
+        ):
+            error(errors, path, f"missing exact readiness record for {task_id}: {task_readiness_digest}")
         dependencies = immutable.get("depends_on", [])
         if isinstance(dependencies, list):
             outside = sorted(
@@ -2110,25 +2336,36 @@ def validate_run(
         task_state = task.get("execution", {}).get("state")
         if isinstance(task_state, str) and task_state in TASK_STATES and task_state not in R0_ALLOWED_TASK_STATES:
             error(errors, BACKLOG / "tasks" / f"{task_id}.md", f"task state {task_state} is locked in R0")
-        if task_state == "READY":
-            incomplete = [
-                dependency
-                for dependency in immutable.get("depends_on", [])
-                if tasks.get(dependency, {}).get("execution", {}).get("state") != "DONE"
-            ]
-            if incomplete:
-                error(errors, BACKLOG / "tasks" / f"{task_id}.md", f"READY task has non-DONE dependencies: {', '.join(incomplete)}")
-    if release_scope is not None and task_ids:
+    if selected_scope is not None and task_ids:
         exact_tasks = {
             task_id: tasks[task_id]
             for task_id in task_ids
             if task_id in tasks
         }
-        coverage_report = scope_coverage.validate_scope_coverage(
-            release_scope,
-            exact_tasks,
-            expected_run_id=run_id if isinstance(run_id, str) else None,
-        )
+        if scope_kind == "BOOTSTRAP":
+            coverage_report = bootstrap_coverage.validate_bootstrap_coverage(
+                selected_scope,
+                exact_tasks,
+                expected_run_id=run_id if isinstance(run_id, str) else None,
+            )
+        else:
+            # The release coverage oracle predates the generic schema-v4 tuple.
+            # Feed it a compatibility view without changing the frozen tasks.
+            release_tasks = {
+                task_id: {
+                    **task,
+                    "immutable": {
+                        **task["immutable"],
+                        "release_scope_digest": task["immutable"].get("scope_digest"),
+                    },
+                }
+                for task_id, task in exact_tasks.items()
+            }
+            coverage_report = scope_coverage.validate_scope_coverage(
+                selected_scope,
+                release_tasks,
+                expected_run_id=run_id if isinstance(run_id, str) else None,
+            )
         if coverage_report.get("task_ids") != sorted(task_ids):
             error(errors, path, "coverage task set does not exactly equal manifest task_ids")
         if coverage_report.get("status") != "READY":
@@ -2155,6 +2392,44 @@ def validate_run(
                 error(errors, path, "scope coverage report is not READY")
         elif coverage_report.get("coverage_digest") != coverage_digest:
             error(errors, path, "coverage_digest does not match exact READY scope coverage")
+        if readiness_records is not None and snapshot_digest in snapshots:
+            for task_id, task in sorted(exact_tasks.items()):
+                readiness_digest = task.get("execution", {}).get("readiness_record_digest")
+                record = (
+                    readiness_records.get(readiness_digest)
+                    if isinstance(readiness_digest, str)
+                    else None
+                )
+                if record is None:
+                    continue
+                report = readiness.evaluate_readiness(
+                    task,
+                    snapshots[snapshot_digest],
+                    selected_scope,
+                    record,
+                    peer_tasks=[
+                        peer
+                        for peer_id, peer in sorted(exact_tasks.items())
+                        if peer_id != task_id
+                    ],
+                )
+                if report.get("status") != "PASS" or report.get("readiness_valid") is not True:
+                    findings = report.get("findings")
+                    if isinstance(findings, list):
+                        for finding in findings:
+                            if not isinstance(finding, dict):
+                                continue
+                            code = finding.get("code", "READINESS_INVALID")
+                            detail = finding.get("detail", "readiness replay failed")
+                            gate_id = finding.get("gate_id")
+                            suffix = f" gate={gate_id}" if isinstance(gate_id, str) else ""
+                            error(
+                                errors,
+                                path,
+                                f"readiness {task_id} {code}: {detail}{suffix}",
+                            )
+                    else:
+                        error(errors, path, f"readiness replay failed for {task_id}")
     validate_manifest_scopes(task_ids, tasks, errors)
     state_value = execution.get("state")
     state = state_value if isinstance(state_value, str) else ""
@@ -2187,6 +2462,29 @@ def validate_run(
     for key in ("environment_qualification_digest", "runtime_selection_digest"):
         if not isinstance(manifest.get(key), str) or not DIGEST_RE.fullmatch(manifest[key]):
             error(errors, path, f"{key} must be a sha256 digest")
+    environment_bindings = {
+        "environment_qualification_digest": AUTOMATION / "environment/qualification.json",
+        "runtime_selection_digest": AUTOMATION / "environment/runtime-selection.json",
+    }
+    for key, environment_path in environment_bindings.items():
+        environment_value = load_json(environment_path, errors)
+        if environment_value is None:
+            continue
+        expected_environment_digest = checked_canonical_digest(
+            environment_value,
+            errors,
+            environment_path,
+            key,
+        )
+        if (
+            expected_environment_digest is not None
+            and manifest.get(key) != expected_environment_digest
+        ):
+            error(
+                errors,
+                path,
+                f"{key} does not match canonical {environment_path.name}",
+            )
     for key in ("generation", "max_parallelism", "max_attempts_total", "max_wall_time_minutes"):
         value_for_key = manifest.get(key)
         if type(value_for_key) is not int or value_for_key < 1:
@@ -2232,7 +2530,13 @@ def validate_run(
 
 def validate_backlog(errors: list[str]) -> tuple[int, int, int, int, int]:
     snapshots = load_spec_snapshots(errors)
-    scopes = load_release_scopes(snapshots, errors)
+    readiness_records = load_readiness_records(errors)
+    release_scopes = load_release_scopes(snapshots, errors)
+    bootstrap_scopes = load_bootstrap_scopes(snapshots, errors)
+    duplicate_scope_digests = set(release_scopes) & set(bootstrap_scopes)
+    for digest in sorted(duplicate_scope_digests):
+        error(errors, "backlog", f"scope digest is ambiguous across kinds: {digest}")
+    scopes = {**release_scopes, **bootstrap_scopes}
     tasks: dict[str, dict] = {}
     for path in sorted((BACKLOG / "tasks").glob("*.md")):
         loaded = load_json_front_matter(path, errors)
@@ -2255,7 +2559,15 @@ def validate_backlog(errors: list[str]) -> tuple[int, int, int, int, int]:
         loaded = load_json_front_matter(path, errors)
         if loaded is None:
             continue
-        value = validate_run(path, loaded[0], tasks, snapshots, scopes, errors)
+        value = validate_run(
+            path,
+            loaded[0],
+            tasks,
+            snapshots,
+            scopes,
+            errors,
+            readiness_records=readiness_records,
+        )
         if value is not None:
             run_id = value["manifest"].get("run_id")
             if run_id in runs:
@@ -2357,7 +2669,7 @@ def main() -> int:
     status = "no active campaign" if active == 0 else "one active campaign"
     print(
         f"Validated automation: {len(roles)} roles, {len(SKILL_NAMES)} skills, "
-        f"{snapshots} spec snapshots, {scopes} READY release scopes, {records} records, "
+        f"{snapshots} spec snapshots, {scopes} READY scopes, {records} records, "
         f"{tasks} tasks, {runs} runs; {status}."
     )
     return 0

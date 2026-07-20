@@ -9,6 +9,7 @@ from functools import lru_cache
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -141,10 +142,52 @@ class GitReader:
         self.root = root
 
     def _git_bytes(self, *args: str) -> bytes:
+        # The snapshot must reflect this repository's stored object graph, not
+        # caller-supplied config, repository redirects, or replacement refs.
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("GIT_CONFIG_")
+            and key
+            not in {
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_COMMON_DIR",
+                "GIT_CONFIG",
+                "GIT_CEILING_DIRECTORIES",
+                "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+                "GIT_DIR",
+                "GIT_EXEC_PATH",
+                "GIT_GLOB_PATHSPECS",
+                "GIT_GRAFT_FILE",
+                "GIT_ICASE_PATHSPECS",
+                "GIT_INDEX_FILE",
+                "GIT_LITERAL_PATHSPECS",
+                "GIT_NAMESPACE",
+                "GIT_NOGLOB_PATHSPECS",
+                "GIT_OBJECT_DIRECTORY",
+                "GIT_PREFIX",
+                "GIT_REPLACE_REF_BASE",
+                "GIT_SHALLOW_FILE",
+                "GIT_WORK_TREE",
+            }
+        }
+        environment.update(
+            {
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_GRAFT_FILE": os.devnull,
+                "GIT_LITERAL_PATHSPECS": "1",
+                "GIT_NO_REPLACE_OBJECTS": "1",
+                "GIT_OPTIONAL_LOCKS": "0",
+                "LC_ALL": "C",
+                "LANG": "C",
+            }
+        )
         result = subprocess.run(
             ["git", "-C", str(self.root), *args],
             check=False,
             capture_output=True,
+            env=environment,
         )
         if result.returncode:
             detail = (result.stderr or result.stdout).decode("utf-8", errors="replace").strip()

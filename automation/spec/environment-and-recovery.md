@@ -28,7 +28,8 @@ The checkout/worktrees live on a persistent mount. Every unattended transition
 is pushed to the remote campaign branch before its next external effect. Small
 authoritative verdicts are committed; large evidence is either reproducibly
 regenerable from the exact commit or stored immutably off-container with a
-digest.
+digest. Lifecycle facts are reconstructed from those canonical records and
+qualified-runner outputs; arbitrary caller JSON is diagnostic input only.
 
 ## Restart
 

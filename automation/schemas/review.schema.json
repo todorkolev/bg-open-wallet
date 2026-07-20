@@ -1,20 +1,55 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://bg-open-wallet.example/schemas/automation/review.schema.json",
+  "title": "Independent candidate review",
+  "$comment": "Schema v2 binds the reviewer verdict to the exact current attempt, base and candidate. Semantic Git and evidence replay is performed by automation/validators/execution_facts.py.",
   "type": "object",
-  "required": ["schema_version", "run_id", "task_id", "attempt_id", "candidate_commit", "reviewer_role", "verdict", "findings", "verification", "evidence"],
+  "required": ["schema_version", "run_id", "task_id", "attempt", "attempt_id", "task_contract_digest", "spec_snapshot_digest", "scope_kind", "scope_digest", "base_commit", "candidate_commit", "reviewer_role", "verdict", "findings", "verification", "evidence", "reviewed_at"],
   "properties": {
-    "$schema": {"type": "string"},
-    "schema_version": {"const": 1},
-    "run_id": {"type": "string"},
-    "task_id": {"type": "string"},
-    "attempt_id": {"type": "string"},
-    "candidate_commit": {"type": "string"},
+    "$schema": {"type": "string", "minLength": 1},
+    "schema_version": {"const": 2},
+    "run_id": {"type": "string", "pattern": "^BGOW-RUN-[0-9]{3,}$"},
+    "task_id": {"type": "string", "pattern": "^BGOW-[0-9]{3,}$"},
+    "attempt": {"type": "integer", "minimum": 1},
+    "attempt_id": {"type": "string", "pattern": "^BGOW-RUN-[0-9]{3,}/BGOW-[0-9]{3,}/[1-9][0-9]*$"},
+    "task_contract_digest": {"$ref": "#/$defs/digest"},
+    "spec_snapshot_digest": {"$ref": "#/$defs/digest"},
+    "scope_kind": {"enum": ["BOOTSTRAP", "RELEASE"]},
+    "scope_digest": {"$ref": "#/$defs/digest"},
+    "base_commit": {"$ref": "#/$defs/commit"},
+    "candidate_commit": {"$ref": "#/$defs/commit"},
     "reviewer_role": {"enum": ["reviewer", "security-reviewer"]},
     "verdict": {"enum": ["PASS", "REWORK", "BLOCKED"]},
-    "findings": {"type": "array", "items": {"type": "object"}},
-    "verification": {"type": "array", "items": {"type": "object"}},
-    "evidence": {"type": "array", "items": {"type": "string"}}
+    "findings": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/finding"}},
+    "verification": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/verification"}},
+    "evidence": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/evidenceId"}},
+    "reviewed_at": {"$ref": "#/$defs/timestamp"}
+  },
+  "$defs": {
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "evidenceId": {"type": "string", "pattern": "^BGOW-EVIDENCE-[0-9]{3,}$"},
+    "timestamp": {"type": "string", "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]{1,9})?Z$"},
+    "verification": {
+      "type": "object",
+      "required": ["command", "exit_code", "evidence_record_id"],
+      "properties": {
+        "command": {"type": "string", "minLength": 1},
+        "exit_code": {"type": "integer"},
+        "evidence_record_id": {"$ref": "#/$defs/evidenceId"}
+      },
+      "additionalProperties": false
+    },
+    "finding": {
+      "type": "object",
+      "required": ["finding_id", "severity", "message"],
+      "properties": {
+        "finding_id": {"type": "string", "pattern": "^FINDING-[0-9]{3,}$"},
+        "severity": {"enum": ["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"]},
+        "message": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    }
   },
   "additionalProperties": false
 }

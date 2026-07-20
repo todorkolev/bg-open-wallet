@@ -1,13 +1,26 @@
 {
   "$schema": "../schemas/review.schema.json",
-  "schema_version": 1,
+  "schema_version": 2,
   "run_id": "BGOW-RUN-001",
   "task_id": "BGOW-001",
+  "attempt": 1,
   "attempt_id": "BGOW-RUN-001/BGOW-001/1",
+  "task_contract_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "spec_snapshot_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "scope_kind": "BOOTSTRAP",
+  "scope_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "base_commit": "0000000000000000000000000000000000000000",
   "candidate_commit": "0000000000000000000000000000000000000000",
   "reviewer_role": "reviewer",
-  "verdict": "REWORK",
+  "verdict": "PASS",
   "findings": [],
-  "verification": [],
-  "evidence": []
+  "verification": [
+    {
+      "command": "make verify",
+      "exit_code": 0,
+      "evidence_record_id": "BGOW-EVIDENCE-002"
+    }
+  ],
+  "evidence": ["BGOW-EVIDENCE-002"],
+  "reviewed_at": "2026-01-01T00:02:00Z"
 }

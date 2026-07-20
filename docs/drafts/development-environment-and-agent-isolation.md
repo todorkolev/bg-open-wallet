@@ -8,7 +8,7 @@
 > **Статус:** MATERIALIZED AS R0 CANDIDATE — GOVERNANCE ADOPTION PENDING;
 > design history and rationale only
 >
-> **Версия:** 0.5
+> **Версия:** 0.7
 >
 > **Snapshot:** 20.07.2026 г.
 >
@@ -40,9 +40,11 @@ Practical baseline-ът е:
    Markdown task/run state и campaign branch;
 5. worker и reviewer agents са bounded local sessions/processes в отделни Git
    worktrees и branches в същия container;
-6. frozen system input е content-addressed `backlog/snapshots/*.json`, а task и
-   run state са само `backlog/tasks/*.md`, `backlog/runs/*.md` и Git facts;
-   няма GitHub Issues, database или external scheduler;
+6. frozen system input е content-addressed `backlog/snapshots/*.json` плюс
+   reviewed BOOTSTRAP/RELEASE scope;
+   readiness/result/review/evidence/task-DoD-gate records,
+   task/run Markdown и Git facts са единственото campaign state; няма GitHub
+   Issues, database или external scheduler;
 7. deterministic validators и clean-worktree replay проверяват exact candidate
    commits преди manager integration;
 8. предпочитано native agent/container lifecycle, а при липса на такава
@@ -102,8 +104,11 @@ liveness/backoff, без queue, leases или task state. Отложените �
 backlog/tasks/*.md       task contract + current durable state
 backlog/runs/*.md        immutable manifest section + mutable run state
 backlog/snapshots/*.json immutable system-spec input, addressed by digest
+backlog/scopes/*.json    immutable READY RELEASE scope
+backlog/bootstrap-plans/*.json   immutable reviewed preparation plan
+backlog/bootstrap-scopes/*.json  immutable READY BOOTSTRAP scope
+backlog/records/*        readiness/result/review/evidence/task-DoD-gate records
 Git commits/branches     candidate и integration facts
-evidence refs/digests    durable или reproducibly regenerable резултати
 ```
 
 Всеки run файл записва exact `campaign_branch`. Immutable section-ът съдържа
@@ -159,7 +164,7 @@ flowchart TB
             OP["Human/operator\nSSH + emergency stop"]
             M["Codex/Claude manager\nsole authorized state/campaign writer"]
             FS["Persistent workspace\nrepo + worktrees + cache + evidence"]
-            MD["Markdown task/run state\nGit history"]
+            MD["Markdown tasks/runs + records\nfrozen scopes + Git history"]
             W1["Worker A\nworktree + branch"]
             W2["Worker B\nworktree + branch"]
             R["Independent reviewer session\nclean worktree + validators"]
@@ -538,10 +543,14 @@ runners дори когато local clean replay е зелен.
 | Clean replay | Reviewer възпроизвежда exact candidate от fresh worktree | Task не става `DONE` |
 | Platform runners | macOS/device/Rocky runners са налични за съответния claim | Само непокритите platform claims остават `BLOCKED` |
 
-Qualification workload-ът включва representative real contract, JVM,
-Android, web, Go, integration-fixture и security tasks според реалния scope,
-плюс multi-worktree concurrency и deliberate restart/recovery scenarios. Малък
-hello-world smoke test не е достатъчен.
+Първият P0 qualification workload е ограничен до 5–10 малки durable-package
+задачи в `PKG-CONTRACTS`, `PKG-TESTKIT` и `PKG-POLICY`, със synthetic fixtures
+и deliberate interruption/stale/overlap/evidence failure scenarios. Приетите
+contracts, fixtures, validators и tests остават; branches, worktrees, sessions,
+injected failures и generated data са disposable. Representative JVM,
+Android, web, Go, multi-worktree и restart/recovery workloads се добавят при
+по-късните приложими qualification levels. Hello-world smoke test сам по себе
+си не е достатъчен за никое ниво.
 
 ## 15. Platform-specific runners
 
@@ -609,7 +618,7 @@ reproducibility, intervention, retry, cost и elapsed-time резултати. R
 | `DEV-ENV-01` | Какъв exact persistence/restart/host-recovery contract дава provider-ът? | Multi-day recovery |
 | `DEV-ENV-02` | Кои pinned container image, UID/capabilities, resource limits и toolchains използваме? | Environment activation |
 | `DEV-ENV-03` | Codex или Claude е manager runtime-ът и как се pin-ват client/model/invocation rules? | Agent activation |
-| `DEV-ENV-04` | Какви са exact Markdown task/run schemas, manager-only transitions и local lock semantics? | Operational state |
+| `DEV-ENV-04` | Schema v4 и read-only transition validators са материализирани; как се имплементират manager-only mutation, local lock, dispatch и recovery? | Operational state |
 | `DEV-ENV-05` | Какви са max parallelism, owned-path и cleanup budgets? | Parallel workers |
 | `DEV-ENV-06` | Кога се push-ват checkpoints и използваме ли remote CI/един final PR? | Off-container recovery/publication |
 | `DEV-ENV-07` | Какви model/Git credentials, endpoints, retention, DPA, cost и kill-switch правила важат? | Agent/model access |

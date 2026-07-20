@@ -246,6 +246,24 @@ class ScopeCoverageTests(unittest.TestCase):
         self.assertEqual(first["uncovered_obligation_ids"], [])
         self.assertEqual(len(first["assignments"]), len(scope["obligations"]))
 
+    def test_coverage_is_invariant_across_mutable_task_states(self) -> None:
+        scope = valid_scope()
+        expected = coverage.validate_scope_coverage(
+            scope, valid_tasks(scope), expected_run_id="BGOW-RUN-001"
+        )
+        self.assertEqual(expected["status"], "READY")
+        for state in ("READY", "RUNNING", "VERIFYING", "REWORK", "BLOCKED", "DONE"):
+            with self.subTest(state=state):
+                tasks = valid_tasks(scope)
+                for item in tasks:
+                    item["execution"]["state"] = state
+                self.assertEqual(
+                    coverage.validate_scope_coverage(
+                        scope, tasks, expected_run_id="BGOW-RUN-001"
+                    ),
+                    expected,
+                )
+
     def test_missing_task_leaves_exact_residual_obligation(self) -> None:
         mutations = load("invalid/mutations.json")
         scope = valid_scope()

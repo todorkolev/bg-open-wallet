@@ -5,5 +5,5 @@
   "environment_ref": null,
   "qualified_at": null,
   "evidence": [],
-  "reason": "R0 scaffold only; provider, runtime, restart and recovery qualification has not run."
+  "reason": "Provider, runtime, restart and recovery qualification has not run; deterministic R0 control-plane tests are not environment qualification evidence."
 }

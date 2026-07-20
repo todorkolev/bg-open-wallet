@@ -4,6 +4,7 @@ import copy
 import csv
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -268,6 +269,44 @@ class SpecificationBridgeTests(unittest.TestCase):
             path.write_text(exporter.serialized_snapshot(snapshot), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "unknown revision|bad object"):
                 exporter.validate_snapshot_file(path, exporter.GitReader(exporter.ROOT))
+
+    def test_git_reader_ignores_replace_refs_for_pinned_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args: str) -> str:
+                result = subprocess.run(
+                    ["git", "-C", str(root), *args],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                return result.stdout
+
+            git("init", "--quiet")
+            git("config", "user.email", "spec-bridge@example.invalid")
+            git("config", "user.name", "Spec Bridge Test")
+            source = root / "source.md"
+            source.write_text("original\n", encoding="utf-8")
+            git("add", "source.md")
+            git("commit", "--quiet", "-m", "original")
+            original_commit = git("rev-parse", "HEAD").strip()
+
+            source.write_text("replacement\n", encoding="utf-8")
+            git("commit", "--quiet", "-am", "replacement")
+            replacement_commit = git("rev-parse", "HEAD").strip()
+            git("replace", original_commit, replacement_commit)
+
+            self.assertEqual(
+                git("show", f"{original_commit}:source.md"),
+                "replacement\n",
+            )
+            reader = exporter.GitReader(root)
+            reader.require_commit(original_commit)
+            self.assertEqual(
+                reader.read_text(original_commit, "source.md"),
+                "original\n",
+            )
 
     def test_quality_gate_ids_are_stable_and_explicit(self) -> None:
         gates = self.build()["quality_gates"]

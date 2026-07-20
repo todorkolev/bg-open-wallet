@@ -11,16 +11,20 @@ The current records are deliberately fail-closed:
 - [`runtime-selection.json`](runtime-selection.json) says no Codex/Claude
   manager runtime is selected;
 - [`activation-lock.json`](activation-lock.json) makes `VALIDATED`, `READY` and
-  every execution/acceptance state invalid until the missing controls are
-  reviewed;
+  every execution/acceptance state invalid until runtime qualification and an
+  operational activation/state-mutation path are reviewed;
 - [`provider-capabilities.example.json`](provider-capabilities.example.json)
   is a preflight template, not evidence.
 
-No `Containerfile`, toolchain lock or lifecycle executable is committed yet,
-because the base image, provider capabilities, resource limits, authentication
-and relaunch mechanism have not been measured/pinned. Adding plausible-looking
+Read-only readiness, Git/record, lifecycle/completion and exact
+activation-authorization validation now exist. A valid authorization report
+still cannot override the lock. No selected `Containerfile`, toolchain lock,
+trusted canonical-record fact composer, manager dispatcher/relauncher or
+state-transition writer is committed because
+the base image, provider capabilities, resource limits, authentication and
+recovery behavior have not been measured/pinned. Adding plausible-looking
 placeholders would create false assurance. Their reviewed, digest-pinned
-versions belong here after preflight.
+versions belong here after qualification.
 
 - [Preflight procedure](preflight/README.md)
 - [Lifecycle boundary](lifecycle/README.md)

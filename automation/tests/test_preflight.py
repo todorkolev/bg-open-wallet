@@ -22,11 +22,17 @@ SNAPSHOT_DIGEST = "sha256:" + "1" * 64
 SCOPE_DIGEST = "sha256:" + "2" * 64
 MANIFEST_DIGEST = "sha256:" + "3" * 64
 COVERAGE_DIGEST = "sha256:" + "4" * 64
+READINESS_DIGEST = "sha256:" + "c" * 64
+BOOTSTRAP_PLAN_DIGEST = "sha256:" + "d" * 64
+QUALIFICATION = {"schema_version": 1, "status": "UNQUALIFIED"}
+RUNTIME_SELECTION = {"schema_version": 1, "status": "UNSELECTED"}
+QUALIFICATION_DIGEST = preflight._canonical_digest(QUALIFICATION)
+RUNTIME_SELECTION_DIGEST = preflight._canonical_digest(RUNTIME_SELECTION)
 
 
 def run_record(*, state: str = "PLANNED") -> dict:
     return {
-        "schema_version": 3,
+        "schema_version": 4,
         "kind": "run",
         "manifest": {
             "run_id": RUN_ID,
@@ -36,9 +42,12 @@ def run_record(*, state: str = "PLANNED") -> dict:
             "scope_kind": "RELEASE",
             "release_profile_id": "PILOT",
             "spec_snapshot_digest": SNAPSHOT_DIGEST,
-            "release_scope_digest": SCOPE_DIGEST,
+            "scope_digest": SCOPE_DIGEST,
             "coverage_digest": COVERAGE_DIGEST,
+            "environment_qualification_digest": QUALIFICATION_DIGEST,
+            "runtime_selection_digest": RUNTIME_SELECTION_DIGEST,
             "task_ids": [TASK_ID],
+            "readiness_record_digests": {TASK_ID: READINESS_DIGEST},
         },
         "execution": {"state": state},
     }
@@ -50,6 +59,14 @@ def write_run(root: Path, value: dict) -> Path:
     path.write_text(
         "---\n" + json.dumps(value, sort_keys=True, indent=2) + "\n---\n\n# Test run\n",
         encoding="utf-8",
+    )
+    environment = root / "automation/environment"
+    environment.mkdir(parents=True, exist_ok=True)
+    (environment / "qualification.json").write_text(
+        json.dumps(QUALIFICATION, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    (environment / "runtime-selection.json").write_text(
+        json.dumps(RUNTIME_SELECTION, sort_keys=True) + "\n", encoding="utf-8"
     )
     return path
 
@@ -66,7 +83,36 @@ def write_artifacts(root: Path) -> None:
 def write_task(root: Path, *, task_id: str = TASK_ID) -> Path:
     path = root / "backlog/tasks" / f"{task_id}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"# {task_id} test task\n", encoding="utf-8")
+    path.write_text(
+        "---\n"
+        + json.dumps(
+            {
+                "kind": "task",
+                "execution": {"readiness_record_digest": READINESS_DIGEST},
+            },
+            sort_keys=True,
+            indent=2,
+        )
+        + f"\n---\n\n# {task_id} test task\n",
+        encoding="utf-8",
+    )
+    if task_id == TASK_ID:
+        record_path = root / "backlog/records" / (
+            READINESS_DIGEST.removeprefix("sha256:") + ".readiness.json"
+        )
+        record_path.parent.mkdir(parents=True, exist_ok=True)
+        record_path.write_text(
+            json.dumps(
+                {
+                    "kind": "readiness-assessment",
+                    "readiness_record_digest": READINESS_DIGEST,
+                    "task_id": TASK_ID,
+                },
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
     return path
 
 
@@ -142,27 +188,107 @@ class PreflightTests(unittest.TestCase):
                 )
             self.assertFalse(verifier_called)
 
-    def test_rejects_deferred_bootstrap_kind_before_any_check(self) -> None:
+    def test_replays_preparation_only_bootstrap_scope(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             value = run_record()
             value["manifest"]["scope_kind"] = "BOOTSTRAP"
+            value["manifest"]["release_profile_id"] = None
             write_run(root, value)
+            write_task(root)
+            snapshot = root / "backlog/snapshots" / ("1" * 64 + ".json")
+            scope = root / "backlog/bootstrap-scopes" / ("2" * 64 + ".json")
+            plan = root / "backlog/bootstrap-plans" / ("d" * 64 + ".json")
+            snapshot.parent.mkdir(parents=True)
+            scope.parent.mkdir(parents=True)
+            plan.parent.mkdir(parents=True)
+            snapshot.write_text('{"fixture":"snapshot"}\n', encoding="utf-8")
+            scope.write_text(
+                json.dumps(
+                    {
+                        "kind": "bootstrap-scope",
+                        "bootstrap_plan_digest": BOOTSTRAP_PLAN_DIGEST,
+                    },
+                    sort_keys=True,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            plan.write_text('{"fixture":"plan"}\n', encoding="utf-8")
             calls: list[str] = []
+
+            result = preflight.preflight_run(
+                RUN_ID,
+                root=root,
+                structural_check=lambda _: calls.append("structural"),
+                snapshot_verifier=lambda _path, _root: calls.append("snapshot") or {
+                    "snapshot_digest": SNAPSHOT_DIGEST
+                },
+                scope_verifier=lambda path, _root: calls.append("scope") or {
+                    "status": "READY",
+                    "scope_class": "PREPARATION_ONLY",
+                    "authorizes_release": False,
+                    "bootstrap_scope_digest": SCOPE_DIGEST,
+                    "spec_snapshot_digest": SNAPSHOT_DIGEST,
+                },
+            )
+
+            self.assertEqual(calls, ["structural", "snapshot", "scope"])
+            self.assertEqual(result["scope_kind"], "BOOTSTRAP")
+            self.assertIsNone(result["release_profile_id"])
+            self.assertFalse(result["activation_authorized"])
+
+    def test_rejects_bootstrap_plan_mutation_during_scope_replay(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            value = run_record()
+            value["manifest"]["scope_kind"] = "BOOTSTRAP"
+            value["manifest"]["release_profile_id"] = None
+            write_run(root, value)
+            write_task(root)
+            snapshot = root / "backlog/snapshots" / ("1" * 64 + ".json")
+            scope = root / "backlog/bootstrap-scopes" / ("2" * 64 + ".json")
+            plan = root / "backlog/bootstrap-plans" / ("d" * 64 + ".json")
+            snapshot.parent.mkdir(parents=True)
+            scope.parent.mkdir(parents=True)
+            plan.parent.mkdir(parents=True)
+            snapshot.write_text('{"fixture":"snapshot"}\n', encoding="utf-8")
+            scope.write_text(
+                json.dumps(
+                    {
+                        "kind": "bootstrap-scope",
+                        "bootstrap_plan_digest": BOOTSTRAP_PLAN_DIGEST,
+                    },
+                    sort_keys=True,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            plan.write_text('{"fixture":"plan"}\n', encoding="utf-8")
+
+            def mutate_plan(_: Path, __: Path) -> dict:
+                plan.write_text('{"changed":true}\n', encoding="utf-8")
+                return {
+                    "status": "READY",
+                    "scope_class": "PREPARATION_ONLY",
+                    "authorizes_release": False,
+                    "bootstrap_scope_digest": SCOPE_DIGEST,
+                    "spec_snapshot_digest": SNAPSHOT_DIGEST,
+                }
 
             with self.assertRaisesRegex(
                 preflight.PreflightError,
-                "scope_kind must be RELEASE in run schema v3",
+                "bootstrap plan changed while deterministic replay was in progress",
             ):
                 preflight.preflight_run(
                     RUN_ID,
                     root=root,
-                    structural_check=lambda _: calls.append("structural"),
-                    snapshot_verifier=lambda _path, _root: calls.append("snapshot") or {},
-                    scope_verifier=lambda _path, _root: calls.append("scope") or {},
+                    structural_check=lambda _: None,
+                    snapshot_verifier=lambda _path, _root: {
+                        "snapshot_digest": SNAPSHOT_DIGEST
+                    },
+                    scope_verifier=mutate_plan,
                 )
-
-            self.assertEqual(calls, [])
 
     def test_rejects_verified_snapshot_that_differs_from_run_tuple(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -286,6 +412,52 @@ class PreflightTests(unittest.TestCase):
                     scope_verifier=lambda _path, _root: {},
                 )
 
+    def test_rejects_readiness_record_mutation_during_structural_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            write_run(root, run_record())
+            write_task(root)
+            record_path = root / "backlog/records" / (
+                READINESS_DIGEST.removeprefix("sha256:") + ".readiness.json"
+            )
+
+            def mutate(_: Path) -> None:
+                record_path.write_text('{"changed":true}\n', encoding="utf-8")
+
+            with self.assertRaisesRegex(
+                preflight.PreflightError,
+                "readiness record .* changed while structural validation was in progress",
+            ):
+                preflight.preflight_run(
+                    RUN_ID,
+                    root=root,
+                    structural_check=mutate,
+                    snapshot_verifier=lambda _path, _root: {},
+                    scope_verifier=lambda _path, _root: {},
+                )
+
+    def test_rejects_environment_mutation_during_structural_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            write_run(root, run_record())
+            write_task(root)
+            environment_path = root / "automation/environment/qualification.json"
+
+            def mutate(_: Path) -> None:
+                environment_path.write_text('{"status":"forged"}\n', encoding="utf-8")
+
+            with self.assertRaisesRegex(
+                preflight.PreflightError,
+                "qualification.json changed while structural validation was in progress",
+            ):
+                preflight.preflight_run(
+                    RUN_ID,
+                    root=root,
+                    structural_check=mutate,
+                    snapshot_verifier=lambda _path, _root: {},
+                    scope_verifier=lambda _path, _root: {},
+                )
+
     def test_rejects_task_mutation_during_immutable_replay(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -331,7 +503,7 @@ class PreflightTests(unittest.TestCase):
 
             with self.assertRaisesRegex(
                 preflight.PreflightError,
-                "snapshot changed while release-scope replay was in progress",
+                "snapshot changed while release scope replay was in progress",
             ):
                 preflight.preflight_run(
                     RUN_ID,

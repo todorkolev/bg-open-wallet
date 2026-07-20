@@ -21,17 +21,29 @@ termination, stale results, overlapping paths, spec contradiction, Git/model
 outage, candidate recovery, clean replay and completion-oracle failure on every
 injected residual defect.
 
+The checked-in deterministic qualification corpus currently exercises those
+control-plane decisions over synthetic fact bundles, including rejection of a
+false `COMPLETE`. That proves the pure validators' expected behavior only. It
+does not exercise a real Codex/Claude process, container, worktree dispatcher,
+restart path, credential boundary or product toolchain and therefore earns no
+qualification level.
+
 ## Activation guard
 
 R0 files and empty backlog directories are safe to commit. Creating an
-`ACTIVATED` run requires a separate reviewed change containing a validated
-manifest, frozen task set, explicit human authorization, a selected/pinned
-agent runtime and evidence that the required qualification level is currently
-met. The current [`activation-lock.json`](../environment/activation-lock.json)
-also records that qualification execution, Git/ref/diff enforcement,
-result/review/evidence binding and the completion oracle are not implemented.
-The R0 validator therefore rejects every run state after `PLANNED` and every
-task state except `PLANNED`/`BLOCKED`, even if a status label is manually
-edited. Until the lock is removed by a reviewed
-implementation with failure-injection tests, `automation/bin/swarm validate`
-must report that there is no active run.
+`ACTIVATED` run requires a separate reviewed change containing a validated and
+pushed manifest, frozen task/readiness set, exact expiring human authorization,
+a selected/pinned agent runtime and current qualification evidence. Git
+ancestry/diff/path enforcement, result/review/evidence binding, readiness and
+completion evaluation now exist as read-only controls; they do not provide the
+missing trusted record/fact composition, manager mutation, dispatch/recovery
+runtime or measured end-to-end evidence.
+
+The current state remains `UNQUALIFIED`, `UNSELECTED` and `LOCKED`. The R0
+validator therefore rejects every run state after `PLANNED` and every task
+state except `PLANNED`/`BLOCKED`, even if a status label is manually edited.
+The first possible P0 evidence must come from a separately authorized,
+supervised run of 5–10 small durable-component tasks with declared injected
+failures, not from this synthetic corpus. Until that work and the activation
+implementation are reviewed, `automation/bin/swarm validate` must report that
+there is no active run.

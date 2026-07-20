@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "kind": "lifecycle-qualification-corpus",
+  "scenarios": [
+    {
+      "id": "QUAL-001-WORKER-INTERRUPTION",
+      "operation": "worker_interruption",
+      "expected": {
+        "status": "PASS",
+        "action": "RESUME_OR_RETRY_WORKER"
+      }
+    },
+    {
+      "id": "QUAL-002-MANAGER-INTERRUPTION",
+      "operation": "manager_interruption",
+      "expected": {
+        "status": "PASS",
+        "action": "RESUME_OR_RETRY_REVIEWER"
+      }
+    },
+    {
+      "id": "QUAL-003-STALE-RESULT",
+      "operation": "stale_result",
+      "expected": {
+        "status": "BLOCKED",
+        "code": "STALE_RESULT_REJECTED"
+      }
+    },
+    {
+      "id": "QUAL-004-ACTIVE-SCOPE-OVERLAP",
+      "operation": "active_scope_overlap",
+      "expected": {
+        "status": "BLOCKED",
+        "code": "ACTIVE_WRITE_SCOPE_OVERLAP"
+      }
+    },
+    {
+      "id": "QUAL-005-REVIEWER-REWORK",
+      "operation": "reviewer_rework",
+      "expected": {
+        "status": "PASS"
+      }
+    },
+    {
+      "id": "QUAL-006-MISSING-EVIDENCE",
+      "operation": "missing_evidence",
+      "expected": {
+        "status": "BLOCKED",
+        "code": "REQUIRED_EVIDENCE_MISSING"
+      }
+    },
+    {
+      "id": "QUAL-007-ATTEMPT-BUDGET-EXHAUSTION",
+      "operation": "attempt_budget_exhaustion",
+      "expected": {
+        "status": "BLOCKED",
+        "code": "RUN_ATTEMPT_BUDGET_EXHAUSTED"
+      }
+    },
+    {
+      "id": "QUAL-008-FALSE-COMPLETE",
+      "operation": "false_complete",
+      "expected": {
+        "status": "BLOCKED",
+        "codes": [
+          "OBLIGATION_CLOSURE_INCOMPLETE",
+          "RESIDUAL_SCOPE_PRESENT",
+          "WHOLE_SYSTEM_GATE_NOT_GREEN"
+        ]
+      }
+    }
+  ]
+}

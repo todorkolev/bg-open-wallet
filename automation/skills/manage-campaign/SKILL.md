@@ -17,12 +17,13 @@ exact proposed `PLANNED` run ID, an operator may run:
 automation/bin/swarm preflight BGOW-RUN-NNN
 ```
 
-`PREFLIGHT_OK` proves only that structural state, exact snapshot Git replay,
-exact scope replay, task coverage and the immutable run tuple agree. It always
-reports `activation_authorized: false`. Stop after that result: do not edit the
-run to `VALIDATED`/`ACTIVATED`, make tasks `READY`, dispatch a worker or infer
-authorization. An active state rejected by preflight is invalid while the R0
-lock remains.
+`PREFLIGHT_OK` proves only that structural state, exact snapshot and generic
+BOOTSTRAP/RELEASE scope replay, task coverage, manifest-pinned readiness
+records, environment/runtime digests and the immutable run tuple agree. It
+always reports `activation_authorized: false`. Stop after that result: even a
+separate successful read-only `check-activation` report does not permit editing
+the run to `VALIDATED`/`ACTIVATED`, making tasks `READY` or dispatching a worker.
+An active state rejected by preflight is invalid while the R0 lock remains.
 
 The procedure below is retained as the post-activation policy target. It is
 not executable until a reviewed activation implementation explicitly replaces
@@ -51,7 +52,8 @@ the R0 lock and updates this skill's entry gate.
 5. Validate the returned candidate belongs to the current attempt, then commit
    and push `VERIFYING` before invoking `$review-task`.
 6. On `PASS`, run required gates, integrate the candidate, record the resulting
-   integration SHA/evidence and then set `DONE`.
+   integration SHA/evidence and one exact green record for every immutable
+   `applicable_dod_ids` entry, then set `DONE` only after those bindings replay.
 7. On `REWORK`, preserve history and open a bounded next attempt. On a
    non-repairable or out-of-scope finding, record `BLOCKED` precisely.
 8. When the graph is exhausted, invoke `$verify-completion` on the exact final

@@ -1,13 +1,25 @@
 {
   "$schema": "../schemas/evidence.schema.json",
-  "schema_version": 1,
+  "schema_version": 2,
   "record_id": "BGOW-EVIDENCE-001",
   "run_id": "BGOW-RUN-001",
   "task_id": "BGOW-001",
+  "attempt": 1,
+  "attempt_id": "BGOW-RUN-001/BGOW-001/1",
+  "task_contract_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "spec_snapshot_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "scope_kind": "BOOTSTRAP",
+  "scope_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "base_commit": "0000000000000000000000000000000000000000",
+  "candidate_commit": "0000000000000000000000000000000000000000",
   "subject_commit": "0000000000000000000000000000000000000000",
   "producer": "validator",
-  "command": "REPLACE_WITH_COMMAND",
+  "command": "make verify",
+  "working_directory": ".",
   "exit_code": 0,
+  "stdout_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "stderr_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
   "artifact_digest": null,
-  "created_at": "REPLACE_WITH_RFC3339_TIMESTAMP"
+  "started_at": "2026-01-01T00:00:00Z",
+  "completed_at": "2026-01-01T00:00:30Z"
 }

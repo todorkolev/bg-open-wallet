@@ -36,6 +36,23 @@ python3 tools/spec_bridge/compile_scope.py export \
 
 python3 tools/spec_bridge/compile_scope.py verify \
   sha256:<release-scope-digest>
+
+python3 tools/spec_bridge/compile_bootstrap_scope.py store-plan \
+  path/to/reviewed-bootstrap-plan.json
+
+python3 tools/spec_bridge/compile_bootstrap_scope.py verify-plan \
+  sha256:<bootstrap-plan-digest>
+
+python3 tools/spec_bridge/compile_bootstrap_scope.py compile \
+  backlog/snapshots/<snapshot-digest>.json \
+  backlog/bootstrap-plans/<plan-digest>.json
+
+python3 tools/spec_bridge/compile_bootstrap_scope.py export \
+  backlog/snapshots/<snapshot-digest>.json \
+  backlog/bootstrap-plans/<plan-digest>.json
+
+python3 tools/spec_bridge/compile_bootstrap_scope.py verify \
+  sha256:<bootstrap-scope-digest>
 ```
 
 `check` only validates the current source shape and writes nothing. `export`
@@ -51,6 +68,18 @@ stores only a blocker-free result as
 diagnostic. `verify` validates the scope schema and self-digest, Git-replays its
 exact snapshot and requires deterministic scope replay to produce identical
 canonical bytes. Scope compilation is still preparation, not activation.
+
+`compile_bootstrap_scope.py` is a separate, narrower producer. A reviewed plan
+binds one exact Git-replayable snapshot, `WP-00`/`WP-10` preparation
+obligations, frozen component ownership roots, dependencies and executable
+acceptance checks. `store-plan` accepts only canonical content whose review
+attestation covers the exact plan digest; this proves content binding, not the
+reviewer's real-world identity. `compile` rejects unknown source IDs,
+out-of-component paths, cycles and unordered overlapping ownership. `export`
+stores only a blocker-free result under
+`backlog/bootstrap-scopes/<bootstrap-scope-digest>.json`, and `verify` replays
+both its snapshot and plan. Every such scope is `PREPARATION_ONLY` and
+`authorizes_release: false`.
 
 Schema version 2 exports normalized, deterministically parseable catalogs for
 work packages, requirements, acceptance criteria, contracts, questions,

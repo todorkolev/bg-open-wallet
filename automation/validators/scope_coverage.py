@@ -440,7 +440,6 @@ def validate_scope_coverage(
     run_ids: set[str] = set()
     for wrapped in normalized_tasks:
         task = wrapped["immutable"]
-        execution = wrapped.get("execution")
         task_id = task.get("id")
         if not isinstance(task_id, str) or not task_id:
             errors.append(_error("TASK_ID_INVALID", "task immutable contract has no ID"))
@@ -463,15 +462,6 @@ def validate_scope_coverage(
             errors.append(_error("TASK_SNAPSHOT_MISMATCH", "task snapshot digest differs from scope", task_id=task_id))
         if task.get("release_scope_digest") != scope_digest:
             errors.append(_error("TASK_SCOPE_MISMATCH", "task release_scope_digest differs from scope", task_id=task_id))
-        if isinstance(execution, Mapping) and execution.get("state") not in {"PLANNED", "READY"}:
-            errors.append(
-                _error(
-                    "TASK_STATE_NOT_PLANNABLE",
-                    f"coverage task state is {execution.get('state')!r}",
-                    task_id=task_id,
-                )
-            )
-
         obligation_ids = _string_list(task.get("obligation_ids"), non_empty=True)
         if obligation_ids is None:
             errors.append(

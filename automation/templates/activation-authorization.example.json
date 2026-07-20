@@ -1,0 +1,22 @@
+{
+  "$schema": "../schemas/activation-authorization.schema.json",
+  "schema_version": 1,
+  "kind": "activation-authorization",
+  "authorization_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "authorization_id": "BGOW-AUTH-001",
+  "run_id": "BGOW-RUN-001",
+  "manifest_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "manifest_commit": "0000000000000000000000000000000000000000",
+  "campaign_branch": "campaign/BGOW-RUN-001",
+  "scope_kind": "BOOTSTRAP",
+  "scope_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "spec_snapshot_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "environment_qualification_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "runtime_selection_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "required_qualification": "P0",
+  "authorized_by": "REPLACE_WITH_HUMAN_AUTHORITY",
+  "authorized_at": "2000-01-01T00:00:00Z",
+  "expires_at": "2000-01-02T00:00:00Z",
+  "decision": "AUTHORIZED",
+  "reason": "REPLACE_WITH_REVIEWED_AUTHORIZATION_REASON"
+}

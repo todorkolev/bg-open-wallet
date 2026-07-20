@@ -1,6 +1,6 @@
 ---
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "kind": "task",
   "immutable": {
     "id": "BGOW-001",
@@ -9,23 +9,31 @@
     "manifest_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
     "task_contract_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
     "spec_snapshot_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-    "release_scope_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "scope_kind": "BOOTSTRAP",
+    "scope_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
     "work_package": "WP-00",
-    "obligation_ids": ["IMPLEMENT_CONTROL:CAP-001:GOV-001-C01"],
+    "obligation_ids": ["BOOT-001"],
     "component_id": "PKG-TESTKIT",
+    "referenced_ids": ["ACC-001", "GOV-001", "GOV-001-C01", "PKG-TESTKIT", "WP-00"],
     "requirement_ids": ["GOV-001"],
     "acceptance_ids": ["ACC-001"],
     "contract_ids": [],
     "control_ids": ["GOV-001-C01"],
     "whole_release_gate_ids": [],
     "enforced_disabled_capability_ids": [],
-    "applicable_dor_ids": ["DOR-001"],
-    "applicable_dod_ids": ["DOD-001"],
+    "applicable_dor_ids": [
+      "DOR-001", "DOR-002", "DOR-003", "DOR-004", "DOR-005", "DOR-006",
+      "DOR-007", "DOR-008", "DOR-009", "DOR-010", "DOR-011", "DOR-012"
+    ],
+    "applicable_dod_ids": [
+      "DOD-001", "DOD-002", "DOD-003", "DOD-004", "DOD-005", "DOD-006",
+      "DOD-007", "DOD-008", "DOD-009", "DOD-010", "DOD-011"
+    ],
     "depends_on": [],
     "inputs": [],
     "outputs": [],
     "blocking_decisions": [],
-    "owned_paths": ["REPLACE_WITH_OWNED_PATH/**"],
+    "owned_paths": ["packages/testkit/**"],
     "forbidden_paths": ["backlog/**"],
     "verification_commands": ["REPLACE_WITH_COMMAND"],
     "evidence_outputs": [],
@@ -43,6 +51,7 @@
     "candidate_commit": null,
     "review_verdict": null,
     "integration_commit": null,
+    "readiness_record_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
     "evidence": [],
     "failure_class": null,
     "failure_details": null
@@ -55,9 +64,10 @@
 Describe only the task-specific objective and non-duplicated context. Refer to
 canonical requirements, acceptance criteria and contracts by stable ID.
 
-The v3 `task_contract_digest` covers the normalized Markdown body and every
+The v4 `task_contract_digest` covers the normalized Markdown body and every
 immutable field except `task_contract_digest` itself and the circular
-`manifest_digest` binding. In particular, it binds `campaign_branch`.
+`manifest_digest` binding. In particular, it binds `campaign_branch` and the
+generic `scope_kind` + `scope_digest` tuple.
 
 All-zero digests are schema-valid sentinels, not computed values. Every one
 must be replaced before this example is copied into `backlog/tasks/`.

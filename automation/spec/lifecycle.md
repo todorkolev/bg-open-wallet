@@ -16,16 +16,24 @@ A run may be activated only when:
 
 1. one content-addressed spec snapshot pins the exact specification, baseline,
    assurance policy, controlled IDs and quality gates;
-2. every included task passes the project Definition of Ready;
+2. every included task has exactly one manifest-pinned readiness record whose
+   full `DOR-001` through `DOR-012` replay passes against the exact task,
+   snapshot and scope;
 3. the dependency graph is acyclic and overlapping write scopes are ordered;
 4. no planned human decision exists inside the unattended scope;
 5. applicable environment and runtime qualification gates are satisfied;
 6. the immutable manifest is validated, committed and pushed;
-7. a human explicitly changes the validated run to `ACTIVATED`.
+7. an unexpired human authorization binds the exact reviewed PLANNED manifest
+   commit, pushed campaign branch and qualification/runtime tuple;
+8. a separately reviewed activation implementation applies the transition.
 
 These are necessary target preconditions, not an R0 activation procedure. The
 checked-in activation lock currently makes `VALIDATED`, `READY`, `ACTIVATED`
-and all later states invalid; a human label edit cannot unlock them.
+and all later states invalid. The authorization validator can prove the exact
+content/commit/expiry binding, not authenticate the claimed human identity,
+while still returning `activation_authorized: false`. Identity authentication
+belongs to the future activation gate; neither a human label edit nor an
+authorization file can unlock the run.
 
 Absence of a run file or a run in `PLANNED`/`VALIDATED` is not permission to
 implement anything autonomously.
@@ -41,13 +49,13 @@ PLANNED -> READY -> RUNNING -> VERIFYING -> DONE
 
 | State | Meaning |
 |---|---|
-| `PLANNED` | semantic contract exists but readiness is not proven |
-| `READY` | frozen contract and all dependencies/gates are satisfied |
+| `PLANNED` | semantic contract and readiness record are frozen, but the lifecycle transition is not authorized |
+| `READY` | frozen contract and readiness gates pass; dependencies are known, but dispatch still waits until they are `DONE` |
 | `RUNNING` | a current monotonic attempt was checkpointed before dispatch |
 | `VERIFYING` | an immutable candidate commit awaits independent review/gates |
 | `REWORK` | a repairable finding opens the next bounded attempt |
 | `BLOCKED` | a classified residual cannot be resolved within frozen scope/budget |
-| `DONE` | reviewed result is integrated and required evidence is durable |
+| `DONE` | reviewed result is integrated and every frozen task-level DoD gate has exact green durable evidence |
 
 `DONE` is task acceptance, not a compliance verdict, and can return to
 `REWORK` during final verification if a repairable in-scope defect is found.
@@ -64,6 +72,18 @@ PLANNED -> VALIDATED -> ACTIVATED -> RUNNING -> FINAL_VERIFYING -> COMPLETE
 manifest obligation is closed, the exact final commit passes all applicable
 gates and no residual scope remains. Otherwise the run ends honestly as
 `BLOCKED` or `ABORTED`.
+
+[`lifecycle_oracle.py`](../validators/lifecycle_oracle.py) can now evaluate a
+proposed task/run transition and final completion deterministically over an
+explicit fact bundle. It is a pure, non-mutating decision oracle: it does not
+dispatch agents, execute Git/product commands or write the accepted state.
+Those facts must first be established by the dedicated readiness,
+execution-fact and external-gate validators and composed from canonical records
+by a trusted future manager. `transition_allowed`/`completion_allowed` describe
+the supplied contract facts only; every report explicitly returns
+`state_mutation_authorized: false` and
+`caller_fact_bundle_authenticated: false`. The R0 lock therefore still prevents
+every real transition shown after `PLANNED`.
 
 ## Checkpoint order
 

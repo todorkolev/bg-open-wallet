@@ -9,16 +9,26 @@ The JSON Schema 2020-12 contracts are:
 - [`provider.schema.json`](provider.schema.json) — provider adapter mapping;
 - [`task.schema.json`](task.schema.json) — task contract and execution state;
 - [`run.schema.json`](run.schema.json) — immutable manifest and run state;
-- [`result.schema.json`](result.schema.json) — worker candidate result;
-- [`review.schema.json`](review.schema.json) — independent reviewer verdict;
-- [`evidence.schema.json`](evidence.schema.json) — exact-commit evidence record.
+- [`readiness-assessment.schema.json`](readiness-assessment.schema.json) —
+  content-addressed Definition-of-Ready assessment;
+- [`result.schema.json`](result.schema.json) — v2 worker candidate result;
+- [`review.schema.json`](review.schema.json) — v2 independent reviewer verdict;
+- [`evidence.schema.json`](evidence.schema.json) — v2 exact-commit evidence;
+- [`task-done-gate.schema.json`](task-done-gate.schema.json) — exact task-level
+  Definition-of-Done gate result and evidence binding;
+- [`activation-authorization.schema.json`](activation-authorization.schema.json)
+  — expiring human authorization bound to one reviewed manifest commit.
 
 The producer/consumer snapshot contract is intentionally not owned here. It is
-[`backlog/schemas/spec-snapshot.schema.json`](../../backlog/schemas/spec-snapshot.schema.json),
-and task/run schema version 3 binds it through `spec_snapshot_digest`, the
-compiled `release_scope_digest` and exact `coverage_digest`. The derived scope
-contract is
-[`backlog/schemas/release-scope.schema.json`](../../backlog/schemas/release-scope.schema.json).
+[`backlog/schemas/spec-snapshot.schema.json`](../../backlog/schemas/spec-snapshot.schema.json).
+Task/run schema version 4 binds it through `spec_snapshot_digest`, generic
+`scope_kind` + `scope_digest`, exact `coverage_digest`, task-contract digests
+and readiness-record digests. Derived scope contracts are
+[`release-scope.schema.json`](../../backlog/schemas/release-scope.schema.json)
+and the preparation-only
+[`bootstrap-scope.schema.json`](../../backlog/schemas/bootstrap-scope.schema.json);
+the latter is produced from
+[`bootstrap-plan.schema.json`](../../backlog/schemas/bootstrap-plan.schema.json).
 
 Markdown front matter contains a JSON object between `---` delimiters. JSON is
 a YAML subset, so tickets remain Markdown/YAML compatible while the bootstrap

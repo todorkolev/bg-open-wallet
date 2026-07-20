@@ -268,6 +268,29 @@ class AutomationBoundaryTests(unittest.TestCase):
         self.assertTrue(errors)
         self.assertTrue(any("additional property is not allowed" in item for item in errors))
 
+    def test_content_addressed_readiness_record_is_recognized(self) -> None:
+        value = json.loads(
+            (ROOT / "automation/templates/readiness-assessment.example.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        digest = automation_validator.readiness.record_digest(value)
+        value["readiness_record_digest"] = digest
+        with tempfile.TemporaryDirectory(dir=ROOT / "automation/tests") as directory:
+            backlog = Path(directory)
+            records = backlog / "records"
+            records.mkdir()
+            (records / (digest.removeprefix("sha256:") + ".readiness.json")).write_text(
+                json.dumps(value), encoding="utf-8"
+            )
+            errors: list[str] = []
+            with mock.patch.object(automation_validator, "BACKLOG", backlog):
+                self.assertEqual(automation_validator.validate_records(errors), 1)
+                loaded = automation_validator.load_readiness_records(errors)
+
+        self.assertEqual(set(loaded), {digest})
+        self.assertEqual(errors, [])
+
     def test_disabled_obligation_uses_profile_negative_gate_not_positive_acceptance(self) -> None:
         snapshot = json.loads(FIXTURE.read_text(encoding="utf-8"))
         disabled_capability = next(

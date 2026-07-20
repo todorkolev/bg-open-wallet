@@ -3,7 +3,7 @@
 > **Статус:** MATERIALIZED AS R0 CANDIDATE — GOVERNANCE ADOPTION PENDING;
 > design history and rationale only
 >
-> **Версия:** 0.7
+> **Версия:** 0.9
 >
 > **Snapshot:** 20.07.2026 г.
 >
@@ -24,6 +24,13 @@ activation остават отделни стъпки.
 Текущият materialized contract използва content-addressed
 `spec_snapshot_digest`, произведен от `tools/spec_bridge/`, вместо да дублира
 specification/baseline/assurance refs във всеки task и run.
+
+Към този snapshot R0 control-plane проверките за отделен BOOTSTRAP scope,
+readiness, Git/result/review/evidence/task-DoD facts, lifecycle/completion,
+end-to-end contract closure и exact human authorization са материализирани
+read-only. Runtime-ът остава `UNSELECTED`,
+environment-ът `UNQUALIFIED`, activation lock-ът `LOCKED`, а `backlog/` не
+съдържа plan, task, run или campaign state.
 
 Като оригинален draft този документ **не е разрешавал**:
 
@@ -70,9 +77,10 @@ contracts, acceptance criteria и baseline, агентната система д
 credentials, да се промотира в production или да се заявява `COMPLIANT`, освен
 ако тези действия не са изрично разрешени чрез отделна policy.
 
-Термините в тази цел са проверими спрямо immutable run tuple
-`(run_id, campaign_branch, spec_snapshot_digest, release_profile_id,
-release_scope_digest, manifest_digest)`. Snapshot-ът съдържа exact
+Термините в тази цел са проверими спрямо immutable schema-v4 run tuple
+`(run_id, campaign_branch, spec_snapshot_digest, scope_kind, scope_digest,
+manifest_digest)`. При `RELEASE` manifest-ът допълнително pin-ва
+`release_profile_id`; при `BOOTSTRAP` то е `null`. Snapshot-ът съдържа exact
 specification, baseline и assurance-policy refs; те не се дублират като
 самостоятелни task/run полета:
 
@@ -329,10 +337,12 @@ bg-open-wallet/
 ├── backlog/
 │   ├── README.md                 # state semantics и single-writer rules
 │   ├── snapshots/                # content-addressed frozen spec inputs
-│   ├── scopes/                   # content-addressed READY scope closure
+│   ├── scopes/                   # content-addressed READY RELEASE closure
+│   ├── bootstrap-plans/          # reviewed preparation-only plans
+│   ├── bootstrap-scopes/         # content-addressed READY BOOTSTRAP closure
 │   ├── tasks/                    # един Markdown файл за task contract + state
 │   ├── runs/                     # run Markdown: immutable manifest + mutable state
-│   ├── records/                  # small result/review/evidence records
+│   ├── records/                  # readiness/result/review/evidence/task-DoD records
 │   └── schemas/                  # shared snapshot/scope boundary contracts
 ├── automation/
 │   ├── spec/                     # lifecycle, authority, recovery и qualification
@@ -378,45 +388,64 @@ instance и не дублира mutable или semantic instance values друг
 съдържа immutable semantic section и минималното durable execution state,
 например:
 
-```yaml
+```json
 ---
-# Immutable task contract (digest input unless explicitly excluded)
-id: BGOW-001
-run_id: BGOW-RUN-001
-campaign_branch: campaign/BGOW-RUN-001
-risk_class: L1
-manifest_digest: <digest на immutable validated run manifest>
-task_contract_digest: <digest на immutable semantic fields/body>
-spec_snapshot_digest: <content-addressed frozen delivery snapshot>
-release_scope_digest: <compiled READY scope from snapshot + profile>
-obligation_ids: []
-component_id: <snapshot component ID>
-work_package: WP-00
-requirement_ids: []
-acceptance_ids: []
-contract_ids: []
-control_ids: []
-whole_release_gate_ids: []
-enforced_disabled_capability_ids: []
-applicable_dor_ids: []
-applicable_dod_ids: []
-depends_on: []
-owned_paths: []
-max_attempts: 3
-model_ref: <pinned role/model policy>
-
-# Mutable execution state (never task-contract digest input)
-state: READY
-attempt: 0
-attempt_id: null
-base_commit: null
-branch: null
-candidate_commit: null
-review_verdict: null
-integration_commit: null
-evidence: []
-failure_class: null
-failure_details: null
+{
+  "schema_version": 4,
+  "kind": "task",
+  "immutable": {
+    "id": "BGOW-001",
+    "run_id": "BGOW-RUN-001",
+    "campaign_branch": "campaign/BGOW-RUN-001",
+    "manifest_digest": "sha256:<immutable-run-manifest>",
+    "task_contract_digest": "sha256:<immutable-fields-and-body>",
+    "spec_snapshot_digest": "sha256:<frozen-spec-snapshot>",
+    "scope_kind": "BOOTSTRAP",
+    "scope_digest": "sha256:<compiled-scope>",
+    "work_package": "WP-00",
+    "obligation_ids": ["BOOT-001"],
+    "component_id": "PKG-TESTKIT",
+    "referenced_ids": ["PKG-TESTKIT", "WP-00"],
+    "requirement_ids": [],
+    "acceptance_ids": [],
+    "contract_ids": [],
+    "control_ids": [],
+    "whole_release_gate_ids": [],
+    "enforced_disabled_capability_ids": [],
+    "applicable_dor_ids": ["DOR-011", "DOR-012"],
+    "applicable_dod_ids": [
+      "DOD-001", "DOD-002", "DOD-003", "DOD-004", "DOD-005",
+      "DOD-006", "DOD-007", "DOD-008", "DOD-009", "DOD-010",
+      "DOD-011"
+    ],
+    "depends_on": [],
+    "inputs": [],
+    "outputs": ["packages/testkit/"],
+    "blocking_decisions": [],
+    "owned_paths": ["packages/testkit/**"],
+    "forbidden_paths": ["backlog/**"],
+    "verification_commands": ["make verify"],
+    "evidence_outputs": ["testkit-contract-report"],
+    "risk_class": "L1",
+    "reviewer_role": "reviewer",
+    "max_attempts": 3,
+    "model_ref": "<pinned-role/model-policy>"
+  },
+  "execution": {
+    "state": "PLANNED",
+    "attempt": 0,
+    "attempt_id": null,
+    "base_commit": null,
+    "branch": null,
+    "candidate_commit": null,
+    "review_verdict": null,
+    "integration_commit": null,
+    "readiness_record_digest": "sha256:<content-addressed-readiness-record>",
+    "evidence": [],
+    "failure_class": null,
+    "failure_details": null
+  }
+}
 ---
 ```
 
@@ -432,8 +461,9 @@ scope, dependencies, acceptance или owned paths след activation е spec d
 Всеки `backlog/runs/<run_id>.md` има две schema-defined части: immutable
 manifest и mutable run state. Immutable manifest-ът съдържа run tuple,
 `campaign_branch`, `scope_kind`, `release_profile_id`,
-`spec_snapshot_digest`, `release_scope_digest`, exact `coverage_digest`, task
-IDs + `task_contract_digest` values и maximum budgets. `manifest_digest` е
+`spec_snapshot_digest`, generic `scope_digest`, exact `coverage_digest`, task
+IDs + `task_contract_digest`/`readiness_record_digest` maps и maximum budgets.
+`manifest_digest` е
 digest на canonical serialization само на тази immutable част, като изключва
 собственото поле `manifest_digest`; mutable run/task state и текущото budget
 usage не участват. Така `RUNNING`, `DONE` или retry transition не променя
@@ -442,7 +472,8 @@ manifest-а и не създава self-reference.
 Schema/graph validator-ът налага cross-file binding за всяка task instance:
 `task.run_id == run.run_id`, `task.campaign_branch == run.campaign_branch` и
 `task.manifest_digest == run.manifest_digest`, както и еднакъв
-`spec_snapshot_digest` и `release_scope_digest`. Validator-ът преизчислява и
+`spec_snapshot_digest`, `scope_kind`, `scope_digest` и readiness digest.
+Validator-ът преизчислява и
 `coverage_digest` върху exact obligation-to-task assignment. Mismatch,
 непокрита/двойно покрита obligation или dependency извън run-а е fail-closed
 spec/state drift, а не поле, което manager-ът може да „поправи“ по
@@ -489,7 +520,8 @@ Reparable finding при `FINAL_VERIFYING` връща засегнатия manif
 предишният candidate/integration/evidence history остава проследим.
 
 Преди `READY` семантичната част на task contract-а трябва да е замразена:
-`spec_snapshot_digest`, `release_scope_digest`, work package, component и
+`spec_snapshot_digest`, `scope_kind`, `scope_digest`, readiness-record digest,
+work package, component и
 atomic-control IDs, requirement/acceptance/contract IDs, приложимите DoR/DoD
 IDs, owned/forbidden paths, verification commands, evidence outputs, blocking
 decisions и reviewer role. Baseline input се адресира само през manifest-а на
@@ -566,17 +598,14 @@ repository вече съдържа неактивен R0 candidate; тази с�
 
 ### R0 — материализиран orchestration candidate, без activation
 
-Целевата bootstrap последователност е описана по-долу, но още не е изпълним
-schema v3 scope contract:
+Текущият schema-v4 contract вече може да опише тази целева bootstrap
+последователност, но не я активира и не е създаден реален plan:
 
-- първо `WP-00` създава само `baseline/`, shared contracts/testkit/policy и
-  conformance fixtures и ги предава като reviewed immutable bootstrap input;
-- след това `WP-10` е единственият owner на root `AGENTS.md`, `Makefile`, Gradle
-  wrapper/settings/version catalog, npm workspace/lock, Go workspace,
-  `backlog/`, `automation/`, `.agents/` и приложимите agent wrappers;
-- `WP-10` добавя Markdown task/run templates с versioned front matter schema,
-  deterministic task/graph/path/completion validators, common
-  manager/worker/reviewer instructions и root verification interface;
+- първо `WP-00` създава само component-bounded shared
+  contracts/testkit/policy и synthetic conformance fixtures и ги предава като
+  reviewed immutable bootstrap input; `baseline/` остава protected;
+- след това `WP-10` може да подготви само component-bounded build/platform
+  срезове, които не заобикалят protected control-plane paths;
 - GitHub Issues/Projects не се създават; manifest-selected remote CI/runners и
   optional един финален campaign PR не са task tracker;
 - worktree/integration helper се добавя само ако избраният Codex/Claude runtime
@@ -601,16 +630,28 @@ schema v3 scope contract:
    exact obligation set и проверява 100% task coverage;
 6. versioned adversarial corpus, в който всеки path escape, forged snapshot,
    cross-run dependency, unresolved capability и missing obligation fail-ва с
-   очаквана стабилна грешка.
+   очаквана стабилна грешка;
+7. отделен reviewed `bootstrap-plan`/`bootstrap-scope` compiler за
+   `WP-00`/`WP-10`, `PREPARATION_ONLY` и `authorizes_release: false`;
+8. content-addressed readiness assessment с full `DOR-001…012` replay;
+9. exact Git ancestry/diff/path и result/review/evidence binding за current
+   attempt/candidate commit;
+10. conditionally mandatory DoR gates и exact task-level DoD gate/evidence
+    records, така че applicability metadata да не може да заобиколи gate;
+11. pure lifecycle-transition и completion oracle с qualification corpus,
+    който fail-ва при false `COMPLETE` и никога не дава mutation authority;
+12. exact expiring activation-authorization validator с remote branch SHA и
+    Git replace/config hardening, който при
+    текущия lock винаги оставя `activation_authorized: false`.
+13. атомарни content-addressed BOOTSTRAP writes и schema-valid end-to-end
+    BOOTSTRAP/синтетичен RELEASE contract-closure tests.
 
 Schema, semantic, provenance, replay, scope и adversarial проверките се
 изпълняват от root verification interface. Този hardening пакет не отключва
-activation. Текущата run schema v3 приема само `scope_kind: RELEASE`, защото
-материализираният compiler произвежда само пълен `release-scope`. Реален
-`WP-00`/`BOOTSTRAP` run остава отложен до отделно reviewed `bootstrap-scope`
-schema и deterministic producer, които дефинират точните obligations, gates,
-ownership и coverage без да преизползват release profile-а само като етикет.
-Завършването на бъдещ bootstrap run няма да е release или project completion.
+activation. Schema v4 поддържа отделни BOOTSTRAP и RELEASE semantics;
+завършването на бъдещ bootstrap run няма да е release или project completion.
+Не са избрани runtime/container, не е имплементиран trusted fact-composition +
+manager mutation/dispatch/recovery loop и не е проведен supervised P0 run.
 
 ### R1 — интерактивен пилот
 
@@ -704,17 +745,27 @@ budget или operator kill switch. Local process lock предотвратяв�
 
 Completion oracle-ът не проверява само дали няма `READY` Markdown tasks. Той
 сравнява manifest obligations с task states, exact candidate/integration
-commits, tests, evidence и independent review; изпълнява clean bootstrap/build
-и пълните приложими V1–V8 проверки върху final campaign commit; отхвърля
-runtime mocks, demo defaults, undeclared stubs и orphan requirements. Успешният
+commits, tests, evidence и independent review. Самият oracle е pure fact
+consumer: Git/result/evidence validator-ът и declared runners трябва
+предварително да докажат clean bootstrap/build и приложимите V1–V8
+върху exact final commit. Успешният
 резултат означава `ENGINEERING_COMPLETE` спрямо exact run tuple, не `COMPLIANT`
-или `CERTIFIED`.
+или `CERTIFIED`. Arbitrary caller-supplied facts могат да произведат само
+diagnostic report; бъдещият manager трябва да ги композира от canonical
+committed records и qualified runner outputs.
 
 ## 11. Qualification пилот
 
-Първият agent-runtime пилот трябва да използва 5–10 малки `WP-00` задачи с
-ясни docs/schema/fixture/validator outputs. Той не трябва да започва с цял
-wallet, issuer или verifier feature.
+Първият agent-runtime пилот трябва да използва 5–10 малки `WP-00` задачи в
+`PKG-CONTRACTS`, `PKG-TESTKIT` и `PKG-POLICY` с ясни
+schema/fixture/validator outputs. Той не трябва да започва с цял wallet,
+issuer или verifier feature.
+
+Пилотът е еднократен като campaign, но не и throw-away като резултат:
+приетите package contracts, synthetic fixtures, validators и tests остават
+в repository. Disposable са branches, worktrees, agent sessions, injected
+failures и generated test data. До отделно одобрение този драфт не
+материализира exact plan, tasks или run.
 
 Задължителни success критерии:
 
@@ -807,9 +858,11 @@ baseline са в
 Инструментален резултат може да подкрепя evidence, но сам по себе си не доказва
 regulatory compliance, certification или пълна reproducibility.
 
-## 13. Решения преди R0
+## 13. Решения преди activation
 
-Преди този план да стане изпълним, трябва изрично да бъдат решени поне:
+Част от договорите по-долу вече имат materialized R0 candidate, но преди
+планът да стане operationally изпълним, те трябва да бъдат формално
+приети и да се затворят оставащите runtime въпроси:
 
 1. точният task state machine и кой има право на всеки transition;
 2. Git remote, campaign branch, checkpoint/push, manifest-selected external CI
@@ -848,11 +901,11 @@ regulatory compliance, certification или пълна reproducibility.
 | Безопасно и обратимо сега | Изисква отделно решение по-късно |
 |---|---|
 | Hardening на materialized R0 schemas, validators и snapshot bridge при запазен activation lock | Избор/pin на Codex или Claude runtime и invocation policy |
-| Synthetic release-scope fixtures и deterministic scope/coverage compiler | Отделен bootstrap-scope producer и създаване/активиране на реален run |
+| Synthetic RELEASE/BOOTSTRAP fixtures и deterministic scope/coverage/readiness compiler | Създаване и human approval на exact bootstrap plan/tasks/run |
 | Формални decision/control templates без измисляне на product решения | Product, legal, institutional или protocol decision |
-| Adversarial validation и provenance replay | Persistent lifecycle/relaunch и P2/P3 qualification |
+| Git/record/lifecycle/completion validators и adversarial control-plane corpus | Manager mutation/dispatch/relaunch и реална P0–P3 qualification |
 | Синхронизиране на този historical draft с `automation/spec/` | Feature coding или autonomous campaign integration |
-| Планиран, неактивен release candidate след пълен preflight | Реален `WP-00` bootstrap candidate, promotion към protected `main` или production |
+| Планиран, неактивен candidate след пълен read-only preflight | Реален `WP-00` run, promotion към protected `main` или production |
 
 ## 15. Промотиране към каноничния процес
 
@@ -870,8 +923,9 @@ R0 candidate вече е материализиран под `automation/`, но
 5. избраният agent runtime, container, persistence, invocation,
    manifest-selected external-gate и optional final-PR policy се pin-ват и
    проверяват;
-6. activation lock-ът се премахва само чрез отделна reviewed implementation с
-   Git/result/evidence/completion и qualification failure tests;
+6. activation lock-ът се премахва само чрез отделна reviewed activation/state
+   implementation след избран runtime, supervised end-to-end P0 evidence и
+   qualification failure tests;
 7. създава се ограничен R1/P0 pilot с owner, expiry и rollback;
 8. този документ се маркира като `SUPERSEDED` или се запазва като историческа
    обосновка.

@@ -20,6 +20,14 @@ import validate_automation as validator  # noqa: E402
 BODY = "# BGOW-001 — validator fixture\n\nBounded test-only task.\n"
 
 
+def environment_digest(filename: str) -> str:
+    value = validator.strict_json_loads(
+        (ROOT / "automation/environment" / filename).read_text(encoding="utf-8")
+    )
+    assert isinstance(value, dict)
+    return validator.canonical_digest(value)
+
+
 def refresh_task_digest(task: dict, body: str = BODY) -> None:
     immutable = task["immutable"]
     material = {
@@ -167,7 +175,14 @@ def valid_scope_snapshot() -> dict:
         "quality_gates": {
             "definition_of_ready": {
                 "digest": "sha256:" + "d" * 64,
-                "ids": ["DOR-001"],
+                "ids": [
+                    "DOR-001",
+                    "DOR-005",
+                    "DOR-009",
+                    "DOR-010",
+                    "DOR-011",
+                    "DOR-012",
+                ],
             },
             "definition_of_done": {
                 "digest": "sha256:" + "e" * 64,
@@ -260,7 +275,8 @@ def valid_task() -> dict:
         "manifest_digest": "sha256:" + "0" * 64,
         "task_contract_digest": "",
         "spec_snapshot_digest": snapshot["snapshot_digest"],
-        "release_scope_digest": scope["release_scope_digest"],
+        "scope_kind": "RELEASE",
+        "scope_digest": scope["release_scope_digest"],
         "work_package": "WP-00",
         "obligation_ids": [
             "IMPLEMENT_CONTROL:CAP-001:GOV-001-C01",
@@ -268,13 +284,14 @@ def valid_task() -> dict:
             "WHOLE_RELEASE_GATE:DOD-001",
         ],
         "component_id": "PKG-TESTKIT",
+        "referenced_ids": [],
         "requirement_ids": ["GOV-001"],
         "acceptance_ids": ["ACC-001"],
         "contract_ids": [],
         "control_ids": ["GOV-001-C01"],
         "whole_release_gate_ids": ["DOD-001"],
         "enforced_disabled_capability_ids": [],
-        "applicable_dor_ids": ["DOR-001"],
+        "applicable_dor_ids": ["DOR-001", "DOR-009", "DOR-011", "DOR-012"],
         "applicable_dod_ids": ["DOD-001"],
         "depends_on": [],
         "inputs": ["baseline/versions.lock"],
@@ -290,7 +307,7 @@ def valid_task() -> dict:
         "model_ref": "test-policy-v1",
     }
     task = {
-        "schema_version": 3,
+        "schema_version": 4,
         "kind": "task",
         "immutable": immutable,
         "execution": {
@@ -302,6 +319,7 @@ def valid_task() -> dict:
             "candidate_commit": None,
             "review_verdict": None,
             "integration_commit": None,
+            "readiness_record_digest": "sha256:" + "c" * 64,
             "evidence": [],
             "failure_class": None,
             "failure_details": None,
@@ -314,9 +332,11 @@ def valid_task() -> dict:
 def valid_run_and_task() -> tuple[dict, dict]:
     task = valid_task()
     scope = valid_release_scope()
+    release_coverage_task = copy.deepcopy(task)
+    release_coverage_task["immutable"]["release_scope_digest"] = scope["release_scope_digest"]
     coverage = validator.scope_coverage.validate_scope_coverage(
         scope,
-        {"BGOW-001": task},
+        {"BGOW-001": release_coverage_task},
         expected_run_id="BGOW-RUN-001",
     )
     if coverage["status"] != "READY":
@@ -329,12 +349,15 @@ def valid_run_and_task() -> tuple[dict, dict]:
         "scope_kind": "RELEASE",
         "release_profile_id": "PILOT",
         "spec_snapshot_digest": task["immutable"]["spec_snapshot_digest"],
-        "release_scope_digest": scope["release_scope_digest"],
+        "scope_digest": scope["release_scope_digest"],
         "coverage_digest": coverage["coverage_digest"],
-        "environment_qualification_digest": "sha256:" + "d" * 64,
-        "runtime_selection_digest": "sha256:" + "e" * 64,
+        "environment_qualification_digest": environment_digest("qualification.json"),
+        "runtime_selection_digest": environment_digest("runtime-selection.json"),
         "task_contract_digests": {
             "BGOW-001": task["immutable"]["task_contract_digest"]
+        },
+        "readiness_record_digests": {
+            "BGOW-001": task["execution"]["readiness_record_digest"]
         },
         "task_ids": ["BGOW-001"],
         "required_qualification": "P0",
@@ -348,7 +371,7 @@ def valid_run_and_task() -> tuple[dict, dict]:
     )
     task["immutable"]["manifest_digest"] = manifest["manifest_digest"]
     run = {
-        "schema_version": 3,
+        "schema_version": 4,
         "kind": "run",
         "manifest": manifest,
         "execution": {
@@ -366,6 +389,196 @@ def valid_run_and_task() -> tuple[dict, dict]:
         },
     }
     return run, task
+
+
+def valid_bootstrap_snapshot() -> dict:
+    snapshot = valid_scope_snapshot()
+    snapshot["sources"] = {
+        "ACC-001": {
+            "ref": "spec_ref",
+            "path": "docs/acceptance.md",
+            "anchor": "acc-001",
+        },
+        "GOV-001": {
+            "ref": "spec_ref",
+            "path": "docs/requirements.md",
+            "anchor": "gov-001",
+        },
+        "GOV-001-C01": {
+            "ref": "spec_ref",
+            "path": "docs/controls.md",
+            "anchor": "gov-001-c01",
+        },
+        "Q-01": {
+            "ref": "spec_ref",
+            "path": "docs/decisions.md",
+            "anchor": "q-01",
+        },
+        "PKG-TESTKIT": {
+            "ref": "spec_ref",
+            "path": "docs/components/pkg-testkit.md",
+            "anchor": "pkg-testkit",
+        },
+        "WP-00": {
+            "ref": "spec_ref",
+            "path": "docs/work-packages.md",
+            "anchor": "wp-00",
+        },
+    }
+    snapshot["snapshot_digest"] = validator.canonical_digest(
+        {key: value for key, value in snapshot.items() if key != "snapshot_digest"}
+    )
+    return snapshot
+
+
+def valid_bootstrap_scope(snapshot: dict | None = None) -> dict:
+    snapshot = snapshot or valid_bootstrap_snapshot()
+    return {
+        "schema_version": 1,
+        "kind": "bootstrap-scope",
+        "status": "READY",
+        "scope_class": "PREPARATION_ONLY",
+        "authorizes_release": False,
+        "bootstrap_scope_digest": "sha256:" + "7" * 64,
+        "bootstrap_plan_digest": "sha256:" + "6" * 64,
+        "spec_snapshot_digest": snapshot["snapshot_digest"],
+        "allowed_work_packages": ["WP-00", "WP-10"],
+        "obligations": [
+            {
+                "id": "BOOT-001",
+                "kind": "PREPARE_COMPONENT",
+                "component_id": "PKG-TESTKIT",
+                "work_package_id": "WP-00",
+                "objective": "Prepare the deterministic test-kit skeleton.",
+                "ownership_roots": ["packages/testkit/bootstrap"],
+                "referenced_ids": ["ACC-001", "GOV-001", "GOV-001-C01", "PKG-TESTKIT", "WP-00"],
+                "depends_on": [],
+                "acceptance_checks": [
+                    {"id": "CHECK-001", "command": "make verify-bootstrap"}
+                ],
+            }
+        ],
+        "blockers": [],
+    }
+
+
+def valid_bootstrap_task() -> tuple[dict, dict, dict]:
+    snapshot = valid_bootstrap_snapshot()
+    scope = valid_bootstrap_scope(snapshot)
+    immutable = {
+        "id": "BGOW-001",
+        "run_id": "BGOW-RUN-001",
+        "campaign_branch": "campaign/BGOW-RUN-001",
+        "manifest_digest": "sha256:" + "0" * 64,
+        "task_contract_digest": "",
+        "spec_snapshot_digest": snapshot["snapshot_digest"],
+        "scope_kind": "BOOTSTRAP",
+        "scope_digest": scope["bootstrap_scope_digest"],
+        "work_package": "WP-00",
+        "obligation_ids": ["BOOT-001"],
+        "component_id": "PKG-TESTKIT",
+        "referenced_ids": ["ACC-001", "GOV-001", "GOV-001-C01", "PKG-TESTKIT", "WP-00"],
+        "requirement_ids": ["GOV-001"],
+        "acceptance_ids": ["ACC-001"],
+        "contract_ids": [],
+        "control_ids": ["GOV-001-C01"],
+        "whole_release_gate_ids": [],
+        "enforced_disabled_capability_ids": [],
+        "applicable_dor_ids": ["DOR-001", "DOR-011", "DOR-012"],
+        "applicable_dod_ids": ["DOD-001"],
+        "depends_on": [],
+        "inputs": [],
+        "outputs": [],
+        "blocking_decisions": [],
+        "owned_paths": ["packages/testkit/bootstrap/**"],
+        "forbidden_paths": ["backlog/**"],
+        "verification_commands": ["make verify-bootstrap"],
+        "evidence_outputs": [],
+        "risk_class": "L0",
+        "reviewer_role": "reviewer",
+        "max_attempts": 2,
+        "model_ref": "test-policy-v1",
+    }
+    task = {
+        "schema_version": 4,
+        "kind": "task",
+        "immutable": immutable,
+        "execution": {
+            "state": "PLANNED",
+            "attempt": 0,
+            "attempt_id": None,
+            "base_commit": None,
+            "branch": None,
+            "candidate_commit": None,
+            "review_verdict": None,
+            "integration_commit": None,
+            "readiness_record_digest": "sha256:" + "c" * 64,
+            "evidence": [],
+            "failure_class": None,
+            "failure_details": None,
+        },
+    }
+    refresh_task_digest(task)
+    return task, snapshot, scope
+
+
+def valid_bootstrap_run_and_task() -> tuple[dict, dict, dict, dict]:
+    task, snapshot, scope = valid_bootstrap_task()
+    coverage = validator.bootstrap_coverage.validate_bootstrap_coverage(
+        scope,
+        {"BGOW-001": task},
+        expected_run_id="BGOW-RUN-001",
+    )
+    if coverage["status"] != "READY":
+        raise AssertionError(coverage)
+    manifest = {
+        "run_id": "BGOW-RUN-001",
+        "generation": 1,
+        "campaign_branch": "campaign/BGOW-RUN-001",
+        "manifest_digest": "",
+        "scope_kind": "BOOTSTRAP",
+        "release_profile_id": None,
+        "spec_snapshot_digest": snapshot["snapshot_digest"],
+        "scope_digest": scope["bootstrap_scope_digest"],
+        "coverage_digest": coverage["coverage_digest"],
+        "environment_qualification_digest": environment_digest("qualification.json"),
+        "runtime_selection_digest": environment_digest("runtime-selection.json"),
+        "task_contract_digests": {
+            "BGOW-001": task["immutable"]["task_contract_digest"]
+        },
+        "readiness_record_digests": {
+            "BGOW-001": task["execution"]["readiness_record_digest"]
+        },
+        "task_ids": ["BGOW-001"],
+        "required_qualification": "P0",
+        "max_parallelism": 1,
+        "max_attempts_total": 2,
+        "max_wall_time_minutes": 60,
+        "max_cost_units": 1,
+    }
+    manifest["manifest_digest"] = validator.canonical_digest(
+        {key: value for key, value in manifest.items() if key != "manifest_digest"}
+    )
+    task["immutable"]["manifest_digest"] = manifest["manifest_digest"]
+    run = {
+        "schema_version": 4,
+        "kind": "run",
+        "manifest": manifest,
+        "execution": {
+            "state": "PLANNED",
+            "activated_by": None,
+            "activated_at": None,
+            "started_at": None,
+            "finished_at": None,
+            "final_commit": None,
+            "attempts_used": 0,
+            "cost_units_used": 0,
+            "residual_tasks": [],
+            "failure_class": None,
+            "failure_details": None,
+        },
+    }
+    return run, task, snapshot, scope
 
 
 class StrictInputTests(unittest.TestCase):
@@ -508,6 +721,21 @@ class TaskValidationTests(unittest.TestCase):
     def test_valid_planned_task(self) -> None:
         errors: list[str] = []
         self.assertIsNotNone(validator.validate_task(self.path, valid_task(), BODY, valid_snapshots(), valid_scopes(), errors))
+        self.assertEqual(errors, [])
+
+    def test_valid_planned_bootstrap_task(self) -> None:
+        task, snapshot, scope = valid_bootstrap_task()
+        errors: list[str] = []
+        self.assertIsNotNone(
+            validator.validate_task(
+                self.path,
+                task,
+                BODY,
+                {snapshot["snapshot_digest"]: snapshot},
+                {scope["bootstrap_scope_digest"]: scope},
+                errors,
+            )
+        )
         self.assertEqual(errors, [])
 
     def test_unlisted_baseline_input_is_rejected(self) -> None:
@@ -733,9 +961,9 @@ class TaskValidationTests(unittest.TestCase):
         validator.validate_task(
             self.path, task, BODY, snapshots, valid_scopes(), errors
         )
-        self.assertTrue(any("release scope and task snapshot digests differ" in item for item in errors))
+        self.assertTrue(any("scope and task snapshot digests differ" in item for item in errors))
 
-    def test_applicable_gate_catalogs_are_exact(self) -> None:
+    def test_applicable_gate_catalogs_are_bounded_and_safe(self) -> None:
         task = valid_task()
         task["immutable"]["applicable_dor_ids"] = []
         task["immutable"]["applicable_dod_ids"] = ["DOD-999"]
@@ -744,8 +972,26 @@ class TaskValidationTests(unittest.TestCase):
         validator.validate_task(
             self.path, task, BODY, valid_snapshots(), valid_scopes(), errors
         )
-        self.assertTrue(any("applicable_dor_ids must exactly equal" in item for item in errors))
+        self.assertTrue(any("applicable_dor_ids must be a non-empty subset" in item for item in errors))
+        self.assertTrue(any("mandatory safety gates" in item for item in errors))
         self.assertTrue(any("applicable_dod_ids must exactly equal" in item for item in errors))
+
+    def test_applicable_dor_subset_with_safety_gates_is_valid(self) -> None:
+        task = valid_task()
+        task["immutable"]["applicable_dor_ids"] = [
+            "DOR-001",
+            "DOR-009",
+            "DOR-011",
+            "DOR-012",
+        ]
+        refresh_task_digest(task)
+        errors: list[str] = []
+
+        validator.validate_task(
+            self.path, task, BODY, valid_snapshots(), valid_scopes(), errors
+        )
+
+        self.assertFalse(any("applicable_dor_ids" in item for item in errors), errors)
 
     def test_whole_release_gate_task_may_omit_requirement_and_acceptance_ids(self) -> None:
         task = valid_task()
@@ -767,14 +1013,77 @@ class TaskValidationTests(unittest.TestCase):
         )
         self.assertEqual(errors, [])
 
-    def test_ready_task_cannot_keep_blocking_decision(self) -> None:
+    def test_structural_validation_defers_decision_resolution_to_readiness(self) -> None:
         task = valid_task()
         task["immutable"]["blocking_decisions"] = ["Q-01"]
+        task["immutable"]["applicable_dor_ids"].append("DOR-010")
+        task["immutable"]["applicable_dor_ids"].sort()
         task["execution"]["state"] = "READY"
         refresh_task_digest(task)
         errors: list[str] = []
         validator.validate_task(self.path, task, BODY, valid_snapshots(), valid_scopes(), errors)
-        self.assertTrue(any("must not contain blocking_decisions" in item for item in errors))
+        self.assertTrue(any("R0 activation is locked" in item for item in errors))
+        self.assertFalse(any("must not contain blocking_decisions" in item for item in errors))
+
+    def test_bootstrap_wp00_may_carry_snapshot_bound_synthetic_decision(self) -> None:
+        task, snapshot, scope = valid_bootstrap_task()
+        scope["obligations"][0]["referenced_ids"].append("Q-01")
+        scope["obligations"][0]["referenced_ids"].sort()
+        task["immutable"]["referenced_ids"].append("Q-01")
+        task["immutable"]["referenced_ids"].sort()
+        task["immutable"]["blocking_decisions"] = ["Q-01"]
+        task["immutable"]["applicable_dor_ids"].append("DOR-010")
+        task["immutable"]["applicable_dor_ids"].sort()
+        refresh_task_digest(task)
+        errors: list[str] = []
+
+        self.assertIsNotNone(
+            validator.validate_task(
+                self.path,
+                task,
+                BODY,
+                {snapshot["snapshot_digest"]: snapshot},
+                {scope["bootstrap_scope_digest"]: scope},
+                errors,
+            )
+        )
+        self.assertEqual(errors, [])
+
+    def test_dependencies_require_dor_005_applicability(self) -> None:
+        task = valid_task()
+        task["immutable"]["depends_on"] = ["BGOW-002"]
+        refresh_task_digest(task)
+        errors: list[str] = []
+
+        validator.validate_task(
+            self.path, task, BODY, valid_snapshots(), valid_scopes(), errors
+        )
+
+        self.assertTrue(any("DOR-005" in item for item in errors), errors)
+
+    def test_baseline_inputs_require_dor_009_applicability(self) -> None:
+        task = valid_task()
+        task["immutable"]["applicable_dor_ids"].remove("DOR-009")
+        refresh_task_digest(task)
+        errors: list[str] = []
+
+        validator.validate_task(
+            self.path, task, BODY, valid_snapshots(), valid_scopes(), errors
+        )
+
+        self.assertTrue(any("DOR-009" in item for item in errors), errors)
+
+    def test_blocking_decisions_require_dor_010_applicability(self) -> None:
+        task = valid_task()
+        task["immutable"]["blocking_decisions"] = ["Q-01"]
+        refresh_task_digest(task)
+        errors: list[str] = []
+
+        validator.validate_task(
+            self.path, task, BODY, valid_snapshots(), valid_scopes(), errors
+        )
+
+        self.assertTrue(any("DOR-010" in item for item in errors), errors)
 
     def test_obligation_semantics_make_requirements_and_acceptance_mandatory(self) -> None:
         task = valid_task()
@@ -801,6 +1110,26 @@ class TaskValidationTests(unittest.TestCase):
                 self.assertTrue(any("R0 activation is locked" in item for item in errors))
 
 
+class DurableRecordUniquenessTests(unittest.TestCase):
+    def test_duplicate_evidence_id_and_attempt_records_fail_closed(self) -> None:
+        templates = ROOT / "automation/templates"
+        with tempfile.TemporaryDirectory(dir=ROOT / "automation/tests") as directory:
+            backlog = Path(directory) / "backlog"
+            records = backlog / "records"
+            records.mkdir(parents=True)
+            for kind in ("evidence", "result", "review", "task-done-gate"):
+                content = (templates / f"{kind}.example.json").read_text(encoding="utf-8")
+                (records / f"first-{kind}.json").write_text(content, encoding="utf-8")
+                (records / f"second-{kind}.json").write_text(content, encoding="utf-8")
+            errors: list[str] = []
+
+            with mock.patch.object(validator, "BACKLOG", backlog):
+                validator.validate_records(errors)
+
+            self.assertTrue(any("duplicate evidence record_id" in item for item in errors), errors)
+            self.assertTrue(any("duplicate result binding tuple" in item for item in errors), errors)
+            self.assertTrue(any("duplicate review binding tuple" in item for item in errors), errors)
+            self.assertTrue(any("duplicate task DoD gate binding tuple" in item for item in errors), errors)
 class RunValidationTests(unittest.TestCase):
     path = ROOT / "backlog/runs/BGOW-RUN-001.md"
 
@@ -812,7 +1141,175 @@ class RunValidationTests(unittest.TestCase):
         )
         self.assertEqual(errors, [])
 
-    def test_schema_v3_rejects_bootstrap_scope_kind(self) -> None:
+    def test_valid_planned_bootstrap_run(self) -> None:
+        run, task, snapshot, scope = valid_bootstrap_run_and_task()
+        errors: list[str] = []
+        self.assertIsNotNone(
+            validator.validate_run(
+                self.path,
+                run,
+                {"BGOW-001": task},
+                {snapshot["snapshot_digest"]: snapshot},
+                {scope["bootstrap_scope_digest"]: scope},
+                errors,
+            )
+        )
+        self.assertEqual(errors, [])
+
+    def test_planned_run_replays_exact_manifest_pinned_readiness_record(self) -> None:
+        from automation.tests import test_readiness as readiness_fixture
+
+        snapshot, scope, task, record = readiness_fixture.bootstrap_fixture()
+        task["immutable"].update(
+            {
+                "campaign_branch": "campaign/BGOW-RUN-001",
+                "manifest_digest": "",
+                "component_id": "PKG-TESTKIT",
+                "whole_release_gate_ids": [],
+                "enforced_disabled_capability_ids": [],
+            }
+        )
+        coverage = validator.bootstrap_coverage.validate_bootstrap_coverage(
+            scope,
+            {"BGOW-001": task},
+            expected_run_id="BGOW-RUN-001",
+        )
+        self.assertEqual(coverage["status"], "READY", coverage)
+        manifest = {
+            "run_id": "BGOW-RUN-001",
+            "generation": 1,
+            "campaign_branch": "campaign/BGOW-RUN-001",
+            "manifest_digest": "",
+            "scope_kind": "BOOTSTRAP",
+            "release_profile_id": None,
+            "spec_snapshot_digest": snapshot["snapshot_digest"],
+            "scope_digest": scope["bootstrap_scope_digest"],
+            "coverage_digest": coverage["coverage_digest"],
+            "environment_qualification_digest": environment_digest("qualification.json"),
+            "runtime_selection_digest": environment_digest("runtime-selection.json"),
+            "task_contract_digests": {
+                "BGOW-001": task["immutable"]["task_contract_digest"]
+            },
+            "readiness_record_digests": {
+                "BGOW-001": record["readiness_record_digest"]
+            },
+            "task_ids": ["BGOW-001"],
+            "required_qualification": "P0",
+            "max_parallelism": 1,
+            "max_attempts_total": 3,
+            "max_wall_time_minutes": 60,
+            "max_cost_units": 1,
+        }
+        manifest["manifest_digest"] = validator.canonical_digest(
+            {key: value for key, value in manifest.items() if key != "manifest_digest"}
+        )
+        task["immutable"]["manifest_digest"] = manifest["manifest_digest"]
+        run = {
+            "schema_version": 4,
+            "kind": "run",
+            "manifest": manifest,
+            "execution": {
+                "state": "PLANNED",
+                "activated_by": None,
+                "activated_at": None,
+                "started_at": None,
+                "finished_at": None,
+                "final_commit": None,
+                "attempts_used": 0,
+                "cost_units_used": 0,
+                "residual_tasks": [],
+                "failure_class": None,
+                "failure_details": None,
+            },
+        }
+        errors: list[str] = []
+        self.assertIsNotNone(
+            validator.validate_run(
+                self.path,
+                run,
+                {"BGOW-001": task},
+                {snapshot["snapshot_digest"]: snapshot},
+                {scope["bootstrap_scope_digest"]: scope},
+                errors,
+                readiness_records={record["readiness_record_digest"]: record},
+            )
+        )
+        self.assertEqual(errors, [])
+
+    def test_bootstrap_derived_binding_drift_blocks_run(self) -> None:
+        run, task, snapshot, scope = valid_bootstrap_run_and_task()
+        task["immutable"]["referenced_ids"].append("ACC-999")
+        refresh_task_digest(task)
+        run["manifest"]["task_contract_digests"]["BGOW-001"] = task["immutable"]["task_contract_digest"]
+        refresh_run_digest(run)
+        task["immutable"]["manifest_digest"] = run["manifest"]["manifest_digest"]
+        errors: list[str] = []
+        validator.validate_run(
+            self.path,
+            run,
+            {"BGOW-001": task},
+            {snapshot["snapshot_digest"]: snapshot},
+            {scope["bootstrap_scope_digest"]: scope},
+            errors,
+        )
+        self.assertTrue(any("TASK_REFERENCED_IDS_MISMATCH" in item for item in errors), errors)
+
+    def test_readiness_digest_map_must_match_task_execution(self) -> None:
+        run, task = valid_run_and_task()
+        run["manifest"]["readiness_record_digests"]["BGOW-001"] = "sha256:" + "9" * 64
+        refresh_run_digest(run)
+        task["immutable"]["manifest_digest"] = run["manifest"]["manifest_digest"]
+        errors: list[str] = []
+        validator.validate_run(
+            self.path,
+            run,
+            {"BGOW-001": task},
+            valid_snapshots(),
+            valid_scopes(),
+            errors,
+        )
+        self.assertTrue(any("readiness record digest mismatch" in item for item in errors), errors)
+
+    def test_readiness_record_cannot_be_reused_for_multiple_tasks(self) -> None:
+        run, task = valid_run_and_task()
+        run["manifest"]["task_ids"].append("BGOW-002")
+        run["manifest"]["task_contract_digests"]["BGOW-002"] = task["immutable"]["task_contract_digest"]
+        run["manifest"]["readiness_record_digests"]["BGOW-002"] = task["execution"]["readiness_record_digest"]
+        refresh_run_digest(run)
+        task["immutable"]["manifest_digest"] = run["manifest"]["manifest_digest"]
+        errors: list[str] = []
+        validator.validate_run(
+            self.path,
+            run,
+            {"BGOW-001": task},
+            valid_snapshots(),
+            valid_scopes(),
+            errors,
+        )
+        self.assertTrue(any("readiness_record_digests must be unique" in item for item in errors), errors)
+
+    def test_environment_and_runtime_digests_bind_canonical_state(self) -> None:
+        for key in (
+            "environment_qualification_digest",
+            "runtime_selection_digest",
+        ):
+            with self.subTest(key=key):
+                run, task = valid_run_and_task()
+                run["manifest"][key] = "sha256:" + "9" * 64
+                refresh_run_digest(run)
+                task["immutable"]["manifest_digest"] = run["manifest"]["manifest_digest"]
+                errors: list[str] = []
+                validator.validate_run(
+                    self.path,
+                    run,
+                    {"BGOW-001": task},
+                    valid_snapshots(),
+                    valid_scopes(),
+                    errors,
+                )
+                self.assertTrue(any(f"{key} does not match canonical" in item for item in errors), errors)
+
+    def test_bootstrap_scope_kind_requires_null_release_profile(self) -> None:
         run, task = valid_run_and_task()
         run["manifest"]["scope_kind"] = "BOOTSTRAP"
         refresh_run_digest(run)
@@ -828,10 +1325,7 @@ class RunValidationTests(unittest.TestCase):
             errors,
         )
 
-        self.assertTrue(
-            any("scope_kind must be RELEASE in run schema v3" in item for item in errors),
-            errors,
-        )
+        self.assertTrue(any("BOOTSTRAP run requires release_profile_id null" in item for item in errors), errors)
 
     def test_coverage_digest_is_bound_to_exact_assignments(self) -> None:
         run, task = valid_run_and_task()

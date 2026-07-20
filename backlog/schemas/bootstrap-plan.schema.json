@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bg-open-wallet.example/schemas/backlog/bootstrap-plan.schema.json",
+  "title": "Human-reviewed bootstrap preparation plan",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "kind",
+    "scope_class",
+    "authorizes_release",
+    "spec_snapshot_digest",
+    "allowed_work_packages",
+    "obligations",
+    "plan_content_digest",
+    "review",
+    "bootstrap_plan_digest"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "kind": {"const": "bootstrap-plan"},
+    "scope_class": {"const": "PREPARATION_ONLY"},
+    "authorizes_release": {"const": false},
+    "spec_snapshot_digest": {"$ref": "#/$defs/digest"},
+    "allowed_work_packages": {"const": ["WP-00", "WP-10"]},
+    "obligations": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/obligation"}
+    },
+    "plan_content_digest": {"$ref": "#/$defs/digest"},
+    "review": {"$ref": "#/$defs/review"},
+    "bootstrap_plan_digest": {"$ref": "#/$defs/digest"}
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "repositoryPath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!\\.{1,2}(?:/|$))(?!.*\\/\\.{1,2}(?:/|$))[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
+    },
+    "sourceId": {
+      "type": "string",
+      "pattern": "^(WP-[0-9]{2}|(WAL|SRV|INC|GOV|DAT|SEC|SUP|OPS|ACC|CTR|DEC|DOR|DOD|CAP)-[0-9]{3}(?:-C[0-9]{2,3})?|Q-[0-9]{2}|R-[0-9]{2}|(APP|SVC|ADP|PKG|EXT|OPS)-[A-Z0-9-]+|[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)$"
+    },
+    "acceptanceCheck": {
+      "type": "object",
+      "required": ["id", "command"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^CHECK-[0-9]{3}$"},
+        "command": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "obligation": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "component_id",
+        "work_package_id",
+        "objective",
+        "ownership_roots",
+        "referenced_ids",
+        "depends_on",
+        "acceptance_checks"
+      ],
+      "properties": {
+        "id": {"type": "string", "pattern": "^BOOT-[0-9]{3}$"},
+        "kind": {"const": "PREPARE_COMPONENT"},
+        "component_id": {"type": "string", "pattern": "^(APP|SVC|ADP|PKG|OPS)-[A-Z0-9-]+$"},
+        "work_package_id": {"enum": ["WP-00", "WP-10"]},
+        "objective": {"type": "string", "minLength": 1},
+        "ownership_roots": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/repositoryPath"}
+        },
+        "referenced_ids": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/sourceId"}
+        },
+        "depends_on": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^BOOT-[0-9]{3}$"}
+        },
+        "acceptance_checks": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/acceptanceCheck"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "review": {
+      "type": "object",
+      "required": ["status", "reviewer", "reviewed_at", "reviewed_content_digest"],
+      "properties": {
+        "status": {"const": "APPROVED"},
+        "reviewer": {"type": "string", "minLength": 1},
+        "reviewed_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-([0-2][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$"
+        },
+        "reviewed_content_digest": {"$ref": "#/$defs/digest"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

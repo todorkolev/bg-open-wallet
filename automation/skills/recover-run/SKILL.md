@@ -9,10 +9,12 @@ description: Reconstruct an interrupted BGOW implementation campaign from its pu
 
 R0 has no valid active run to recover. For an exact proposed `PLANNED` run,
 `automation/bin/swarm preflight BGOW-RUN-NNN` may replay the structural state,
-snapshot Git provenance, release scope, task coverage and immutable tuple. A
+snapshot Git provenance, generic BOOTSTRAP/RELEASE scope, task coverage,
+readiness records, environment/runtime digests and immutable tuple. A
 successful result is read-only and always says `activation_authorized: false`;
-stop there. If the tuple contains an active state, preflight must fail and this
-skill must not try to legitimize or repair that state.
+stop there. A successful `check-activation` report also remains read-only. If
+the tuple contains an active state, preflight must fail and this skill must not
+try to legitimize or repair that state.
 
 The workflow below is the post-activation recovery policy target. It remains
 non-executable until the reviewed activation/recovery gate replaces the R0

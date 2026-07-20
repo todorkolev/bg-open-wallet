@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tools.spec_bridge import compile_bootstrap_scope as bootstrap_compiler  # noqa: E402
 from tools.spec_bridge import compile_scope as scope_compiler  # noqa: E402
 from tools.spec_bridge import export_spec_snapshot as exporter  # noqa: E402
 
@@ -198,6 +199,31 @@ def validate_shared_assets(errors: list[str]) -> None:
             "backlog/schemas/spec-snapshot.schema.json: release profiles require disabled_acceptance_ids"
         )
 
+    bootstrap_contracts = {
+        "bootstrap-plan.schema.json": {
+            "schema_version", "kind", "scope_class", "authorizes_release",
+            "spec_snapshot_digest", "allowed_work_packages", "obligations",
+            "plan_content_digest", "review", "bootstrap_plan_digest",
+        },
+        "bootstrap-scope.schema.json": {
+            "schema_version", "kind", "status", "scope_class",
+            "authorizes_release", "bootstrap_scope_digest",
+            "bootstrap_plan_digest", "spec_snapshot_digest",
+            "allowed_work_packages", "obligations", "blockers",
+        },
+    }
+    for filename, expected_required in bootstrap_contracts.items():
+        bootstrap_path = ROOT / "backlog/schemas" / filename
+        try:
+            bootstrap_schema = json.loads(bootstrap_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            errors.append(f"{bootstrap_path.relative_to(ROOT)}: {exc}")
+            continue
+        if bootstrap_schema.get("$schema") != "https://json-schema.org/draft/2020-12/schema":
+            errors.append(f"backlog/schemas/{filename}: expected JSON Schema 2020-12")
+        if set(bootstrap_schema.get("required", [])) != expected_required:
+            errors.append(f"backlog/schemas/{filename}: top-level required keys differ")
+
 
 def validate_stored_snapshots(errors: list[str]) -> None:
     reader = exporter.GitReader(ROOT)
@@ -246,6 +272,56 @@ def validate_stored_scopes(errors: list[str]) -> None:
             errors.append(f"{path.relative_to(ROOT)}: {exc}")
 
 
+def validate_stored_bootstrap_artifacts(errors: list[str]) -> None:
+    """Replay every durable reviewed bootstrap plan and READY bootstrap scope."""
+
+    reader = exporter.GitReader(ROOT)
+    try:
+        plan_directory = exporter.strict_worktree_path(
+            ROOT, "backlog/bootstrap-plans", require_file=False
+        )
+        scope_directory = exporter.strict_worktree_path(
+            ROOT, "backlog/bootstrap-scopes", require_file=False
+        )
+        snapshot_directory = exporter.strict_worktree_path(
+            ROOT, "backlog/snapshots", require_file=False
+        )
+    except ValueError as exc:
+        errors.append(f"backlog/bootstrap-scopes: {exc}")
+        return
+    for directory, label in (
+        (plan_directory, "backlog/bootstrap-plans"),
+        (scope_directory, "backlog/bootstrap-scopes"),
+    ):
+        if directory.exists() and not directory.is_dir():
+            errors.append(f"{label}: canonical location must be a directory")
+            return
+    for path in sorted(plan_directory.glob("*.json")):
+        try:
+            plan = bootstrap_compiler.validate_plan_file(path)
+            snapshot_digest = str(plan["spec_snapshot_digest"])
+            snapshot_path = snapshot_directory / (
+                snapshot_digest.removeprefix("sha256:") + ".json"
+            )
+            snapshot = exporter.validate_snapshot_file(snapshot_path, reader)
+            if snapshot.get("snapshot_digest") != snapshot_digest:
+                raise ValueError(
+                    "reviewed bootstrap plan is bound to a different snapshot"
+                )
+        except ValueError as exc:
+            errors.append(f"{path.relative_to(ROOT)}: {exc}")
+    for path in sorted(scope_directory.glob("*.json")):
+        try:
+            bootstrap_compiler.validate_scope_file(
+                path,
+                snapshot_directory=snapshot_directory,
+                plan_directory=plan_directory,
+                snapshot_reader=reader,
+            )
+        except ValueError as exc:
+            errors.append(f"{path.relative_to(ROOT)}: {exc}")
+
+
 def validate_diff(errors: list[str]) -> None:
     for args in (("diff", "--check"), ("diff", "--cached", "--check")):
         result = subprocess.run(
@@ -265,6 +341,7 @@ def main() -> int:
     validate_shared_assets(errors)
     validate_stored_snapshots(errors)
     validate_stored_scopes(errors)
+    validate_stored_bootstrap_artifacts(errors)
     validate_diff(errors)
     if errors:
         for item in errors:
