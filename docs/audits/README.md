@@ -10,3 +10,4 @@ canonical `docs/`/`baseline/` home или остава изрично residual d
 ## Reports
 
 - [Full repository audit — 20.07.2026](repository-audit-2026-07-20.md)
+- [Upstream source audit — 20.07.2026](upstream-source-audit-2026-07-20.md)

@@ -9,6 +9,7 @@ submodules, декларирани от външен repository, не се sync-
 инициализират автоматично.
 
 - [Пълен каталог и инструкции](../docs/upstream/README.md)
+- [Source-level audit на exact pins](../docs/audits/upstream-source-audit-2026-07-20.md)
 - [Machine-readable organization snapshot](../baseline/eu-digital-identity-wallet-repositories.json)
 - `eu-digital-identity-wallet/` — всички публични repositories на официалната
   EUDI Wallet GitHub организация към catalog snapshot-а.

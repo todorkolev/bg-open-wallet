@@ -11,6 +11,13 @@ legal-source and comparative-policy desk audit.
 **Important limitation:** this is **not legal advice, a conformity assessment,
 wallet certification, security certification or production approval**.
 
+> **Follow-up:** the “uninitialised upstream” statements below are preserved as
+> point-in-time evidence for this audit basis. All actual root and nested
+> gitlinks were subsequently materialised and reviewed in the
+> [upstream source audit](upstream-source-audit-2026-07-20.md). That follow-up
+> supersedes the current source-availability status, but not this report's
+> original findings or its unresolved legal/privacy/certification blockers.
+
 ## Executive conclusion
 
 The repository is unusually strong as a pre-implementation specification. It

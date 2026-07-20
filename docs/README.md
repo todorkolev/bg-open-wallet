@@ -116,7 +116,7 @@ flowchart TD
 5. [Risk register](governance/risks.md)
 6. [Compliance gap assessment](compliance/gap-assessment.md)
 7. [Traceability и evidence](evidence/README.md)
-8. [Latest repository audit](audits/repository-audit-2026-07-20.md)
+8. [Latest repository and source audits](audits/README.md)
 
 ## Канонични страници
 

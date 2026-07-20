@@ -118,6 +118,47 @@ legal clearance; transitive dependencies, notices, SBOM и distribution model
 | `OPS-PLATFORM`, supply-chain tooling | [EUDI CI infrastructure](../../upstream/eu-digital-identity-wallet/eudi-infra-ci) | `REFERENCE ONLY` | Q-25; hosting, sovereignty, IAM/keys/observability/evidence, DR and mobile distribution architecture `PENDING` |
 | `APP-SELFCARE`, production `SVC-WUS`, `SVC-PREG`, `SVC-CATALOG`, production `SVC-STATUS`, `SVC-TLOG`, `SVC-WIT`, `SVC-INCIDENT`, `ADP-REG`, `ADP-IDPROOF`, `ADP-MATCH`, RP-CA adapters, notification/support adapters, payment `ADP-SCA`, provider-neutral `ADP-QTSP`, remaining `OPS-IAM`, `OPS-KEYS`, `OPS-OBS`, `OPS-EVIDENCE` and remaining shared packages | no direct complete upstream implementation selected | `PROJECT-OWNED OR TO BE EVALUATED`; target boundary has `NO IMPLEMENTATION` in this snapshot | architecture/contract decision before scaffold; no inferred reuse or compliance claim |
 
+## Source audit и общ adoption gate
+
+Към локалния [source audit от 20.07.2026](../audits/upstream-source-audit-2026-07-20.md)
+всички 115 root и двата действителни nested gitlink-а са налични на exact
+superproject pins: 117/117 са initialised, clean и без commit drift. Това е
+локално checkout състояние, не portable свойство на Git commit-а; друг clone
+трябва да го възпроизведе самостоятелно.
+
+Пълният payload все още не е материализиран. 42 Git LFS pointer-а декларират
+около 1.22 GiB липсващи FaceMatch binary/model/licence и test-APK обекти.
+PoDoFo и nested Gradle conventions repository имат `.gitmodules` декларации
+за paths без mode-`160000` entries в пинованите trees; те не са допълнителни
+gitlinks, които helper-ът може да initialизира. Root snapshots са shallow и не
+доказват пълна history/release provenance.
+
+Static review-ът потвърждава класовете в таблицата, но намира cross-cutting
+production blockers: non-validating trust/status paths, fail-open attestation
+trust, broken wallet-provider challenge consume, trust-all/TLS bypasses,
+demo/test keys и defaults, mutable CI actions/container tags и непълна
+dependency/licence reproducibility. Това са candidate adoption findings, не
+deployed BGOW vulnerabilities.
+
+Преди **всяко** dependency/fork adoption Q-02/WP-00 изисква:
+
+1. exact source/release commit, approved protocol/profile mapping и conformance
+   tests;
+2. file-level licence/NOTICE disposition, включително transitive и binary/LFS
+   payload-и;
+3. resolved dependency lock, SBOM, current advisory/secret/SAST scan и
+   independently reproducible clean build;
+4. commit-SHA allowlist за external CI actions, digest-pinned build/runtime
+   images, wrapper checksum и забрана за mutable package sources;
+5. quarantine/removal на private-key, keystore, weak-default, mock, trust-all и
+   unsafe logging fixtures от production artefacts;
+6. threat model, data inventory, negative security/interoperability tests,
+   maintenance owner, upstream-diff process и exit/fork policy.
+
+Upstream workflows, build scripts и containers не се изпълняват wholesale в
+trusted BGOW infrastructure. Review-ва се минималният избран slice, след което
+се rebuild-ва под BGOW-controlled provenance.
+
 ## Клониране и обновяване
 
 Локални prerequisites: Python 3.11+ с dependencies от
