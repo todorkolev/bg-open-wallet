@@ -1,0 +1,4 @@
+interface:
+  display_name: "Recover run"
+  short_description: "Reconstruct an interrupted campaign from Markdown and Git."
+  default_prompt: "Use $recover-run to reconcile an interrupted campaign from its canonical Git state."

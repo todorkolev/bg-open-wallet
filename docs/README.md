@@ -93,10 +93,11 @@ flowchart TD
 9. [Upstream reuse assessment](upstream/README.md#candidate-component-adoption-map)
 10. [Интерфейси и договори](architecture/interfaces.md)
 11. [Implementation work packages](delivery/work-packages.md)
-12. [Acceptance criteria](requirements/acceptance-criteria.md)
-13. [Operations и resilience](delivery/operations.md)
-14. [Compliance и traceability](compliance/README.md)
-15. [Evidence workspace](evidence/README.md)
+12. [Agent delivery automation](../automation/README.md)
+13. [Acceptance criteria](requirements/acceptance-criteria.md)
+14. [Operations и resilience](delivery/operations.md)
+15. [Compliance и traceability](compliance/README.md)
+16. [Evidence workspace](evidence/README.md)
 
 ### За governance, legal и assurance review
 
@@ -128,6 +129,7 @@ flowchart TD
 | Verification model, roadmap и evidence pack | [Изпълнение и assurance](delivery/README.md) |
 | Exact expected result за всеки `ACC-*` | [Acceptance criteria](requirements/acceptance-criteria.md) |
 | Agent ownership и delivery graph | [Implementation work packages](delivery/work-packages.md) |
+| Agent execution lifecycle, roles, state, recovery и qualification | [`automation/`](../automation/README.md); mutable task/run instances са само в [`backlog/`](../backlog/README.md) |
 | `Q-##` briefs и временни defaults | [Решения](governance/decision-register.md) |
 | Project risks и mitigations | [Risk register](governance/risks.md) |
 | Requirement-to-source/control/test/evidence mapping | [Traceability](evidence/README.md) |

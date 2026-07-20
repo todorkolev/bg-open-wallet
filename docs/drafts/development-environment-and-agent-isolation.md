@@ -5,12 +5,12 @@
 [Agent-driven имплементация](agent-implementation-and-automation-plan.md) ·
 [Wiki home](../README.md)
 
-> **Статус:** CONCRETE RECOMMENDATION — NOT ADOPTED; не е runtime
-> configuration и не разрешава unattended execution
+> **Статус:** MATERIALIZED AS R0 CANDIDATE — GOVERNANCE ADOPTION PENDING;
+> design history and rationale only
 >
-> **Версия:** 0.4
+> **Версия:** 0.5
 >
-> **Snapshot:** 19.07.2026 г.
+> **Snapshot:** 20.07.2026 г.
 >
 > **Предмет:** една development машина с един implementation container,
 > Markdown/Git recovery, local Git worktrees, process boundaries,
@@ -19,6 +19,12 @@
 > **Извън обхват:** production deployment архитектурата, production
 > credentials/данни/ключове, сертификационният TOE, правен или compliance
 > verdict и автоматичното активиране на описаната среда
+
+Този document пази design rationale. Материализираният R0 environment/recovery
+candidate, както и explicit `UNQUALIFIED`/activation-lock status, са в
+[`automation/environment/`](../../automation/environment/README.md) и
+[`automation/spec/`](../../automation/spec/environment-and-recovery.md).
+Формалното governance adoption остава pending.
 
 ## 1. Избрана среда, която трябва да квалифицираме
 

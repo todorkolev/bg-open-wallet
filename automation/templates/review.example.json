@@ -1,0 +1,13 @@
+{
+  "$schema": "../schemas/review.schema.json",
+  "schema_version": 1,
+  "run_id": "BGOW-RUN-001",
+  "task_id": "BGOW-001",
+  "attempt_id": "BGOW-RUN-001/BGOW-001/1",
+  "candidate_commit": "0000000000000000000000000000000000000000",
+  "reviewer_role": "reviewer",
+  "verdict": "REWORK",
+  "findings": [],
+  "verification": [],
+  "evidence": []
+}

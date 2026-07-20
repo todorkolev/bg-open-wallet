@@ -180,12 +180,13 @@ authorization profile-ът е в [QES](qes.md).
 
 | Състояние | Директории | Значение |
 |---|---|---|
-| Текущо | `.github/`, `docs/`, `baseline/`, `scripts/`, `upstream/` | CI, wiki, baseline/change-control инструменти и отделно linked upstream submodules; product компонентите още не са scaffold-нати |
-| Целево след одобрен baseline | root build files, `.agents/`, `.codex/`, `automation/`, `apps/`, `services/`, `adapters/`, `packages/`, `infra/`, `integration/`, `tools/` | shared workspace/agent-delivery foundation, project-owned components, cross-component tests/orchestration и release-tooling boundaries |
+| Текущо | root agent instructions, `.agents/`, `.claude/`, `.codex/`, `.github/`, `automation/`, `backlog/`, `docs/`, `baseline/`, `scripts/`, `upstream/` | operationally inactive R0 agent-delivery scaffold, CI, wiki, baseline/change-control инструменти и linked upstream submodules; product компонентите още не са scaffold-нати |
+| Целево след одобрен baseline | root build files, current agent-delivery paths, `apps/`, `services/`, `adapters/`, `packages/`, `infra/`, `integration/`, `tools/` | qualified shared workspace/agent-delivery foundation, project-owned components, cross-component tests/orchestration и release-tooling boundaries |
 
 ```text
 /
 ├── AGENTS.md
+├── CLAUDE.md
 ├── Makefile
 ├── settings.gradle.kts
 ├── build.gradle.kts
@@ -196,9 +197,11 @@ authorization profile-ът е в [QES](qes.md).
 ├── go.work
 ├── go.work.sum
 ├── .agents/
+├── .claude/
 ├── .codex/
 ├── .github/
 ├── automation/
+├── backlog/
 ├── baseline/
 ├── gradle/
 ├── docs/

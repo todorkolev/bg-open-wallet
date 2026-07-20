@@ -1,3 +1,5 @@
 .DS_Store
-.codex/
+.codex/*
+!.codex/agents/
+!.codex/agents/*.toml
 __pycache__/

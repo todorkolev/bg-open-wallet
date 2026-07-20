@@ -1,0 +1,23 @@
+{
+  "$schema": "../schemas/provider.schema.json",
+  "schema_version": 1,
+  "provider": "codex",
+  "output_directory": ".codex/agents",
+  "roles": {
+    "worker": {
+      "name": "bgow_worker",
+      "filename": "bgow-worker.toml",
+      "skill": "implement-task"
+    },
+    "reviewer": {
+      "name": "bgow_reviewer",
+      "filename": "bgow-reviewer.toml",
+      "skill": "review-task"
+    },
+    "security-reviewer": {
+      "name": "bgow_security_reviewer",
+      "filename": "bgow-security-reviewer.toml",
+      "skill": "review-task"
+    }
+  }
+}

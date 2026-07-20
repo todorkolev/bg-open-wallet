@@ -293,11 +293,15 @@ def is_placeholder(value: str) -> bool:
 def markdown_files() -> list[Path]:
     files = [
         ROOT / "README.md",
+        ROOT / "AGENTS.md",
+        ROOT / "CLAUDE.md",
         ROOT / "upstream/README.md",
         ROOT / "upstream/member-states/README.md",
+        ROOT / "backlog/README.md",
     ]
     files.extend((ROOT / "docs").rglob("*.md"))
     files.extend((ROOT / "baseline").rglob("*.md"))
+    files.extend((ROOT / "automation").rglob("*.md"))
     return sorted(path for path in files if path.is_file())
 
 
@@ -306,9 +310,13 @@ def authored_text_files() -> list[Path]:
     files.extend(WORKFLOW_DIRECTORY.rglob("*.yml"))
     files.extend(WORKFLOW_DIRECTORY.rglob("*.yaml"))
     files.extend(path for path in (ROOT / "scripts").rglob("*") if path.is_file())
+    files.extend(path for path in (ROOT / "automation").rglob("*") if path.is_file())
+    files.extend(path for path in (ROOT / ".codex/agents").rglob("*") if path.is_file())
+    files.extend(path for path in (ROOT / ".claude/agents").rglob("*") if path.is_file())
     files.extend(
         (
             ROOT / ".gitmodules",
+            ROOT / "Makefile",
             ROOT / "baseline/eu-digital-identity-wallet-repositories.json",
             ROOT / "baseline/versions.lock",
             ROOT / "docs/evidence/traceability.csv",
@@ -2950,7 +2958,18 @@ def validate_controlled_baseline(errors: list[str]) -> None:
         docs_workflow, errors, "documentation workflow"
     )
     if docs_workflow_text is not None:
-        for watched_path in (".github/workflows/**", "scripts/**"):
+        for watched_path in (
+            "AGENTS.md",
+            "CLAUDE.md",
+            "Makefile",
+            ".agents/**",
+            ".claude/**",
+            ".codex/agents/**",
+            ".github/workflows/**",
+            "automation/**",
+            "backlog/**",
+            "scripts/**",
+        ):
             workflow_filter_count = len(
                 re.findall(
                     rf"^\s*-\s*[\"']?{re.escape(watched_path)}[\"']?\s*$",

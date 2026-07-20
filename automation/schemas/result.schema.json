@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bg-open-wallet.example/schemas/automation/result.schema.json",
+  "type": "object",
+  "required": ["schema_version", "run_id", "task_id", "attempt", "attempt_id", "base_commit", "candidate_commit", "changed_paths", "verification", "evidence", "requested_outcome"],
+  "properties": {
+    "$schema": {"type": "string"},
+    "schema_version": {"const": 1},
+    "run_id": {"type": "string"},
+    "task_id": {"type": "string"},
+    "attempt": {"type": "integer", "minimum": 1},
+    "attempt_id": {"type": "string"},
+    "base_commit": {"type": "string"},
+    "candidate_commit": {"type": "string"},
+    "changed_paths": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+    "verification": {"type": "array", "items": {"type": "object", "required": ["command", "exit_code"], "properties": {"command": {"type": "string"}, "exit_code": {"type": "integer"}}, "additionalProperties": false}},
+    "evidence": {"type": "array", "items": {"type": "string"}},
+    "requested_outcome": {"enum": ["READY_FOR_REVIEW", "BLOCKED"]},
+    "blocker": {"type": ["object", "null"]}
+  },
+  "additionalProperties": false
+}

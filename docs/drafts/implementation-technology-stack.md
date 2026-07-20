@@ -50,7 +50,7 @@ agent драфтове; exact Codex или Claude client/model/invocation policy
 | Evidence | Kotlin evidence service, PostgreSQL metadata, HSM/Cosign-signed DSSE batches, independent verification и Ceph RGW Object Lock |
 | Quality и supply chain | language-native gates, Opengrep, Gitleaks, ORT+ScanCode+OSV, Trivy, ZAP, MobSF, zizmor, Cosign и Dependency-Track |
 | Source и CI | GitHub, pull requests, GitHub Actions и GHCR; всеки required gate има manifest-owned `make verify` target/replay contract; Linux-capable gates работят локално, а Xcode/device targets dispatch-ват към qualified runner и verify-ват evidence |
-| AI development runtime | Един provider-managed implementation container с persistent workspace; Markdown + Git са единственото task/run state; provider-neutral manager role използва pinned и квалифициран Codex или Claude client с local Git worktrees за bounded worker/reviewer sessions; exact client е pending R0 qualification; няма custom coordinator, Temporal/database, GitHub Issues или mandatory nested runtime |
+| AI development runtime | [Materialized R0 candidate](../../automation/README.md): един provider-managed implementation container с persistent workspace; Markdown + Git са единственото task/run state; provider-neutral manager role използва pinned и квалифициран Codex или Claude client с local Git worktrees за bounded worker/reviewer sessions; exact client е pending R0 qualification; няма custom coordinator, Temporal/database, GitHub Issues или mandatory nested runtime |
 
 ```mermaid
 flowchart LR

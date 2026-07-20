@@ -4,7 +4,15 @@ on:
   pull_request:
     paths:
       - ".gitmodules"
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - "Makefile"
       - "README.md"
+      - ".agents/**"
+      - ".claude/**"
+      - ".codex/agents/**"
+      - "automation/**"
+      - "backlog/**"
       - "baseline/**"
       - "docs/**"
       - "scripts/**"
@@ -15,7 +23,15 @@ on:
       - main
     paths:
       - ".gitmodules"
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - "Makefile"
       - "README.md"
+      - ".agents/**"
+      - ".claude/**"
+      - ".codex/agents/**"
+      - "automation/**"
+      - "backlog/**"
       - "baseline/**"
       - "docs/**"
       - "scripts/**"
@@ -42,5 +58,5 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Validate documentation and traceability
-        run: ./scripts/check-docs
+      - name: Validate documentation and agent delivery
+        run: make verify

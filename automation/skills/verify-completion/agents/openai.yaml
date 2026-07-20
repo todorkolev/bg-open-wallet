@@ -1,0 +1,4 @@
+interface:
+  display_name: "Verify completion"
+  short_description: "Evaluate the final campaign commit and manifest closure."
+  default_prompt: "Use $verify-completion to evaluate whether a campaign may enter COMPLETE."

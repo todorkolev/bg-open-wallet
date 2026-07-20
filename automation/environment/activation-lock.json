@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "status": "LOCKED",
+  "unlock_implementation": "NOT_IMPLEMENTED",
+  "reason": "R0 validates planned structure only. READY/VALIDATED, active, accepted and terminal implementation states remain forbidden until full DoR, qualification, record binding, Git-object, path-diff and completion gates are implemented and reviewed."
+}

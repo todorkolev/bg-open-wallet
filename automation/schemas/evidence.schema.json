@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bg-open-wallet.example/schemas/automation/evidence.schema.json",
+  "type": "object",
+  "required": ["schema_version", "record_id", "run_id", "task_id", "subject_commit", "producer", "command", "exit_code", "artifact_digest", "created_at"],
+  "properties": {
+    "$schema": {"type": "string"},
+    "schema_version": {"const": 1},
+    "record_id": {"type": "string"},
+    "run_id": {"type": "string"},
+    "task_id": {"type": "string"},
+    "subject_commit": {"type": "string"},
+    "producer": {"enum": ["worker", "reviewer", "validator", "external-runner"]},
+    "command": {"type": "string"},
+    "exit_code": {"type": "integer"},
+    "artifact_digest": {"type": ["string", "null"]},
+    "created_at": {"type": "string"}
+  },
+  "additionalProperties": false
+}

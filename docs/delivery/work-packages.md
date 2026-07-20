@@ -81,9 +81,10 @@ flowchart LR
 
 `WP-10 build-foundation READY` е междинен, independently verified milestone,
 не завършване на целия `WP-10`. Той изисква root Gradle/npm/Go workspaces,
-`Makefile`, agent task/run schemas, clean bootstrap, baseline lock consumption,
-минималния GitHub Actions workflow и passing local/CI verification върху empty
-component skeleton. Едва тогава scheduler-ът може да dispatch-не `WP-20`–`WP-50`.
+`Makefile`, agent task/run schemas, canonical roles/skills, generated native
+adapters с drift check, clean bootstrap, baseline lock consumption, минималния
+GitHub Actions workflow и passing local/CI verification върху empty component
+skeleton. Едва тогава активният manager може да dispatch-не `WP-20`–`WP-50`.
 Production hosting, edge, backup/DR и Q-25-gated slices на `WP-10` продължават
 отделно и не блокират feature development след този milestone.
 
@@ -92,7 +93,7 @@ Production hosting, edge, backup/DR и Q-25-gated slices на `WP-10` продъ
 | ID | Резултат | Primary ownership | Основни gates |
 |---|---|---|---|
 | <a id="wp-00"></a>`WP-00` | exact-pinned baseline, linked-upstream governance, decomposition на coarse requirement groups, shared schemas, simulators и negative fixtures | `baseline/`, `scripts/`, `upstream/`, `packages/contracts/`, `packages/testkit/`, `packages/policy-model/`, `tools/conformance/` | M0; child-control traceability; contract review; `GOV-004` exact enabled-profile suites and executable disabled-profile gates |
-| <a id="wp-10"></a>`WP-10` | възпроизводими build, CI, SBOM/licence/provenance, release-controller candidate inputs, runtime/edge foundation и platform backup/DR mechanics | root `AGENTS.md`, `Makefile`, Gradle wrapper/settings/version catalog and `gradle/`, npm workspace/lock, Go workspace; `automation/`, `.agents/`, `.codex/`, `.github/`, `infra/platform/local/`, `infra/platform/staging/`, `infra/platform/pilot/`, `infra/platform/production/`, `infra/platform/edge/`, `infra/platform/backup-dr/`, `tools/sbom/`, `tools/provenance/` | V1; `GOV-001`/`ACC-026` source-and-licence disposition; producer-side `SUP-001` inputs and `ACC-015`/`ACC-043`/`ACC-058`; clean bootstrap and exercised restore; full ACC-014 release inclusion/checkpoint/witness verdict remains WP-90/WP-99; production zones remain blocked until Q-25 |
+| <a id="wp-10"></a>`WP-10` | възпроизводими build, CI, SBOM/licence/provenance, release-controller candidate inputs, runtime/edge foundation и platform backup/DR mechanics | root `AGENTS.md`, `CLAUDE.md`, `Makefile`, Gradle wrapper/settings/version catalog and `gradle/`, npm workspace/lock, Go workspace; `automation/`, `backlog/`, `.agents/`, `.claude/`, `.codex/`, `.github/`, `infra/platform/local/`, `infra/platform/staging/`, `infra/platform/pilot/`, `infra/platform/production/`, `infra/platform/edge/`, `infra/platform/backup-dr/`, `tools/sbom/`, `tools/provenance/` | V1; `GOV-001`/`ACC-026` source-and-licence disposition; producer-side `SUP-001` inputs and `ACC-015`/`ACC-043`/`ACC-058`; clean bootstrap and exercised restore; full ACC-014 release inclusion/checkpoint/witness verdict remains WP-90/WP-99; production zones remain blocked until Q-25 |
 | <a id="wp-20"></a>`WP-20` | Android wallet shell, secure storage и общ wallet-domain contract | `apps/android-wallet/` | WAL requirements; platform security tests |
 | <a id="wp-21"></a>`WP-21` | iOS wallet shell, secure storage и общ wallet-domain contract | `apps/ios-wallet/` | WAL requirements; platform security tests |
 | <a id="wp-30"></a>`WP-30` | onboarding, optional Wallet Unit Service, wallet-unit activation, WUA/WIA/KA, lifecycle и validation mechanisms | `services/wallet-provider/`, `services/wallet-unit-services/` | ACC-001/008/039/044/056; ACC-011 only when the matching disabled-by-default `CAP-050` WUA type is enabled; Q-13/DEC-013 blocks the final multiple-unit pass; SVC-WUS remains disabled until its privacy/certification/degraded-mode gate; independent recovery authentication, LoA-High-certified WSCA/WSCD evidence and per-keystore KA/key-control matrix |
@@ -120,29 +121,30 @@ configuration. Feature WP не редактира тези paths директн�
 commit към съответния owner, след което променя своя consumer path. Няма
 bootstrap handoff на един и същ path и няма паралелен owner.
 
-Таблицата описва бъдещи target paths. Текущото repository съдържа документация
-и upstream gitlinks; създаването на implementation repositories/directories се
-управлява от M0 workspace decision.
+Таблицата описва и текущите shared agent-delivery paths, и бъдещите product
+paths. R0 automation/backlog scaffold-ът е operationally inactive; създаването
+на product implementation directories продължава да се управлява от M0
+workspace decision.
 
-`docs/architecture/adr/` и `docs/governance/decisions/` са coordinator-owned
+`docs/architecture/adr/` и `docs/governance/decisions/` са human-controlled
 shared record paths, а не feature-agent ownership. Промяна там се подава като
-отделен architecture/decision commit и се интегрира от coordinator след преглед
+отделен architecture/decision commit и се интегрира от human owner след преглед
 на засегнатите contracts и consumers. Каноничните wiki каталози около тях се
 поддържат чрез същия review процес.
 
-По време на `WP-00` coordinator-ът е единствен active owner на
+По време на `WP-00` human integration owner-ът е единствен active owner на
 `docs/requirements/`, `docs/architecture/interfaces.md` и
 `docs/evidence/traceability.csv`. `WP-00` agents предлагат atomic
-requirement/control, contract и mapping changes, но coordinator-ът ги интегрира
+requirement/control, contract и mapping changes, но human integration owner-ът ги интегрира
 като отделни controlled-document commits. След baseline freeze `WP-90` поема
 evidence artefact/store work само под `docs/evidence/artifacts/`, а
-registry/schema changes остават coordinator-owned; feature и verification
-agents връщат само reviewable proposals и immutable evidence outputs.
+registry/schema changes остават human-controlled; feature agents и independent
+reviewers връщат само reviewable proposals и immutable evidence outputs.
 
 `integration/` директориите съдържат orchestration, cross-component contracts и
 tests, а не втори owner на component code. Consumer commits в mobile apps за
 `WP-60`, `WP-70` и `WP-80` остават собственост на `WP-20`/`WP-21`; consumer
-промените в Wallet Provider остават собственост на `WP-30`. Coordinator-ът ги
+промените в Wallet Provider остават собственост на `WP-30`. Integration owner-ът ги
 разделя в последователни commits, за да няма едновременно ownership върху един
 path.
 
@@ -207,6 +209,11 @@ interface contracts са в
 ## Task contract за агент
 
 Всяка задача към implementation agent съдържа следния минимален contract:
+
+Това е семантичната policy/schema. Конкретният Markdown task instance и
+mutable execution fields се поддържат само според
+[`automation/spec/task-run-model.md`](../../automation/spec/task-run-model.md)
+в `backlog/tasks/`, без дублиране тук.
 
 ```yaml
 work_package: WP-40
@@ -301,32 +308,15 @@ make verify
     runtime/units; текущият concrete draft изисква Rocky Linux 10, Podman 5.8 и
     rendered Quadlet, а Moby/Compose green не е production-runtime evidence.
 
-## Agent execution protocol
+## Agent delivery protocol
 
-```mermaid
-sequenceDiagram
-    participant C as Coordinator
-    participant A as Implementation agent
-    participant V as Verification agent
-    participant H as Human/CAB/DPO gate
-
-    C->>A: Frozen task contract + baseline_ref
-    A->>A: Inspect owned paths and dependencies
-    A->>A: Implement + local tests + evidence draft
-    A-->>C: Conventional Commit + changed contracts + risks
-    C->>V: Independent verification at exact commit
-    V-->>C: Test results and traceability update proposal
-    alt legal/security/certification decision required
-        C->>H: Decision request with alternatives and evidence
-        H-->>C: Approved decision or explicit blocker
-    end
-    C->>C: Merge only after gates pass
-```
-
-Implementation agent не маркира собствената си работа `COMPLIANT` и не е
-независим reviewer. Той може да достигне `IMPLEMENTED`; отделен verification
-agent може да предложи `VERIFIED`; правният/CAB/DPO gate остава човешки или
-формално делегиран.
+Материализираният R0 lifecycle и authority model се поддържат еднократно в
+[`automation/spec/`](../../automation/spec/lifecycle.md): един main-session
+manager, task-scoped worker, independent reviewer и deterministic gates;
+governance adoption и activation остават отделни gates.
+Worker claim не установява reviewer `PASS`, task `DONE`, run `COMPLETE` или
+traceability/compliance статус. `IMPLEMENTED`, `VERIFIED` и `COMPLIANT` остават
+отделни evidence namespaces; правният/CAB/DPO gate остава човешки.
 
 ## Contract и ownership правила
 

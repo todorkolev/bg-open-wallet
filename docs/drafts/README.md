@@ -29,8 +29,8 @@
 
 | Документ | Статус | Snapshot | Предмет |
 |---|---|---|---|
-| [Agent-driven имплементация и автоматизация](agent-implementation-and-automation-plan.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 19.07.2026 | Markdown/Git task state, един Codex/Claude manager, local worktrees, independent review, recovery и поетапно приемане |
-| [Development среда и изолация на агенти](development-environment-and-agent-isolation.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 19.07.2026 | Един Rocky-hosted implementation container, persistent workspace, process/worktree boundaries, recovery и external verification |
+| [Agent-driven имплементация и автоматизация](agent-implementation-and-automation-plan.md) | MATERIALIZED AS R0 CANDIDATE — GOVERNANCE ADOPTION PENDING | 20.07.2026 | Design history; the non-duplicated candidate workflow scaffold is under `automation/`, with activation locked |
+| [Development среда и изолация на агенти](development-environment-and-agent-isolation.md) | MATERIALIZED AS R0 CANDIDATE — GOVERNANCE ADOPTION PENDING | 20.07.2026 | Design history; candidate environment/recovery policy and explicit unqualified state are under `automation/` |
 | [Implementation technology stack](implementation-technology-stack.md) | PRODUCT TECHNOLOGY SELECTION COMPLETE — GOVERNANCE ADOPTION PENDING | 19.07.2026 | Финализиран product stack и provider-neutral single-container agent model; exact Codex/Claude client остава за R0 qualification |
 | [Две имплементации за УЕП и КЕП](signing-architecture-and-certification.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 20.07.2026 | Един production wallet с AdES/QC device signing и QES през собствен QTSP и exact certified/notified remote QSCD; privacy, assurance и AI-agent execution gates |
 | [TEE атестация на backend услуги](backend-tee-attestation.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 20.07.2026 | Wallet-verifiable source → reproducible artefact → measurement → fresh attestation → session binding за bounded confidential backend workloads |

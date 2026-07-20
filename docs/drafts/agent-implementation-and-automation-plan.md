@@ -1,25 +1,28 @@
 # Драфт: agent-driven имплементация и автоматизация
 
-> **Статус:** CONCRETE RECOMMENDATION — NOT ADOPTED; не разрешава
-> автоматично изпълнение
+> **Статус:** MATERIALIZED AS R0 CANDIDATE — GOVERNANCE ADOPTION PENDING;
+> design history and rationale only
 >
-> **Версия:** 0.4
+> **Версия:** 0.5
 >
-> **Snapshot:** 19.07.2026 г.
+> **Snapshot:** 20.07.2026 г.
 >
 > **Обхват:** конкретен operating model, инструменти, repository
 > организация, agent delivery orchestration, human gates и поетапно приемане
 
 [← Работни драфтове](README.md) ·
 [Development environment](development-environment-and-agent-isolation.md) ·
-[Technology stack](implementation-technology-stack.md)
+[Technology stack](implementation-technology-stack.md) ·
+[Canonical agent delivery automation](../../automation/README.md)
 
-Този документ запазва работния план за преминаване от спецификация към
-контролирана имплементация чрез coding agents. Той е предложение за обсъждане,
-а не решение, project policy, runtime инструкция или разрешение за стартиране
-на агенти.
+Този документ запазва rationale-а на първоначалния работен план. Той не е
+project policy или runtime инструкция. Материализираният R0 candidate за
+lifecycle, roles, schemas, recovery и qualification е в
+[`automation/`](../../automation/README.md), а бъдещото mutable state е само в
+[`backlog/`](../../backlog/README.md). Формалното governance adoption и
+activation остават отделни стъпки.
 
-Документът **не**:
+Като оригинален draft този документ **не е разрешавал**:
 
 - създава `backlog/tasks/`, `backlog/runs/`, manager instructions, worktrees
   или operational task state;

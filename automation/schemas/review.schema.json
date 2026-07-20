@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bg-open-wallet.example/schemas/automation/review.schema.json",
+  "type": "object",
+  "required": ["schema_version", "run_id", "task_id", "attempt_id", "candidate_commit", "reviewer_role", "verdict", "findings", "verification", "evidence"],
+  "properties": {
+    "$schema": {"type": "string"},
+    "schema_version": {"const": 1},
+    "run_id": {"type": "string"},
+    "task_id": {"type": "string"},
+    "attempt_id": {"type": "string"},
+    "candidate_commit": {"type": "string"},
+    "reviewer_role": {"enum": ["reviewer", "security-reviewer"]},
+    "verdict": {"enum": ["PASS", "REWORK", "BLOCKED"]},
+    "findings": {"type": "array", "items": {"type": "object"}},
+    "verification": {"type": "array", "items": {"type": "object"}},
+    "evidence": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Review task"
+  short_description: "Independently review one exact candidate commit."
+  default_prompt: "Use $review-task to verify an exact candidate commit against its frozen task contract."

@@ -1,0 +1,24 @@
+{
+  "$schema": "../schemas/provider.schema.json",
+  "schema_version": 1,
+  "provider": "claude",
+  "minimum_client_version": "2.1.203",
+  "output_directory": ".claude/agents",
+  "roles": {
+    "worker": {
+      "name": "bgow-worker",
+      "filename": "bgow-worker.md",
+      "skill": "implement-task"
+    },
+    "reviewer": {
+      "name": "bgow-reviewer",
+      "filename": "bgow-reviewer.md",
+      "skill": "review-task"
+    },
+    "security-reviewer": {
+      "name": "bgow-security-reviewer",
+      "filename": "bgow-security-reviewer.md",
+      "skill": "review-task"
+    }
+  }
+}

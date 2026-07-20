@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bg-open-wallet.example/schemas/automation/task.schema.json",
+  "title": "Agent implementation task",
+  "type": "object",
+  "required": ["schema_version", "kind", "immutable", "execution"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "kind": {"const": "task"},
+    "immutable": {
+      "type": "object",
+      "required": ["id", "run_id", "campaign_branch", "manifest_digest", "task_contract_digest", "spec_ref", "baseline_ref", "assurance_policy_ref", "work_package", "requirement_ids", "acceptance_ids", "contract_ids", "depends_on", "inputs", "outputs", "blocking_decisions", "owned_paths", "forbidden_paths", "verification_commands", "evidence_outputs", "risk_class", "reviewer_role", "max_attempts", "model_ref"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^BGOW-[0-9]{3,}$"},
+        "run_id": {"type": "string", "pattern": "^BGOW-RUN-[0-9]{3,}$"},
+        "campaign_branch": {"type": "string", "pattern": "^campaign/"},
+        "manifest_digest": {"$ref": "#/$defs/digest"},
+        "task_contract_digest": {"$ref": "#/$defs/digest"},
+        "spec_ref": {"$ref": "#/$defs/gitRef"},
+        "baseline_ref": {"$ref": "#/$defs/gitRef"},
+        "assurance_policy_ref": {"$ref": "#/$defs/gitRef"},
+        "work_package": {"type": "string", "pattern": "^WP-[0-9]{2}$"},
+        "requirement_ids": {"$ref": "#/$defs/nonEmptyStringArray"},
+        "acceptance_ids": {"$ref": "#/$defs/nonEmptyStringArray"},
+        "contract_ids": {"$ref": "#/$defs/stringArray"},
+        "depends_on": {"$ref": "#/$defs/stringArray"},
+        "inputs": {"$ref": "#/$defs/stringArray"},
+        "outputs": {"$ref": "#/$defs/stringArray"},
+        "blocking_decisions": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^(Q-[0-9]{2}|DEC-[0-9]{3})$"}},
+        "owned_paths": {"$ref": "#/$defs/nonEmptyStringArray"},
+        "forbidden_paths": {"$ref": "#/$defs/stringArray"},
+        "verification_commands": {"$ref": "#/$defs/nonEmptyStringArray"},
+        "evidence_outputs": {"$ref": "#/$defs/stringArray"},
+        "risk_class": {"enum": ["L0", "L1", "L2", "L3"]},
+        "reviewer_role": {"enum": ["reviewer", "security-reviewer"]},
+        "max_attempts": {"type": "integer", "minimum": 1},
+        "model_ref": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "execution": {
+      "type": "object",
+      "required": ["state", "attempt", "attempt_id", "base_commit", "branch", "candidate_commit", "review_verdict", "integration_commit", "evidence", "failure_class", "failure_details"],
+      "properties": {
+        "state": {"enum": ["PLANNED", "READY", "RUNNING", "VERIFYING", "REWORK", "BLOCKED", "DONE"]},
+        "attempt": {"type": "integer", "minimum": 0},
+        "attempt_id": {"type": ["string", "null"]},
+        "base_commit": {"type": ["string", "null"]},
+        "branch": {"type": ["string", "null"]},
+        "candidate_commit": {"type": ["string", "null"]},
+        "review_verdict": {"enum": [null, "PASS", "REWORK", "BLOCKED"]},
+        "integration_commit": {"type": ["string", "null"]},
+        "evidence": {"$ref": "#/$defs/stringArray"},
+        "failure_class": {"type": ["string", "null"]},
+        "failure_details": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "gitRef": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "stringArray": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "nonEmptyStringArray": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+  },
+  "additionalProperties": false
+}

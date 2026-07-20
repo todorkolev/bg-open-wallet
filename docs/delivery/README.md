@@ -77,6 +77,15 @@ Definition of Ready и Definition of Done се поддържат еднокра
 [Implementation work packages](work-packages.md#component-repository-contract).
 Тази страница определя общите verification нива, roadmap и release evidence.
 
+## Agent delivery workflow
+
+Тази директория запазва product work-package graph-а, семантичния task
+contract, Definition of Ready/Done, verification нивата и human gates.
+Материализираният R0 candidate за manager/worker/reviewer lifecycle,
+Markdown/Git state, recovery и qualification се поддържа еднократно в
+[`automation/`](../../automation/README.md). Конкретните task/run instances са
+само в [`backlog/`](../../backlog/README.md); няма втори tracker.
+
 ## Нива на проверка
 
 | Ниво | Обхват |
@@ -207,6 +216,8 @@ Q-22 започва едва след стабилен PID/RP vertical slice и,
 ## Свързани страници
 
 - [Implementation work packages](work-packages.md)
+- [Agent delivery automation](../../automation/README.md)
+- [Agent implementation backlog](../../backlog/README.md)
 - [Acceptance criteria](../requirements/acceptance-criteria.md)
 - [Operations и resilience](operations.md)
 - [Security exit gate](../architecture/security-and-privacy.md#security-exit-gate)

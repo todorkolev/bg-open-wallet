@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "status": "UNSELECTED",
+  "provider": null,
+  "client_version": null,
+  "model_policy_ref": null,
+  "invocation_policy_ref": null,
+  "reason": "Codex versus Claude and exact client/model/invocation policy require R0 qualification."
+}

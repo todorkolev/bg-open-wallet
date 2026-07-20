@@ -91,6 +91,8 @@ release-profile страниците по-долу.
 | видите текущите регулаторни и assurance gaps | [Compliance gap assessment](docs/compliance/gap-assessment.md) |
 | видите roadmap, тестове и evidence gates | [Изпълнение и assurance](docs/delivery/README.md) |
 | разделите работата между implementation agents | [Implementation work packages](docs/delivery/work-packages.md) |
+| видите как coding agents изпълняват вече одобрена работа | [Agent delivery automation](automation/README.md) |
+| проверите текущите Markdown задачи и runs | [Agent implementation backlog](backlog/README.md) |
 | решите блокиращите въпроси | [Решения](docs/governance/decision-register.md) |
 | прегледате controlled requirement groups и decomposition gate-а | [Requirements index](docs/requirements/README.md) |
 | прегледате acceptance критериите и сценариите | [Acceptance criteria](docs/requirements/acceptance-criteria.md) |
