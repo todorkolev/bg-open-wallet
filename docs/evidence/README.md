@@ -41,7 +41,7 @@ reviews, а `reviewer`/`reviewed_at` записват финалното bounded
 deployment artefact, който реализира control-а. Repository root, директория,
 `.`/`..` path segment и URL без immutable locator не са implementation
 evidence. Локален `implementation_uri` е под `.github/`, `apps/`, `services/`,
-`adapters/`, `packages/`, `infra/`, `integration/`, `tools/` или `scripts/` и
+`adapters/`, `packages/`, `infra/`, `integration/` или `scripts/` и
 не може да е generic `README.md`; controlled baseline/requirements input не се
 представя като имплементация.
 

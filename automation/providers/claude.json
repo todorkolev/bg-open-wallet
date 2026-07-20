@@ -1,8 +1,5 @@
 {
-  "$schema": "../schemas/provider.schema.json",
-  "schema_version": 1,
   "provider": "claude",
-  "minimum_client_version": "2.1.203",
   "output_directory": ".claude/agents",
   "roles": {
     "worker": {

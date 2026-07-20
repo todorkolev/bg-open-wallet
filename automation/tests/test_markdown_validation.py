@@ -91,6 +91,12 @@ class MarkdownValidationTests(unittest.TestCase):
         )
         self.assertEqual(checker.validate_repository(self.root), [])
 
+    def test_ignores_installed_node_modules(self) -> None:
+        dependency = self.root / "automation/node_modules/example"
+        dependency.mkdir(parents=True)
+        (dependency / "README.md").write_text("[Missing](absent.md)", encoding="utf-8")
+        self.assertEqual(checker.validate_repository(self.root), [])
+
     def test_rejects_link_that_escapes_repository(self) -> None:
         (self.root / "automation/guide.md").write_text(
             "# Guide\n\n[Outside](../../outside.md)\n",

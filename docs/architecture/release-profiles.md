@@ -37,7 +37,7 @@ Token-ът е допустим само в ред със state `DISABLED`; пр�
 се повтаря изцяло за всеки `ACC-###`. Всеки ID трябва вече да съществува в
 каноничния acceptance catalog и да описва отрицателно поведение. Обикновена
 препратка към `ACC-###` не се приема за disabled gate, а непознат, повторен или
-неправилно форматиран token кара specification bridge да откаже snapshot-а.
+неправилно форматиран token кара repository validation-а да откаже профила.
 Липсата на такъв token означава празен `disabled_acceptance_ids`, без
 автоматично извеждане от положителните acceptance criteria на capability-то.
 

@@ -186,7 +186,6 @@ IMPLEMENTATION_ARTIFACT_ROOTS = {
     "packages",
     "scripts",
     "services",
-    "tools",
 }
 EVIDENCE_REGISTRY_FILES = {"README.md", "traceability.csv"}
 PLACEHOLDER_VALUES = {

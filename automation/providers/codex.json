@@ -1,6 +1,4 @@
 {
-  "$schema": "../schemas/provider.schema.json",
-  "schema_version": 1,
   "provider": "codex",
   "output_directory": ".codex/agents",
   "roles": {

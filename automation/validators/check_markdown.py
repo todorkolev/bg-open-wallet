@@ -31,7 +31,11 @@ def markdown_files(root: Path = ROOT) -> list[Path]:
     files = [root / "AGENTS.md", root / "CLAUDE.md"]
     for directory in (root / "automation", root / "backlog"):
         if directory.is_dir():
-            files.extend(directory.rglob("*.md"))
+            files.extend(
+                path
+                for path in directory.rglob("*.md")
+                if "node_modules" not in path.parts
+            )
     return sorted({path for path in files if path.is_file()})
 
 

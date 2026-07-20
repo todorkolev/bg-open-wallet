@@ -93,10 +93,10 @@ certified WSCD или WIA/KA-conformance claim. Exact sequence е в
 
 Тази директория запазва product work-package graph-а, семантичния task
 contract, Definition of Ready/Done, verification нивата и human gates.
-Материализираният R0 candidate за manager/worker/reviewer lifecycle,
-Markdown/Git state, recovery и qualification се поддържа еднократно в
-[`automation/`](../../automation/README.md). Конкретните task/run instances са
-само в [`backlog/`](../../backlog/README.md); няма втори tracker.
+Оперативният manager/worker/reviewer workflow се поддържа еднократно в
+[`automation/`](../../automation/README.md), чете текущите документи директно и
+използва Backlog.md задачите в [`backlog/`](../../backlog/README.md) като
+единствен task ledger; няма втори tracker или run database.
 
 ## Нива на проверка
 

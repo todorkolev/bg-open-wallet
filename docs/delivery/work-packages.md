@@ -7,7 +7,7 @@
 > Feature task или independently owned work-package slice не се стартира, ако
 > приложимият domain-specific readiness projection по-долу не е изпълнен. Един
 > package може да движи готовите си slices, докато отделен decision-gated final
-> pass остава unassigned. `WP-00` е semantic bootstrap package: първият му
+> pass остава unassigned. `WP-00` е semantic foundation package: първият му
 > independently reviewed semantic-foundation milestone съдържа controlled
 > baseline, candidate contracts/profile и deterministic reference traces и
 > отключва `WP-10`. След `WP-10 build-foundation READY` същият `WP-00` owner
@@ -17,9 +17,8 @@
 
 Тази страница разделя целевото решение на независимо притежавани промени.
 Първият pilot release profile е интеграционен етап, а не граница на target
-архитектурата. Целта е няколко
-агента да работят паралелно, без да създават различни интерпретации на
-протоколите, lifecycle-а или evidence изискванията.
+архитектурата. Независимото ownership позволява ясни task граници; първият lean
+agent runtime ги изпълнява serial, по една implementation задача наведнъж.
 
 `READY` не е общ status за всички артефакти. Readiness projection-ът е
 изпълнен само когато:
@@ -90,12 +89,12 @@ manifests and deterministic reference traces. Той отключва `WP-10`, �
 твърди, че целият `WP-00` или executable onboarding lab е завършен. След
 `WP-10 build-foundation READY` същият `WP-00` owner материализира semantic
 oracle и protocol simulators заедно под `packages/testkit/onboarding/`; така
-няма цикъл `WP-00 ↔ WP-10` и няма отделен onboarding runtime под `tools/`.
+няма цикъл `WP-00 ↔ WP-10`.
 
 `WP-10 build-foundation READY` е междинен, independently verified milestone,
 не завършване на целия `WP-10`. Той изисква root Gradle/npm/Go workspaces,
-`Makefile`, agent task/run schemas, canonical roles/skills, generated native
-adapters с drift check, clean bootstrap, baseline lock consumption, минималния
+`Makefile`, Backlog.md config, canonical roles/skills, generated native
+adapters с drift check, clean build, baseline lock consumption, минималния
 GitHub Actions workflow и passing local/CI verification върху empty component
 skeleton. Едва тогава активният manager може да dispatch-не `WP-20`–`WP-50`.
 Production hosting, edge, backup/DR и Q-25-gated slices на `WP-10` продължават
@@ -106,7 +105,7 @@ Production hosting, edge, backup/DR и Q-25-gated slices на `WP-10` продъ
 | ID | Резултат | Primary ownership | Основни gates |
 |---|---|---|---|
 | <a id="wp-00"></a>`WP-00` | first a headless semantic foundation with exact-pinned baseline, linked-upstream governance, decomposition, candidate shared schemas, provider-neutral onboarding profile and reference traces; after the WP-10 build foundation, versioned semantic oracle, protocol simulators and negative fixtures | `baseline/`, `scripts/`, `upstream/`, `packages/contracts/`, `packages/testkit/`, `packages/policy-model/` | M0; explicit semantic-foundation milestone before WP-10; child-control traceability; contract review; `GOV-004` exact enabled-profile suites and executable disabled-profile gates; synthetic profiles never unlock feature packages |
-| <a id="wp-10"></a>`WP-10` | възпроизводими build, CI, SBOM/licence/provenance, release-controller candidate inputs, runtime/edge foundation и platform backup/DR mechanics | root `AGENTS.md`, `CLAUDE.md`, `Makefile`, Gradle wrapper/settings/version catalog and `gradle/`, npm workspace/lock, Go workspace; `automation/`, `backlog/`, `.agents/`, `.claude/`, `.codex/`, `.github/`, `infra/platform/local/`, `infra/platform/staging/`, `infra/platform/pilot/`, `infra/platform/production/`, `infra/platform/edge/`, `infra/platform/backup-dr/`, `tools/sbom/`, `tools/provenance/` | V1; `GOV-001`/`ACC-026` source-and-licence disposition; producer-side `SUP-001` inputs and `ACC-015`/`ACC-043`/`ACC-058`; clean bootstrap and exercised restore; full ACC-014 release inclusion/checkpoint/witness verdict remains WP-90/WP-99; production zones remain blocked until Q-25 |
+| <a id="wp-10"></a>`WP-10` | възпроизводими build, CI, SBOM/licence/provenance, release-controller candidate inputs, runtime/edge foundation и platform backup/DR mechanics | root `AGENTS.md`, `CLAUDE.md`, `Makefile`, Gradle wrapper/settings/version catalog and `gradle/`, npm workspace/lock, Go workspace; `automation/`, `backlog/`, `.agents/`, `.claude/`, `.codex/`, `.github/`, `infra/platform/local/`, `infra/platform/staging/`, `infra/platform/pilot/`, `infra/platform/production/`, `infra/platform/edge/`, `infra/platform/backup-dr/` | V1; `GOV-001`/`ACC-026` source-and-licence disposition; producer-side `SUP-001` inputs and `ACC-015`/`ACC-043`/`ACC-058`; clean build and exercised restore; full ACC-014 release inclusion/checkpoint/witness verdict remains WP-90/WP-99; production zones remain blocked until Q-25 |
 | <a id="wp-20"></a>`WP-20` | Android wallet shell, secure storage и общ wallet-domain contract | `apps/android-wallet/` | WAL requirements; `ACC-066` Android backup/screen/clipboard/export-residue slice; platform security tests |
 | <a id="wp-21"></a>`WP-21` | iOS wallet shell, secure storage и общ wallet-domain contract | `apps/ios-wallet/` | WAL requirements; `ACC-066` iOS backup/screen/clipboard/export-residue slice; platform security tests |
 | <a id="wp-30"></a>`WP-30` | onboarding, optional Wallet Unit Service, wallet-unit activation, WUA/WIA/KA, lifecycle и validation mechanisms | `services/wallet-provider/`, `services/wallet-unit-services/` | ACC-001/008/038/039/044/055/056; ACC-011 only when the matching disabled-by-default `CAP-050` WUA type is enabled; Q-13/DEC-013 blocks the final multiple-unit pass; Q-29 gates account/recovery bootstrap; SVC-WUS remains disabled until its privacy/certification/degraded-mode gate; `CTR-043` device evidence, independent recovery authentication, LoA-High-certified WSCA/WSCD evidence and per-keystore KA/key-control matrix |
@@ -131,15 +130,15 @@ Shared-root ownership е изчерпателно: `WP-00` притежава `b
 contract/testkit/policy source; `WP-10` притежава root
 build/workspace/verification files, agent-delivery automation и GitHub
 configuration. Onboarding oracle/simulator semantics live only under
-`packages/testkit/onboarding/`, не под `tools/` или `integration/`. Feature WP
+`packages/testkit/onboarding/`. Feature WP
 не редактира тези paths директно: предлага отделен commit към съответния owner,
-след което променя своя consumer path. Няма bootstrap handoff на един и същ path
+след което променя своя consumer path. Няма foundation handoff на един и същ path
 и няма паралелен owner.
 
 Таблицата описва и текущите shared agent-delivery paths, и бъдещите product
-paths. R0 automation/backlog scaffold-ът е operationally inactive; създаването
-на product implementation directories продължава да се управлява от M0
-workspace decision.
+paths. Automation/backlog tooling-ът сам по себе си не създава campaign;
+създаването на product implementation directories продължава да се управлява
+от M0 workspace decision и изричния implementation start.
 
 `docs/architecture/adr/` и `docs/governance/decisions/` са human-controlled
 shared record paths, а не feature-agent ownership. Промяна там се подава като
@@ -266,31 +265,31 @@ licence, security, contract и conformance gates остават задължит
 
 ## Task contract за агент
 
-Всяка задача към implementation agent съдържа следния минимален contract:
+Всяка task instance се създава и променя само чрез публичните Backlog.md CLI
+полета и секции; няма custom YAML/run/schema модел:
 
-Това е семантичната policy/schema. Конкретният Markdown task instance и
-mutable execution fields се поддържат само според
-[`automation/spec/task-run-model.md`](../../automation/spec/task-run-model.md)
-в `backlog/tasks/`, без дублиране тук.
+| Backlog.md поле/секция | Съдържание |
+|---|---|
+| title, type, labels, milestone, dependencies | bounded outcome, work package и dependency graph; `controlled-change` само за manager-executed control-path task |
+| Description | unabridged controlled IDs, optionally grouped by textual labels such as `requirement_ids:`, `acceptance_ids:` and `contract_ids:` (not custom front matter), plus exact `Blocking decisions: none` or `Blocking decisions: Q-..` line |
+| References | точните текущи `docs/`/`baseline/` файлове и anchors |
+| Modified files | позволените project-relative worker paths |
+| Acceptance Criteria / Definition of Done | observable result и приложимите verification/evidence gates |
+| Implementation Plan | конкретният подход за текущата задача |
+| Implementation Notes | monotonic attempt, worker branch и verification commands/results |
+| Final Summary | exact `Attempt`, `Assigned base`, `Candidate commit`, `Reviewed candidate`, `Review verdict`, `Verification result` и `Integration commit` evidence lines |
 
-```yaml
-work_package: WP-40
-spec_snapshot_digest: <immutable delivery snapshot digest>
-requirement_ids: [WAL-003, WAL-017, SRV-001, SRV-002]
-acceptance_ids: [ACC-002, ACC-016]
-contract_ids: [CTR-002, CTR-003, CTR-004]
-owned_paths: []
-forbidden_paths: []
-inputs: []
-outputs: []
-verification_commands: []
-evidence_outputs: []
-blocking_decisions: []
-```
+Използват се `automation/bin/backlog task create` и `task edit` с `--ref`,
+`--modified-file`, `--ac`, `--dod`, `--plan`, `--notes` и `--final-summary`.
+Manager-ът никога не използва task `archive` или `complete`, защото те могат да
+скрият работа или да прескочат evidence-bearing `task edit` прехода.
 
-Delivery snapshot-ът съдържа exact specification, baseline и assurance-policy
-Git refs. Agent не обновява dependency, правен mapping или protocol profile
-като страничен ефект на feature задача.
+Manager-ът първо commit-ва active-task checkpoint `A` и едва тогава прочита
+неговия SHA като base; `A` не може да се self-reference-не в самия checkpoint.
+Final Summary записва `Assigned base: A` след exact candidate integration. Ако текущите
+canonical docs се променят, manager-ът replans remaining work вместо да избира
+стара documentation версия. Agent не обновява dependency, правен mapping или
+protocol profile като страничен ефект на feature задача.
 
 ## Agent autonomy boundary
 
@@ -341,11 +340,16 @@ make verify
 
 ## Agent delivery protocol
 
-Материализираният R0 lifecycle и authority model се поддържат еднократно в
-[`automation/spec/`](../../automation/spec/lifecycle.md): един main-session
-manager, task-scoped worker, independent reviewer и deterministic gates;
-governance adoption и activation остават отделни gates.
-Worker claim не установява reviewer `PASS`, task `DONE`, run `COMPLETE` или
+Оперативният lifecycle се поддържа еднократно в
+[`automation/`](../../automation/README.md): един main-session manager,
+един serial Backlog.md task-scoped worker, independent reviewer и deterministic
+gates. Campaign `HEAD` остава на active checkpoint `A`, докато descendant
+candidate `C` бъде validated и reviewed; няма pre-integration `Review` commit.
+При `PASS` manager-ът fast-forward-ва точно `A → C` и след това commit-ва
+`Done`/evidence state. При interruption review-ът се повтаря.
+Изричното user start request е единствената нормална campaign approval граница;
+след нея няма per-task approvals.
+Worker claim не установява reviewer `PASS`, task `DONE`, campaign `COMPLETE` или
 traceability/compliance статус. `IMPLEMENTED`, `VERIFIED` и `COMPLIANT` остават
 отделни evidence namespaces; правният/CAB/DPO gate остава човешки.
 
@@ -407,7 +411,7 @@ feature code не се смесват, освен ако reproducible build из
 
 ## Integration order
 
-Първо се изпълнява semantic bootstrap `WP-00`, след това build bootstrap
+Първо се изпълнява semantic foundation `WP-00`, след това build-foundation
 slice-ът на `WP-10`. Само след independently verified
 `WP-10 build-foundation READY` `WP-20`, `WP-21`, `WP-30`, `WP-40` и `WP-50`
 могат да се изпълняват в паралелни worktrees; останалите platform slices на

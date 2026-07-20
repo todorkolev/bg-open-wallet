@@ -2,10 +2,10 @@
 
 ## Claude Code adapter
 
-- Project subagents under `.claude/agents/` are generated from
-  `automation/roles/`.
-- Project skills under `.claude/skills/` point to the canonical skills under
+- The main Claude session follows `automation/skills/manage-campaign/SKILL.md`
+  when the user explicitly starts or resumes the full implementation.
+- Spawnable project agents under `.claude/agents/` are generated from
+  `automation/roles/`; project skills under `.claude/skills/` point to
   `automation/skills/`.
-- The main Claude session may act as manager only after the R0 activation lock
-  is replaced by a reviewed implementation and a run is explicitly activated;
-  do not delegate the manager role to a subagent.
+- Keep the manager role in the main session. Use native Claude agents for
+  bounded worker and reviewer tasks only.

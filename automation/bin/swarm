@@ -6,28 +6,41 @@ automation_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 repo_root=$(CDPATH= cd -- "$automation_dir/.." && pwd)
 
 usage() {
-  echo "usage: automation/bin/swarm status [RUN_ID] [--repo REPO]" >&2
-  echo "       automation/bin/swarm validate" >&2
-  echo "       automation/bin/swarm preflight RUN_ID" >&2
-  echo "       automation/bin/swarm internal-help" >&2
+  echo "usage: automation/bin/swarm status [--repo REPO]" >&2
+  echo "       automation/bin/swarm preflight [--phase plan|dispatch] [--repo REPO]" >&2
+  echo "       automation/bin/swarm manager-claim ACTION ..." >&2
+  echo "       automation/bin/swarm verify-candidate TASK --base SHA --candidate SHA" >&2
+  echo "       automation/bin/swarm check-completion [--repo REPO]" >&2
+  echo "       automation/bin/swarm validate|test|render-agents|check-generated" >&2
   exit 2
 }
 
-internal_help() {
-  echo "Internal/CI commands:"
-  echo "  render-agents check-generated check-markdown test"
-  echo "  verify-snapshot compile-scope export-scope verify-scope"
-  echo "  build-foundation-plan store-bootstrap-plan verify-bootstrap-plan"
-  echo "  compile-bootstrap-scope export-bootstrap-scope verify-bootstrap-scope"
-  echo "  manager-claim check-readiness verify-worker-result verify-execution"
-  echo "  check-transition check-completion check-activation"
-}
-
 command_name=${1:-}
-
 case "$command_name" in
-  internal-help)
-    internal_help
+  status)
+    shift
+    cd "$repo_root"
+    exec python3 "$automation_dir/status.py" "$@"
+    ;;
+  preflight)
+    shift
+    cd "$repo_root"
+    exec python3 "$automation_dir/preflight.py" "$@"
+    ;;
+  manager-claim)
+    shift
+    cd "$repo_root"
+    exec python3 "$automation_dir/manager_claim.py" "$@"
+    ;;
+  verify-candidate)
+    shift
+    cd "$repo_root"
+    exec python3 "$automation_dir/verify_candidate.py" "$@"
+    ;;
+  check-completion)
+    shift
+    cd "$repo_root"
+    exec python3 "$automation_dir/completion.py" "$@"
     ;;
   render-agents)
     exec python3 "$automation_dir/generators/render_agent_definitions.py"
@@ -35,113 +48,15 @@ case "$command_name" in
   check-generated)
     exec python3 "$automation_dir/generators/render_agent_definitions.py" --check
     ;;
-  check-markdown)
-    exec python3 "$automation_dir/validators/check_markdown.py"
-    ;;
   validate)
     cd "$repo_root"
     python3 "$automation_dir/validators/check_markdown.py"
-    python3 "$automation_dir/validators/validate_automation.py"
+    python3 "$automation_dir/validate.py"
     exec python3 -m unittest discover "$automation_dir/tests" -p 'test_*.py'
     ;;
   test)
     cd "$repo_root"
     exec python3 -m unittest discover "$automation_dir/tests" -p 'test_*.py'
-    ;;
-  verify-snapshot)
-    [ "$#" -eq 2 ] || usage
-    cd "$repo_root"
-    exec python3 -m tools.spec_bridge.export_spec_snapshot verify --snapshot-digest "$2"
-    ;;
-  compile-scope)
-    shift
-    cd "$repo_root"
-    exec python3 -m tools.spec_bridge.compile_scope compile "$@"
-    ;;
-  export-scope)
-    shift
-    cd "$repo_root"
-    exec python3 -m tools.spec_bridge.compile_scope export "$@"
-    ;;
-  verify-scope)
-    [ "$#" -eq 2 ] || usage
-    cd "$repo_root"
-    exec python3 -m tools.spec_bridge.compile_scope verify "$2"
-    ;;
-  store-bootstrap-plan)
-    [ "$#" -eq 2 ] || usage
-    cd "$repo_root"
-    exec python3 -m tools.spec_bridge.compile_bootstrap_scope store-plan "$2"
-    ;;
-  build-foundation-plan)
-    shift
-    cd "$repo_root"
-    exec python3 -m tools.spec_bridge.compile_bootstrap_scope build-plan "$@"
-    ;;
-  verify-bootstrap-plan)
-    [ "$#" -eq 2 ] || usage
-    cd "$repo_root"
-    exec python3 -m tools.spec_bridge.compile_bootstrap_scope verify-plan "$2"
-    ;;
-  compile-bootstrap-scope)
-    [ "$#" -eq 3 ] || usage
-    cd "$repo_root"
-    exec python3 -m tools.spec_bridge.compile_bootstrap_scope compile "$2" "$3"
-    ;;
-  export-bootstrap-scope)
-    [ "$#" -eq 3 ] || usage
-    cd "$repo_root"
-    exec python3 -m tools.spec_bridge.compile_bootstrap_scope export "$2" "$3"
-    ;;
-  verify-bootstrap-scope)
-    [ "$#" -eq 2 ] || usage
-    cd "$repo_root"
-    exec python3 -m tools.spec_bridge.compile_bootstrap_scope verify "$2"
-    ;;
-  check-readiness)
-    shift
-    cd "$repo_root"
-    exec python3 "$automation_dir/validators/readiness.py" "$@"
-    ;;
-  verify-execution)
-    shift
-    cd "$repo_root"
-    exec python3 "$automation_dir/validators/execution_facts.py" "$@"
-    ;;
-  verify-worker-result)
-    shift
-    cd "$repo_root"
-    exec python3 "$automation_dir/validators/execution_facts.py" --worker-only "$@"
-    ;;
-  check-transition)
-    shift
-    cd "$repo_root"
-    exec python3 "$automation_dir/validators/lifecycle_cli.py" transition "$@"
-    ;;
-  check-completion)
-    shift
-    cd "$repo_root"
-    exec python3 "$automation_dir/validators/lifecycle_cli.py" completion "$@"
-    ;;
-  check-activation)
-    shift
-    cd "$repo_root"
-    exec python3 "$automation_dir/validators/activation_authorization.py" "$@"
-    ;;
-  preflight)
-    [ "$#" -eq 2 ] || usage
-    cd "$repo_root"
-    exec python3 "$automation_dir/validators/preflight.py" "$2"
-    ;;
-  status)
-    shift
-    cd "$repo_root"
-    exec python3 "$automation_dir/status.py" "$@"
-    ;;
-  manager-claim)
-    shift
-    cd "$repo_root"
-    exec python3 "$automation_dir/manager_claim.py" "$@"
     ;;
   *)
     usage

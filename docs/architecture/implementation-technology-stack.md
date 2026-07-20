@@ -1,7 +1,7 @@
 # Конкретен implementation technology stack
 
 [← Архитектура](README.md) ·
-[Implementation environment](../../automation/environment/README.md) ·
+[Implementation workflow](../../automation/README.md) ·
 [Component catalog](../components/README.md) ·
 [Upstream reuse](../upstream/README.md) ·
 [DEC-028](../governance/decisions/DEC-028.md) ·
@@ -44,9 +44,10 @@ product, production-runtime и assurance функция е избрана едн
 блокират версия, upstream commit или release, но не връщат скрито паралелни
 продукти в baseline-а. Смяна на избрана product технология изисква ADR с
 измерима причина. Provider-neutral manager contract-ът е фиксиран в
-[agent-delivery automation](../../automation/README.md); exact Codex или Claude
-client/model/invocation policy се избира чрез контролирана R0 qualification
-преди activation.
+[agent-delivery automation](../../automation/README.md); първият очакван manager
+е Codex, а Claude използва същия task/review договор. Exact client/model и
+наличните toolchains се проверяват при campaign preflight, без отделен
+activation control plane.
 
 | Област | Избран baseline |
 |---|---|
@@ -63,8 +64,8 @@ client/model/invocation policy се избира чрез контролиран
 | Observability/detection | Linux Audit/auditd, OpenTelemetry, OTel Collector Contrib за metrics/traces, Fluent Bit за journald/audit sources, Prometheus, Alertmanager, Jaeger v2, OpenSearch Alerting, Kotlin detection router и Grafana OSS |
 | Evidence | Kotlin evidence service, PostgreSQL metadata, HSM/Cosign-signed DSSE batches, independent verification и Ceph RGW Object Lock |
 | Quality и supply chain | language-native gates, Opengrep, Gitleaks, ORT+ScanCode+OSV, Trivy, ZAP, MobSF, zizmor, Cosign и Dependency-Track |
-| Source и CI | GitHub, pull requests, GitHub Actions и GHCR; всеки implementation slice трябва да добави manifest-owned `make verify` target/replay contract преди activation; Linux-capable gates работят локално, а Xcode/device targets dispatch-ват към qualified runner и verify-ват evidence |
-| AI development runtime | [Materialized R0 candidate](../../automation/README.md): един provider-managed implementation container с persistent workspace; Markdown + Git са единственото task/run state; provider-neutral manager role използва pinned и квалифициран Codex или Claude client с local Git worktrees за bounded worker/reviewer sessions; exact client е pending R0 qualification; няма custom coordinator, Temporal/database, GitHub Issues или mandatory nested runtime |
+| Source и CI | GitHub, pull requests, GitHub Actions и GHCR; всеки required gate има manifest-owned `make verify` target/replay contract; Linux-capable gates работят локално, а Xcode/device targets dispatch-ват към qualified runner и verify-ват evidence |
+| AI development runtime | [Simplified implementation workflow](../../automation/README.md): една main Codex/Claude session чете текущите canonical docs и управлява Backlog.md task ledger, Git checkpoints и local worktrees за bounded workers/reviewers; няма custom coordinator, run database, Temporal, GitHub Issues или mandatory nested runtime |
 
 ```mermaid
 flowchart LR
@@ -1081,8 +1082,8 @@ flowchart LR
 | Continuous component monitoring | OWASP Dependency-Track | post-build SBOM re-analysis; not the merge gate |
 | Production runtime parity | Rocky Linux 10 + Podman 5.8 + rendered Quadlet contract test върху exact OCI digest | production health/failure/volume/mTLS/network/restart behavior |
 
-Текущият root `make verify` проверява документацията, spec bridge-а и agent
-automation contract-а. Всеки implementation slice добавя собствените required
+Текущият root `make verify` проверява документацията и agent automation
+contract-а. Всеки implementation slice добавя собствените required
 language, build, security и runtime targets към него преди да бъде отблокиран;
 липсващ target е fail-closed gate, не подразбиращ се успех. Linux-capable
 targets се изпълняват локално; Xcode/iOS и physical-device targets dispatch-ват
@@ -1148,7 +1149,7 @@ portfolio monitoring без платен feature dependency.
 - GitHub/Actions/GHCR и Apple/Google platform/distribution APIs са вече
   одобрени тесни operational/platform exceptions; wallet runtime не зависи от
   техен paid cloud service.
-- Одобреният след R0 qualification pinned Codex или Claude development-agent
+- Одобреният след measured campaign preflight pinned Codex или Claude development-agent
   client и hosted model/auth endpoint са изрично **development-only
   exception**. Exact client licence, credential, prompt/data retention, DPA,
   regional endpoint и budget са controlled external-service policy; нито един

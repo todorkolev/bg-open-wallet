@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Atomic cooperative single-manager claim for one local Git repository.
-
-The claim is deliberately small: it prevents two well-behaved manager sessions
-from owning the repository in worktrees that share a Git common directory. It
-is bound to one exact run, branch and acquisition commit, but it is
-not identity authentication, a hostile-process boundary, or mutation authority.
-"""
+"""Short renewable cooperative lease for the single campaign manager."""
 
 from __future__ import annotations
 
@@ -15,384 +9,239 @@ import json
 import os
 import re
 import stat
-import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
-
-RUN_ID_RE = re.compile(r"^BGOW-RUN-[0-9]{3,}$")
-OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{7,127}$")
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-CLAIM_KEYS = {"schema_version", "run_id", "branch", "acquired_head", "owner"}
+from backlog_state import BacklogError, load_backlog
+from git_safe import GitError, git_text
 
 
-class ManagerClaimError(ValueError):
-    """The cooperative claim cannot be safely acquired, read, or released."""
+TASK_RE = re.compile(r"^BGOW-[0-9]{3,}$")
+OPAQUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@-]{7,127}$")
+CLAIM_KEYS = {
+    "schema_version",
+    "campaign_task",
+    "branch",
+    "acquired_head",
+    "owner",
+    "token",
+    "expires_at",
+}
 
 
-def _git_environment() -> dict[str, str]:
-    blocked = {
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_COMMON_DIR",
-        "GIT_CONFIG",
-        "GIT_DIR",
-        "GIT_EXEC_PATH",
-        "GIT_GRAFT_FILE",
-        "GIT_INDEX_FILE",
-        "GIT_NAMESPACE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_REPLACE_REF_BASE",
-        "GIT_SHALLOW_FILE",
-        "GIT_WORK_TREE",
-    }
-    environment = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in blocked and not key.startswith("GIT_CONFIG_")
-    }
-    environment.update(
-        {
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_GRAFT_FILE": os.devnull,
-            "GIT_NO_LAZY_FETCH": "1",
-            "GIT_NO_REPLACE_OBJECTS": "1",
-            "GIT_OPTIONAL_LOCKS": "0",
-            "LC_ALL": "C",
-        }
-    )
-    return environment
+class ClaimError(ValueError):
+    """The cooperative manager lease is unavailable or malformed."""
 
 
-def _git(repo: Path, *arguments: str) -> str:
+def _git(repo: Path, *args: str) -> str:
     try:
-        result = subprocess.run(
-            ["git", "-C", str(repo), *arguments],
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            env=_git_environment(),
-        )
-    except OSError as exc:
-        raise ManagerClaimError(f"Git is unavailable: {exc}") from exc
-    if result.returncode:
-        detail = (result.stderr or result.stdout).strip()
-        raise ManagerClaimError(f"git {' '.join(arguments)} failed: {detail}")
-    return result.stdout.strip()
+        return git_text(repo, *args)
+    except GitError as exc:
+        raise ClaimError(str(exc)) from exc
 
 
 def _repository(repo: Path | str) -> tuple[Path, Path, str, str]:
     root = Path(repo).resolve()
-    top = _git(root, "rev-parse", "--show-toplevel")
-    if Path(top).resolve() != root:
-        raise ManagerClaimError(f"{root}: expected exact Git worktree root")
-    common_text = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    common = Path(common_text)
-    if not common.is_absolute():
-        raise ManagerClaimError("Git common directory did not resolve to an absolute path")
-    common = common.resolve()
-    if not common.is_dir():
-        raise ManagerClaimError("Git common directory is unavailable")
+    if Path(_git(root, "rev-parse", "--show-toplevel")).resolve() != root:
+        raise ClaimError(f"{root}: expected the exact Git worktree root")
+    common = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
     branch = _git(root, "symbolic-ref", "--quiet", "--short", "HEAD")
-    if not branch or any(ord(character) < 32 or ord(character) == 127 for character in branch):
-        raise ManagerClaimError("manager claim requires a named branch")
     head = _git(root, "rev-parse", "--verify", "HEAD^{commit}")
-    if SHA_RE.fullmatch(head) is None:
-        raise ManagerClaimError("HEAD did not resolve to one full commit SHA")
     return root, common, branch, head
 
 
-def _validate_inputs(run_id: str, owner: str) -> None:
-    if RUN_ID_RE.fullmatch(run_id) is None:
-        raise ManagerClaimError("run_id must match BGOW-RUN-NNN")
-    if OWNER_RE.fullmatch(owner) is None:
-        raise ManagerClaimError(
-            "owner must be an opaque 8-128 character identifier using letters, digits, . _ : @ or -"
-        )
-
-
-def _claim_directory(common: Path) -> Path:
-    directory = common / "bgow-manager-claims"
+def _validate_binding(root: Path, head: str, campaign_task: str) -> None:
+    if TASK_RE.fullmatch(campaign_task) is None:
+        raise ClaimError("campaign task must match BGOW-NNN")
     try:
-        directory.mkdir(mode=0o700)
-    except FileExistsError:
-        metadata = directory.lstat()
-        if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
-            raise ManagerClaimError("manager claim directory is not a real directory")
-    except OSError as exc:
-        raise ManagerClaimError(f"cannot create manager claim directory: {exc}") from exc
-    metadata = directory.lstat()
-    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
-        raise ManagerClaimError("manager claim directory is not a real directory")
-    return directory
+        backlog = load_backlog(root, ref=head)
+    except BacklogError as exc:
+        raise ClaimError(str(exc)) from exc
+    if backlog.campaign is None or backlog.campaign.id != campaign_task:
+        raise ClaimError("claim must bind the committed task labelled campaign")
 
 
-def _strict_json_object(raw: bytes, label: str) -> dict[str, Any]:
-    def reject_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ManagerClaimError(f"{label}: duplicate JSON key {key!r}")
-            result[key] = value
-        return result
+def _validate_opaque(owner: str, token: str) -> None:
+    if OPAQUE_RE.fullmatch(owner) is None or OPAQUE_RE.fullmatch(token) is None:
+        raise ClaimError("owner and token must be opaque 8-128 character identifiers")
 
-    def reject_constant(token: str) -> object:
-        raise ManagerClaimError(f"{label}: non-finite JSON number {token!r}")
+
+def _directory(common: Path) -> Path:
+    path = common / "bgow-manager-claim"
+    path.mkdir(mode=0o700, exist_ok=True)
+    metadata = path.lstat()
+    if path.is_symlink() or not stat.S_ISDIR(metadata.st_mode):
+        raise ClaimError("manager claim path is not a real directory")
+    return path
+
+
+def _strict_json(raw: str) -> dict[str, Any]:
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        value: dict[str, Any] = {}
+        for key, item in items:
+            if key in value:
+                raise ClaimError(f"duplicate claim key {key!r}")
+            value[key] = item
+        return value
 
     try:
-        value = json.loads(
-            raw.decode("utf-8"),
-            object_pairs_hook=reject_duplicates,
-            parse_constant=reject_constant,
-        )
-    except (UnicodeError, json.JSONDecodeError) as exc:
-        raise ManagerClaimError(f"{label}: malformed claim: {exc}") from exc
-    if not isinstance(value, dict):
-        raise ManagerClaimError(f"{label}: top-level value must be an object")
-    return value
-
-
-def _strict_claim(raw: bytes, label: str) -> dict[str, Any]:
-    value = _strict_json_object(raw, label)
-    if set(value) != CLAIM_KEYS:
-        raise ManagerClaimError(f"{label}: claim has missing or unexpected fields")
+        value = json.loads(raw, object_pairs_hook=pairs)
+    except (json.JSONDecodeError, UnicodeError) as exc:
+        raise ClaimError(f"malformed manager claim: {exc}") from exc
+    if not isinstance(value, dict) or set(value) != CLAIM_KEYS:
+        raise ClaimError("manager claim has missing or unexpected fields")
     if value.get("schema_version") != 1:
-        raise ManagerClaimError(f"{label}: unsupported schema_version")
-    if not isinstance(value.get("run_id"), str) or RUN_ID_RE.fullmatch(value["run_id"]) is None:
-        raise ManagerClaimError(f"{label}: invalid run_id")
-    if not isinstance(value.get("owner"), str) or OWNER_RE.fullmatch(value["owner"]) is None:
-        raise ManagerClaimError(f"{label}: invalid owner")
-    if not isinstance(value.get("branch"), str) or not value["branch"]:
-        raise ManagerClaimError(f"{label}: invalid branch")
-    if not isinstance(value.get("acquired_head"), str) or SHA_RE.fullmatch(value["acquired_head"]) is None:
-        raise ManagerClaimError(f"{label}: invalid acquired_head")
+        raise ClaimError("unsupported manager claim version")
+    if not isinstance(value.get("expires_at"), int):
+        raise ClaimError("manager claim expiry must be an integer epoch second")
+    if not all(isinstance(value.get(key), str) for key in CLAIM_KEYS - {"schema_version", "expires_at"}):
+        raise ClaimError("manager claim string fields are malformed")
+    _validate_opaque(value["owner"], value["token"])
+    if TASK_RE.fullmatch(value["campaign_task"]) is None:
+        raise ClaimError("manager claim campaign task is malformed")
     return value
 
 
-def _validate_run_binding(root: Path, run_id: str, branch: str, head: str) -> None:
-    path = f"backlog/runs/{run_id}.md"
+def _read(path: Path) -> dict[str, Any] | None:
     try:
-        raw = _git(root, "show", f"{head}:{path}").encode("utf-8")
-    except ManagerClaimError as exc:
-        raise ManagerClaimError(f"manager claim requires committed run {path}") from exc
-    if not raw.startswith(b"---\n") or b"\n---\n" not in raw[4:]:
-        raise ManagerClaimError(f"{path}: missing JSON front matter")
-    front_matter = raw[4:].split(b"\n---\n", 1)[0]
-    value = _strict_json_object(front_matter, path)
-    manifest = value.get("manifest")
-    if value.get("kind") != "run" or not isinstance(manifest, dict):
-        raise ManagerClaimError(f"{path}: invalid run record structure")
-    if manifest.get("run_id") != run_id:
-        raise ManagerClaimError(f"{path}: run_id does not match its path")
-    if manifest.get("campaign_branch") != branch:
-        raise ManagerClaimError(
-            f"{path}: campaign_branch {manifest.get('campaign_branch')!r} "
-            f"does not match current branch {branch!r}"
-        )
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return None
+    if path.is_symlink() or not stat.S_ISREG(metadata.st_mode):
+        raise ClaimError("manager claim is not a regular file")
+    if metadata.st_size > 4096:
+        raise ClaimError("manager claim is too large")
+    return _strict_json(path.read_text(encoding="utf-8"))
 
 
-def _open_directory(directory: Path) -> int:
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+def _write(directory: Path, value: dict[str, Any]) -> None:
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n"
+    descriptor, temporary = tempfile.mkstemp(prefix="claim.", dir=directory)
     try:
-        return os.open(directory, flags)
-    except OSError as exc:
-        raise ManagerClaimError(f"cannot open manager claim directory: {exc}") from exc
-
-
-def _lock_directory(directory_fd: int) -> None:
-    """Serialize claim-file replacement without waiting for another operation."""
-
-    try:
-        fcntl.flock(directory_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except (BlockingIOError, OSError) as exc:
-        raise ManagerClaimError("another manager-claim operation is already in progress") from exc
-
-
-def _require_repository_unchanged(
-    root: Path,
-    common: Path,
-    branch: str,
-    head: str,
-) -> None:
-    _observed_root, observed_common, observed_branch, observed_head = _repository(root)
-    if (
-        observed_common != common
-        or observed_branch != branch
-        or observed_head != head
-    ):
-        raise ManagerClaimError(
-            "repository branch or HEAD changed during manager-claim operation"
-        )
-
-
-def _read_claim(directory_fd: int, filename: str) -> dict[str, Any]:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        file_fd = os.open(filename, flags, dir_fd=directory_fd)
-    except FileNotFoundError as exc:
-        raise ManagerClaimError("manager claim does not exist") from exc
-    except OSError as exc:
-        raise ManagerClaimError(f"cannot open manager claim: {exc}") from exc
-    try:
-        metadata = os.fstat(file_fd)
-        if not stat.S_ISREG(metadata.st_mode):
-            raise ManagerClaimError("manager claim is not a regular file")
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = os.read(file_fd, 4096)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > 4096:
-                raise ManagerClaimError("manager claim exceeds 4096 bytes")
-            chunks.append(chunk)
-    finally:
-        os.close(file_fd)
-    return _strict_claim(b"".join(chunks), filename)
-
-
-def acquire_claim(repo: Path | str, run_id: str, owner: str) -> dict[str, Any]:
-    """Atomically acquire one cooperative claim or fail without waiting."""
-
-    _validate_inputs(run_id, owner)
-    root, common, branch, head = _repository(repo)
-    _validate_run_binding(root, run_id, branch, head)
-    directory = _claim_directory(common)
-    filename = "active.json"
-    value = {
-        "schema_version": 1,
-        "run_id": run_id,
-        "branch": branch,
-        "acquired_head": head,
-        "owner": owner,
-    }
-    payload = (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
-    directory_fd = _open_directory(directory)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        _lock_directory(directory_fd)
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, directory / "active.json")
+        directory_fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         try:
-            file_fd = os.open(filename, flags, 0o600, dir_fd=directory_fd)
-        except FileExistsError as exc:
-            existing = _read_claim(directory_fd, filename)
-            raise ManagerClaimError(
-                "manager claim already exists for "
-                f"owner={existing['owner']!r}, branch={existing['branch']!r}, "
-                f"acquired_head={existing['acquired_head']}"
-            ) from exc
-        except OSError as exc:
-            raise ManagerClaimError(f"cannot create manager claim: {exc}") from exc
-        try:
-            offset = 0
-            while offset < len(payload):
-                offset += os.write(file_fd, payload[offset:])
-            os.fsync(file_fd)
+            os.fsync(directory_fd)
         finally:
-            os.close(file_fd)
-        try:
-            _require_repository_unchanged(root, common, branch, head)
-        except ManagerClaimError:
-            os.unlink(filename, dir_fd=directory_fd)
-            os.fsync(directory_fd)
-            raise
-        os.fsync(directory_fd)
+            os.close(directory_fd)
     finally:
-        os.close(directory_fd)
-    return _report("CLAIMED", value, current_head=head)
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
-def inspect_claim(repo: Path | str, run_id: str) -> dict[str, Any]:
-    """Read one exact claim and compare it with the current branch."""
-
-    if RUN_ID_RE.fullmatch(run_id) is None:
-        raise ManagerClaimError("run_id must match BGOW-RUN-NNN")
+def _operate(
+    action: str,
+    repo: Path | str,
+    campaign_task: str | None,
+    owner: str | None,
+    token: str | None,
+    lease_seconds: int,
+    *,
+    now: int | None = None,
+) -> dict[str, Any]:
     root, common, branch, head = _repository(repo)
-    _validate_run_binding(root, run_id, branch, head)
-    directory = _claim_directory(common)
-    directory_fd = _open_directory(directory)
+    directory = _directory(common)
+    lock_path = directory / "operation.lock"
+    lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        _lock_directory(directory_fd)
-        value = _read_claim(directory_fd, "active.json")
-        _require_repository_unchanged(root, common, branch, head)
-    finally:
-        os.close(directory_fd)
-    if value["run_id"] != run_id or value["branch"] != branch:
-        raise ManagerClaimError("manager claim does not match the current run/branch")
-    return _report("HELD", value, current_head=head)
-
-
-def release_claim(repo: Path | str, run_id: str, owner: str) -> dict[str, Any]:
-    """Release only the exact cooperative owner claim on the current branch."""
-
-    _validate_inputs(run_id, owner)
-    root, common, branch, head = _repository(repo)
-    _validate_run_binding(root, run_id, branch, head)
-    directory = _claim_directory(common)
-    filename = "active.json"
-    directory_fd = _open_directory(directory)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, OSError) as exc:
+        os.close(lock_fd)
+        raise ClaimError("another manager-claim operation is in progress") from exc
     try:
-        _lock_directory(directory_fd)
-        value = _read_claim(directory_fd, filename)
-        if value["run_id"] != run_id or value["branch"] != branch or value["owner"] != owner:
-            raise ManagerClaimError("manager claim owner/run/branch does not match")
-        _require_repository_unchanged(root, common, branch, head)
-        try:
-            os.unlink(filename, dir_fd=directory_fd)
-            os.fsync(directory_fd)
-        except OSError as exc:
-            raise ManagerClaimError(f"cannot release manager claim: {exc}") from exc
+        instant = int(time.time()) if now is None else now
+        path = directory / "active.json"
+        current = _read(path)
+        if action == "status":
+            return {
+                "active": bool(current and current["expires_at"] > instant),
+                "claim": current,
+                "now": instant,
+                "cooperative_only": True,
+            }
+        if campaign_task is None or owner is None or token is None:
+            raise ClaimError("campaign task, owner and token are required")
+        _validate_opaque(owner, token)
+        _validate_binding(root, head, campaign_task)
+        if not 30 <= lease_seconds <= 3600:
+            raise ClaimError("lease seconds must be between 30 and 3600")
+        same = bool(
+            current
+            and current["campaign_task"] == campaign_task
+            and current["branch"] == branch
+            and current["owner"] == owner
+            and current["token"] == token
+        )
+        active = bool(current and current["expires_at"] > instant)
+        if action == "acquire":
+            if active and not same:
+                raise ClaimError("another manager holds the repository lease")
+            value = {
+                "schema_version": 1,
+                "campaign_task": campaign_task,
+                "branch": branch,
+                "acquired_head": head,
+                "owner": owner,
+                "token": token,
+                "expires_at": instant + lease_seconds,
+            }
+            _write(directory, value)
+            return {"acquired": True, "claim": value, "cooperative_only": True}
+        if not same:
+            raise ClaimError("manager lease is owned by another session")
+        if action in {"check", "renew"} and not active:
+            raise ClaimError("manager lease expired; acquire it again before any mutation")
+        if action == "renew":
+            assert current is not None
+            current["expires_at"] = instant + lease_seconds
+            _write(directory, current)
+            return {"renewed": True, "claim": current, "cooperative_only": True}
+        if action == "check":
+            return {"valid": True, "claim": current, "cooperative_only": True}
+        if action == "release":
+            path.unlink()
+            return {"released": True, "cooperative_only": True}
+        raise ClaimError(f"unsupported action {action}")
     finally:
-        os.close(directory_fd)
-    return _report("RELEASED", value, current_head=head)
-
-
-def _report(status: str, claim: dict[str, Any], *, current_head: str) -> dict[str, Any]:
-    return {
-        "status": status,
-        "run_id": claim["run_id"],
-        "branch": claim["branch"],
-        "acquired_head": claim["acquired_head"],
-        "current_head": current_head,
-        "owner": claim["owner"],
-        "cooperative_exclusion_only": True,
-        "identity_authenticated": False,
-        "activation_authorized": False,
-        "state_mutation_authorized": False,
-    }
-
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Cooperative single-manager claim")
-    parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
-    subparsers = parser.add_subparsers(dest="command", required=True)
-    acquire = subparsers.add_parser("acquire")
-    acquire.add_argument("run_id")
-    acquire.add_argument("--owner", required=True)
-    inspect = subparsers.add_parser("check")
-    inspect.add_argument("run_id")
-    release = subparsers.add_parser("release")
-    release.add_argument("run_id")
-    release.add_argument("--owner", required=True)
-    return parser
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="action", required=True)
+    status = subparsers.add_parser("status")
+    status.add_argument("--repo", default=".")
+    for name in ("acquire", "check", "renew", "release"):
+        command = subparsers.add_parser(name)
+        command.add_argument("campaign_task")
+        command.add_argument("--owner", required=True)
+        command.add_argument("--token", required=True)
+        command.add_argument("--lease-seconds", type=int, default=600)
+        command.add_argument("--repo", default=".")
+    args = parser.parse_args(argv)
     try:
-        if args.command == "acquire":
-            report = acquire_claim(args.repo, args.run_id, args.owner)
-        elif args.command == "check":
-            report = inspect_claim(args.repo, args.run_id)
-        else:
-            report = release_claim(args.repo, args.run_id, args.owner)
-    except ManagerClaimError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        result = _operate(
+            args.action,
+            args.repo,
+            getattr(args, "campaign_task", None),
+            getattr(args, "owner", None),
+            getattr(args, "token", None),
+            getattr(args, "lease_seconds", 600),
+        )
+        print(json.dumps(result, sort_keys=True, indent=2))
+        return 0
+    except (BacklogError, ClaimError, OSError, ValueError) as exc:
+        print(f"manager-claim: {exc}", file=sys.stderr)
         return 1
-    print(json.dumps(report, sort_keys=True))
-    return 0
 
 
 if __name__ == "__main__":

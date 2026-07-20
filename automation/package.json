@@ -1,0 +1,10 @@
+{
+  "name": "@bgow/implementation-automation",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Pinned third-party CLI used by the provider-neutral implementation workflow.",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "backlog.md": "1.48.0"
+  }
+}

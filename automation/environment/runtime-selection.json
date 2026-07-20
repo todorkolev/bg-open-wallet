@@ -1,9 +1,0 @@
-{
-  "schema_version": 1,
-  "status": "UNSELECTED",
-  "provider": null,
-  "client_version": null,
-  "model_policy_ref": null,
-  "invocation_policy_ref": null,
-  "reason": "Codex versus Claude and the exact client/model/invocation policy remain unselected pending a reviewed P0 runtime qualification plan."
-}

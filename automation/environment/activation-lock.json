@@ -1,6 +1,0 @@
-{
-  "schema_version": 1,
-  "status": "LOCKED",
-  "unlock_implementation": "NOT_IMPLEMENTED",
-  "reason": "R0 remains locked. A separately approved SUPERVISED_TRIAL may begin only after runtime selection, trial-ready environment evidence, a frozen preparation plan and reviewed checkpoint/integration procedure; that trial produces P0 evidence. P0 is required for later unattended activation, not as a circular prerequisite for the trial itself."
-}

@@ -138,7 +138,7 @@ flowchart TD
 | Exact expected result за всеки `ACC-*` | [Acceptance criteria](requirements/acceptance-criteria.md) |
 | Agent ownership и delivery graph | [Implementation work packages](delivery/work-packages.md) |
 | QTSP delivery phases, gates и workstream dependencies | [QTSP implementation plan](delivery/qtsp-implementation-plan.md) |
-| Agent execution lifecycle, roles, state, recovery и qualification | [`automation/`](../automation/README.md); mutable task/run instances са само в [`backlog/`](../backlog/README.md) |
+| Agent execution lifecycle, roles, recovery и completion | [`automation/`](../automation/README.md); Backlog.md task state е само в [`backlog/`](../backlog/README.md) |
 | `Q-##` briefs и временни defaults | [Решения](governance/decision-register.md) |
 | Project risks и mitigations | [Risk register](governance/risks.md) |
 | Requirement-to-source/control/test/evidence mapping | [Traceability](evidence/README.md) |

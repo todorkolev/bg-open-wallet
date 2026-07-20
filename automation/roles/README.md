@@ -1,15 +1,11 @@
 # Canonical agent roles
 
-[Automation index](../README.md) · [Authority policy](../spec/roles-and-authority.md)
+[Automation index](../README.md)
 
-These provider-neutral role prompts are the only hand-maintained role text:
+- [Manager](manager.md) — the main session and only task/integration writer.
+- [Worker](worker.md) — implements one exact task in a worktree.
+- [Reviewer](reviewer.md) — independently reviews one candidate.
+- [Security reviewer](security-reviewer.md) — adds focused high-risk review.
 
-- [Manager](manager.md) — main session and single state writer; not generated
-  as a spawnable subagent.
-- [Worker](worker.md) — implements one frozen task.
-- [Independent reviewer](reviewer.md) — reviews one exact candidate without
-  modifying it.
-- [Security reviewer](security-reviewer.md) — focused high-risk review.
-
-Run `automation/bin/swarm render-agents` after editing a spawnable role. Never
-edit the generated `.codex/agents/` or `.claude/agents/` copies.
+After editing a spawnable role, run `automation/bin/swarm render-agents` and
+never hand-edit generated `.codex/agents/` or `.claude/agents/` files.

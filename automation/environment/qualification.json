@@ -1,9 +1,0 @@
-{
-  "schema_version": 1,
-  "status": "UNQUALIFIED",
-  "level": null,
-  "environment_ref": null,
-  "qualified_at": null,
-  "evidence": [],
-  "reason": "Provider, runtime, restart and recovery qualification has not run; deterministic R0 control-plane tests are not environment qualification evidence."
-}

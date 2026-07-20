@@ -5,13 +5,13 @@
 [Wiki начало](../README.md)
 
 Тази страница е единственият каноничен каталог на project delivery gates.
-Идентификаторите са устойчиви и могат да бъдат включвани в immutable delivery
-snapshots; промяна на смисъла на gate изисква reviewed промяна на този каталог,
-а не редакция на конкретна задача.
+Идентификаторите са устойчиви и се реферират директно от Backlog.md задачите;
+промяна на смисъла на gate изисква reviewed промяна на този каталог, а не
+редакция на конкретна задача.
 
 ## Definition of Ready
 
-С изключение на bootstrap `WP-00`, work package или independently testable
+С изключение на foundation `WP-00`, work package или independently testable
 slice е `READY` само когато всички приложими gate-ове са изпълнени.
 
 | ID | Gate |
@@ -25,7 +25,7 @@ slice е `READY` само когато всички приложими gate-ов
 | <a id="dor-007"></a>`DOR-007` | Migration и backward-compatibility очакванията са изрично записани. |
 | <a id="dor-008"></a>`DOR-008` | Всяка open institutional dependency има owner. |
 | <a id="dor-009"></a>`DOR-009` | Source-of-norm и exact versions са записани в controlled baseline. |
-| <a id="dor-010"></a>`DOR-010` | Blocking decisions са `DECIDED` и имат linked accepted `DEC-###`; synthetic substitute е допустим само в bootstrap `WP-00` и не отключва feature package. |
+| <a id="dor-010"></a>`DOR-010` | Blocking decisions са `DECIDED` и имат linked accepted `DEC-###`; synthetic substitute е допустим само във foundation `WP-00` и не отключва feature package. |
 | <a id="dor-011"></a>`DOR-011` | Allowed/forbidden paths не се застъпват с друг active implementation owner. |
 | <a id="dor-012"></a>`DOR-012` | Очакваните evidence artefacts и reviewer role са известни. |
 

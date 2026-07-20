@@ -1,4 +1,4 @@
 interface:
   display_name: "Implement task"
-  short_description: "Implement one frozen task in its assigned Git worktree."
-  default_prompt: "Use $implement-task to implement the assigned frozen backlog task."
+  short_description: "Implement one exact Backlog.md task in its assigned worktree."
+  default_prompt: "Use $implement-task to implement the exact manager-assigned Backlog.md task."

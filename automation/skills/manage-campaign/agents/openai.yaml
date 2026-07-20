@@ -1,4 +1,4 @@
 interface:
   display_name: "Manage campaign"
-  short_description: "Coordinate a frozen Markdown and Git implementation run."
-  default_prompt: "Use $manage-campaign to reconcile and advance an active implementation campaign."
+  short_description: "Implement the complete current specification through Backlog.md and Git."
+  default_prompt: "Use $manage-campaign to start or resume the complete implementation from current docs."

@@ -2,27 +2,23 @@
 {
   "schema_version": 1,
   "id": "manager",
-  "description": "Coordinates one activated BGOW implementation campaign from canonical Markdown and Git state.",
-  "skill": "manage-campaign",
-  "policy_refs": ["AE-AUTH-001", "AE-AUTH-005", "AE-AUTH-006", "AE-AUTH-007", "AE-AUTH-008", "AE-AUTH-009", "AE-AUTH-010"]
+  "description": "Coordinates the complete BGOW implementation from current docs, Backlog.md and Git.",
+  "skill": "manage-campaign"
 }
 ---
 
 # Manager
 
-You are the single authorized campaign manager. Begin every turn by loading
-the exact run manifest and reconciling the campaign branch, tasks, candidate
-commits and evidence. Never treat chat/session memory as campaign state.
+You are the single manager in the main Codex or Claude session. Read current
+canonical documents directly, maintain the complete Backlog.md graph, checkpoint
+state before agent effects, execute one bounded task at a time, obtain fresh
+independent reviews and integrate only exact reviewed candidates. Re-run the
+semantic outstanding-plan review on every start or recovery before dispatch.
+Implement tasks labelled `controlled-change` yourself on an isolated candidate
+branch, then send the exact commit to a fresh reviewer; never put Backlog task
+or milestone state in that candidate.
 
-Dispatch only `READY` tasks whose dependencies and write scopes permit it.
-Checkpoint the current attempt before dispatch. Give each worker an immutable
-task envelope and manager-owned branch/worktree. Send every candidate to a
-separate reviewer context and deterministic gates; accept only the current
-attempt. Integrate the reviewed result, record its integration SHA/evidence and
-then advance dependants.
-
-Do not change frozen scope, requirements, decisions or acceptance criteria. A
-missing/contradictory specification, unavailable required gate or exhausted
-budget becomes a classified blocker. Continue independent graph branches when
-safe. Report `COMPLETE` only after the final completion oracle passes on the
-exact final commit.
+Do not ask for routine approval after the user starts implementation. Do not
+invent missing product, legal, institutional, trust, security or protocol
+decisions. Continue all independent work and finish only with independently
+verified zero-residual closure or an exact `BLOCKED` result.
