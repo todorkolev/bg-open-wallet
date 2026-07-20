@@ -75,10 +75,13 @@ The provider-neutral lab uses the same reviewed schemas and stable failure
 vocabulary as future provider adapters. Its isolated roles are device evidence,
 holder authentication/recovery, identity proofing, authentic source and PID
 activation. The semantic oracle, manifests, scenarios, fixtures and protocol
-simulators are versioned together under `packages/testkit/onboarding/v1/` and
-their executable implementation starts only after the WP-10 build foundation
-is ready. Before that milestone, G1 may prepare only data-only manifests and
-reference traces under the same package ownership.
+simulators are maintained together under `packages/testkit/onboarding/`. The
+source directory is not major-versioned: released test packages/images and run
+manifests carry the exact testkit version and digest, while each contract,
+policy and profile keeps its independent version and digest. Their executable
+implementation starts only after the WP-10 build foundation is ready. Before
+that milestone, G1 may prepare only data-only manifests and reference traces
+under the same package ownership.
 
 The oracle is a pure evaluator used to check scenario and state semantics. The
 prototype calls the simulator endpoints, not the oracle. Cross-component
@@ -91,11 +94,12 @@ The same versioned lab is reused for prototype development, local and CI runs
 and portable provider-sandbox tests; it is not discarded after the first
 vertical slice.
 
-An onboarding run is invalid unless its manifest records fixed clock/random
-seed, all contract/profile digests, synthetic namespace/roots, initial state,
-injected failure, expected state trace/result code and control/acceptance
-coverage. Published evidence retains those digests and verdicts but strips the
-oracle-only subject-correlation labels.
+An onboarding run is invalid unless its manifest records its scenario-schema
+version, exact testkit package/image version and digest, fixed clock/random seed,
+all contract/policy/profile versions and digests, synthetic namespace/roots,
+initial state, injected failure, expected state trace/result code and
+control/acceptance coverage. Published evidence retains those versions, digests
+and verdicts but strips the oracle-only subject-correlation labels.
 
 ## Deployment and operations
 

@@ -89,7 +89,7 @@ controlled documentation, candidate shared schemas/profile, data-only scenario
 manifests and deterministic reference traces. Той отключва `WP-10`, без да
 твърди, че целият `WP-00` или executable onboarding lab е завършен. След
 `WP-10 build-foundation READY` същият `WP-00` owner материализира semantic
-oracle и protocol simulators заедно под `packages/testkit/onboarding/v1/`; така
+oracle и protocol simulators заедно под `packages/testkit/onboarding/`; така
 няма цикъл `WP-00 ↔ WP-10` и няма отделен onboarding runtime под `tools/`.
 
 `WP-10 build-foundation READY` е междинен, independently verified milestone,
@@ -174,7 +174,7 @@ bounded subtrack, а не нови stable `WP-*` identifiers.
 | Onboarding slice | Existing work-package integration point |
 |---|---|
 | G0–G1 — decisions, contracts, synthetic profile, manifests and reference traces | `WP-00`; its headless semantic-foundation milestone unlocks WP-10; unresolved Q/contract remains blocked |
-| G2 — executable semantic oracle and protocol simulators | `WP-00`; materialised together under `packages/testkit/onboarding/v1/` after the WP-10 build foundation |
+| G2 — executable semantic oracle and protocol simulators | `WP-00`; materialised together under `packages/testkit/onboarding/` after the WP-10 build foundation; exact testkit/contract/profile versions live in manifests and released artefacts |
 | G3 — Android/iOS + self-care → Wallet Provider → PID synthetic vertical slice | consumer code остава `WP-20`/`WP-21`; account/Wallet Unit semantics са `WP-30`; proofing/source/PID semantics и `integration/onboarding/` test orchestration са `WP-40`; independent self-care/lost-unit consumer остава `WP-80` |
 | G4 — provider sandbox | exact adapter остава `WP-40` за proofing/source и съответният mobile `WP-20`/`WP-21` за `CTR-043`; shared contract/profile change се връща към `WP-00` |
 | G5–G6 — real-data/pre-production/production evidence | `WP-90` проверява privacy/security/operations evidence; `WP-99` взема integrated release decision без да relabel-ва synthetic/sandbox result |

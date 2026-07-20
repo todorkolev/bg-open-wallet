@@ -125,7 +125,7 @@ reviewed while its production contract remains `BLOCKED`; passing the lab never
 marks a decision-gated contract `READY`.
 
 G1 may add data-only scenario manifests and deterministic reference traces under
-`packages/testkit/onboarding/v1/`. They define inputs and expected results but
+`packages/testkit/onboarding/`. They define inputs and expected results but
 are not an executable oracle, a network mock or evidence that the G2 lab exists.
 
 If Q-29 selects an external holder-authentication/recovery provider, G1 first
@@ -156,11 +156,13 @@ branch on a provider name.
 ## G2 deterministic onboarding lab
 
 The reusable, versioned and non-production onboarding lab belongs to
-`PKG-TESTKIT`. After the WP-10 build foundation is `READY`, its executable
-artefacts are materialised together under:
+`PKG-TESTKIT`. Its source uses an unversioned domain root; released packages,
+images and run manifests carry their exact versions and digests. After the WP-10
+build foundation is `READY`, its executable artefacts are materialised together
+under:
 
 ```text
-packages/testkit/onboarding/v1/
+packages/testkit/onboarding/
   oracle/
   manifests/
   scenarios/
@@ -173,6 +175,11 @@ packages/testkit/onboarding/v1/
     pid-activation/
 ```
 
+A path-level `vN/` is reserved for serialized contract/schema families whose
+incompatible major versions must coexist. The onboarding testkit spans several
+independently versioned contracts, so a single directory-level `v1/` would be
+ambiguous and would obstruct mixed-version compatibility scenarios.
+
 The semantic oracle is a pure evaluator of contract/profile rules, state
 transitions and expected results. It exposes no provider endpoint and is not
 called by the phone or backend. The protocol simulators are the mock systems
@@ -181,10 +188,12 @@ contract tests. Both are maintained test assets rather than temporary
 implementation-process scripts, and neither is production code.
 
 Cross-component composition stays separate under
-`integration/onboarding/synthetic-v1/`: it starts the selected apps, services
-and simulator images and runs the end-to-end vertical slice, but owns no oracle
-or simulator semantics. An optional convenience launcher may live under
-`scripts/`, provided it remains a thin wrapper around the versioned testkit.
+`integration/onboarding/`: it starts the selected apps, services and simulator
+images and runs the end-to-end vertical slice, but owns no oracle or simulator
+semantics. The selected synthetic/provider profile is pinned by the run
+manifest, not encoded as a version directory. An optional convenience launcher
+may live under `scripts/`, provided it remains a thin wrapper around the
+versioned testkit.
 
 The implementation follows the selected test stack in the
 [technology baseline](../architecture/implementation-technology-stack.md):
@@ -197,7 +206,8 @@ silently introduce one.
 Every scenario pins:
 
 - fixed clock, timezone and random seed;
-- all contract, policy and profile digests;
+- scenario-manifest schema version and testkit package/image version plus digest;
+- all contract, policy and profile versions plus digests;
 - synthetic namespace, provider IDs and trust roots;
 - initial Wallet Unit, account/recovery, proofing, issuance and activation phase;
 - injected dependency/failure and permitted retry;
@@ -283,8 +293,11 @@ adapters/holder-auth/<provider-id>/        # only after the Q-29 external bounda
 adapters/identity-proofing/<provider-id>/
 adapters/authentic-sources/<source-id>/
 adapters/pid-activation/<provider-id>/     # only after the Q-06 external boundary exists
-integration/onboarding/<profile-id>/       # composition and E2E orchestration only
+integration/onboarding/                    # composition and E2E orchestration only
 ```
+
+The selected `<profile-id>` and its digest live in the run manifest rather than
+creating a version-shaped integration source directory.
 
 The same portable suite from G2 runs against the provider sandbox using
 synthetic identities. Provider-specific cases may extend it but cannot remove or
