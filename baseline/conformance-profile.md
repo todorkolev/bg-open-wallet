@@ -1,7 +1,7 @@
 ---
 schema: bg-open-wallet.baseline.conformance-profile/v1
 profile_id: pilot-candidate-2026-07-17
-checked_at: 2026-07-17
+checked_at: 2026-07-20
 approval_status: PENDING
 assessment_status: NOT_ASSESSED
 production_use: PROHIBITED
@@ -22,11 +22,20 @@ owner: PENDING
 | Gate | Изисквано evidence | Статус |
 |---|---|---|
 | Applicable-law mapping | Clause-level mapping от [`legal-sources.md`](legal-sources.md) към controlled requirement/child-control IDs | `NOT_ASSESSED` |
+| Official-source currentness | Dated immutable OJ/ELI and guidance-pin review, change-watch disposition and impact diff before profile freeze, real data, RC and CAB handoff | `PENDING` |
 | National actor model | Wallet/PID provider, registrar, CA, scheme owner, supervisor, controllers/processors | `PENDING` |
 | Version selection | Approved release/tag/commit/digest в [`versions.lock`](versions.lock) | `PENDING` |
 | Protocol profile | Exact protocol versions, options, metadata, error and downgrade behavior | `PENDING` |
 | Cryptographic profile | Algorithms, curves, key sizes, suites, validity and rotation rules | `PENDING` |
-| Privacy approval | Data inventory, lawful bases, DPIA, retention and controller map | `PENDING` |
+| Processing roles and bases | Per-processing inventory, controller/joint-controller/processor allocation, Articles 6/9 bases, notices, rights route and Article 26/28 instruments | `PENDING` |
+| DPIA and real-data authority | Approved DPIA, recorded independent DPO opinion, residual-risk/Article 36 disposition and written synthetic-to-real-data authorization | `PENDING` |
+| Retention and deletion | Per-dataset purpose, duration/legal source, access, deletion/backup propagation, legal-hold rule and tested enforcement; registrar ten-year records remain separate | `PENDING` |
+| Hosting, recipients and transfers | Data-location/subprocessor/support-access inventory, Chapter V disposition where applicable, controlled egress and tested provider exit | `PENDING` |
+| RP request privacy | Registered intended use/attributes, identity-necessity decision, minimisation, pseudonym/alternative path and over-request negative evidence | `PENDING` |
+| Unlinkability and observability | Cross-session/RP/collusion analysis, issuer/provider unobservability, privacy-preserving status and payload-free network evidence | `PENDING` |
+| Telemetry and privacy statistics | Log/metric/trace/crash allowlists, tracker/SDK and egress evidence, aggregation/small-cell/query controls and approved privacy-statistics purpose | `PENDING` |
+| Terminal and communications privacy | `LAW-EU-025`/`LAW-BG-001`–`LAW-BG-003` currentness plus exact information-society/electronic-communications actor, terminal storage/access, traffic/location metadata, notification and consent-or-necessity scope | `PENDING` |
+| Rights and breach operation | Exercised erasure/report flows plus separate GDPR Articles 33–34 and Regulation 2025/847 decision clocks and recipient evidence | `PENDING` |
 | Certification profile | National scheme, CAB scope, target of evaluation and evidence format | `PENDING` |
 
 До затваряне на всички gates само `WP-00` може да използва candidate стойности
@@ -48,6 +57,10 @@ owner: PENDING
 | `PENDING` | Няма разрешение за production implementation |
 
 При противоречие се отваря blocker; не се прави silent merge между версии.
+Нито `OFFICIAL_GUIDANCE`, нито `OFFICIAL_GUIDANCE_CANDIDATE` може да запълни
+липсващ actor, lawful basis, effective date или national-law decision.
+По-строга техника, избрана от проекта за изпълнение на binding outcome, има
+отделен `PROJECT_POLICY` provenance и собствен negative test.
 
 ## Formats incorporated by current EU acts
 
@@ -78,8 +91,25 @@ owner: PENDING
 | Remote mdoc presentation | ISO/IEC TS 18013-7:2024 profile | `STANDARD_INCORPORATED_BY_LAW` | `PENDING` | no | Exact flow and RI support not assessed |
 | Wallet-to-wallet | Current EUDI TS plus ISO/IEC 18013-5 constraints | `OFFICIAL_GUIDANCE` candidate | `PENDING` | no | Pin accepted EUDI technical specification; do not infer from a moving `main` |
 | RP registration API/certificates | Regulation 2025/848 plus accepted EUDI TS | `EU_IMPLEMENTING_REGULATION` + `OFFICIAL_GUIDANCE_CANDIDATE` | `PENDING` | no | Separate access certificate and optional registration certificate profiles |
-| Status/trust | Exact EUDI/ETSI status and trust-list profiles | `PENDING` | `PENDING` | no | Exact sources, schemes, endpoints, privacy properties and freshness bounds are unresolved |
+| Status/trust | Exact EUDI/ETSI status and trust-list profiles | `PENDING` | `PENDING` | no | Exact sources, schemes, endpoints, observer model, issuer/provider visibility, privacy properties and freshness bounds are unresolved |
 | rQES | CSC 2.0 plus QTSP-specific profile | `STANDARD_INCORPORATED_BY_LAW` + `PENDING` QTSP contract profile | `PENDING` | no | QTSP, certificate, evaluated SAD/SCAL authorization with direct SAM enforcement and free-QES entitlement decisions pending; legacy/project AER disposition is optional evidence and never production enforcement |
+
+## Privacy properties requiring approval
+
+Тези редове са conformance gates, не избрани implementation defaults. Exact
+technique остава `PENDING`, докато Q-14 и зависимите Q-01/Q-10/Q-25 решения,
+source pins и независимите тестове не бъдат одобрени.
+
+| Property | Minimum controlled decision and evidence | Source boundary | Status |
+|---|---|---|---|
+| Request minimisation | Versioned RP/use-case manifest, `identity_required`, registered/requested intersection, raw-versus-derived policy and over-request negative suite | Binding EU outcome + separately identified project strictness | `PENDING` |
+| RP-specific pseudonymity | Same-RP selection/stability plus no shared value or protocol metadata across distinct RPs | Binding act/profile clauses; derivation details require exact pin | `PENDING` |
+| Presentation unlinkability | Stable-wire-element inventory and cross-session, cross-RP and colluding-RP test for each credential/protocol format | Binding only in the exact actor/transaction/profile scope, including the conditional no-identification context; the all-format default and batch/per-RP/short-lived mechanics are separately identified `PROJECT_POLICY` until clause/profile review | `PENDING` |
+| Issuer/provider unobservability | No presentation callback, provider/WUS event or issuer-readable use graph; payload-free network-denial evidence | Binding collection/observability limits apply only in their exact actor/service scope; blanket no-phone-home and the selected network architecture are stricter `PROJECT_POLICY` controls | `PENDING` |
+| Privacy-preserving status | Observer model, no stable subject/enumeration oracle, retrieval decoupled from presentation, freshness/offline behavior and endpoint/log tests | Binding requirements are artefact- and actor-specific, including public PID status; other namespaces plus cache/list/index/no-phone-home mechanics require separate profile and `PROJECT_POLICY` approval | `PENDING` |
+| Local history and rights | Local confidentiality/integrity, identifiers rather than values, no default sync/provider access, export/delete and accurate hand-off/receipt/action states | Binding EU/GDPR clauses; storage implementation is project control | `PENDING` |
+| Telemetry and statistics | No payload or cross-RP usage graph; field/SDK/egress allowlists; purpose, aggregation, small-cell and retention controls | GDPR/eIDAS outcome + project policy | `PENDING` |
+| Portability without privacy regression | User-triggered protected export, excluded non-exportable keys/config, no silent sync and tested delete/import boundaries | Binding EU outcome; exact TS10/migration representation remains disabled | `PENDING` |
 
 ## Cryptographic profile
 
@@ -110,9 +140,9 @@ underlying legal obligation не изчезва.
 | Wallet-to-wallet | disabled | disabled | `DEC-026`, accepted immutable EUDI TS9 profile, reciprocal roles and log/dashboard behavior |
 | Migration Object | disabled | disabled | `DEC-027`: reconcile ARF Mig_03a metadata-only fallback with an exact immutable TS10 schema; no proprietary representation by default |
 | Trust Mark display | `PENDING` | disabled | Official asset/interface and validation rules |
-| Dashboard, erasure and DPA report | `PENDING` | disabled | Complete Article 5a / Regulations 2024/2979 and 2024/2982 mapping |
+| Dashboard, erasure and DPA report | `PENDING` | disabled | Complete Article 5a / Regulations 2024/2979 and 2024/2982 mapping; local-only/default-deny provider access, values-versus-identifiers and hand-off semantics require evidence |
 | RP registration and certificates | `PENDING` | disabled | National registrar/CA and Regulation 2025/848 profile |
-| RP-specific pseudonyms | `PENDING` | disabled | WebAuthn Level 2 conformance and privacy review |
+| RP-specific pseudonyms | `PENDING` | disabled | WebAuthn Level 2 conformance, identity-necessity decision and cross-RP value/protocol-metadata privacy review |
 | QES for natural persons | `PENDING` | disabled | QTSP integration, entitlement/funding, certificate, valid evaluated SAD/SAM authorization contract and explicit optional legacy-evidence disposition |
 | QEAA/public-source EAA | disabled | disabled | Explicit future release-profile decision and Regulation 2025/1569 mapping; not selected for the first pilot |
 | WUA/WIA and device attestation | `PENDING` | disabled | Q-04 device matrix, LoA-High-certified WSCA/WSCD evidence, independent recovery authentication, per-keystore KA coverage, current ARF structure and certification boundary |
@@ -125,6 +155,7 @@ underlying legal obligation не изчезва.
 |---|---|---|---|
 | Architecture owner | `PENDING` | `PENDING` | — |
 | Security owner | `PENDING` | `PENDING` | — |
-| Privacy/DPO | `PENDING` | `PENDING` | — |
+| Data Governance and Privacy Owner | `PENDING` | `PENDING` | — |
+| DPO (independent opinion and monitoring) | `PENDING` | `OPINION_PENDING` | — |
 | Legal owner | `PENDING` | `PENDING` | — |
 | Certification lead/CAB liaison | `PENDING` | `PENDING` | — |

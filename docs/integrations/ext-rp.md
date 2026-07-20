@@ -28,7 +28,7 @@ retention and escalation contacts.
 ## Trust
 
 Wallet trust is transaction-specific: registered identity and purpose, valid
-access certificate, signed request, status/freshness and user consent. Successful
+access certificate, signed request, status/freshness and wallet disclosure authorization. Successful
 TLS or SDK use does not make an RP registered or authorised. Incident dispatch
 trust is package/authority/recipient specific, while erasure hand-off trust is
 limited to resolving the registered RP contact; neither reuses presentation
@@ -64,7 +64,7 @@ was submitted or completed.
 
 ## Evidence
 
-Registration/certificate/status, request/response validation, consent and local
+Registration/certificate/status, request/response validation, wallet disclosure authorization and local
 history records, interoperability tests, RP privacy/retention declaration and
 incident/support contacts. Evidence also covers `CTR-022` recipient binding,
 dispatch/acknowledgement distinction and alternate-route failure, plus `CTR-023`

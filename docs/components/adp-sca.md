@@ -91,7 +91,7 @@ authorization for a later or changed transaction.
 Tests cover external SCA Attestation issuance, exact category/type metadata,
 embedded disclosure policy, valid/invalid/unsigned signed-request branches,
 JAR-encrypted request support, each of the four built-in transaction schemas,
-canonical rendering and exact consent. Response tests cover holder binding,
+canonical rendering and exact transaction authorization. Response tests cover holder binding,
 fresh `jti`, `response_mode`, `aud`, `nonce`, transaction hash and two distinct
 `amr` categories, plus compromise-isolation/confidentiality evidence. Negative
 fixtures cover altered payment amount/payee and non-payment payloads, replay,

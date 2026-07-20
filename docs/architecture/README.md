@@ -165,7 +165,7 @@ synthetic authentic-source adapter. Нито наличен production connector
 
 TS7 data-erasure flow-ът не добавя backend, който твърди, че RP е
 изтрила данни. `APP-AND`/`APP-IOS` избират пинован `supportURI`, при
-нужда четат `SVC-RPREG` след user consent и предават контрола към
+нужда четат `SVC-RPREG` след fresh user authorization за lookup-а и предават контрола към
 external browser/e-mail/phone application. Local record-ът доказва само
 initiation/result на hand-off-а, освен ако RP не върне отделно обвързано
 потвърждение.

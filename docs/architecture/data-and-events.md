@@ -22,30 +22,41 @@ schemas, error codes, versions и protocol profiles живеят само в
    shared database, cross-service foreign key или direct table read.
 3. Projection/cache не става втори source of truth. Тя пази source version,
    freshness и deterministic rebuild path.
-4. Wallet credential, consent и transaction history payload остават на
+4. Wallet credential, disclosure-authorization и transaction history payload остават на
    устройството; backend correlation не е допустим substitute.
 5. Business outcome, transport attempt, audit record, evidence artefact и
    public transparency proof са различни records с различни owners.
 6. Identifier е local to aggregate/service, освен ако controlled contract не
    докаже необходимост и privacy properties на по-широк scope.
+7. Network observation е част от data model-а: endpoint, path/query, IP,
+   user-agent, TLS fingerprint, exact time, size и request/trace identifiers имат
+   owner, purpose, retention и join constraints, а не се приемат за безвреден
+   transport exhaust.
+8. Account/recovery, Wallet Unit, credential/status, RP/presentation,
+   notification/support и evidence domains използват отделни identifier
+   namespaces, stores, keys и access roles; user action не разрешава cross-domain
+   join.
+9. Privacy-critical read data се разпространява като signed/cacheable artefact
+   извън user transaction. Presentation, disclosure authorization, local-history view/export и
+   offline verification не създават status/trust/registry/telemetry usage event.
 
 ## Aggregate ownership
 
 | Aggregate / record family | Authoritative owner | Permitted projections/consumers | Boundary and invariant |
 |---|---|---|---|
 | Wallet credential/document set | `APP-AND` or `APP-IOS` on the active device | Device-local UI, presentation, migration and validation modules | Full credential copy не се съхранява centrally след issuance; private key остава в WSCD/secure hardware. |
-| Local transaction history, pseudonyms, consent and user preferences | `APP-AND` or `APP-IOS` | User-controlled export/migration only | Няма default central sync, central consent graph или cross-RP pseudonym index. |
-| Wallet Provider user account, alias, recovery methods and account-to-unit relation | `SVC-WP` | `APP-SELFCARE` and optional `SVC-WUS` through bounded contracts | Wallet-user authentication е независимо от Wallet Unit/device and from `OPS-IAM` workforce identity; account data не е presentation history. |
+| Local transaction history, pseudonyms, disclosure authorizations and user preferences | `APP-AND` or `APP-IOS` | User-controlled authenticated-encrypted export/migration only | Няма default central/cloud/device-transfer sync, plaintext export temp, central disclosure-authorization graph или cross-RP pseudonym index. Local deletion обхваща database auxiliary files, caches и expired encrypted exports. |
+| Wallet Provider user account, alias, recovery methods and account-to-unit relation | `SVC-WP` | `APP-SELFCARE` and optional `SVC-WUS` through bounded contracts | Wallet-user authentication е независимо от Wallet Unit/device and from `OPS-IAM` workforce identity. Account, unit и entitlement aggregates имат отделни opaque handles; няма credential, RP или presentation history и reusable cross-service natural-person key. |
 | Wallet Unit lifecycle, WIA/KA association, project hold and replacement relation | `SVC-WP` | Optional technical transaction/projection in `SVC-WUS`; `SVC-STATUS`, `ADP-NOTIF`, `SVC-INCIDENT` | `SVC-WP` is the single semantic/write owner. Enabled `SVC-WUS` executes idempotent delegated work and returns results but cannot advance or redefine authoritative lifecycle state independently. |
 | PID proofing/initial-or-ordinary-reissuance transaction, canonical mapping and issuer lifecycle | `SVC-PID` | `ADP-IDPROOF`, `ADP-MATCH`, `ADP-REG`, `SVC-STATUS`, wallet client | Source and predecessor provenance plus issuance state are retained only as required; no presentation history or reusable central subject graph. |
 | Generic attestation issuance transaction and issuer lifecycle | `SVC-ATTEST` | `ADP-REG`, `SVC-CATALOG`, `SVC-STATUS`, wallet client | Each rulebook/profile is versioned; PID and non-PID issuer states are not merged. |
 | External EAA/PuB-EAA/QEAA issuance and lifecycle | Respective `EXT-ATTEST-ISSUER`; wallet owns only its local credential/use state | Wallet client; approved `SVC-CATALOG`/`SVC-TRUST` projections used to validate schema, rulebook and authority | `CTR-039` is direct to the wallet. External issuer status is consumed under its pinned profile and is not mirrored into project `SVC-STATUS` without a separately approved producer contract. |
-| Verifier/presentation session | `SVC-VERIFIER` for online server session; `APP-VERIFIER` for device-local proximity session | `PKG-RP-SDK`, wallet client, RP application | Request, consent and disclosed values are not retained beyond the approved RP purpose/contract; offline verification does not create mandatory central telemetry. |
+| Verifier/presentation session | `SVC-VERIFIER` for online server session; `APP-VERIFIER` for device-local proximity session | `PKG-RP-SDK`, wallet client, RP application | Raw response is encrypted, one-time and transient; final result is minimised and RP/tenant scoped, with no stable field across RP/session boundaries. An intermediary keeps no presentation/response/result after forwarding or terminal failure; offline verification creates no mandatory central telemetry. |
 | RP registration and intended-use record | `SVC-RPREG` | `SVC-VERIFIER`, wallet clients, `ADP-RP-ACCESS-CA`, `ADP-RP-REGCERT-CA` | Registry lifecycle and certificate-provider state remain distinct; registration owner does not custody CA signing keys. `SVC-PREG` is a separate provider-registry authority and is not an implicit consumer. |
 | Provider registration/notification record | `SVC-PREG` | authorised providers/admins/consumers through `CTR-040`; `ADP-PROVIDER-NOTIF`, `SVC-TRUST`, `SVC-CATALOG` | National actor record, signed discovery projection, TS2-eligible projection and Commission publication keep source/provenance/version boundaries; registry status is not qualification. |
 | Attribute and attestation-rulebook catalogue projection | `SVC-CATALOG` for the project/national cache; external authority remains source owner | `APP-AND`, `APP-IOS`, `SVC-PID`, `SVC-ATTEST`, `SVC-VERIFIER`, `SVC-RPREG`, `SVC-PREG`, `SVC-TRUST`, `SVC-VAL` | Cache cannot invent or silently amend Commission/authoritative catalogue content; stale/unknown state is visible. |
 | Trust artefact and trust-history projection | `SVC-TRUST` for actor-scoped project/national publication | Wallet/verifier clients, `SVC-VAL`, `SVC-STATUS` | Commission/external trust artefact ownership is not reassigned to the project mirror. |
-| Credential, Wallet Unit and provider status projection | `SVC-STATUS` | Wallet/verifier/issuer/validation consumers | Status representation exposes no stable subject lookup or enumeration oracle; issuer remains owner of the underlying lifecycle decision. |
+| Credential, Wallet Unit and provider status projection | `SVC-STATUS` | Wallet/verifier/issuer/validation consumers | Status representation exposes no stable subject/credential lookup, activity or enumeration oracle. Consumers use signed cacheable/bulk artefacts refreshed independently of use; issuer remains owner of the underlying lifecycle decision. |
 | Validation transaction/report | `SVC-VAL` | Requesting wallet, verifier or QTSP adapter; evidence reference when approved | Report is policy/version bound and is not retained by default without an approved retention purpose. |
 | QES provider transaction and external evidence reference | `ADP-QTSP` for project adapter state; external QTSP owns its service record | Wallet client, `SVC-VAL`, conditional `SVC-TLOG` only for an enabled `CAP-050` QES type, optional `ADP-NOTIF` | Adapter stores minimum references/evidence hashes, never a default document archive or private signing key; disabled QES transparency causes no log call/wait. |
 | Qualified seal/preservation transaction and proof | `ADP-QTSP` for project adapter state; external QTSP owns qualified service state | Wallet client, `SVC-VAL`, bounded proof references in `OPS-EVIDENCE` | Seal keeps entity/capacity/mandate and typed credential distinct from holder QES; preservation package/proof/renewal/export follows `CTR-041`, while project stores never self-assert qualified status. |
@@ -114,6 +125,7 @@ under `PKG-CONTRACTS` and registered in [interfaces](interfaces.md).
 | Commitment/checkpoint/finding created | `SVC-TLOG` or `SVC-WIT` for its own record | `SVC-WIT`, public verifier, `OPS-EVIDENCE`, incident orchestration on finding | `CTR-013`, `CTR-014`. |
 | Release/build/profile promoted, blocked or rolled back | `OPS-PLATFORM` | Wallet/release policy, `SVC-TLOG`, `OPS-OBS`, `OPS-EVIDENCE` | `CTR-013`, `CTR-021`; exact release manifest remains the supply-chain contract. |
 | Privileged operation/security finding | Every affected component | `OPS-IAM`, `OPS-OBS`, `OPS-EVIDENCE`, `SVC-INCIDENT` when triage threshold is met | `CTR-021`, `CTR-035`–`CTR-038`; per-component audit allowlist and severity mapping are required. |
+| Controller-scoped data-right request, disposition and deletion propagation | Each accountable controller for its own aggregate; `PKG-POLICY` owns only the shared vocabulary | Wallet/self-care user, authorised stores/processors and bounded `OPS-EVIDENCE` reference | `CTR-042`; there is no central rights/data aggregator. `ACCEPTED`, external hand-off, active-store deletion, processor receipt and backup/crypto-erasure completion are distinct states, with explicit retained-field reason/expiry. |
 
 ## Consistency and transaction rules
 
@@ -188,6 +200,28 @@ component inventory. Append-only audit/evidence records use minimised content
 and a separately approved legal/assurance basis; „append-only“ is not a blanket
 exception from data-protection review.
 
+Deletion completion uses a per-controller state machine, not a global user row:
+
+```text
+INTAKE_ACCEPTED → VERIFICATION_REQUIRED? → VERIFIED_FOR_ACTION → SCOPED
+                → ACTIVE_STORES_APPLIED → PROCESSORS_PENDING
+                → BACKUP_ERASURE_PENDING → COMPLETED
+                ↘ VERIFICATION_FAILED / REJECTED / PARTIAL
+                  / RETAINED_WITH_BASIS_AND_EXPIRY
+```
+
+Intake не зависи от wallet/account. `VERIFICATION_REQUIRED` е
+controller-specific, risk-proportionate gate само преди disclosure/mutation;
+additional identity data се иска само при записано reasonable doubt.
+`COMPLETED` requires bound receipts for every applicable active store,
+projection/index/cache, durable queue/dead letter and processor plus either
+expiry/overwrite evidence or crypto-erasure for affected backups. An old backup
+may be restored only into an isolated reconciliation phase; deletion markers,
+revocation and key-destruction state are applied before read traffic. Receipt
+and tombstone records contain only purpose-bound opaque handles and the minimum
+scope/time/basis needed to prevent resurrection; they are not a new subject
+activity ledger.
+
 ## Prohibited correlations and payloads
 
 The following data products and event patterns are forbidden unless a new
@@ -196,10 +230,13 @@ controlled requirement, DPIA and explicit authority prove necessity and scope:
 - a central graph linking person, Wallet Unit, credential, RP and presentation;
 - a stable cross-service or cross-RP subject identifier;
 - identity, PID attribute or low-entropy identity hash in public commitments;
-- credential, presentation, consent, document or DTBS/R payload in generic
+- credential, presentation, disclosure-authorization, document or DTBS/R payload in generic
   telemetry, audit bus, queue headers or dead-letter diagnostics;
 - status API or event variation that enables subject enumeration;
 - reuse of request/trace ID as a durable business identity;
+- propagation of a caller, edge, CDN/WAF or service request/trace ID across trust
+  boundaries, or joining IP, user-agent, TLS fingerprint, path/query, exact time
+  and size into a person/RP usage graph;
 - central collection of offline/proximity interactions;
 - joining notification destination, support case and wallet activity for an
   unrelated purpose;
@@ -219,8 +256,12 @@ Every owned aggregate, projection and event schema must declare:
 - schema, policy and source-profile versions;
 - field-level classification, lawful purpose/basis and actor;
 - identifier scope, entropy, linkability and correlation expiry;
+- observer exposure, transport/edge metadata, allowed resolution and prohibited
+  joins across network, service, audit, evidence and processor boundaries;
 - create/read/update/delete/export rules and user rights;
 - retention, backup, archival and deletion propagation;
+- restore ordering, deletion-marker/crypto-erasure semantics and evidence needed
+  to prevent deleted data from becoming readable again;
 - encryption/key boundary and privileged-access audit;
 - producer, consumers, ordering key and delivery expectation;
 - idempotency/deduplication window and replay behavior;

@@ -14,20 +14,22 @@
 `OPS-OBS` collects allowlisted health, metrics, traces, security audit and
 detection signals. It is not the wallet's legally required local transaction
 history, the public transparency log or the compliance evidence repository.
+Edge/CDN/WAF, network and service metadata are inside this privacy boundary;
+their absence from an application JSON body does not make them anonymous.
 
 ## Capabilities and internal elements
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-OPS-OBS-001` | allowlisted component signal | schema-valid metric, log or trace is accepted only after prohibited-payload and real-data privacy gates, then redacted and routed | `DAT-001`, `SRV-012`, `SRV-030` | `ACC-013`, `ACC-042`, `ACC-058` |
+| `CAP-OPS-OBS-001` | allowlisted component/edge signal | schema-valid metric, log or trace is accepted only after per-field purpose, observer/join, prohibited-payload and real-data gates; identifiers are hop-local and metadata is dropped/coarsened before routing | `DAT-001`, `DAT-003`, `SRV-012`, `SRV-030` | `ACC-013`, `ACC-042`, `ACC-058`, `ACC-065`, `ACC-069` |
 | `CAP-OPS-OBS-002` | security audit event | append-only record and integrity/sequence outcome are retained with controlled administrative-action semantics | `SRV-013`, `SRV-030` | `ACC-033`, `ACC-058` |
 | `CAP-OPS-OBS-003` | health/SLO signal or threshold breach | dashboard, error-budget state and routed alert are updated | `SRV-012`, `SRV-028`, `SRV-030` | `ACC-057`, `ACC-058` |
-| `CAP-OPS-OBS-004` | security detection signal | correlated detection and investigation reference are produced | `SRV-013`, `SRV-028`, `SRV-030` | `ACC-057`, `ACC-058` |
-| `CAP-OPS-OBS-005` | retention, hold or deletion policy event | sampling and lifecycle action is enforced by data class with prohibited-payload, real-data and retention evidence | `DAT-001`, `SRV-012`, `SRV-013`, `SRV-030` | `ACC-013`, `ACC-042`, `ACC-058` |
+| `CAP-OPS-OBS-004` | security detection signal | purpose-bounded detection produces an investigation reference without joining person/RP/wallet activity across telemetry tenants | `SRV-013`, `SRV-028`, `SRV-030`, `DAT-001` | `ACC-013`, `ACC-042`, `ACC-057`, `ACC-058` |
+| `CAP-OPS-OBS-005` | retention, hold or deletion policy event | field-level lifecycle action covers buffers, indexes, SIEM copies and backups with deletion/retention evidence and no identity search residue | `DAT-001`, `DAT-003`, `SRV-012`, `SRV-013`, `SRV-030` | `ACC-013`, `ACC-042`, `ACC-058`, `ACC-065`, `ACC-069` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
-| `ELM-OPS-OBS-001` | Allowlisting collectors | validate, redact and route metrics, logs and traces | per-environment collection tier |
+| `ELM-OPS-OBS-001` | Allowlisting collectors | validate, redact/coarsen and route metrics, logs, traces and edge metadata; replace inbound IDs with hop-local diagnostics | per-environment/zone collection tier with no global request-ID namespace |
 | `ELM-OPS-OBS-002` | Audit integrity pipeline | preserves ordering, append-only storage and integrity checks | protected audit store |
 | `ELM-OPS-OBS-003` | Monitoring and alert manager | computes health/SLO/error budget and routes alerts | metrics/alerting tier |
 | `ELM-OPS-OBS-004` | Detection and investigation service | correlates security signals and creates investigation references | isolated SIEM workspace |
@@ -39,22 +41,38 @@ history, the public transparency log or the compliance evidence repository.
 |---|---|---|---|---|
 | `CTR-037` | ingest/publish | all components, including `SVC-INCIDENT` consumers | `001`–`005` | schema/allowlist breach is rejected; outage uses bounded buffers and explicit loss counters |
 
-Body/payload sampling is forbidden for credential, consent, presentation,
+Body/payload sampling is forbidden for credential, disclosure authorization, presentation,
 identity-proofing and signing payloads. Incident cases receive alert/reference
 signals, while immutable assurance artefacts are copied only through
 `OPS-EVIDENCE` controls.
+
+The default denylist is insufficient: every source has a positive field
+allowlist. IP address, user agent, TLS/client fingerprint, host/path/query,
+referrer, exact timestamp, response size, cache key and request/trace ID are
+dropped unless an approved security purpose requires a bounded form. Approved
+forms are coarsened/tokenised per hop, retained briefly in an isolated security
+tenant and never joined to wallet account, unit, credential, RP result,
+notification/support or evidence identifiers. A caller/edge ID is never
+propagated through service boundaries.
 
 ## State, data and trust
 
 Permitted data is D1/D2 operational metadata and narrowly approved security
 identifiers. Request IDs are treated as potentially personal. Identity hashes,
 credential data, RP-user pair graphs, secrets and document content are banned.
+There is no universal trace across edge, application, data, adapter and evidence
+planes. Security investigations use separately approved, time-bounded joins with
+case authority and audit; a convenient dashboard is not authority for a join.
 
 ## Security, privacy and failure handling
 
 Collector/SIEM outage must not turn sensitive business checks fail-open. Local
 bounded buffers, loss counters and recovery preserve audit ordering; overflow
 follows component-specific safe behaviour and raises an incident.
+Status, registry and mobile refresh health is aggregate only: telemetry must not
+show which wallet/credential/RP fetched an artefact or when a presentation
+occurred. `CAP-050` disabled identity events cannot appear as log labels,
+metrics, traces, audit substitutes or inferred business outcomes.
 
 ## Deployment and operations
 
@@ -66,16 +84,21 @@ tested and four-eyes reviewed.
 
 Tests cover PII/secret canaries, field allowlists, audit gaps/tampering, clock
 drift, alert routing, outage/buffer recovery, retention/deletion and role
-separation.
+separation. Observer tests replay the same synthetic wallet across RP/edge/
+service paths and fail if graph reconstruction can use stable IDs or high-
+cardinality metadata; paired packet/log inspection proves presentation and
+offline verification create no status/control-plane telemetry event. Restore
+tests verify expired/deleted metadata is reconciled before query access.
 
 Primary coverage: `DAT-001`, `SRV-012`, `SRV-013`, `SRV-028`, `SRV-030`,
 `ACC-013`, `ACC-033`, `ACC-042`, `ACC-057`, `ACC-058`, `J-20`, `J-22` and
-`CTR-037`.
+`J-27`, `CTR-037` and `CTR-042` lifecycle semantics.
 
 ## Decisions, risks and deviations
 
 - `OPEN`: signal allowlists, SLO/error budgets, retention/hold rules, SIEM
-  content ownership and bounded buffer limits require baseline approval.
+  content ownership, metadata coarsening, security-join authority and bounded
+  buffer limits require baseline approval.
 - Risk: high-cardinality identifiers can recreate person/RP graphs even without
   payloads; field inventory and privacy tests remain deployment gates.
 

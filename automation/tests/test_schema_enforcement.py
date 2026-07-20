@@ -161,6 +161,8 @@ class AutomationBoundaryTests(unittest.TestCase):
         traceability = snapshot["catalogs"]["traceability"][0]
         control_id = traceability["requirement_id"] + "-C01"
         row_digest = traceability["row_digest"]
+        for existing_control in snapshot["catalogs"]["controls"]:
+            snapshot["sources"].pop(existing_control["id"], None)
         snapshot["catalogs"]["controls"] = [
             {
                 "id": control_id,

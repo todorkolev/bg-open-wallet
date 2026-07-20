@@ -75,12 +75,62 @@ test flows използват synthetic identities и synthetic source records.
 
 - кой гражданин пред коя RP какво е представил;
 - cross-RP stable subject identifier;
-- централен consent-history payload;
+- централен disclosure-authorization-history payload;
 - full credential copies след issuance;
 - QES document archive по подразбиране;
 - user analytics profile;
 - ЕГН или негов hash/salted hash в публичен append-only log;
 - token, QR, NFC или attestation debug dumps.
+
+## Privacy properties и adversarial observers
+
+Privacy целта не се ограничава до липса на payload в application log. Всеки
+profile и component inventory разглежда като потенциално colluding observers
+RP/verifier-и и intermediaries, issuer/status/trust оператори, public edge/CDN/WAF,
+network и DNS доставчици, mobile OS/backup оператори, notification/support
+processors, platform/SIEM/evidence administrators и public transparency
+observers. „Opaque“, encrypted и separate tenant не са доказателство за
+unlinkability, ако размер, време, endpoint, certificate, request/trace ID или
+друг protocol metadata остава стабилен.
+
+Следните свойства са release invariants:
+
+- **Presentation unlinkability:** освен exact атрибути и RP-specific pseudonym,
+  които user изрично е избрал да разкрие, две presentations не носят stable
+  wallet-, device-, credential-, key-, attestation- или session-derived metadata.
+  Nonce, holder binding и response encryption са transaction-bound; exact
+  mdoc/SD-JWT/OpenID profile документира unavoidable residual linkability и има
+  colluding-RP/verifier test oracle.
+- **No phone home:** получаването или обработката на presentation request,
+  wallet disclosure authorization, local-history view/export и offline verification не
+  задейства lookup/telemetry към Wallet Provider, RP registry, issuer, status,
+  trust или друг project control plane. Signed registry/trust/status artefacts се
+  refresh-ват предварително, по schedule/bucket и независимо от RP, subject,
+  credential и use event. Direct external status fetch в presentation path е
+  забранен във всеки profile; бъдещ profile може само да pin-не различен
+  use-independent scheduled/batched prefetch/cache механизъм със същите oracles.
+- **Metadata separation:** public-edge, service, audit и business identifiers са
+  различни hop-local namespaces. Caller-supplied request/trace ID не се
+  препредава; IP, user agent, TLS fingerprint, path/query, точен timestamp и
+  payload size са field-allowlisted, coarsened или dropped и не се join-ват в
+  person/RP graph. Account/recovery, Wallet Unit, credential/status,
+  presentation, notification/support и evidence stores нямат общ natural-person
+  или installation key.
+- **Local confidentiality:** mobile cloud/device backup и default sync са
+  изключени за credentials, history, protocol state, caches и plaintext export
+  material. User-requested export изисква fresh authorization, selected scope и
+  authenticated encryption; plaintext temporary/share/cache file е забранен и
+  encrypted artefact-ът има bounded expiry/deletion.
+- **Verifiable deletion:** всяко authoritative record family описва active
+  store, projections, indexes, queues/dead letters, caches, exports, backups и
+  processors. Restore прилага deletion marker или crypto-erasure state преди
+  record-ът да стане readable. Handoff, queue acceptance или local deletion не
+  се показват като processor/RP/controller completion без bound receipt.
+- **Authorization is not lawful basis:** wallet disclosure authorization и
+  user authorization за export или hand-off се записват отделно от controller
+  purpose, lawful-basis reference, приложим GDPR consent, mandatory/optional
+  collection и rights disposition.
+  Отказ или withdrawal не се преобразува в друга цел или basis по подразбиране.
 
 ## Класификация
 
@@ -172,7 +222,10 @@ evidence reference е project extension и не дублира credential, claim
 
 Dashboard-ът:
 
-- позволява export/download и остава достъпен независимо от външния доставчик;
+- позволява selected-scope export/download и остава достъпен независимо от
+  външния доставчик; export-ът изисква fresh user authorization, генерира само
+  authenticated-encrypted artefact без plaintext temp/share/cache copy, не
+  включва private keys и се изтрива при cancel/expiry според одобрения profile;
 - позволява на user да изтрие всеки transaction, включително преди minimum retention period, след предупреждение за последствията;
 - не позволява на друг actor да изтрива history; единственото пиновано изключение е неизбежно capacity/size-driven изтриване, което предупреждава предварително и дава export instructions;
 - инициира TS7 Article 17 erasure request към пинования RP `supportURI`; access/complaint requests са отделен optional controlled profile;
@@ -180,6 +233,14 @@ Dashboard-ът:
 - различава **„external hand-off е иницииран“** от отделно доказани
   **„получателят потвърди receipt/action“** и никога не показва completed
   erasure/DPA action само от hand-off-а.
+
+Controller-scoped access, rectification, restriction, objection, portability и
+deletion orchestration следват [J-27](journeys.md#j-27) и `CTR-042`. Wallet или
+self-care може да пази локален receipt index, но няма central rights service,
+който събира identity, credential, RP, presentation и processor records. Всеки
+controller удостоверява requester-а за собствения си scope и връща отделен
+machine-readable disposition, включително retained fields, legal/assurance
+reason и expiry, когато изтриването не е допустимо.
 
 ## Transparency граница
 
@@ -258,7 +319,7 @@ source control, CI logs и generic backups.
 | ID | Нападател/събитие | Основни контроли |
 |---|---|---|
 | THR-01 | откраднат или malware-компрометиран телефон | WSCD/non-exportable keys, PIN/biometric rate limits, device integrity risk signals, revocation, minimal local exposure |
-| THR-02 | злонамерена или компрометирана RP | registration/access certificate, signed request, anti-overasking, selective disclosure, user consent |
+| THR-02 | злонамерена или компрометирана RP | registration/access certificate, signed request, anti-overasking, selective disclosure, wallet disclosure authorization |
 | THR-03 | злонамерен PID/attestation issuer | authoritative-source provenance, log commitments, user-visible issuer, monitoring, independent audit |
 | THR-04 | злонамерен/компрометиран QTSP | device-bound authorization, SAM policy, transaction evidence, second channel, contractual audit/transparency |
 | THR-05 | паралелно издаване на credential/certificate | issuer controls, public commitments, notification; identity-wide detection остава ограничена до Q-08 |
@@ -271,6 +332,14 @@ source control, CI logs и generic backups.
 | THR-12 | compromised build/release authority | N-of-M release approval, protected branch, provenance verification in clients |
 | THR-13 | clock manipulation | trusted time sources, max skew, signed timestamps for critical evidence |
 | THR-14 | backup leakage | encrypted backups, no exportable wallet/QES private keys, tested restore and access audit |
+| THR-15 | colluding RP/verifier/intermediary links presentations through transcript, holder/device proof, certificate, response size or timing | per-session randomness and key binding, RP-scoped identifiers, no stable protocol metadata, intermediary zero-persistence, format-specific collusion tests and documented residual disclosure linkability |
+| THR-16 | network, DNS, edge, issuer or status observer correlates a presentation/use event with wallet activity | no-phone-home transaction path, scheduled/bucketed signed-artefact refresh, no per-use lookup, hop-local metadata and packet-capture/timing-independence tests |
+| THR-17 | status endpoint becomes a subject/credential enumeration or activity oracle | type-separated cacheable/bulk artefacts, no stable subject/credential query, uniform error/freshness semantics, bounded abuse controls without durable client tracking and enumeration tests |
+| THR-18 | mobile OS backup, cloud/device transfer, share sheet, export temp, crash/support artefact or screen snapshot leaks local wallet data | explicit Android/iOS backup exclusions, strongest available file protection, fresh-authorized authenticated-encrypted export, no plaintext temp, capture protection and forensic backup/export tests |
+| THR-19 | deleted/expired record reappears from projection, index, queue, dead letter, snapshot, backup, evidence or external processor | complete data inventory, deletion markers/crypto-erasure, processor receipts, restore-before-serve reconciliation and end-to-end deletion/restore drill |
+| THR-20 | account, Wallet Unit, credential/status, self-care or entitlement metadata is joined into a central identity/activity graph | separate stores, keys, roles and identifier namespaces; purpose-bound short-lived handles; no natural-person cross-service key; graph-reconstruction tests |
+| THR-21 | notification/support provider correlates destination or case with wallet, credential, RP or lifecycle activity | generic allowlisted templates, provider-scoped one-time references, adapter/class separation, no payload/activity history, short retention and processor exit/deletion evidence |
+| THR-22 | audit, evidence or identity transparency becomes a durable public/privileged correlation or membership oracle | minimised evidence, no identity search index, field/retention gate, independent observer tests and `CAP-050` identity-adjacent event types disabled until Q-08/Q-14 and explicit privacy approval |
 
 Всеки component threat model описва assets, trust boundaries, entry points,
 attacker capabilities, abuse cases, mitigations, residual risk и test
@@ -299,6 +368,10 @@ App Store reproducibility не се твърди.
 | Witness unavailable, но log consistency е валидна | ограничен режим според quorum policy; аларма, без фалшива success декларация |
 | Notification provider unavailable | подписът не се отменя автоматично; локален record + retry + warning |
 | Local transaction history corrupt | credentials не се изтриват; history се quarantine-ва и се предлага recovery/export evidence |
+| Use-triggered status/trust/registry refresh или telemetry е необходим за presentation | flow-ът не стартира network lookup; използва approved fresh local artefact или fail-ва/risk-gate-ва без false-online claim |
+| Export не може да бъде създаден без plaintext temporary material | export-ът fail-ва; не се създава downgrade/plaintext fallback |
+| Deletion propagation или processor receipt е incomplete/unknown | показва се `PENDING`/`PARTIAL`/retention exception; никога `COMPLETED` |
+| `CAP-050` identity-adjacent event type няма approved Q-08/Q-14 profile и observer tests | producer route остава executable-disabled; domain flow не вика и не чака transparency service |
 | Analytics unavailable | няма ефект; analytics не е critical dependency |
 
 ## Security exit gate
@@ -307,7 +380,7 @@ Pilot release е блокиран при:
 
 - unresolved Critical/High vulnerability;
 - known private-key export path;
-- RP bypass или presentation without consent;
+- RP bypass или presentation without wallet disclosure authorization;
 - unsigned/unpinned production dependency;
 - PII in logs/transparency entries;
 - status/revocation bypass;

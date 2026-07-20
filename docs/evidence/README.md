@@ -119,7 +119,7 @@ stateDiagram-v2
 | `VERIFIED` | Има `implementation_uri`, пинованият тест е успешен и evidence artefact-ът е проверим. |
 | `COMPLIANT` | Има `implementation_uri`; actor, effective date, приложимостта и evidence са прегледани от изискваните specialist reviewers и финалния reviewer. Това не замества CAB certification. |
 | `NOT_APPLICABLE` | Има specialist review според source class, финален reviewer и записана правна/архитектурна обосновка. |
-| `DEVIATION` | Има `APPROVED`, non-expired `deviation_id`, owner, срок и отделни `APPROVED` решения от Architecture, Security, Privacy/DPO, Legal и Certification в `baseline/exceptions.md`; failed test сам по себе си не е deviation. |
+| `DEVIATION` | Има `APPROVED`, non-expired `deviation_id`, owner, срок, отделни `APPROVED` решения от Architecture, Security, Privacy owner, Legal и Certification и независимо DPO становище със статус `RECORDED` в `baseline/exceptions.md`; DPO становището не е approval, а failed test сам по себе си не е deviation. |
 
 ## Правила за промяна
 
@@ -157,6 +157,14 @@ stateDiagram-v2
    разбие на независимо оценими child controls. Parent достига `VERIFIED` или
    `COMPLIANT` само когато всички приложими children имат необходимия evidence
    и review; structural validation не доказва atomicity.
+   Всеки child `control_id` има собствен traceability ред; `;` grouping на
+   child controls е забранено. Няколко реда могат да сочат един и същ parent и
+   source file само когато имат различни child IDs и всеки ред фиксира своя
+   exact clause, точно един concrete accountable runtime `component_id`, owner,
+   test/evidence scope и status. Selectors и `;`-разделени component lists са
+   забранени за child ред. Collaborators се описват в component dossiers и в
+   `notes`, без да размиват accountability. Така всеки child остава
+   самостоятелно адресируем control и status в immutable spec snapshot-а.
 9. Failed test създава finding/nonconformity, блокира `VERIFIED` и връща
    remediation към `PLANNED` при нужда. Той не става `DEVIATION` без независимо
    одобрено, правно допустимо и неизтекло exception.
@@ -188,5 +196,7 @@ component/selector.
 catalog](../components/README.md#каноничен-каталог) или следния
 контролиран selector: `ALL-COMPONENTS`, `ALL-REPOS`, `ALL-SERVICES`,
 `ALL-WRITE-PATHS`, `KEY-BEARING-SERVICES`, `STATEFUL-SERVICES`, `CI`, `RELEASE`
-или `GOVERNANCE`. Множество стойности се разделят с `;`. Platform/operations
+или `GOVERNANCE`. Множество стойности се разделят с `;` само за non-child source
+mapping. Ред с atomic `control_id` използва точно един canonical concrete
+component; collaborators са dossier/notes metadata. Platform/operations
 компонентът е `OPS-PLATFORM`; краткото `OPS` не е отделен component ID.

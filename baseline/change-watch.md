@@ -1,6 +1,6 @@
 ---
 schema: bg-open-wallet.baseline.change-watch/v1
-checked_at: 2026-07-18
+checked_at: 2026-07-20
 next_scheduled_check: 2026-07-24
 approval_status: PENDING
 assessment_status: NOT_ASSESSED
@@ -28,7 +28,7 @@ analysis.
 
 | ID | Class | Източник/сигнал | Какво се следи | Trigger за промяна | Owner | Last checked | Status |
 |---|---|---|---|---|---|---|---|
-| `CW-001` | `C1/C2` | [Commission EUDI implementing-acts page](https://ec.europa.eu/digital-building-blocks/sites/spaces/EUDIGITALIDENTITYWALLET/pages/915931811/The%2BEuropean%2BDigital%2BIdentity%2BRegulation) — `PLAN/2025/2856`; local PID Rulebook 1.6 candidate | Изменения на 2024/2977, /2979, /2980 и /2982, включително WUA/WIA and interface changes. Rulebook 1.6 твърди alignment с updated 2024/2977 и задава portrait gate 24 месеца след entry into force, но final act number, ELI/OJ и дата не са налични локално | Adopted act published in OJ or official final text with immutable identifier, amended clauses and temporal provisions is available | Legal + Architecture `PENDING` | 2026-07-18 | `PENDING` |
+| `CW-001` | `C1/C2` | [Commission EUDI implementing-acts page](https://ec.europa.eu/digital-building-blocks/sites/spaces/EUDIGITALIDENTITYWALLET/pages/915931811/The%2BEuropean%2BDigital%2BIdentity%2BRegulation) — `PLAN/2025/2856`; local PID Rulebook 1.6 candidate; `CHG-2026-001` records a separate 2024/1183 corrigendum | Изменения на 2024/2977, /2979, /2980 и /2982, включително WUA/WIA and interface changes. Rulebook 1.6 твърди alignment с updated 2024/2977 и задава portrait gate 24 месеца след entry into force, но final act number, ELI/OJ и дата не са налични локално. Corrigendum-ът от 09.04.2025 коригира Article 5a(16)(b) unlinkability wording и чака impact review | Adopted act published in OJ or official final text with immutable identifier, amended clauses and temporal provisions is available; any corrigendum is registered and assessed before release reliance | Legal + Architecture + Privacy `PENDING` | 2026-07-20 | `PENDING` |
 | `CW-002` | `C1/C2` | Same Commission page — `PLAN/2025/2854` | Update of RP registration Regulation 2025/848 and evolving registration-certificate profile | Adopted act published in OJ | Legal + RP Registry `PENDING` | 2026-07-17 | `PENDING` |
 | `CW-003` | `C1/C2` | Same Commission page — `PLAN/2025/2863` | Update of Regulation 2025/1569 for QEAA/public-source EAA | Adopted act published in OJ or QEAA enters project scope | Legal + Credential `PENDING` | 2026-07-17 | `PENDING` |
 | `CW-004` | `C2` | [ARF releases](https://github.com/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework/releases) | Release after candidate `v2.9.0`, corrections and normative/high-level requirement changes | New release/tag or security correction | Architecture `PENDING` | 2026-07-17 | `PENDING` |
@@ -42,6 +42,7 @@ analysis.
 | `CW-012` | `C2/C3` | Android/iOS/server RI release pages and dependency advisories | Compatible release set, security fixes and demo-to-production deltas | Dependency selection, upstream release or critical advisory | Platform owners `PENDING` | 2026-07-17 | `PENDING` |
 | `CW-013` | `C2` | [`GUIDE-EU-004`](legal-sources.md) — EUDI Attestation Rulebooks Catalog | PID Rulebook release/tag after observed 1.6, attribute/encoding/trust/revocation changes and compatibility with the selected ARF/standards profile | New Rulebook release/tag, changed PID clauses or approved profile selection | Credential + Interoperability `PENDING` | 2026-07-17 | `PENDING` |
 | `CW-014` | `C1/C2` | `LAW-EU-023`/`LAW-EU-024` and local TS12 pin | PSD2/RTS consolidated applicability, Bulgarian transposition, payment actor/exemptions and TS12/schema changes | Payment use case/provider selection, legal change, Bulgarian source verification or TS12 pin update | Payment + Legal + Security `PENDING` | 2026-07-18 | `PENDING` |
+| `CW-015` | `C1` | `LAW-EU-025`, `LAW-BG-001`–`LAW-BG-003`; official EUR-Lex, КЗЛД, MTC and State Gazette publications | ePrivacy/national terminal-equipment, communications-metadata, notification, security and general data-protection amendments; exact actor/material scope and current consolidated Bulgarian text | Any amendment/corrigendum, changed official consolidation, or first web/mobile SDK, telemetry, notification or communications-provider profile assessment | Bulgarian Legal + Privacy `PENDING` | 2026-07-20 | `PENDING` |
 
 ## Review procedure
 
@@ -54,6 +55,15 @@ analysis.
 6. Update `legal-sources.md`, `versions.lock`, `conformance-profile.md` and tests
    atomically when the decision is accepted.
 7. Record any temporary approved deviation in `exceptions.md`.
+
+## Recorded change events
+
+Registration records discovery and scope; it does not constitute legal approval
+or acceptance into a production profile.
+
+| Event | Watch | Detected | Official source / immutable reference | Publication / application | Scope and affected controls | Review / disposition |
+|---|---|---|---|---|---|---|
+| `CHG-2026-001` | `CW-001` (`C1`) | 2026-07-20 | [Corrigendum to Regulation (EU) 2024/1183](https://eur-lex.europa.eu/eli/reg/2024/1183/corrigendum/2025-04-09/oj/eng); immutable ELI `reg/2024/1183/corrigendum/2025-04-09/oj/eng` | Published 09.04.2025; no separate application date from the underlying act | Corrects the Article 5a(16)(b) unlinkability wording; candidate impact on `DAT-002`, `ACC-063` and [`conformance-profile.md`](conformance-profile.md) | Legal + Privacy `PENDING`; `REGISTERED / NOT_ASSESSED` |
 
 ## Change event template
 

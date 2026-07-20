@@ -391,7 +391,7 @@ hardening. Той не означава, че поддържаме резерв�
   transcript/nonce и QR payload prints и в release, и в debug build; същият gate
   важи за Android. Production app-ът няма unconditional iOS log file, Android
   `DebugTree`/file logger или директно shareable raw diagnostic log. Support
-  export се генерира отделно след explicit consent, съдържа само allowlisted
+  export се генерира отделно след explicit user authorization, съдържа само allowlisted
   health/config/version metadata и има short retention. Canary token,
   authorization-code, nonce, credential, presentation, QR и PII tests
   инспектират device logs/files, crash reports, support export и telemetry и
@@ -399,7 +399,7 @@ hardening. Той не означава, че поддържаме резерв�
 - Mobile health/crash telemetry използва само Android `ApplicationExitInfo` +
   WorkManager и iOS MetricKit + BGTaskScheduler, с project generated HTTPS/OpenAPI client
   към `operations-service` `mobile-telemetry-ingest` profile. Client queue-тът е encrypted,
-  consent/policy-bound и с maximum 24-hour TTL; payload allowlist-ът съдържа само
+  explicit-user-action/policy-bound и с maximum 24-hour TTL; payload allowlist-ът съдържа само
   app/config/OS/device-class version, typed exit/health code и pseudonymous installation-
   rotating correlation, никога credential/claim/request/URL/token/raw crash message.
   Server-ът прави OTel/Prometheus projection. Няма Firebase Crashlytics, Sentry

@@ -8,21 +8,26 @@
 | Target path / work package | `services/rp-registry/` / `WP-50` |
 | Specification status | `DRAFT` |
 | Governing decisions | `Q-01`, `Q-10`, `Q-14`, `Q-16`, `Q-25` |
-| Primary contracts | `CTR-005`–`CTR-007`, `CTR-017`, `CTR-023` |
+| Primary contracts | `CTR-005`–`CTR-007`, `CTR-017`, `CTR-023`, `CTR-042` |
 
 ## Purpose and boundary
 
 `SVC-RPREG` registers relying-party legal identity, intended uses, allowed
 attributes, contacts/endpoints, the approved non-discriminatory alternative-access
 route and certificate references, and publishes versioned human/machine-readable
-registry views.
+registry views. Approved project extensions also identify the accountable
+controller, purpose/lawful-basis category, retention/rights route and any
+intermediary actor/purpose; these are not represented as Annex I minimum fields.
 
 - **Owns:** RP registration workflow/record, external lifecycle, registered
   alternative-access route and approved project policy extensions.
 - **Does not own:** RP certificate-provider signing keys, certificate validity
-  truth, RP business data, credential presentations or DPA decisions.
+  truth, RP business data, credential presentations, presentation history or
+  another controller's rights decisions.
 - **Invariant:** access-certificate authentication and registration/policy data
-  remain separate; registry status cannot replace certificate validation.
+  remain separate; registry status cannot replace certificate validation, and a
+  wallet/verifier use must not trigger a subject- or presentation-specific
+  registry call, cookie or event.
 
 ```mermaid
 flowchart LR
@@ -37,17 +42,17 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-SVC-RPREG-001` | registrar-approved RP application | versioned legal identity, intended-use, attribute, contact, endpoint and non-discriminatory alternative-access route record | `WAL-026`, `SRV-007` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-025`, `ACC-040` |
+| `CAP-SVC-RPREG-001` | registrar-approved RP application | versioned legal identity, intended-use, attribute, contact, endpoint, controller/privacy metadata and non-discriminatory alternative-access route record | `WAL-026`, `SRV-007` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-025`, `ACC-040` |
 | `CAP-SVC-RPREG-002` | certificate issuance/change | separate access and optional registration-certificate references/lifecycle evidence | `SRV-007`, `SRV-008` | `ACC-005`, `ACC-020` |
 | `CAP-SVC-RPREG-003` | lifecycle command | `REGISTERED`, `SUSPENDED` or `CANCELLED` public state with durable change record | `SRV-008` | `ACC-005`, `ACC-020`, `ACC-033` |
-| `CAP-SVC-RPREG-004` | wallet/verifier lookup | signed/versioned least-data human/machine view bound to an exact catalogue/policy snapshot | `SRV-008`, `SRV-022`, `SRV-025`, `DAT-001` | `ACC-003`–`ACC-005`, `ACC-032`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-053` |
-| `CAP-SVC-RPREG-005` | user-consented TS7/TS8 lookup | pinned support/contact channel or explicit no-result without false delivery claim | `WAL-020`, `WAL-028` | `ACC-023`, `ACC-045` |
+| `CAP-SVC-RPREG-004` | scheduled or batched use-independent wallet/verifier refresh | signed/versioned, cacheable least-data human/machine bulk view bound to an exact catalogue/policy snapshot, without per-use tracking | `SRV-008`, `SRV-022`, `SRV-025`, `DAT-001`, `DAT-002` | `ACC-003`–`ACC-005`, `ACC-032`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-053`, `ACC-064` |
+| `CAP-SVC-RPREG-005` | explicit user-authorized TS7/TS8 lookup | pinned support/contact channel or explicit no-result without false delivery claim or presentation correlation; the authorization permits this lookup and is not represented as the controller's GDPR basis or consent | `WAL-020`, `WAL-028` | `ACC-023`, `ACC-045` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
 | `ELM-SVC-RPREG-001` | Registrar API/workflow | application, review, four-eyes and lifecycle commands | protected admin API and workflow state |
 | `ELM-SVC-RPREG-002` | Registration store | versioned legal/policy/contact/certificate references | relational store; ten-year controlled records |
-| `ELM-SVC-RPREG-003` | Public query API | signed/versioned RP views and constrained lookups | read-optimized projection |
+| `ELM-SVC-RPREG-003` | Public publication API | signed/versioned, cacheable bulk RP views and constrained explicit lookups without per-client markers | read-optimized projection |
 | `ELM-SVC-RPREG-004` | Certificate coordinator | adapter requests and reference reconciliation | no certificate-provider private keys |
 
 ## Interfaces and dependencies
@@ -56,8 +61,14 @@ flowchart LR
 |---|---|---|---|---|
 | `CTR-005` | bidirectional/publish-read | RP/registrar clients, wallet and verifier consumers | `001`, `003`, `004` | invalid/unauthorized change is rejected; unavailable/unknown/stale registry view blocks or risk-gates per exact policy without per-use lookup |
 | `CTR-006`, `CTR-007` | bidirectional | RP CA adapters | `002` | unknown/revoked/mismatched certificate remains explicit |
-| `CTR-017`, `CTR-023` | read with user consent | wallet apps | `005` | denied/stale/no contact returns no false action state |
+| `CTR-017`, `CTR-023` | read with fresh user authorization for the lookup | wallet apps | `005` | denied/stale/no contact returns no false action state |
 | `CTR-031` | read | `SVC-CATALOG` | `001`, `004` | stale/conflicting/unknown catalogue snapshot blocks affected policy publication |
+| `CTR-042` | bidirectional | data subject through published intake or verified client, plus registry processors | `001`, `003`, `004`, `005` | intake does not require an account; disclosure/mutation uses proportionate verification, and controller, scope, legal exception, processor or backup disposition remains explicit; a retained statutory record is never reported as deleted |
+
+Normal wallet/verifier consumption uses signed cacheable publication with
+scheduled, bucketed and use-independent refresh. `CTR-005` is not a presentation
+callback: a verifier session cannot cause a per-subject registry read, and edge
+metadata is neither embedded in the public record nor retained as RP activity.
 
 ## State, data and trust
 
@@ -77,13 +88,22 @@ Internal `DRAFT`/`REVIEW` are workflow states, not public lifecycle states.
 | registration/change record | D2–D3 | registry DB | 10 years for applicable records | registrar/workload identity |
 | public RP view | D1–D2 | read projection/cache | lifecycle/history policy | signed publication key |
 | support/contact endpoints | D2 | registry/public view as approved | registration lifecycle | registrar-approved source |
+| rights request/disposition and deletion marker | D2–D3 | controller-scoped workflow store | approved rights/evidence schedule | registrar/workload identity; no global subject key |
 
 ## Security, privacy and failure handling
 
 - Prevent unauthorized registry change, role conflation, certificate-reference
   substitution, enumeration and stale-cache false acceptance.
 - Four-eyes and immutable audit apply to privileged lifecycle/policy actions.
-- Registry never stores CA signing keys or presentation payload/history.
+- Registry never stores CA signing keys, presentation payload/history, verifier
+  session identifiers or credential/status-query identifiers.
+- Public responses are uniform, signed and cacheable; query strings, cookies,
+  IP/user-agent/TLS fingerprints and exact timestamps are allowlist-minimised at
+  the edge and cannot be joined to registration/workflow identifiers.
+- `CTR-042` is controller-scoped. Erasure/rectification/export is completed only
+  after local and processor disposition is known and deletion markers/key state
+  are applied before any backup restore is exposed. A ten-year legal-retention
+  exception returns its exact scope and review date rather than false success.
 
 ## Deployment and operations
 
@@ -93,11 +113,17 @@ Internal `DRAFT`/`REVIEW` are workflow states, not public lifecycle states.
 
 ## Verification and traceability
 
+Tests cover signed bulk/cache equivalence, absence of cookies and per-use calls,
+edge-log graph reconstruction, enumeration resistance, explicit authorization for
+TS7/TS8 contact, controller-scoped rights disposition, statutory exceptions,
+processor confirmation and old-backup non-resurrection.
+
 Primary coverage: `SRV-007`, `SRV-008`, verifier/catalogue dependencies
-`SRV-022`, `SRV-025`, `WAL-020`, `WAL-026`, `WAL-028`, and
+`SRV-022`, `SRV-025`, `WAL-020`, `WAL-026`, `WAL-028`, `DAT-002`, and
 `ACC-003`–`ACC-005`, `ACC-015`, `ACC-020`, `ACC-023`, `ACC-025`, `ACC-032`,
 `ACC-033`, `ACC-040`–`ACC-043`, `ACC-045`, `ACC-047`, `ACC-048`,
-`ACC-053`. Relevant end-to-end views are `J-15`, `J-16` and `J-18`.
+`ACC-053`, `ACC-064`. Relevant end-to-end views are `J-15`, `J-16`, `J-18` and `J-27`;
+privacy-rights handling follows `CTR-042`.
 
 ## Decisions, risks and deviations
 

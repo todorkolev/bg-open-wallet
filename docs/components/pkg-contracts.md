@@ -39,7 +39,7 @@ logic, runtime data, mutable environment configuration or provider secrets.
 | `CTR-018` | release/read | all consuming components | `001`–`005` | unknown digest, unsupported major version or failed compatibility gate blocks consumption/release |
 
 The package includes or references the exact schemas governed by
-`CTR-001`–`CTR-041`; those contracts remain canonical in the interface register.
+`CTR-001`–`CTR-042`; those contracts remain canonical in the interface register.
 Normative profile/version decisions remain in the controlled baseline, not in
 generator defaults.
 
@@ -69,7 +69,7 @@ registered consumer/provider contract suite are mandatory.
 
 Primary coverage: `GOV-003`, `GOV-004`, `SRV-015`, `ACC-002`, `ACC-017`,
 `ACC-032`, `ACC-036`, `ACC-039`, `ACC-041`, `ACC-050` and `CTR-018`; released
-schemas cover the controlled `CTR-001`–`CTR-041` register without redefining it.
+schemas cover the controlled `CTR-001`–`CTR-042` register without redefining it.
 
 ## Decisions, risks and deviations
 

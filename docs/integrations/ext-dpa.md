@@ -38,7 +38,7 @@ officially published channel; no false delivery claim is created.
 ## Evidence
 
 Contact-source/version, selected recipient, generated subject/body digest,
-consent, local hand-off result and any separately bound acknowledgement supplied
+user authorization, local hand-off result and any separately bound acknowledgement supplied
 by the DPA/user.
 
 ## Exit strategy

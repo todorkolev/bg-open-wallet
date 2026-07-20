@@ -24,7 +24,7 @@ are not automatically credential, key or incident-decision custodians.
 
 ## Exchanged data
 
-Minimal case/contact/consent metadata, category/severity, redacted description,
+Minimal case/contact/user-authorization metadata, category/severity, redacted description,
 approved attachments and case status. Recovery secrets, private keys and full
 credentials are rejected.
 

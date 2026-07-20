@@ -62,7 +62,7 @@ Wallet Unit lifecycle/WIA/KA gate. TEE/attestation implementation започва
 | M2 — Trust and lifecycle | 30.09.2026 | `SVC-WP`, WIA+KA по TS3 WUA профила, RP registry/certificates, status/revocation, lost-device flow, offline presentation |
 | M3 — Validation and conditional evidence profiles | 31.10.2026 | `SVC-VAL` reports and protocol freeze; core release-manifest transparency/inclusion/checkpoint/witness slice; evaluated QTSP authorization, optional legacy-AER evidence and identity-transaction transparency only when their conditional capabilities are selected, otherwise reviewed simulators plus disabled/gate evidence |
 | M4 — Hardening | 30.11.2026 | mobile/backend hardening, TEE/HSM profile where available, negative interop, resilience, DPIA inputs, runbooks |
-| M5 — Pilot release candidate | 18.12.2026 | all applicable `ACC-001`–`ACC-061`; excluded conditional/future capabilities have green disabled/gate tests, including Q-13/Q-26/Q-27 and conditional seal/preservation; independent review closure, evidence pack, clean staging deployment, handoff |
+| M5 — Pilot release candidate | 18.12.2026 | all applicable `ACC-001`–`ACC-070`; excluded conditional/future capabilities have green disabled/gate tests, including Q-13/Q-26/Q-27, conditional seal/preservation and identity-adjacent transparency; independent privacy/legal/technical review closure, evidence pack, clean staging deployment, handoff |
 | Institutional deadline | 24.12.2026 | извън инженерния контрол: certification/notification/official provision |
 
 Ако decision, version или contract gate-ът за M0 не е затворен, наличният
@@ -118,8 +118,9 @@ flowchart LR
     I["ACC-046–052<br/>attestations, verifier, browser/combined,<br/>ZKP, payments, representation, TS2"]
     J["ACC-053–058<br/>catalogues, matching, self-care, WUS,<br/>incidents and production control plane"]
     K["ACC-059–061<br/>LoA High negative/remediation,<br/>qualified seal and preservation"]
+    L["ACC-062–070<br/>processing manifests, unlinkability, metadata,<br/>mobile boundary, rights and transparency privacy"]
 
-    A --> B --> C --> D --> E --> F --> G --> H --> I --> J --> K
+    A --> B --> C --> D --> E --> F --> G --> H --> I --> J --> K --> L
 ```
 
 Това е coverage order, не разрешение за паралелно пропускане на dependency или

@@ -79,7 +79,7 @@ capabilities whose mapping cell contains the system capability.
 | [CAP-021](capabilities.md#cap-021) | 8 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-VERIFIER](../components/app-verifier.md), [PKG-RP-SDK](../components/pkg-rp-sdk.md), [SVC-RPREG](../components/svc-rpreg.md), [SVC-VERIFIER](../components/svc-verifier.md) | Allocated |
 | [CAP-022](capabilities.md#cap-022) | 6 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-VERIFIER](../components/app-verifier.md), [PKG-RP-SDK](../components/pkg-rp-sdk.md), [SVC-VERIFIER](../components/svc-verifier.md) | Allocated |
 | [CAP-023](capabilities.md#cap-023) | 10 | [ADP-RP-ACCESS-CA](../components/adp-rp-access-ca.md), [ADP-RP-REGCERT-CA](../components/adp-rp-regcert-ca.md), [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-VERIFIER](../components/app-verifier.md), [PKG-POLICY](../components/pkg-policy.md), [PKG-RP-SDK](../components/pkg-rp-sdk.md), [SVC-RPREG](../components/svc-rpreg.md), [SVC-VERIFIER](../components/svc-verifier.md) | Allocated |
-| [CAP-024](capabilities.md#cap-024) | 5 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-VERIFIER](../components/app-verifier.md), [PKG-RP-SDK](../components/pkg-rp-sdk.md), [SVC-VERIFIER](../components/svc-verifier.md) | Allocated |
+| [CAP-024](capabilities.md#cap-024) | 7 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-VERIFIER](../components/app-verifier.md), [PKG-RP-SDK](../components/pkg-rp-sdk.md), [SVC-VERIFIER](../components/svc-verifier.md) | Allocated |
 | [CAP-025](capabilities.md#cap-025) | 12 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [APP-VERIFIER](../components/app-verifier.md), [PKG-POLICY](../components/pkg-policy.md), [SVC-ATTEST](../components/svc-attest.md), [SVC-CATALOG](../components/svc-catalog.md), [SVC-RPREG](../components/svc-rpreg.md), [SVC-VERIFIER](../components/svc-verifier.md) | Allocated |
 | [CAP-026](capabilities.md#cap-026) | 2 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md) | Allocated |
 | [CAP-027](capabilities.md#cap-027) | 3 | [APP-AND](../components/app-and.md), [APP-IOS](../components/app-ios.md), [SVC-RPREG](../components/svc-rpreg.md) | Allocated |
@@ -238,7 +238,7 @@ capabilities whose mapping cell contains the system capability.
 | [CAP-APP-AND-002](../components/app-and.md) | [CAP-006](capabilities.md#cap-006), [CAP-008](capabilities.md#cap-008), [CAP-009](capabilities.md#cap-009), [CAP-010](capabilities.md#cap-010), [CAP-012](capabilities.md#cap-012), [CAP-013](capabilities.md#cap-013), [CAP-014](capabilities.md#cap-014), [CAP-015](capabilities.md#cap-015), [CAP-025](capabilities.md#cap-025), [CAP-040](capabilities.md#cap-040), [CAP-041](capabilities.md#cap-041), [CAP-042](capabilities.md#cap-042) |
 | [CAP-APP-AND-003](../components/app-and.md) | [CAP-016](capabilities.md#cap-016), [CAP-017](capabilities.md#cap-017), [CAP-018](capabilities.md#cap-018), [CAP-021](capabilities.md#cap-021), [CAP-022](capabilities.md#cap-022), [CAP-023](capabilities.md#cap-023), [CAP-024](capabilities.md#cap-024), [CAP-025](capabilities.md#cap-025), [CAP-029](capabilities.md#cap-029), [CAP-031](capabilities.md#cap-031), [CAP-032](capabilities.md#cap-032), [CAP-036](capabilities.md#cap-036), [CAP-042](capabilities.md#cap-042) |
 | [CAP-APP-AND-004](../components/app-and.md) | [CAP-034](capabilities.md#cap-034), [CAP-035](capabilities.md#cap-035), [CAP-036](capabilities.md#cap-036), [CAP-037](capabilities.md#cap-037) |
-| [CAP-APP-AND-005](../components/app-and.md) | [CAP-014](capabilities.md#cap-014), [CAP-026](capabilities.md#cap-026), [CAP-027](capabilities.md#cap-027), [CAP-028](capabilities.md#cap-028), [CAP-030](capabilities.md#cap-030), [CAP-045](capabilities.md#cap-045), [CAP-057](capabilities.md#cap-057) |
+| [CAP-APP-AND-005](../components/app-and.md) | [CAP-014](capabilities.md#cap-014), [CAP-024](capabilities.md#cap-024), [CAP-026](capabilities.md#cap-026), [CAP-027](capabilities.md#cap-027), [CAP-028](capabilities.md#cap-028), [CAP-030](capabilities.md#cap-030), [CAP-045](capabilities.md#cap-045), [CAP-057](capabilities.md#cap-057) |
 | [CAP-APP-AND-006](../components/app-and.md) | [CAP-001](capabilities.md#cap-001), [CAP-010](capabilities.md#cap-010), [CAP-041](capabilities.md#cap-041), [CAP-042](capabilities.md#cap-042), [CAP-043](capabilities.md#cap-043), [CAP-044](capabilities.md#cap-044), [CAP-052](capabilities.md#cap-052), [CAP-053](capabilities.md#cap-053), [CAP-054](capabilities.md#cap-054), [CAP-057](capabilities.md#cap-057) |
 | [CAP-APP-AND-007](../components/app-and.md) | [CAP-033](capabilities.md#cap-033) |
 
@@ -250,7 +250,7 @@ capabilities whose mapping cell contains the system capability.
 | [CAP-APP-IOS-002](../components/app-ios.md) | [CAP-006](capabilities.md#cap-006), [CAP-008](capabilities.md#cap-008), [CAP-009](capabilities.md#cap-009), [CAP-010](capabilities.md#cap-010), [CAP-012](capabilities.md#cap-012), [CAP-013](capabilities.md#cap-013), [CAP-014](capabilities.md#cap-014), [CAP-015](capabilities.md#cap-015), [CAP-025](capabilities.md#cap-025), [CAP-040](capabilities.md#cap-040), [CAP-041](capabilities.md#cap-041), [CAP-042](capabilities.md#cap-042) |
 | [CAP-APP-IOS-003](../components/app-ios.md) | [CAP-016](capabilities.md#cap-016), [CAP-017](capabilities.md#cap-017), [CAP-018](capabilities.md#cap-018), [CAP-021](capabilities.md#cap-021), [CAP-022](capabilities.md#cap-022), [CAP-023](capabilities.md#cap-023), [CAP-024](capabilities.md#cap-024), [CAP-025](capabilities.md#cap-025), [CAP-029](capabilities.md#cap-029), [CAP-031](capabilities.md#cap-031), [CAP-032](capabilities.md#cap-032), [CAP-036](capabilities.md#cap-036), [CAP-042](capabilities.md#cap-042) |
 | [CAP-APP-IOS-004](../components/app-ios.md) | [CAP-034](capabilities.md#cap-034), [CAP-035](capabilities.md#cap-035), [CAP-036](capabilities.md#cap-036), [CAP-037](capabilities.md#cap-037) |
-| [CAP-APP-IOS-005](../components/app-ios.md) | [CAP-014](capabilities.md#cap-014), [CAP-026](capabilities.md#cap-026), [CAP-027](capabilities.md#cap-027), [CAP-028](capabilities.md#cap-028), [CAP-030](capabilities.md#cap-030), [CAP-045](capabilities.md#cap-045), [CAP-057](capabilities.md#cap-057) |
+| [CAP-APP-IOS-005](../components/app-ios.md) | [CAP-014](capabilities.md#cap-014), [CAP-024](capabilities.md#cap-024), [CAP-026](capabilities.md#cap-026), [CAP-027](capabilities.md#cap-027), [CAP-028](capabilities.md#cap-028), [CAP-030](capabilities.md#cap-030), [CAP-045](capabilities.md#cap-045), [CAP-057](capabilities.md#cap-057) |
 | [CAP-APP-IOS-006](../components/app-ios.md) | [CAP-001](capabilities.md#cap-001), [CAP-010](capabilities.md#cap-010), [CAP-041](capabilities.md#cap-041), [CAP-042](capabilities.md#cap-042), [CAP-043](capabilities.md#cap-043), [CAP-044](capabilities.md#cap-044), [CAP-052](capabilities.md#cap-052), [CAP-053](capabilities.md#cap-053), [CAP-054](capabilities.md#cap-054), [CAP-057](capabilities.md#cap-057) |
 | [CAP-APP-IOS-007](../components/app-ios.md) | [CAP-033](capabilities.md#cap-033) |
 
@@ -505,6 +505,23 @@ capabilities whose mapping cell contains the system capability.
 | [CAP-SVC-WUS-002](../components/svc-wus.md) | [CAP-002](capabilities.md#cap-002), [CAP-004](capabilities.md#cap-004), [CAP-042](capabilities.md#cap-042), [CAP-050](capabilities.md#cap-050) |
 | [CAP-SVC-WUS-003](../components/svc-wus.md) | [CAP-003](capabilities.md#cap-003), [CAP-005](capabilities.md#cap-005), [CAP-042](capabilities.md#cap-042), [CAP-044](capabilities.md#cap-044) |
 | [CAP-SVC-WUS-004](../components/svc-wus.md) | [CAP-002](capabilities.md#cap-002), [CAP-030](capabilities.md#cap-030), [CAP-050](capabilities.md#cap-050), [CAP-053](capabilities.md#cap-053) |
+
+## Privacy refinement projection
+
+`THR-15`–`THR-22`, `J-27` и `CTR-042` refine съществуващите allocations; те
+не създават нова `CAP-*` и не променят component-capability counts в таблиците:
+
+| Privacy property | Existing system capability projection | Accountable component capability families |
+|---|---|---|
+| presentation transcript unlinkability, observer/collusion and no-phone-home | `CAP-016`, `CAP-018`, `CAP-019`, `CAP-021`, `CAP-023`, `CAP-024`, `CAP-042`, `CAP-049`, `CAP-057` | existing wallet presentation, verifier, status, observability and testkit capabilities |
+| mobile backup exclusion, fresh-authorized encrypted export and forensic deletion | `CAP-001`, `CAP-004`, `CAP-026`, conditional `CAP-030`, `CAP-053`, `CAP-057` | existing `CAP-APP-AND-*`/`CAP-APP-IOS-*`, platform continuity, policy and testkit mappings allocated above |
+| controller-scoped rights, processor/backups disposition and deletion-safe restore (`J-27`/`CTR-042`) | `CAP-003`, `CAP-014`, `CAP-026`, `CAP-027`, `CAP-045`, `CAP-051`, `CAP-053`, `CAP-057` | existing self-care, wallet-rights, controller/service, support, evidence, platform, policy and testkit capabilities |
+| identity-adjacent transparency privacy gate | existing conditional `CAP-050` only; core release transparency stays `CAP-052` | existing producer/TLOG/witness/evidence capabilities; release profile keeps identity types executable-disabled |
+
+The unchanged counts are intentional: privacy properties are mandatory oracles
+and constraints on already allocated behavior, not optional feature surface.
+Component dossier text and its crosswalk allocation must be reviewed together;
+adding a second privacy `CAP-*` to escape an existing negative gate is forbidden.
 
 ## Verification invariant
 

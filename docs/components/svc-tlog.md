@@ -38,7 +38,7 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-SVC-TLOG-001` | privacy-reviewed identity request or core release-manifest request | idempotent accepted/rejected result with opaque request correlation | `SRV-018`, `SUP-001` | `ACC-011`, `ACC-013`, `ACC-014`, `ACC-033` |
+| `CAP-SVC-TLOG-001` | privacy-reviewed identity request or core release-manifest request | release request is handled independently; every identity-adjacent request is rejected while its linkability/DPIA gate is disabled | `SRV-018`, `SUP-001`, `DAT-001` | `ACC-011`, `ACC-013`, `ACC-014`, `ACC-033`, `ACC-042`, `ACC-070` |
 | `CAP-SVC-TLOG-002` | exact artefact hash after acceptance | `LOG_FINALIZED`, `ABORTED_AFTER_COMMIT`, `FINALIZATION_PENDING` or `SECURITY_INCIDENT` without false success | `SRV-018`, `SUP-001` | `ACC-011`, `ACC-014` |
 | `CAP-SVC-TLOG-003` | append/checkpoint interval | signed tree checkpoint, inclusion and consistency material | `SRV-018` | `ACC-011`, `ACC-012`, `ACC-014` |
 | `CAP-SVC-TLOG-004` | exact retry/recovery | same request/hash resumes without duplicate artefact/event; mismatch is terminal | `SRV-018`, `SRV-013` | `ACC-011`, `ACC-033`, `ACC-043` |
@@ -85,6 +85,9 @@ stateDiagram-v2
 
 - Reject raw PID/credential/document data, identity-derived or low-entropy
   handles, non-allowlisted event types and cross-event correlation fields.
+- Identity-adjacent types remain executable-disabled without the approved
+  `ACC-070` colluding-observer matrix; schema presence, precomputation, queueing
+  or a reusable artefact hash cannot bypass that gate.
 - Prevent equivocation, rollback, duplicate leaf ambiguity, log-key compromise,
   split view and producer retry races.
 - Public transparency proves committed event data only; it does not prove
@@ -98,8 +101,9 @@ stateDiagram-v2
 
 ## Verification and traceability
 
-Primary coverage: `SRV-018`, `SUP-001`, and `ACC-011`–`ACC-014`,
-`ACC-033`, `ACC-035`, `ACC-038`, `ACC-040`, `ACC-041`, `ACC-043`.
+Primary coverage: `SRV-018`, `SUP-001`, `DAT-001`, and `ACC-011`–`ACC-014`,
+`ACC-033`, `ACC-035`, `ACC-038`, `ACC-040`, `ACC-041`, `ACC-043`,
+`ACC-070`.
 `SRV-030`, `CTR-035`–`CTR-038` and `ACC-058` govern the production
 identity/key/audit/evidence controls around the service; privileged operations
 follow `J-22` without changing transparency semantics.

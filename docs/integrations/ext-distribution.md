@@ -26,7 +26,7 @@ schema compatibility. Store publication alone is not project release approval.
 
 Signed application artefacts, metadata, screenshots, privacy declarations,
 version/rollout/crash aggregates and review correspondence. Credential, PID,
-consent and presentation payloads are prohibited from store analytics.
+disclosure-authorization and presentation payloads are prohibited from store analytics.
 
 ## Outage behavior
 

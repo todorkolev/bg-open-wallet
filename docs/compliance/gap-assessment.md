@@ -1,6 +1,6 @@
 # Current documentation and compliance gap assessment
 
-**Assessment opened:** 17.07.2026 · **Last revised:** 18.07.2026 · **Status:**
+**Assessment opened:** 17.07.2026 · **Last revised:** 20.07.2026 · **Status:**
 current living assessment; Git history is the dated change record.
 
 [← Compliance workspace](README.md) · [Wiki начало](../README.md) ·
@@ -8,7 +8,7 @@ current living assessment; Git history is the dated change record.
 
 > **Заключение:** документацията е по-добре структурирана за бъдеща оценка, но
 > проектът **не е оценен като compliant, certified или production-ready**.
-> Всички 82 controlled requirement groups и 204 candidate source mappings са
+> Всички 86 controlled requirement groups и 260 candidate source mappings са
 > `NOT_ASSESSED`, техническият profile е
 > `PENDING`, 14 регистрирани sources без trace row са управлявани като
 > `PENDING_REVIEW`, а implementation и evidence още липсват. Това е engineering
@@ -18,7 +18,7 @@ current living assessment; Git history is the dated change record.
 
 ```mermaid
 flowchart LR
-    Sources["Official-source register<br/>наличен"] --> Mapping["82 controlled requirement groups / 204 source mappings<br/>NOT_ASSESSED"]
+    Sources["Official-source register<br/>наличен"] --> Mapping["86 controlled requirement groups / 260 source mappings<br/>NOT_ASSESSED"]
     Mapping --> Profile["Conformance profile<br/>PENDING"]
     Profile --> Build["Implementation<br/>not started"]
     Build --> Evidence["Test evidence<br/>missing"]
@@ -47,9 +47,12 @@ flowchart LR
 | Transparency trace | Binary release transparency и identity-transaction transparency бяха смесени в един безусловен gate | `CAP-052`/`SUP-001`/`ACC-014` държат core release manifest, inclusion, checkpoint и witness gate; `CAP-050`/`ACC-011` държат WUA/PID/QES/qseal event types отделно conditional и забраняват log call/wait, когато type-ът е disabled |
 | Trust publication | Commission-owned TLPub duties бяха приписани на national `SVC-TRUST` | Commission artefacts са external validated inputs; national/project mirror behavior е отделна project policy |
 | Privacy/evidence | „Opaque“ и успешен тест можеха да се приемат за достатъчни | Linkability/personal-data classification, DPIA, reviewer и immutable evidence са отделни gates |
+| Binding/guidance/currentness | ARF, EUDI moving material, draft amendment или interpretive guidance можеше да запълни липсващ legal actor/effective date | `legal-sources.md` и candidate profile вече изискват authentic OJ/ELI за binding claim, отделен guidance/project-policy provenance и currentness review преди profile freeze, real data, RC и CAB handoff; всички substantive assessments остават `NOT_ASSESSED`/`PENDING` |
+| Real-data/DPIA governance | Q-14 беше P1 с `UNASSIGNED` cadence и твърде общ evidence list | Q-14 е P0 с accountable Data Governance and Privacy Owner, независима DPO advice/monitoring роля, задължителни Legal/Security/Operations reviews, weekly/event-driven cadence и explicit role/basis/Article 9/notices/RoPA/DPIA/Article 36/real-data evidence; status остава `OPEN` |
+| Retention, transfers и statistics | Pilot log durations, EU location или aggregate metric можеха да изглеждат като одобрени privacy решения | Pilot durations са само synthetic capacity candidates; registrar ten-year records са отделени; dataset deletion/backup/legal-hold, processor/subprocessor/Chapter V/egress и small-cell/repeated-query statistics gates са explicit Q-14/Q-25 blockers |
 | Dashboard deletion | Minimum retention беше описан като забрана за user deletion | User може да изтрие всеки transaction след warning; non-user/capacity deletion има отделни ограничения и export guidance |
 | Certification wording | Evidence pack можеше да изглежда като certification result | Pack-ът е само certification-relevant; TOE и verdict се определят от приложимата схема/CAB |
-| Full-target decomposition | Pilot-focused pages не даваха проверима спецификация на всеки system/component/external boundary | 82 controlled requirement groups, 57 system capabilities, 38 component dossiers, 20 integration dossiers, 41 contracts, 26 journeys и system-to-component crosswalk описват target-а; release profile отделя pilot intent от readiness/compliance |
+| Full-target decomposition | Pilot-focused pages не даваха проверима спецификация на всеки system/component/external boundary | 86 controlled requirement groups, 57 system capabilities, 38 component dossiers, 20 integration dossiers, 42 contracts, 27 journeys и system-to-component crosswalk описват target-а; release profile отделя pilot intent от readiness/compliance |
 | Provider/catalogue authority | Provider registry, TS2 notification и TS11 catalogue можеха да се четат като една authority функция | `CTR-030`, `CTR-040` и `CTR-031` разделят registry/admin/discovery, allowlisted TS2 dispatch и externally governed catalogue mirror; local record не създава qualification/certification |
 | Payment SCA legal boundary | Bespoke factor/provider-result flow можеше да замести TS12 SCA Attestation/OID4VP модела и да изглежда като PSD2 compliance доказателство | `WAL-032`/`SRV-031`/`ACC-050` вече изискват external ASPSP/PSP-issued SCA Attestation, category/type/schema/disclosure/JAR validation и HAIP KB-JWT response; PSP запазва applicability, exemption, payment outcome и compliance решението |
 | Qualified signature/seal/preservation | Holder QES, legal-entity seal и evidence retention не бяха достатъчно разделени, а optional preservation failure можеше да скрие валиден seal success | `WAL-035`/`ACC-060` забраняват credential-role substitution; `SRV-032`/`ACC-061`/`CTR-041` държат preservation като отделна external qualified service, не приписват статуса на `OPS-EVIDENCE` и отчитат seal и preservation резултатите независимо |
@@ -62,18 +65,18 @@ flowchart LR
 
 | ID | Blocker | Защо блокира | Необходим резултат | Required owner/reviewer role |
 |---|---|---|---|---|
-| <a id="gap-01"></a>`GAP-01` | Български роли и действаща национална рамка | Draft текст не определя production mandate, registrar, supervisor или controllers/processors | Official national source + Q-01 decision + actor/data-controller map | Legal / institution / DPO |
-| <a id="gap-02"></a>`GAP-02` | Clause-level legal review | Seed mapping-ът е candidate interpretation от агенти; actor/effective date и specialist reviews още не са структурирано приключени. За `LAW-EU-038`–`LAW-EU-040` липсва локален authentic-OJ текст, а final amendment към 2024/2977 не е идентифициран локално | Всеки приложим ред да има resolved actor/effective date, exact authentic-act clauses, отделни legal и technical reviewers с дати и approved interpretation; всеки unmapped source да има reviewed disposition | Legal + technical reviewer |
+| <a id="gap-01"></a>`GAP-01` | Български роли и действаща национална рамка | `LAW-BG-001`–`LAW-BG-003` регистрират horizontal privacy/e-commerce/e-communications rules, но не определят EUDI Wallet production mandate, registrar, supervisor, DPO/privacy authority, rights/breach owners или controllers/joint controllers/processors; wallet-specific text remains `BG-DRAFT-001` | Adopted wallet-specific official national source + current horizontal-law review + Q-01 decision + per-processing actor/controller map + Article 26/28 and privacy/incident RACI evidence | Legal / institution / DPO |
+| <a id="gap-02"></a>`GAP-02` | Clause-level legal review и currentness | Seed mapping-ът е candidate interpretation от агенти; actor/effective date и specialist reviews още не са структурирано приключени. За `LAW-EU-038`–`LAW-EU-040` липсва локален authentic-OJ текст, final amendment към 2024/2977 не е идентифициран локално, а planned amendments/ARF/TS/national scheme могат да се променят след design review | Всеки приложим ред да има resolved actor/effective date, exact authentic-act clauses, отделни legal и technical reviewers с дати и approved interpretation; всеки unmapped source да има reviewed disposition; dated currentness event и impact diff преди profile freeze, real data, RC/CAB и след C1/C2 trigger | Legal baseline owner + technical reviewer |
 | <a id="gap-03"></a>`GAP-03` | Exact technical profile | OpenID, HAIP, PID Rulebook, SD-JWT VC, TS1/TS3/TS9/TS10, ISO, ETSI, status, crypto options, W2W authentication и ARF Mig_03a representability са pending | Одобрен immutable version set, Q-26/Q-27 decisions и conformance profile | Architecture / security / interop |
 | <a id="gap-04"></a>`GAP-04` | Local verification и adoption disposition на candidate releases | Трите recorded release commit objects не са в shallow local clones; наличен gitlink или open-source licence сам по себе си не доказва target fit, maintenance, production readiness или допустим distribution model | Controlled fetch/update, local object/tag verification, dependency locks, root/transitive licence and SBOM review, bounded dependency/fork/reference decision, component hardening delta and diff review under Q-02 | Baseline owner / Engineering / Security / Legal |
 | <a id="gap-05"></a>`GAP-05` | Certification scheme и TOE | Evidence scope не може да се самодефинира от проекта | National scheme, CAB liaison, TOE boundary и evidence-format decision | Certification lead / CAB |
-| <a id="gap-06"></a>`GAP-06` | Privacy governance и real data | Няма approved DPIA, lawful-basis/retention/controller map или real-data authority | Data inventory, DPIA, notices, access/retention controls и written approval | DPO / legal / institution |
+| <a id="gap-06"></a>`GAP-06` | Privacy governance и real data | Q-14 вече е P0 и има role/cadence/evidence contract, но няма approved per-processing actor/purpose/Articles 6/9 map, notices, RoPA, DPIA/residual-risk/Article 36 decision, retention/deletion/backup schedule, recipient/subprocessor/transfer assessment, privacy-statistics profile или written real-data authority | Complete Q-14 evidence package; synthetic-to-real flag остава blocked до immutable approval with scope/expiry/kill switch and independent privacy tests | Data Governance and Privacy Owner / independent DPO / Legal / Security / institution |
 | <a id="gap-07"></a>`GAP-07` | LoA High и authentic sources | Synthetic adapter не доказва production identity proofing или register authority | Approved onboarding routes, source contracts, evidence and failure handling | PID/WP owners / institution |
-| <a id="gap-08"></a>`GAP-08` | RP ecosystem | Registrar, certificate providers, intended-use review и alternative path не са operational | Approved RP profile, CA/registrar contracts, records and negative tests | RP governance / legal |
+| <a id="gap-08"></a>`GAP-08` | RP ecosystem и minimisation | Registrar, certificate providers, intended-use/identity-necessity review, pseudonymous/derived path, intermediary no-storage and alternative path are not operational; 2025/848 applies from 24.12.2026 and `CW-002` remains open | Approved Q-10 profile, CA/registrar contracts, machine/human-readable manifests, Legal+DPO necessity/basis/retention/recipient review, currentness record and over-request/certificate/pseudonym/intermediary negative tests | RP governance / legal / DPO / privacy engineering |
 | <a id="gap-09"></a>`GAP-09` | QES entitlement и QTSP contract | Sandbox signing и optional detached AER не изпълняват production free-QES, liability или evaluated SAD/SCAL-to-SAM enforcement obligations | Approved QTSP/provider profile, direct and testable SAD/SAM contract mapping, explicit legacy-evidence disposition, entitlement/funding policy and conformance evidence | QES / legal / procurement |
-| <a id="gap-10"></a>`GAP-10` | Incident and notification operation | Timelines са описани, но national contacts, CIRAS route и authority are pending | Exercised runbooks, recipient register, notification adapter and reviewed drill evidence | Security ops / authority |
+| <a id="gap-10"></a>`GAP-10` | Incident, breach and rights operation | Wallet timelines са описани, но national contacts, CIRAS route and authority are pending; GDPR Articles 33–34 risk decisions/clocks and erasure/report hand-off-versus-action states lack separate exercised evidence | Exercised GDPR and Regulation 2025/847 decision trees, recipient register, notification adapter, timestamp/late-notification evidence, minimised packages and rights-state tests | Security ops / authority / Legal / DPO |
 | <a id="gap-11"></a>`GAP-11` | Implementation evidence | Няма product code, deployed controls, test results, SBOM или independent assessment | Изпълнени work packages и immutable evidence chain | Engineering / verification |
-| <a id="gap-12"></a>`GAP-12` | Requirement decomposition | Някои parent IDs събират независимо имплементируеми или оценими obligations; един row-level status би скрил partial implementation | `WP-00` child controls с отделни provenance, tests, owners и status; parent aggregation rule | Requirements / verification |
+| <a id="gap-12"></a>`GAP-12` | Requirement decomposition | Някои parent IDs събират независимо имплементируеми или оценими obligations; един row-level status би скрил partial implementation, особено за GDPR roles/bases/rights/transfers, RP minimisation, unlinkability/issuer observability/status, local history/provider access, telemetry/statistics and retention/deletion | `WP-00` atomic child controls с отделни binding/guidance/project provenance, tests, owners, evidence/reviewer and status; parent aggregation rule | Requirements / privacy architecture / verification |
 | <a id="gap-13"></a>`GAP-13` | Payment SCA actor, Bulgarian transposition and provider contract | TS12/PSD2/RTS mappings are candidate-only; wallet support cannot decide PSP applicability, exemptions or compliance | Named PSP/ASPSP actor map, verified Bulgarian transposition, immutable TS12 profile, contract and independent legal/security test review | Payment owner / Legal / Security / PSP |
 | <a id="gap-14"></a>`GAP-14` | Qualified seal and preservation production boundaries | Legal-entity mandate, seal credential/provider and qualified-preservation service/retention profile are unselected | Approved mandate/rulebook, typed QTSP contracts, qualified-service/trust evidence, preservation policy, negative tests and legal/technical review | QES/QTSP owner / Legal / DPO / Procurement |
 | <a id="gap-15"></a>`GAP-15` | External issuer, provider-registry and catalogue authority contracts | `CTR-039`/`CTR-040`/`CTR-031` are planned; competent registrar, external issuer and authoritative catalogue publisher are not allocated | Institutional RACI, signed interfaces/contracts, trust roots, lifecycle/exit tests and source-specific evidence | Credential ecosystem / Institution / Legal |
@@ -92,14 +95,17 @@ national legal authority.
 
 1. `WP-00` decomposition на coarse parent groups до независимо оценими child
    controls, без промяна на source meaning.
-2. Human legal и technical review на 82-те primary реда и всички 204 source-mapping реда в
+2. Human legal и technical review на 86-те primary реда и всички 260 source-mapping реда в
    [`traceability.csv`](../evidence/traceability.csv),
    както и на 14-те `PENDING_REVIEW` source dispositions от
    [`legal-sources.md`](../../baseline/legal-sources.md) в [evidence
    workspace](../evidence/README.md#source-coverage-и-disposition).
-3. Q-01/Q-02 decisions и локално проверим immutable technical baseline.
-4. Exact conformance profile за PID, WUA, RP, status/trust, QES и crypto.
-5. DPIA/data inventory и explicit synthetic-to-real-data gate.
+3. Q-01/Q-02/Q-14 decisions и локално проверим legal/current technical
+   baseline; Q-14 остава P0 и предхожда data-bearing core implementation.
+4. Exact conformance profile за PID, WUA, RP, status/trust, QES и crypto,
+   включително observer/linkability и telemetry/statistics properties.
+5. Approved DPIA/data inventory/roles/bases/notices/retention/transfers и
+   explicit expiring synthetic-to-real-data gate.
 6. `WP-00` contracts/testkit, след което implementation work packages по
    [dependency graph](../delivery/work-packages.md).
 7. Independent verification, CAB/DPO/legal review и само тогава ограничени

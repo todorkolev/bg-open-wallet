@@ -7,36 +7,45 @@
 | Kind / ownership | shared package / project-owned |
 | Target path / work package | `packages/policy-model/` / `WP-00` |
 | Specification status | `DRAFT` |
-| Primary contract | `CTR-019` |
+| Primary contracts | `CTR-019`, `CTR-042` |
 
 ## Purpose and boundary
 
 `PKG-POLICY` contains versioned machine-readable policy vocabularies and schemas.
 It does not make legal decisions, authenticate actors or execute lifecycle
-changes. A schema being available does not mean a policy value is approved.
+changes. It also does not receive rights requests or build a cross-controller
+subject graph. A schema being available does not mean a policy value, lawful
+basis, retention exception or rights disposition is approved.
 
 ## Capabilities and internal elements
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-PKG-POLICY-001` | approved intended-use/disclosure vocabulary change | versioned attribute, purpose, disclosure and RP-policy models are released | `GOV-003`, `SRV-015` | `ACC-041` |
+| `CAP-PKG-POLICY-001` | approved intended-use/disclosure vocabulary change | versioned attribute, purpose, disclosure and RP-policy models are released | `GOV-003`, `SRV-015`, `DAT-002` | `ACC-041`, `ACC-063`, `ACC-067` |
 | `CAP-PKG-POLICY-002` | approved lifecycle vocabulary change | credential, wallet-unit and provider lifecycle/reason models are released | `GOV-003`, `SRV-015` | `ACC-041` |
-| `CAP-PKG-POLICY-003` | approved governance, institutional-role or administrative-control metadata change | role/approval, retention, classification, risk and evidence metadata remain machine-readable and versioned | `GOV-002`, `GOV-003`, `SRV-015`, `SRV-030` | `ACC-040`, `ACC-041`, `ACC-058` |
+| `CAP-PKG-POLICY-003` | approved governance, institutional-role, privacy or administrative-control metadata change | field owner/controller, purpose and lawful-basis category, mandatory/optional status, recipients/processors/transfers, identifier/linkability and observer exposure, telemetry, retention, backup/restore/deletion, rights and disposition metadata remain machine-readable and versioned | `GOV-002`, `GOV-003`, `SRV-015`, `SRV-030`, `SRV-033`, `DAT-003` | `ACC-040`, `ACC-041`, `ACC-058`, `ACC-062`, `ACC-065`, `ACC-068`, `ACC-069` |
 | `CAP-PKG-POLICY-004` | consuming service supplies an approved catalogue projection/material reference | policy model preserves TS11 provenance and local approval state without resolving the catalogue | `SRV-025` | `ACC-053` |
-| `CAP-PKG-POLICY-005` | policy validation or version migration | deterministic helper rejects unknown/lossy values and produces an explicit compatibility result | `SRV-015` | `ACC-041` |
+| `CAP-PKG-POLICY-005` | policy validation or version migration | deterministic helper rejects unknown/lossy values, missing privacy metadata and unsafe defaults and produces an explicit compatibility result | `SRV-015` | `ACC-041` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
-| `ELM-PKG-POLICY-001` | Policy schema set | owns versioned vocabularies and metadata schemas | version-controlled package source |
+| `ELM-PKG-POLICY-001` | Policy schema set | owns versioned policy, privacy, controller-scoped rights and deletion-disposition vocabularies | version-controlled package source |
 | `ELM-PKG-POLICY-002` | Catalogue provenance model | carries approved projection/material references supplied by services | package model only; no catalogue client |
-| `ELM-PKG-POLICY-003` | Validation helpers | validates applicability, enums and safe defaults | generated/runtime library |
-| `ELM-PKG-POLICY-004` | Migration suite | provides deterministic compatibility and round-trip rules | package tests and release gate |
+| `ELM-PKG-POLICY-003` | Validation helpers | validates applicability, enums, purpose/basis separation, observer exposure and safe privacy defaults | generated/runtime library |
+| `ELM-PKG-POLICY-004` | Migration suite | provides deterministic compatibility and round-trip rules without dropping retention, deletion, backup or rights semantics | package tests and release gate |
 
 ## Interfaces and dependencies
 
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
 | `CTR-019` | release/read | policy-consuming components | `001`–`005` | unknown digest, incompatible model or unresolved applicability blocks consumption |
+| `CTR-042` | release/read | accountable controllers, wallet/self-care clients and `PKG-TESTKIT` | `002`, `003`, `005` | unknown rights/deletion state, controller or disposition remains explicit and blocks an unsafe success result |
+
+On `CTR-042`, the package supplies only shared request, acknowledgement,
+disposition, processor-confirmation, deletion-marker and restore-reconciliation
+schemas. Each accountable controller remains the runtime endpoint and decision
+maker; the package never receives subject data, routes a request or combines
+outcomes across controllers.
 
 `CTR-031` is **not** a `PKG-POLICY` runtime or package interface. It terminates
 at the consuming services on the controlled `SVC-CATALOG` path. Those services
@@ -47,14 +56,20 @@ source clauses remain linked metadata, never copied free-form interpretations.
 ## State, data and trust
 
 The package contains no runtime personal data. Every model carries version,
-owner, source/profile references, effective/applicability state and compatibility
-classification. Consumers trust only approved digest-pinned releases.
+owner/controller, source/profile references, effective/applicability state and
+compatibility classification. Identifiers used by the vocabulary are scoped to
+the owning controller or processing purpose and do not define a global person,
+wallet or activity key. Consumers trust only approved digest-pinned releases.
 
 ## Security, privacy and failure handling
 
 Unknown policy version, unresolved enum, source/applicability gap, silent default,
 lossy migration or incompatible schema fail closed. Candidate and approved
-states cannot be confused by serialization or API defaults.
+states cannot be confused by serialization or API defaults. Validation rejects
+models that treat authorization or user interaction as a lawful basis, use
+append-only storage or backups as a deletion exception, omit processor/restore
+semantics, or permit stable cross-context identifiers without an approved
+necessity and linkability assessment.
 
 ## Deployment and operations
 
@@ -66,10 +81,13 @@ consumer rollout/rollback; editing runtime database rows is not a substitute.
 
 Meta-schema, examples, backward compatibility, migration round-trip, unknown
 value handling, source-link integrity and cross-platform generated-model tests
-are mandatory.
+are mandatory. Negative tests cover missing controller/purpose/basis, accidental
+global identifiers, incomplete processor or backup disposition, consent/basis
+conflation and a false `COMPLETED` deletion result.
 
 Primary coverage: `GOV-003`, `SRV-015`, `SRV-025`, `ACC-041`, `ACC-053`,
-and `CTR-019`. Catalogue provenance is related to `SRV-025`/`ACC-053`, while
+`J-27`, `CTR-019` and `CTR-042`. Catalogue provenance is related to
+`SRV-025`/`ACC-053`, while
 runtime snapshot resolution remains with consuming services on `CTR-031`.
 
 ## Decisions, risks and deviations

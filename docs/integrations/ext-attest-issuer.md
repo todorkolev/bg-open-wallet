@@ -47,7 +47,7 @@ and interoperability results.
 
 Disable new offers, revoke trust/configuration, preserve user-visible status and
 support, and reissue through another authorised provider only under its own
-scheme and user consent—never by copying issuer keys.
+scheme and explicit issuance authorization—never by copying issuer keys.
 
 ## Upstream references
 

@@ -26,8 +26,13 @@ owner: PENDING
 - След изтичане exception-ът автоматично блокира release, докато не бъде
   `CLOSED` или повторно одобрен с нова дата.
 - Всеки operative exception изисква отделни `APPROVED` решения от Architecture,
-  Security, Privacy/DPO, Legal и Certification. `N/A`, мълчаливо одобрение или
-  общ project sign-off не заместват нито едно от петте решения.
+  Security, Privacy owner, Legal и Certification. Независимото становище на DPO
+  трябва да е записано като `RECORDED`, но не е approval или accountable
+  решение: DPO не получава инструкции и не поема отговорността на controller-а.
+  `N/A`, мълчаливо одобрение или общ project sign-off не заместват нито едно от
+  петте решения или независимото DPO становище. Ако DPO е записал опасения,
+  тяхното disposition и остатъчният риск се документират в `Evidence`; липсващо
+  или неразрешено high-risk disposition остава blocker по Q14/Article 36.
 - `Evidence` следва immutable URI allowlist-а от
   [`docs/evidence/README.md`](../docs/evidence/README.md#evidence-uri). При
   свързване към traceability `Requirement/source` съдържа точния requirement
@@ -36,9 +41,9 @@ owner: PENDING
 
 ## Approved exceptions
 
-| ID | Requirement/source | Scope | Owner | Expires | Compensating control | Evidence | Architecture approval | Security approval | Privacy/DPO approval | Legal approval | Certification approval | Status |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| — | Няма одобрени записи | — | — | — | — | — | — | — | — | — | — | — |
+| ID | Requirement/source | Scope | Owner | Expires | Compensating control | Evidence | Architecture approval | Security approval | Privacy owner approval | DPO independent opinion | Legal approval | Certification approval | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| — | Няма одобрени записи | — | — | — | — | — | — | — | — | — | — | — | — |
 
 ## Entry template
 
@@ -67,13 +72,17 @@ expires_at: PENDING
 approvals:
   architecture: PENDING
   security: PENDING
-  privacy_dpo: PENDING
+  privacy_owner: PENDING
   legal: PENDING
   certification: PENDING
+dpo_independent_opinion: PENDING
+dpo_concerns_disposition: PENDING
 closure_criteria: []
 superseded_by: null
 ```
 
 Allowed lifecycle: `PENDING` → `APPROVED` or `REJECTED`; an approved entry later
-becomes `CLOSED` or `EXPIRED`. Only an `APPROVED`, non-expired 13-column record
-with all five approvals set to `APPROVED` is operative.
+becomes `CLOSED` or `EXPIRED`. Only an `APPROVED`, non-expired 14-column record
+with all five approval fields set to `APPROVED` and `DPO independent opinion`
+set to `RECORDED` is operative. `RECORDED` attests timely consultation and an
+immutable opinion artefact; it does not mean that the DPO approved the decision.

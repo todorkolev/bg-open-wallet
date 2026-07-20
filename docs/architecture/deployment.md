@@ -124,7 +124,7 @@ adapter запазва отделния canonical component ID и deployment ide
 | Build-time/shared packages | `PKG-CONTRACTS`, `PKG-TESTKIT`, `PKG-POLICY`, `PKG-RP-SDK` | Packages are digest-pinned inputs, not independently network-reachable runtime services. Testkit is excluded from production; RP SDK executes inside the approved RP/application boundary. |
 | Data | Per-component databases, queues/outboxes, encrypted object stores and caches operated through `OPS-PLATFORM`/`OPS-KEYS` | No shared schema, no natural-person identifier as cross-service key, encryption and backup policy by data class, audited privileged access. |
 | Administrative control | `OPS-IAM`, `OPS-KEYS`, `OPS-PLATFORM`; controlled policy artefacts from `PKG-POLICY` | Separate workforce/workload identities, PAM, four-eyes for privileged changes, short-lived credentials and no hidden support override. |
-| Observability and security | `OPS-OBS` | Telemetry allowlists, separate immutable security audit, no credential/presentation/consent payload and controlled SIEM/SOC export. |
+| Observability and security | `OPS-OBS` | Telemetry allowlists, separate immutable security audit, no credential/presentation/disclosure-authorization payload and controlled SIEM/SOC export. |
 | Evidence and public verification | `OPS-EVIDENCE`, `SVC-TLOG`, `SVC-WIT` | Evidence store access is separate from runtime administration; public commitments contain only approved data; witness diversity is governed independently. |
 | Recovery | Isolated backup vault, clean-room restore and secondary failure domain under `OPS-PLATFORM`, `OPS-KEYS`, `OPS-EVIDENCE` | Separate credentials, immutable/digest-bound backups, key-aware restore and no central backup of wallet private keys. |
 

@@ -1,6 +1,6 @@
 ---
 schema: bg-open-wallet.baseline.legal-sources/v1
-checked_at: 2026-07-17
+checked_at: 2026-07-20
 assessment_status: NOT_ASSESSED
 approval_status: PENDING
 owner: PENDING
@@ -15,6 +15,11 @@ owner: PENDING
 > или декларация за съответствие. `Registered` означава само, че източникът е
 > идентифициран. Всеки ред остава `NOT_ASSESSED` или `PENDING`, докато няма
 > clause-level mapping, evidence и определени legal и technical reviewers.
+> Автентичният Official Journal акт е единственият binding source за
+> съответното EU задължение. Consolidation, ARF, EUDI technical material,
+> EDPB/EDPS guidance, reference implementation или проект на акт не се
+> преобразуват в `EU_REGULATION`/`EU_IMPLEMENTING_REGULATION` чрез проектно
+> решение.
 
 ## Source-of-norm classification
 
@@ -24,7 +29,7 @@ owner: PENDING
 | `EU_IMPLEMENTING_REGULATION` | Пряко приложим акт за изпълнение на ЕС в неговия материален и времеви обхват. |
 | `EU_IMPLEMENTING_DECISION` | Решение за изпълнение на ЕС; адресати, правен ефект, преход и приложимост се определят от автентичния акт. |
 | `EU_DIRECTIVE` | Изисква национално транспониране; конкретните задължения се проверяват и срещу действащото българско право. |
-| `NATIONAL_LAW` | Приет и обнародван национален акт. В този register все още няма потвърден такъв за българския EUDI Wallet. |
+| `NATIONAL_LAW` | Приет и обнародван национален акт. Регистрираните horizontal privacy/electronic-communications laws не доказват български EUDI Wallet mandate или actor allocation. |
 | `NATIONAL_DRAFT` | Консултационен или проектен текст без сила на действащ закон. |
 | `OFFICIAL_GUIDANCE` | Официална, но сама по себе си необвързваща архитектура, препоръка или guidance. |
 | `OFFICIAL_GUIDANCE_CANDIDATE` | Draft или moving technical item в официална guidance baseline; не е одобрен production избор. |
@@ -41,7 +46,7 @@ owner: PENDING
 | ID | Официален източник | Клас | Влизане в сила / прилагане | Проектна релевантност | Статус |
 |---|---|---|---|---|---|
 | `LAW-EU-001` | [Regulation (EU) No 910/2014, consolidated text at 18.10.2024](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX%3A02014R0910-20241018) | `EU_REGULATION` (documentation view) | Consolidation date 18.10.2024; the consolidated text itself has no independent legal effect | Main readable eIDAS reference; use authentic amending acts for legal evidence | `NOT_ASSESSED` |
-| `LAW-EU-002` | [Regulation (EU) 2024/1183](https://eur-lex.europa.eu/eli/reg/2024/1183/oj/eng) | `EU_REGULATION` | Published 30.04.2024; in force 20.05.2024 | European Digital Identity Framework and EUDI Wallet duties | `NOT_ASSESSED` |
+| `LAW-EU-002` | [Regulation (EU) 2024/1183](https://eur-lex.europa.eu/eli/reg/2024/1183/oj/eng), including the [official corrigendum of 09.04.2025](https://eur-lex.europa.eu/eli/reg/2024/1183/corrigendum/2025-04-09/oj/eng) | `EU_REGULATION` | Published 30.04.2024; in force 20.05.2024; corrigendum published 09.04.2025 without a separate application date | European Digital Identity Framework and EUDI Wallet duties; the corrigendum corrects the Article 5a(16)(b) unlinkability wording. Applicability and implementation impact remain `NOT_ASSESSED` pending Legal + Privacy review under `CHG-2026-001` | `NOT_ASSESSED` |
 | `LAW-EU-003` | [Implementing Regulation (EU) 2024/2977](https://eur-lex.europa.eu/eli/reg_impl/2024/2977/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 04.12.2024; in force and applicable 24.12.2024 | PID/EAA data, issuance and lifecycle | `NOT_ASSESSED` |
 | `LAW-EU-004` | [Implementing Regulation (EU) 2024/2979](https://eur-lex.europa.eu/eli/reg_impl/2024/2979/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 04.12.2024; in force and applicable 24.12.2024 | Wallet integrity, core functionality, logs, formats, pseudonyms and signing API | `NOT_ASSESSED` |
 | `LAW-EU-005` | [Implementing Regulation (EU) 2024/2980](https://eur-lex.europa.eu/eli/reg_impl/2024/2980/oj/eng) | `EU_IMPLEMENTING_REGULATION` | Published 04.12.2024; in force and applicable 24.12.2024 | Notifications to the Commission concerning the European Digital Identity Wallet ecosystem | `NOT_ASSESSED` |
@@ -60,9 +65,10 @@ owner: PENDING
 
 | ID | Официален източник | Клас | Прилагане | Project applicability | Статус |
 |---|---|---|---|---|---|
-| `LAW-EU-020` | [Regulation (EU) 2016/679 — GDPR](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) | `EU_REGULATION` | Applies from 25.05.2018 | All personal-data processing; exact controllers, processors, purposes, lawful bases, DPIA and retention remain pending | `NOT_ASSESSED` |
+| `LAW-EU-020` | [Regulation (EU) 2016/679 — GDPR](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) | `EU_REGULATION` | Applies from 25.05.2018 | All personal-data processing; exact controllers/joint controllers/processors, purposes, Articles 6/9 bases, Articles 12–14 notices, Article 17 handling, Article 30 records, Articles 35–36 DPIA/consultation, Articles 33–34 breach paths, retention, recipients and Chapter V transfers remain pending per processing activity | `NOT_ASSESSED` |
 | `LAW-EU-021` | [Directive (EU) 2019/882 — European Accessibility Act](https://eur-lex.europa.eu/eli/dir/2019/882/oj/eng) | `EU_DIRECTIVE`; also referenced by eIDAS Article 5a(21) | National measures apply from 28.06.2025, subject to the Directive's scope and transitions | Wallet accessibility plus Bulgarian transposition mapping | `NOT_ASSESSED` |
 | `LAW-EU-022` | [Directive (EU) 2022/2555 — NIS2](https://eur-lex.europa.eu/eli/dir/2022/2555/oj/eng) | `EU_DIRECTIVE` | National measures apply from 18.10.2024 | Actor-specific cybersecurity duties and Bulgarian transposition; do not assume every project component is an in-scope entity | `NOT_ASSESSED` |
+| `LAW-EU-025` | [Directive 2002/58/EC — privacy and electronic communications](https://eur-lex.europa.eu/eli/dir/2002/58/oj/eng) | `EU_DIRECTIVE` | Published 31.07.2002; EUR-Lex current consolidated view is dated 19.12.2009; obligations depend on national transposition and exact material/actor scope | Candidate confidentiality, traffic/location data, terminal-equipment storage/access and unsolicited-communication boundary for web/mobile SDKs, telemetry, notifications and communications providers. It is not assumed that every wallet component is a publicly available electronic communications service | `NOT_ASSESSED` |
 
 ## Payment SCA candidate sources
 
@@ -117,10 +123,32 @@ actor scope остават `PENDING` до authentic-OJ review.
 | `GUIDE-EU-003` | [EUDI Functional Conformance Assessment repository](https://github.com/eu-digital-identity-wallet/eudi-doc-functional-conformance-assessment) | `OFFICIAL_GUIDANCE` | Exact observed commit in [`versions.lock`](versions.lock) | Test material is evidence support, not a legal or certification verdict | `NOT_ASSESSED` |
 | `GUIDE-EU-004` | [EUDI Attestation Rulebooks Catalog — PID Rulebook](https://github.com/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog/tree/main/rulebooks/pid) | `OFFICIAL_GUIDANCE_CANDIDATE` | Observed PID Rulebook 1.6 at exact catalog commit in [`versions.lock`](versions.lock); release/tag approval is `PENDING` | Separate source for PID attributes, ISO/IEC 18013-5 and SD-JWT VC encoding, trust and revocation guidance. Its claim of alignment with an updated CIR 2024/2977 and the portrait gate 24 months after the unidentified amending act's entry into force remain a temporal legal-review blocker under `CW-001`; the Rulebook does not amend `LAW-EU-003` and is not a production profile until approved | `NOT_ASSESSED` |
 
+### Interpretive-guidance intake gate
+
+EDPB guidance за Article 25, controller/processor roles, DPIA и breach
+notification и EDPS technical privacy guidance могат да подпомогнат
+интерпретацията и state-of-the-art анализа, но сами по себе си не са binding
+EU regulations, ARF profile или certification verdict. Тези materials все още
+нямат controlled source ID. Преди проектът да се позове нормативно на тях,
+добавянето изисква exact version/date, immutable official URL,
+`OFFICIAL_GUIDANCE` classification, traceability или `PENDING_REVIEW`
+disposition и named legal/technical review. До тогава те са само
+unregistered review inputs и не могат да поддържат production claim.
+
+Техническа мярка, избрана с помощта на guidance — например rotating batch или
+per-RP credential material, cached status list, telemetry denylist или
+crypto-agility за бъдещ ZKP profile — се записва отделно като
+`PROJECT_POLICY`, освен ако exact binding clause или одобрен incorporated
+profile не я изисква пряко. Binding privacy outcome и избраната engineering
+техника не се сливат в един provenance ред.
+
 ## Bulgarian national source
 
 | ID | Източник | Клас | Applicability | Статус |
 |---|---|---|---|---|
+| `LAW-BG-001` | [Закон за защита на личните данни — official КЗЛД publication](https://cpdp.bg/%D0%BF%D1%80%D0%B0%D0%B2%D0%BD%D0%B0-%D1%80%D0%B0%D0%BC%D0%BA%D0%B0-%D0%BD%D0%B0%D1%86%D0%B8%D0%BE%D0%BD%D0%B0%D0%BB%D0%BD%D0%B0/%D0%B7%D0%B0%D0%BA%D0%BE%D0%BD-%D0%B7%D0%B0-%D0%B7%D0%B0%D1%89%D0%B8%D1%82%D0%B0-%D0%BD%D0%B0-%D0%BB%D0%B8%D1%87%D0%BD%D0%B8%D1%82%D0%B5-%D0%B4%D0%B0%D0%BD%D0%BD%D0%B8/) | `NATIONAL_LAW` | In force since 01.01.2002; official page observed 20.07.2026 and its displayed amendment list reaches State Gazette 70/20.08.2024. Exact current consolidation, project actors and provisions supplementary to GDPR require Bulgarian Legal review under `CW-015` | `NOT_ASSESSED` |
+| `LAW-BG-002` | [Закон за електронната търговия — official Ministry of Transport and Communications publication](https://www.mtc.government.bg/bg/category/324/zakon-za-elektronnata-trgoviya) | `NATIONAL_LAW` | In force since 24.12.2006; official page observed 20.07.2026 lists amendments through State Gazette 99/21.11.2025. Article 4a is a candidate terminal-equipment storage/access rule for information-society services; exact wallet/mobile/web actor, information/consent-or-necessity exception and relationship with Directive 2002/58/EC require Legal review | `NOT_ASSESSED` |
+| `LAW-BG-003` | [Закон за електронните съобщения — official Ministry of Transport and Communications publication](https://www.mtc.government.bg/bg/category/324/zakon-za-elektronnite-sobshcheniya-0) | `NATIONAL_LAW` | Official consolidated publication observed 20.07.2026 includes amendments through State Gazette 55/16.06.2026 and Constitutional Court Decision No 8 in State Gazette 60/01.07.2026. Candidate communications confidentiality, traffic/location data, security and notification rules apply only when an exact project actor/service is in the law's material and personal scope; no blanket wallet-provider duty is inferred | `NOT_ASSESSED` |
 | `BG-DRAFT-001` | [Public consultation 12172-K — draft Law on the European Digital Identity Wallet](https://www.strategy.bg/bg/public-consultations/12172) | `NATIONAL_DRAFT` | Consultation 17.02–09.04.2026; **not a production legal basis**. Replace with an official State Gazette citation only after adoption and promulgation are independently verified. | `PENDING` |
 
 ## Required review fields
@@ -144,9 +172,20 @@ applicable certification process support that conclusion.
 
 ## Refresh control
 
-- Last official-source check: **2026-07-17**.
+- Last official-source check: **2026-07-20**.
 - Next scheduled weekly check: **2026-07-24**.
-- Mandatory extra check: before every release candidate and after any
-  `change-watch.md` C1 trigger.
+- Mandatory extra checks: before privacy/profile freeze, before first
+  production-like or real-data processing, before every release candidate,
+  before CAB/certification handoff and after any `change-watch.md` C1 trigger.
+- `CW-001`, `CW-002`, `CW-006`, `CW-007`, `CW-008` and `CW-015` are release-affecting
+  legal/currentness gates. Draft initiative, consultation text or Rulebook
+  claim remains guidance/watch input until an adopted act is published with
+  immutable OJ/ELI identity and its temporal provisions are reviewed.
+- Each check records source URL, immutable identifier, publication and
+  application dates, detected date, actor/material scope, reviewer and impacted
+  requirements/controls. Absence of a detected change is evidence only for the
+  recorded check time, not a permanent legal conclusion.
 - Record a source change as a new review event; do not silently rewrite an
-  already-used baseline.
+  already-used baseline. A material change freezes affected capabilities,
+  invalidates their currentness gate and returns affected trace rows at least
+  to `PLANNED` until clause diff, regression and legal/technical review finish.

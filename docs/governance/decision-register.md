@@ -5,7 +5,7 @@
 > [!IMPORTANT]
 > Описаните временни defaults разрешават само `WP-00` documentation,
 > schema, contract и isolated synthetic-fixture work. Те не разрешават feature
-> implementation, integration с real identities или release claim. Тринадесет
+> implementation, integration с real identities или release claim. Четиринадесет
 > P0 въпроса все още блокират legal authority, production profile или core
 > integration. Default не е институционално решение.
 >
@@ -34,17 +34,19 @@ pilot release profile. P2 не премахва capability от target architect
 
 ```mermaid
 flowchart LR
-    A[Q-01..03<br/>owner, baseline, pilot] --> B[Q-04..07<br/>device, PID and WUA profiles]
+    A[Q-01..03, Q-14<br/>owner, baseline, pilot, privacy authority] --> B[Q-04..07<br/>device, PID and WUA profiles]
     A --> C[Q-10..12<br/>RP, QTSP, certification]
     B --> D[Q-08, Q-09, Q-20<br/>transparency, TEE, signing authorization]
     C --> D
-    D --> E[Q-13..18, Q-21, Q-23..25<br/>lifecycle, privacy and operations]
+    D --> E[Q-13, Q-15..18, Q-21, Q-23..25<br/>lifecycle and operations]
     E --> F[Q-19, Q-22, Q-26, Q-27<br/>disabled/future profiles after the first pilot]
 ```
 
-Milestone constraints: Q-08/Q-09/Q-20 се решават преди M3 само ако
+Milestone constraints: Q-14 е P0 и се решава преди data-bearing core
+implementation; до `DEC-014` са допустими само WP-00 contracts/schemas и
+isolated synthetic fixtures, без production-like/real data. Q-08/Q-09/Q-20 се решават преди M3 само ако
 съответните conditional capabilities са избрани; Q-13–Q-18, Q-21 и Q-23–Q-25
-се затварят преди M4 в приложимия им selected scope. Q-19, Q-22, Q-26 и Q-27
+без Q-14 се затварят преди M4 в приложимия им selected scope. Q-19, Q-22, Q-26 и Q-27
 не блокират M5, докато съответните capabilities са `DISABLED` и имат зелен
 disabled/gate test; всяко бъдещо enablement остава блокирано от решението и
 пълния acceptance profile. Q-28 вече е `DECIDED` за product-family слоя чрез
@@ -70,7 +72,7 @@ disabled/gate test; всяко бъдещо enablement остава блокир
 | [Q-11](#q-11) | QTSP участие, free-QES модел и технически профил |
 | [Q-12](#q-12) | Национална certification scheme и CAB evidence |
 | [Q-13](#q-13) | Multiple wallet units и free-QES entitlement |
-| [Q-14](#q-14) | DPIA, lawful bases и retention |
+| [Q-14](#q-14) | Privacy governance, DPIA, lawful bases, retention и transfers |
 | [Q-15](#q-15) | Offline freshness и risk policy |
 | [Q-16](#q-16) | Production operator, SLO, budget и incident authority |
 | [Q-17](#q-17) | Witnesses и measurement governance |
@@ -158,7 +160,13 @@ record директории и се създават при първия одо�
 - operational hosting/SOC/on-call;
 - supervisory body;
 - owner на national certification scheme;
-- data controllers/processors за всяка услуга.
+- DPO/privacy-governance authority и data-subject-rights owner;
+- controller, joint-controller и processor allocation **за всяка processing
+  activity и purpose**, не само един label за цялата услуга;
+- кой сключва и контролира Article 26/28 arrangements, subprocessor changes и
+  Chapter V transfer mechanism, когато е приложим;
+- кой взема и документира отделните GDPR Articles 33–34 и wallet-regulation
+  breach/notification decisions.
 
 ### Предложена стойност по подразбиране
 
@@ -166,13 +174,22 @@ record директории и се създават при първия одо�
 
 ### Защо не може да остане неясно
 
-Решението определя правното основание за достъп до регистри, ownership на signing keys, controller notices, incident authority, procurement и certification applicant.
+Решението определя правното основание за достъп до регистри, ownership на
+signing keys, controller notices, data-subject-rights route, incident authority,
+processor/transfer instruments, procurement и certification applicant. Q-01
+не може да се затвори само с institution-level org chart: per-processing role
+map-ът и DPO mandate-ът от Q-14, както и hosting/support/subprocessor boundary
+от Q-25, са explicit dependencies. Това не приема предварително кой actor ще
+изпълнява ролите.
 
 ### Необходими доказателства
 
 - приет закон/подзаконов акт или писмено институционално решение;
-- RACI;
-- data-controller mapping;
+- RACI с Wallet/PID/RP/certificate/status/support/incident/privacy роли;
+- per-processing controller/joint-controller/processor map и purpose owner;
+- DPO/privacy-governance mandate и named rights/breach contacts;
+- Article 26/28 instruments и approved transfer/subprocessor decision, когато
+  са приложими;
 - key-ownership и operational mandate.
 
 ### Минимален изход
@@ -187,6 +204,10 @@ Trust operator = …
 Production operator = …
 Supervisory body = …
 Certification scheme owner = …
+DPO/privacy governance = …
+Controller/joint controller/processor per processing = …
+Data-subject-rights owner = …
+GDPR breach-decision owner = …
 ```
 
 ---
@@ -543,16 +564,41 @@ Hosting inventory, sample attestations, threat model, failover/migration test, p
 - кой suspend/revoke-ва;
 - как се пазят registration, certificate-issuance и change records 10 години;
 - срокове, renewals, appeals;
-- machine-readable schema;
-- дали sub-processors/endpoints се регистрират отделно.
+- machine-readable schema с отделен intended use, purpose description,
+  `identity_required`, credential/attribute/predicate allowlist и human-readable
+  labels за всеки use case;
+- кой извършва и evidence-ва necessity/proportionality, lawful-basis и Article
+  9 review, без wallet presentation approval да се представя като GDPR basis;
+- как wallet/verifier получават freshness/status и fail-closed при
+  unregistered RP, revoked certificate или attribute/purpose mismatch;
+- как pseudonymous/derived-attribute path и non-wallet alternative се
+  публикуват, когато identification не е законово необходима;
+- как retention, recipients/transfers, privacy notice, `supportURI`, DPA
+  contact и sub-processors/endpoints се version-ват отделно;
+- как intermediary се регистрира като отделен actor и се доказва, че не пази
+  transaction content;
+- как 2025/848 application date и `CW-002` amendment watch се проверяват преди
+  profile freeze и release.
 
 ### Предложена стойност по подразбиране
 
-Отделна SVC-RPREG услуга и отделни provider policies за access и optional registration certificates; four-eyes approval за activation и attribute-set changes; access-certificate audience/endpoint binding; всяка промяна на intended use/attributes създава нов policy version и registration certificate, когато такъв се издава. Registrar-ът пази записите 10 години.
+Отделна SVC-RPREG услуга и отделни provider policies за access и optional registration certificates; four-eyes approval за activation и attribute-set changes; access-certificate audience/endpoint binding; всяка промяна на intended use/attributes създава нов policy version и registration certificate, когато такъв се издава. Registrar-ът пази записите 10 години в приложимия temporal scope на 2025/848.
+
+Това е candidate project architecture, не прието решение по necessity,
+lawful basis или national registrar ownership. По-строгият default да се
+блокира outside-registration request се записва отделно като `PROJECT_POLICY`;
+той не се приписва на guidance и не може да замести exact binding-clause
+review.
 
 ### Необходими доказателства
 
-Registration procedure, CP/CPS, role separation, sample certificates, appeal/incident workflow.
+Registration procedure, CP/CPS, role separation, sample certificates,
+machine/human-readable use-case manifests, Legal-reviewed and DPO-advised
+necessity/lawful-basis/retention/recipient record, pseudonym/alternative-path
+evidence, over-request/certificate/status/intermediary-storage negative tests,
+appeal/incident workflow and a dated `CW-002` currentness record. Q-10 остава
+dependent on Q-01 actor allocation, Q-14 data/privacy approval and Q-25
+hosting/subprocessor/transfer boundary; тези dependencies не са решения.
 
 ---
 
@@ -706,35 +752,96 @@ Legal/funding policy, QTSP lifecycle support, UI prototype, abuse/recovery threa
 
 <a id="q-14"></a>
 
-## Q-14 — DPIA, lawful bases и retention
+## Q-14 — Privacy governance, DPIA, lawful bases, retention и transfers
 
-- **Приоритет:** P1
-- **Blocker:** real-data pilot, logs, notifications, transparency
+- **Приоритет:** P0
+- **Blocker:** data-bearing core implementation, real-data pilot, RP
+  onboarding, logs/metrics, notifications, support, hosting/transfers,
+  transparency and release/privacy claims
 - **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
+- **Отговорник:** Data Governance and Privacy Owner (accountable); DPO дава
+  независимо мнение и monitoring, но не е controller decision owner; Legal
+  lead, Security architect и Operations lead са задължителни co-review roles
 - **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Срок / следващ преглед:** 2026-07-24, след това weekly до `DEC-014` и
+  допълнително преди profile freeze, първа production-like/real-data употреба,
+  всеки release candidate и CAB/certification handoff
 
 ### Решение, което е нужно
 
-За всяка data class:
+За всяка processing activity и data/metadata class, включително identifiers,
+network metadata, local history, support artefacts, telemetry/statistics,
+backups и public commitments:
 
-- controller/processor;
-- purpose и lawful basis;
-- mandatory/optional collection;
-- retention и deletion;
-- recipients/transfers;
-- data-subject rights;
-- incident notification;
-- whether public commitments remain personal data.
+- controller, joint controller, processor, purpose owner и Article 26/28
+  instrument;
+- purpose, necessity/proportionality, Article 6 lawful basis и отделно Article
+  9 condition, когато е приложимо;
+- mandatory/optional collection, exact fields, source, consumers и prohibited
+  combinations/correlation;
+- Articles 12–14 notice и ясно разграничение между wallet approval,
+  eIDAS-specific authorisation и GDPR consent/lawful basis;
+- retention source, duration, access, deletion, backup/archive propagation,
+  legal hold и disposal evidence; 2025/848 ten-year registrar records не
+  дават срок на wallet history, telemetry или validation reports;
+- recipients, sub-processors, remote support access, data location, egress и
+  Chapter V transfer mechanism/assessment, когато е приложим;
+- data-subject rights, identity verification, request/receipt/action states и
+  exceptions/appeal route;
+- отделни GDPR Articles 33–34 и Regulation 2025/847 incident decisions,
+  recipients, clocks and evidence;
+- дали pseudonymous, opaque, aggregated или public material остава personal or
+  linkable data, включително small-cell, repeated-query и singling-out risk;
+- DPIA scope, risk owners, mitigations, residual risk, review triggers и
+  Article 36 consultation disposition;
+- exact written authority, environment и expiry за преминаване от synthetic
+  към production-like/real data.
+
+Q-14 зависи от Q-01 per-processing actor allocation, Q-03 approved cohort/use
+cases, Q-10 RP purpose/attribute governance, Q-16 operating/incident model и
+Q-25 hosting/subprocessor/transfer boundary. Нито една зависимост не се счита
+за решена само защото е описана тук; несъответствие връща Q-14 за review.
 
 ### Предложена стойност по подразбиране
 
-Operational logs 30 дни; security audit 180 дни; no stored validation reports by default; no identity-derived public entries; real-data pilot не започва без approved DPIA.
+Operational logs 30 дни и security audit 180 дни са само capacity-modelling
+candidates за isolated synthetic fixtures, не legal retention decision или
+runtime default. No stored validation reports by default; no identity-derived
+public entries; no central wallet history/usage graph; real-data или
+production-like pilot не започва без approved DPIA, complete role/basis/
+retention/transfer package, written authority и green negative privacy tests.
+Privacy statistics остават synthetic/non-user aggregate, докато purpose,
+fields, aggregation/small-cell/query controls, retention и reviewer не бъдат
+одобрени.
 
 ### Необходими доказателства
 
-Data-flow diagrams, records of processing, DPO opinion, retention schedule, privacy tests, processor contracts.
+Минималният evidence package съдържа:
+
+- versioned per-processing data-flow/inventory и RoPA;
+- controller/joint-controller/processor matrix, purpose/basis/Article 9 matrix,
+  notices and Article 26/28 instruments;
+- signed DPIA, DPO opinion, residual-risk register и Article 36 disposition;
+- dataset-level retention/deletion/backup/legal-hold schedule с configuration,
+  deletion/restore evidence и ясно отделен registrar-record scope;
+- recipient/subprocessor/location/remote-support/egress inventory, contracts,
+  transfer mechanism/assessment и tested exit, когато са приложими;
+- privacy-statistics specification с purpose, field allowlist, aggregation,
+  small-cell/repeated-query/singling-out controls, access and retention;
+- synthetic-to-real authorization с environment, data classes, owner, expiry,
+  rollback/kill switch и immutable approval URI;
+- negative evidence за over-request, cross-RP/session linkability,
+  issuer/provider observability, status lookup leakage, local-history/provider
+  access, SDK/telemetry/egress, intermediary storage и deletion propagation;
+- dated source-currentness record и separate Legal, DPO, Security and technical
+  reviews. AI-generated mapping или green functional test не е approval.
+
+### Минимален изход
+
+`DEC-014` трябва да посочи approved scope и explicit `NO/YES` за real data,
+без да оставя placeholder в actor, basis, retention, transfer или residual-risk
+поле. Ако доказателството липсва, правилният резултат остава `OPEN`/blocked;
+owner/cadence metadata не означава, че substantive decision е взето.
 
 ---
 
@@ -1109,13 +1216,23 @@ Legal process map, data-owner events, appeal/remediation procedure, QTSP/issuer 
 ### Решение, което е нужно
 
 - държавен cloud, sovereign cloud или възложен EU cloud;
-- data residency и support access;
+- data residency по data/metadata class, controller establishment и remote
+  support/administrative access location;
+- processors/sub-processors, prior-change/objection procedure, onward transfer
+  и exact Chapter V mechanism/transfer assessment, когато е приложим;
 - regions/AZs;
 - HSM/TEE offerings;
-- backup site;
+- backup/DR site, replica location, retention, deletion propagation и legal
+  hold;
 - supply-chain/operator restrictions;
-- network links към registries/QTSP/Commission;
-- exit/portability strategy.
+- network links и controlled egress към registries/QTSP/Commission, telemetry,
+  crash/support и vendor control planes;
+- key custody, encryption boundaries и кой може да decrypt-ва application,
+  backup, support и observability data;
+- separation на wallet-service data от other-service/customer data и
+  забрана за central presentation/consent/usage graph;
+- exit/portability strategy с tested complete export, deletion certificate,
+  key rotation/revocation and restore at the successor.
 
 ### Предложена стойност по подразбиране
 
@@ -1125,9 +1242,21 @@ export/restore. Конкретната engineering препоръка е Podman/
 Ansible върху approved Linux host fleet; provider, sites/zones и SLO/RTO/RPO
 остават предмет на това решение и не се пинват в application contracts.
 
+`EU data location` е candidate deployment constraint, не доказателство за
+lawful processing, absence of Chapter V transfer, sovereignty, processor
+compliance или approved remote support. До Q-01/Q-14 review неизвестен support
+access, subprocessor, telemetry endpoint или backup location е fail-closed
+production blocker.
+
 ### Необходими доказателства
 
-Hosting decision, security accreditation, data-location contract, HSM/TEE capabilities, DR/exit test and cost model.
+Hosting decision, security accreditation, per-class data-location and egress
+inventory, Article 28/subprocessor contracts, Chapter V mechanism/transfer
+assessment where applicable, support-access/PAM evidence, HSM/TEE and key-
+custody capabilities, telemetry/crash endpoint inventory, backup-retention and
+deletion-propagation test, DR/exit/import/deletion-certificate exercise and cost
+model. Legal+DPO review under Q-14 and institutional/actor approval under Q-01
+are dependencies; Q-25 не ги затваря самостоятелно.
 
 ---
 

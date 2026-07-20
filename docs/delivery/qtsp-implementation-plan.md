@@ -327,7 +327,7 @@ contracts без да променя production V1 routing.
 
 | Slice | Конкретен резултат | Completion evidence |
 |---|---|---|
-| Enrollment and identity binding | Idempotent application, proofing result binding, terms/consent, key proof and explicit approved/rejected/remediation states. | Contract, replay, duplicate, ambiguity and recovery tests. |
+| Enrollment and identity binding | Idempotent application, proofing result binding, terms acceptance and, only where the approved lawful-basis profile requires it, separately governed GDPR consent; key proof and explicit approved/rejected/remediation states. | Contract, replay, duplicate, ambiguity and recovery tests. |
 | Certificate lifecycle | Test-only candidate certificates shaped against the intended future QC policy, плюс renewal, suspension, revocation, expiry and publication; няма production QCP-n/QCP-n-qscd issuance във V2. | Certificate lint, chain, policy, status and lifecycle fixtures with explicit candidate markers. |
 | Wallet authorization | Fresh user action, document/hash/context binding, nonce/audience/expiry/count and candidate SAM-verifiable authorization. | Cross-platform signed fixtures and malicious-backend negatives. |
 | Remote signing | Candidate coordinator invokes only the evaluated SAM/rQSCD path; request/result are idempotent and bound to one key/transaction. | Direct/bypass/batch/replay/hash/key mismatch tests. |
@@ -532,7 +532,8 @@ profile-ът е `V3 OWN_QTSP_PRODUCTION`.
 | Delivery/technical owner | Plan, dependencies, implementation integration and evidence completeness. | Да, за candidate coordination, но не и за independent acceptance. |
 | Legal/regulatory owner | Applicability, QTSP duties, contracts, claims and supervisory process. | Само чрез named qualified external/internal reviewer; agent research не е approval. |
 | PKI/QSCD security architect | Key hierarchy, ceremonies, SAM/rQSCD, CA/status and threat model. | Може да проектира candidate, но production design изисква independent specialist review. |
-| Privacy/DPO role | Lawful basis, DPIA, minimisation, retention and data-subject handling. | Не се self-approves от implementer. |
+| Privacy owner | Accountable decisions за lawful basis, DPIA disposition, minimisation, retention и data-subject handling. | Не се self-approves от implementer. |
+| DPO (independent) | Timely advice, monitoring и независимо становище без инструкции или ownership върху controller decisions. | Не се слива с accountable privacy decision role и не дава approval. |
 | Production/security operator | 24/7 operation, monitoring, incident, access and continuity. | Един човек може да bootstrap-не lab; production coverage и SoD не могат да са single-person assumption. |
 | Key custodians/witnesses | Quorum ceremonies, backup/recovery and destruction. | Не; production ceremony изисква approved multi-person quorum/independent witness. |
 | Independent verifier | Rebuild, tests, evidence and finding disposition. | Не върху собствен implementation cut. |
@@ -542,7 +543,7 @@ profile-ът е `V3 OWN_QTSP_PRODUCTION`.
 
 За solo project един engineer може да поддържа plan, code, fixtures,
 automation и candidate environment. Той не може да симулира legal mandate,
-DPO approval, independent review, CAB assessment, supervisory decision,
+независимо DPO становище, independent review, CAB assessment, supervisory decision,
 multi-person ceremony или 24/7 production organisation. Ако тези роли липсват,
 честният terminal profile е `V1-A`, `V1-B` или `V2`, не `V3`.
 

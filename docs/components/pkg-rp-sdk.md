@@ -19,8 +19,8 @@ store wallet credentials by default or bypass RP access-certificate custody.
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-PKG-RP-SDK-001` | RP starts or polls a remote, browser or proximity verifier transaction | typed initialisation, engagement, status and response result is returned | `SRV-022`, `WAL-004`, `WAL-029`, `WAL-030` | `ACC-006`, `ACC-007`, `ACC-047`, `ACC-048` |
-| `CAP-PKG-RP-SDK-002` | approved registered purpose, attribute, pseudonym or payment-SCA request | minimised DCQL/request is constructed; TS12 branch carries SCA category/type metadata, disclosure policy, signed/JAR-encrypted request and declared transaction schema and verifies the holder-bound KB-JWT result | `SRV-022`, `SRV-031`, `WAL-007`, `WAL-029`, `WAL-032`, `WAL-033` | `ACC-027`, `ACC-047`, `ACC-050`, `ACC-051` |
+| `CAP-PKG-RP-SDK-001` | RP starts or polls a remote, browser or proximity verifier transaction | typed initialisation, engagement, status and response result is returned without adding per-use wallet/issuer/registry/status calls | `SRV-022`, `WAL-004`, `WAL-029`, `WAL-030`, `DAT-002` | `ACC-006`, `ACC-007`, `ACC-047`, `ACC-048`, `ACC-064` |
+| `CAP-PKG-RP-SDK-002` | approved registered purpose, attribute, pseudonym or payment-SCA request | minimised DCQL/request is constructed without stable cross-RP SDK metadata; TS12 branch carries SCA category/type metadata, disclosure policy, signed/JAR-encrypted request and declared transaction schema and verifies the holder-bound KB-JWT result | `SRV-022`, `SRV-031`, `WAL-007`, `WAL-029`, `WAL-032`, `WAL-033`, `DAT-002` | `ACC-027`, `ACC-047`, `ACC-050`, `ACC-051`, `ACC-063` |
 | `CAP-PKG-RP-SDK-003` | callback or response delivery | nonce, state, session and idempotency checks produce an explicit outcome | `SRV-022`, `WAL-029`, `WAL-030` | `ACC-047`, `ACC-048` |
 | `CAP-PKG-RP-SDK-004` | successful verifier validation | validation report and minimum disclosed claims are handed to the RP application | `SRV-022`, `WAL-033` | `ACC-047`, `ACC-051` |
 | `CAP-PKG-RP-SDK-005` | SDK integration/conformance build | synthetic web/mobile examples expose secure headers, typed error UX and exact enabled/disabled profile verdicts | `GOV-004`, `SRV-022` | `ACC-036`, `ACC-047`, `ACC-048`, `ACC-050` |
@@ -73,8 +73,8 @@ version compatibility and no-secret/no-telemetry tests are required across
 supported runtimes.
 
 Primary coverage: `GOV-004`, `WAL-029`, `WAL-030`, `WAL-032`, `WAL-033`,
-`SRV-022`, `SRV-031`, `ACC-036`, `ACC-047`, `ACC-048`, `ACC-050`,
-`ACC-051`, `J-15`, `J-16`,
+`DAT-002`, `SRV-022`, `SRV-031`, `ACC-036`, `ACC-047`, `ACC-048`,
+`ACC-050`, `ACC-051`, `ACC-063`, `ACC-064`, `J-15`, `J-16`,
 `J-17`, `J-23`, `CTR-027` and `CTR-033`.
 
 ## Decisions, risks and deviations

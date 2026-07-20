@@ -543,7 +543,7 @@ AI агентите изпълняват:
 независима оценка или физическа отговорност:
 
 - scheme owner и product accountability;
-- legal и DPO approval;
+- legal approval и независимо DPO становище;
 - CAB, certification body и КРС decisions;
 - приемане на exact certified components;
 - key ceremonies и privileged role assignment;
