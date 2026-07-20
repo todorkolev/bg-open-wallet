@@ -100,7 +100,7 @@ Production hosting, edge, backup/DR и Q-25-gated slices на `WP-10` продъ
 | <a id="wp-40"></a>`WP-40` | canonical PID и generic attestations, authoritative-source/proofing/matching, issuance, approved ordinary reissuance, activation и revocation | `services/pid-provider/`, `services/attestation-provider/`, `adapters/authentic-sources/`, `adapters/identity-proofing/`, `adapters/identity-matching/`, `integration/attestation/` | ACC-002/016/019/039/046/054/059; ACC-011 only when the matching disabled-by-default `CAP-050` PID type is enabled; separately pinned PID versus generic-attestation trigger/rulebook policies; orthogonal issuer/unit/activation lifecycle; proofing-negative/remediation, matching and QEAA gates |
 | <a id="wp-50"></a>`WP-50` | RP/provider registration, TS2/TS11 catalogues, verifier backend/reference app/RP SDK, signed registry data и separate certificate-provider contracts | `apps/verifier/`, `services/verifier/`, `services/rp-registry/`, `services/provider-registry/`, `services/catalogue/`, `adapters/rp-access-ca/`, `adapters/rp-registration-ca/`, `adapters/provider-notifications/`, `packages/rp-sdk/`, `integration/verifier/`, `integration/provider-registry-catalogue/` | ACC-003/004/005/020/025/040/047/048/051/052/053; provider/registrar authority gates; CA keys remain outside registry custody |
 | <a id="wp-60"></a>`WP-60` | online/proximity/browser/W2W/combined/ZKP/representation presentation, local history, trust/status и pseudonyms | `services/trust-publication/`, `services/status-service/`, `integration/presentation/` | ACC-003–007/017/018/024/027/028/030/032/036/039/047/048/049/051; Q-26 blocks W2W completion; conditional capabilities require disabled-gate tests |
-| <a id="wp-70"></a>`WP-70` | core validation report plus separately conditional QES enrollment/signature, qualified seal, qualified preservation and payment-SCA slices; QTSP transparency is independently conditional | `adapters/qtsp/`, `adapters/payment-sca/`, `services/validation-service/`, `integration/qes/`, `integration/payment-sca/` | WAL-027/WAL-032/WAL-035, SRV-032; ACC-009/010/032/034/037/038/050/060/061 only for selected domain profiles and otherwise their disabled/gate results; ACC-011 only when the matching disabled-by-default `CAP-050` QES/qseal type is enabled; ACC-031 only if `DEC-011` enables it; consumes WP-50 RP/payment-SCA and WP-60 trust/status/representation contracts; DEC-020 AER, typed seal/mandate and `CTR-041` preservation gates plus pinned CSC/ETSI/TS12 profiles |
+| <a id="wp-70"></a>`WP-70` | core validation report plus separately conditional QES enrollment/signature, qualified seal, qualified preservation and payment-SCA slices; QTSP transparency is independently conditional | `adapters/qtsp/`, `adapters/payment-sca/`, `services/validation-service/`, `integration/qes/`, `integration/payment-sca/` | WAL-027/WAL-032/WAL-035, SRV-032; ACC-009/010/032/034/037/038/050/060/061 only for selected domain profiles and otherwise their disabled/gate results; ACC-011 only when the matching disabled-by-default `CAP-050` QES/qseal type is enabled; ACC-031 only if `DEC-011` enables it; consumes WP-50 RP/payment-SCA and WP-60 trust/status/representation contracts; evaluated SAD/SAM enforcement, DEC-020 optional legacy-evidence disposition, typed seal/mandate and `CTR-041` preservation gates plus pinned CSC/ETSI/TS12 profiles |
 | <a id="wp-80"></a>`WP-80` | independent self-care/lost-device recovery, migration/export, TS7 erasure, notifications, support/DPA и regulatory incident orchestration | `apps/selfcare-portal/`, `services/incident-orchestration/`, `adapters/notifications/`, `adapters/incident-notifications/`, `adapters/support-reporting/`, `integration/recovery-migration-incidents/` | ACC-008/019/022/023/044/045/055/057; consumes WP-40 issuer-owned reissuance/provenance contracts without taking PID/EAA issuance ownership; Q-13 gates multi-unit recovery; ACC-031 only if DEC-011 enables it; Q-27 gates migration; authority decisions remain external |
 | <a id="wp-90"></a>`WP-90` | core release transparency/witness gate, production IAM/keys/observability/evidence assurance, threat models, privacy controls and recovery runbooks/tests; identity-adjacent transparency types remain conditional | `services/transparency-service/`, `services/witness-service/`, `docs/evidence/artifacts/`, `docs/threat-models/`, `docs/data-inventories/`, `infra/iam/`, `infra/key-management/`, `infra/observability/`, `infra/evidence/`, `integration/control-plane/` | full ACC-012/014 release checkpoint/witness evidence; ACC-011/013 only for enabled identity-adjacent `CAP-050` types; ACC-015/021/026/029/032/033/035/038/040–043/058; DPIA inputs; V7–V9; no universal admin/key/audit boundary; verifies `OPS-PLATFORM` restore without sharing path ownership |
 | <a id="wp-99"></a>`WP-99` | интегриран release candidate и handoff pack | `integration/release/`; без component ownership | всички приложими `ACC-001`–`ACC-061`; conditional/future capability има disabled/gate test; independent review |
@@ -147,6 +147,27 @@ tests, а не втори owner на component code. Consumer commits в mobile 
 промените в Wallet Provider остават собственост на `WP-30`. Integration owner-ът ги
 разделя в последователни commits, за да няма едновременно ownership върху един
 path.
+
+## Own-QTSP implementation track
+
+[Поетапният план за собствен QTSP](qtsp-implementation-plan.md) дефинира
+release profiles `V1-A UEP_ONLY`, `V1-B UEP_EXTERNAL_QTSP`,
+`V2 OWN_QTSP_CANDIDATE` и `V3 OWN_QTSP_PRODUCTION`, както и delivery
+workstreams `QTSP-00`–`QTSP-80`. Те са bounded subtrack, а не нови stable
+`WP-*` identifiers и не променят catalog/count-а по-горе.
+
+| Own-QTSP slice | Existing work-package integration point |
+|---|---|
+| `QTSP-00`–`QTSP-10` — scope, allocation, normative baseline и contracts | `WP-00`; G0 решава component/contract allocation преди stable IDs или permanent implementation paths |
+| `QTSP-20`–`QTSP-40` — security design, certified-product qualification и isolated candidate | conditional QES slice на `WP-70`, с `WP-10` build/runtime inputs; production `V1-A`/`V1-B` routing не се променя |
+| `QTSP-50`–`QTSP-70` — independent evidence, CAB/supervisory path и production operations | `WP-90`; engineering или CAB-preparation success не разрешава qualified claim |
+| `QTSP-80` — staged rollout, migration, rollback и lifecycle | `WP-99`, само след всички formal и operational gates за exact service/configuration |
+
+До G0 сегашната 38-component/20-integration allocation остава непроменена:
+`V1-B` използва external `ADP-QTSP`/`EXT-QTSP` boundary, `V2` е изолиран
+candidate без production claim, а `V3` не се активира преди independently
+verified qualified-status, trusted-list, QSCD/configuration и production
+readiness evidence.
 
 ## Component repository contract
 

@@ -79,7 +79,7 @@ owner: PENDING
 | Wallet-to-wallet | Current EUDI TS plus ISO/IEC 18013-5 constraints | `OFFICIAL_GUIDANCE` candidate | `PENDING` | no | Pin accepted EUDI technical specification; do not infer from a moving `main` |
 | RP registration API/certificates | Regulation 2025/848 plus accepted EUDI TS | `EU_IMPLEMENTING_REGULATION` + `OFFICIAL_GUIDANCE_CANDIDATE` | `PENDING` | no | Separate access certificate and optional registration certificate profiles |
 | Status/trust | Exact EUDI/ETSI status and trust-list profiles | `PENDING` | `PENDING` | no | Exact sources, schemes, endpoints, privacy properties and freshness bounds are unresolved |
-| rQES | CSC 2.0 plus QTSP-specific profile | `STANDARD_INCORPORATED_BY_LAW` + `PENDING` QTSP contract profile | `PENDING` | no | QTSP, certificate, SAD/authorization, contractually testable AER-to-SAM mapping and free-QES entitlement decisions pending; detached pilot AER alone is not production enforcement |
+| rQES | CSC 2.0 plus QTSP-specific profile | `STANDARD_INCORPORATED_BY_LAW` + `PENDING` QTSP contract profile | `PENDING` | no | QTSP, certificate, evaluated SAD/SCAL authorization with direct SAM enforcement and free-QES entitlement decisions pending; legacy/project AER disposition is optional evidence and never production enforcement |
 
 ## Cryptographic profile
 
@@ -113,7 +113,7 @@ underlying legal obligation не изчезва.
 | Dashboard, erasure and DPA report | `PENDING` | disabled | Complete Article 5a / Regulations 2024/2979 and 2024/2982 mapping |
 | RP registration and certificates | `PENDING` | disabled | National registrar/CA and Regulation 2025/848 profile |
 | RP-specific pseudonyms | `PENDING` | disabled | WebAuthn Level 2 conformance and privacy review |
-| QES for natural persons | `PENDING` | disabled | QTSP integration, entitlement/funding, certificate, valid SAD and approved AER-to-SAM/authorization contract/evidence profile |
+| QES for natural persons | `PENDING` | disabled | QTSP integration, entitlement/funding, certificate, valid evaluated SAD/SAM authorization contract and explicit optional legacy-evidence disposition |
 | QEAA/public-source EAA | disabled | disabled | Explicit future release-profile decision and Regulation 2025/1569 mapping; not selected for the first pilot |
 | WUA/WIA and device attestation | `PENDING` | disabled | Q-04 device matrix, LoA-High-certified WSCA/WSCD evidence, independent recovery authentication, per-keystore KA coverage, current ARF structure and certification boundary |
 | Zero-knowledge proofs | disabled | disabled | Accepted normative profile, privacy/security analysis and interoperability tests |

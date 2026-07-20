@@ -60,7 +60,7 @@ Wallet Unit lifecycle/WIA/KA gate. TEE/attestation implementation започва
 | M0 — Baseline readiness gate | 31.07.2026 | accepted Q-01/Q-02 decisions; locally verified and approved immutable source pins; reviewed contracts; repo manifests; synthetic test data |
 | M1 — Contract/simulator slice | 31.08.2026 | Android+iOS build; synthetic onboarding; PID/verifier adapters against reviewed contracts or simulators; CI; no claim of full WIA/KA-conformant issuance |
 | M2 — Trust and lifecycle | 30.09.2026 | `SVC-WP`, WIA+KA по TS3 WUA профила, RP registry/certificates, status/revocation, lost-device flow, offline presentation |
-| M3 — Validation and conditional evidence profiles | 31.10.2026 | `SVC-VAL` reports and protocol freeze; core release-manifest transparency/inclusion/checkpoint/witness slice; QTSP/AER and identity-transaction transparency only when their conditional capabilities are selected, otherwise reviewed simulators plus disabled/gate evidence |
+| M3 — Validation and conditional evidence profiles | 31.10.2026 | `SVC-VAL` reports and protocol freeze; core release-manifest transparency/inclusion/checkpoint/witness slice; evaluated QTSP authorization, optional legacy-AER evidence and identity-transaction transparency only when their conditional capabilities are selected, otherwise reviewed simulators plus disabled/gate evidence |
 | M4 — Hardening | 30.11.2026 | mobile/backend hardening, TEE/HSM profile where available, negative interop, resilience, DPIA inputs, runbooks |
 | M5 — Pilot release candidate | 18.12.2026 | all applicable `ACC-001`–`ACC-061`; excluded conditional/future capabilities have green disabled/gate tests, including Q-13/Q-26/Q-27 and conditional seal/preservation; independent review closure, evidence pack, clean staging deployment, handoff |
 | Institutional deadline | 24.12.2026 | извън инженерния контрол: certification/notification/official provision |
@@ -139,7 +139,8 @@ graph са в [implementation work packages](work-packages.md).
 - issuer-valid/expired/revoked и unknown-status cases, плюс отделни Wallet Solution suspension, Wallet Unit revocation и project-hold cases;
 - registered, suspended, cancelled и overasking RP;
 - ако `CAP-034`/`CAP-035` са избрани: CSC/QES happy path, user cancel,
-  replay, expired AER, wrong DTBS/R и provider outage; иначе — отрицателен
+  replay, expired/wrong-bound evaluated authorization, wrong DTBS/R, optional
+  legacy-evidence failure и provider outage; иначе — отрицателен
   disabled/gate test без QTSP enrollment, signing или qualified claim;
 - old/new compatible client-server version pair;
 - Bulgarian/English rendering и accessibility path.
@@ -219,6 +220,7 @@ Q-22 започва едва след стабилен PID/RP vertical slice и,
 ## Свързани страници
 
 - [Implementation work packages](work-packages.md)
+- [Поетапен план за имплементация на собствен QTSP](qtsp-implementation-plan.md)
 - [Definition of Ready и Definition of Done](quality-gates.md)
 - [Agent delivery automation](../../automation/README.md)
 - [Agent implementation backlog](../../backlog/README.md)

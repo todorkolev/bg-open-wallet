@@ -82,8 +82,9 @@ Canonical lifecycle semantics remain in [Journeys](../architecture/journeys.md).
 - Credential, consent, disclosure and identity-derived analytics are forbidden.
 - Jailbreak/device compromise, backup restore, screen capture, extension/share
   boundaries, replay and rollback require iOS-specific negative evidence.
-- W2W, migration, browser/combined/ZKP/payment/representation profiles,
-  optional second-channel notice and production AER remain gated.
+- W2W, migration, browser/combined/ZKP/payment/representation profiles and
+  optional second-channel notice remain gated. Legacy/project AER remains
+  optional evidence-only and cannot become a signing or validity dependency.
 - `OPEN`: exact iOS assurance and compensating controls under Q-23; generic
   Android evidence cannot be reused as iOS evidence.
 

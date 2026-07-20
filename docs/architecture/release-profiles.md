@@ -41,6 +41,30 @@ Token-ът е допустим само в ред със state `DISABLED`; пр�
 Липсата на такъв token означава празен `disabled_acceptance_ids`, без
 автоматично извеждане от положителните acceptance criteria на capability-то.
 
+## Signing release-profile overlay
+
+Този overlay подрежда signing пътя във времето, без да добавя capability ID,
+без да променя target capability catalog-а и без да override-ва точните
+`ENABLED`/`CONDITIONAL`/`DISABLED` стойности в pilot capability matrix по-долу.
+Изборът на приложим overlay остава отворен по [Q-11](../governance/decision-register.md#q-11),
+а authorization, provider и evidence границите — по
+[Q-18](../governance/decision-register.md#q-18) и
+[Q-20](../governance/decision-register.md#q-20).
+
+| Overlay | Обхват | Допустимо твърдение | Задължителни gates преди преминаване нататък |
+|---|---|---|---|
+| `TARGET` | Отделни wallet-held УЕП и remote-QES пътища; собствен QTSP е бъдеща target capability, а не V1 dependency. | Описва target intent, не release, readiness, qualified status или certification. | Одобрени actor/ownership boundaries, signing architecture, funding, standards и certification strategy. |
+| `V1-A UEP_ONLY` | Wallet-held УЕП; QES enrollment, rQSCD credentials и own-QTSP entry points са изключени. AdES/QC sub-profile може да използва exact external QTSP само за QCP-n issuance/status. | Само точно ограниченият УЕП/AdES резултат. Няма production EUDI-QES, КЕП или собствен QTSP/qualified-service claim; AdES/QC/QCP-n claim е допустим само при independently validated external certificate/service status. | УЕП legal/security profile, exact certificate issuer/source, device/certificate lifecycle, interoperability, independent validation и отрицателен QES enablement test. |
+| `V1-B UEP_EXTERNAL_QTSP` | V1-A плюс conditional remote QES през договорен външен QTSP и exact qualified/certified provider configuration. | QES claim само в exact одобрения provider/service/profile scope; sandbox или pre-production evidence остава ясно означено и не е production claim. | Q-11/Q-18/Q-20 decisions, provider qualification и Trusted List status, contractually testable evaluated SAD/SAM path, CAB/scheme applicability, entitlement/funding, privacy, interoperability и operational evidence. |
+| `V2 OWN_QTSP_CANDIDATE` | Бъдещ project-operated QTSP candidate с отделени CA/RA, TSA, status, SAM/rQSCD/HSM, IAM, audit и operational domains. | Architecture, PoC и certification-candidate claim; няма qualified service, production EUDI-QES или КЕП claim. | Формален actor/owner mandate, exact TOE и certified/notified component configuration, CAB plan, CP/CPS, key ceremonies, DR, security/privacy assessment и КРС pre-coordination. |
+| `V3 OWN_QTSP_PRODUCTION` | Собствен QTSP е активиран само в одобрения production scope и exact assessed configuration. | Qualified/QES claim само за услугите и конфигурациите, които действително имат приложимите CAB/conformity, certification/notification, КРС, Trusted List и operational approvals. | Всички legal, CAB, certification-body, КРС, Trusted List, key-ceremony, staffing, monitoring, incident, continuity, audit и production-readiness gates са преминати с проверимо evidence. |
+
+Преминаването между overlay профили не е автоматично след успешно техническо
+демо. Особено `V2 OWN_QTSP_CANDIDATE` не се представя като `V3`: собствеността
+върху инфраструктура или наличието на certified component не дават сами по
+себе си qualified status, EUDI Wallet certification или право на production
+QES claim.
+
 ## Pilot capability matrix
 
 Всички `Q-##` идентификатори сочат към каноничните decision briefs в

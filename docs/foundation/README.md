@@ -34,6 +34,7 @@ mindmap
       QTSP adapter
       Device authorization
       Signature validation
+      Future own-QTSP target
     Assurance
       IAM, keys и control plane
       Observability и incident orchestration
@@ -65,6 +66,10 @@ capability records или component boundaries от target архитектур�
   `CONDITIONAL` и влизат само след съответните Q-13/Q-11/Q-18/Q-08/Q-17
   gates; binary release-manifest transparency остава enabled supply-chain
   control по `CAP-052`/`SUP-001`;
+- signing delivery следва отделния
+  [release-profile overlay](../architecture/release-profiles.md#signing-release-profile-overlay):
+  V1 не зависи от собствен QTSP, а бъдещите own-QTSP candidate/production
+  профили не са текущ qualified-status, certification или readiness claim;
 - един generic validation API;
 - всички останали `DISABLED`/`CONDITIONAL` способности следват точно
   release-profile матрицата, без мълчаливо scope разширение.
@@ -82,8 +87,10 @@ capability records или component boundaries от target архитектур�
   или създаване на национална certification scheme;
 - окончателно правно определяне на Wallet Provider, supervisory body,
   controllers/processors и budget/production operator model;
-- изграждане на собствен HSM/rQSCD, собствен QTSP или собствена
-  криптографска реализация на OpenID4VC, mdoc, SD-JWT, QSCD или SCAL2;
+- готов или qualified собствен QTSP/HSM/rQSCD: това е бъдещ target plan след
+  V1, а не V1 dependency или текущ readiness claim; проектът не изгражда
+  собствена криптографска реализация на OpenID4VC, mdoc, SD-JWT, QSCD или
+  SCAL2;
 - нова национална eID схема или production rollout за цялото население;
 - migration на всички държавни услуги и всички частни relying parties;
 - SIM/PKI-SIM, threshold-signing или blockchain-anchoring инфраструктура;
@@ -109,7 +116,7 @@ Definition of Done за цялата target architecture и неизбрана c
 | <a id="suc-001"></a>SUC-001 | Android и iOS портфейлите завършват активация, PID issuance, online presentation и proximity presentation в поддържан тестов профил. | [WAL-001](../requirements/wallet.md#wal-001), [WAL-003](../requirements/wallet.md#wal-003), [WAL-004](../requirements/wallet.md#wal-004), [WAL-017](../requirements/wallet.md#wal-017); [ACC-001](../requirements/acceptance-criteria.md#acc-001), [ACC-002](../requirements/acceptance-criteria.md#acc-002), [ACC-036](../requirements/acceptance-criteria.md#acc-036) |
 | <a id="suc-002"></a>SUC-002 | PID се издава в ISO/IEC 18013-5 mdoc и в SD-JWT VC профила на отделно пинованите ARF и PID Rulebook sources; traceability записът отделно мапва втория профил към правната референция към W3C VCDM 1.1, но съответствието не се счита за установено преди пинован clause-level mapping и independent review. | [WAL-003](../requirements/wallet.md#wal-003), [SRV-002](../requirements/services.md#srv-002), [ACC-002](../requirements/acceptance-criteria.md#acc-002), [traceability](../evidence/traceability.csv) |
 | <a id="suc-003"></a>SUC-003 | Регистрирана RP може да заяви само предварително деклариран набор атрибути; нерегистрирана или несъответстваща заявка се блокира. | [WAL-005](../requirements/wallet.md#wal-005), [WAL-008](../requirements/wallet.md#wal-008), [SRV-007](../requirements/services.md#srv-007), [SRV-008](../requirements/services.md#srv-008); [ACC-003](../requirements/acceptance-criteria.md#acc-003)–[ACC-005](../requirements/acceptance-criteria.md#acc-005), [ACC-020](../requirements/acceptance-criteria.md#acc-020) |
-| <a id="suc-004"></a>SUC-004 | **Conditional (`CAP-034`/`CAP-035`):** ако QES е избран, един end-to-end rQES поток работи с реален или квалифициран pre-production QTSP endpoint и device-bound authorization evidence; ако не е избран, adapter/feature path е доказано disabled и няма qualified claim. | [Release profile](../architecture/release-profiles.md#pilot-capability-matrix); [WAL-011](../requirements/wallet.md#wal-011), [WAL-012](../requirements/wallet.md#wal-012), [WAL-027](../requirements/wallet.md#wal-027), [SRV-011](../requirements/services.md#srv-011); [ACC-009](../requirements/acceptance-criteria.md#acc-009), [ACC-010](../requirements/acceptance-criteria.md#acc-010), [ACC-037](../requirements/acceptance-criteria.md#acc-037) |
+| <a id="suc-004"></a>SUC-004 | **Conditional (`CAP-034`/`CAP-035`):** приложимият [signing overlay](../architecture/release-profiles.md#signing-release-profile-overlay) е избран изрично; при V1-B един end-to-end rQES поток работи с реален или qualified pre-production external-QTSP endpoint и одобрения authorization profile, а при V1-A QES adapter/feature path е доказано disabled. Нито един pilot резултат не е own-QTSP или production qualified claim. | [Release profile](../architecture/release-profiles.md#pilot-capability-matrix); [WAL-011](../requirements/wallet.md#wal-011), [WAL-012](../requirements/wallet.md#wal-012), [WAL-027](../requirements/wallet.md#wal-027), [SRV-011](../requirements/services.md#srv-011); [ACC-009](../requirements/acceptance-criteria.md#acc-009), [ACC-010](../requirements/acceptance-criteria.md#acc-010), [ACC-037](../requirements/acceptance-criteria.md#acc-037) |
 | <a id="suc-005"></a>SUC-005 | Без достъп до изгубеното устройство регистрираният holder може да се автентикира през независим канал, да приложи safety hold и да поиска terminal Wallet Unit revocation без пренасяне на wallet private keys. Multiple-unit entitlement и replacement relation са задължителни само ако conditional `CAP-005` е избран; иначе extension path-ът има зелен disabled/gate test. | [Release profile](../architecture/release-profiles.md#pilot-capability-matrix); [WAL-010](../requirements/wallet.md#wal-010), [SRV-005](../requirements/services.md#srv-005), [SRV-017](../requirements/services.md#srv-017), [SRV-029](../requirements/services.md#srv-029); [ACC-008](../requirements/acceptance-criteria.md#acc-008), [ACC-044](../requirements/acceptance-criteria.md#acc-044), [ACC-055](../requirements/acceptance-criteria.md#acc-055) |
 | <a id="suc-006"></a>SUC-006 | Credential/PID/Wallet Unit validity и revocation, както и приложимите Wallet Solution/RP registration suspension states, се проверяват по отделните им online profiles; офлайн представянето прилага документирана freshness политика. | [WAL-016](../requirements/wallet.md#wal-016), [SRV-010](../requirements/services.md#srv-010), [SRV-016](../requirements/services.md#srv-016), [SRV-020](../requirements/services.md#srv-020); [ACC-006](../requirements/acceptance-criteria.md#acc-006), [ACC-007](../requirements/acceptance-criteria.md#acc-007), [ACC-030](../requirements/acceptance-criteria.md#acc-030), [ACC-039](../requirements/acceptance-criteria.md#acc-039) |
 | <a id="suc-007"></a>SUC-007 | Няма централизирана история на представянията и няма payload/атрибути в operational logs. | [WAL-009](../requirements/wallet.md#wal-009), [WAL-013](../requirements/wallet.md#wal-013), [DAT-001](../requirements/cross-cutting.md#dat-001), [SRV-012](../requirements/services.md#srv-012); [ACC-013](../requirements/acceptance-criteria.md#acc-013), [ACC-018](../requirements/acceptance-criteria.md#acc-018), [ACC-028](../requirements/acceptance-criteria.md#acc-028) |
@@ -165,7 +172,7 @@ flowchart TB
 | RP Registration-Certificate Provider | При national mandate издава optional certificate за registered intended use и attributes. | Не заменя access certificate и не разширява registered intended use. |
 | Trust-list operator | Публикува national trust anchors и notification data. | Не одобрява еднолично application releases. |
 | Status operator | Публикува minimally linkable validity/revocation status по конкретния profile. | Не създава generic suspension state и не приема stable subject ID в public endpoint. |
-| QTSP/rQES provider | QES identification/certificate, rQSCD, SAM/HSM signing и timestamping. | Няма hidden enrollment или production signing без валиден SAD и approved testable AER-to-SAM mapping; simulator evidence не се представя като production enforcement. |
+| QTSP/rQES provider | QES identification/certificate, rQSCD, evaluated SAD/SAM signing path и timestamping; във V1-B е external boundary, а own-QTSP ownership е само future target. | Няма hidden enrollment или production signing без валиден evaluated authorization path. Legacy/project AER не заменя SAD/SAM enforcement, а simulator и V2 candidate evidence не се представят като production или qualified status. |
 | Relying Party | Заявява предварително регистрирани attributes за конкретна purpose. | Няма overasking или reuse извън declared purpose. |
 | Wallet user | Контролира activation, disclosure, pseudonyms и signature authorization. | Не делегира device-bound key чрез export. |
 | CAB / certification body | Оценява съответствието в приложимите scope и scheme. | Остава външен за implementation team. |

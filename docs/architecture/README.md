@@ -8,7 +8,8 @@
 [Capability crosswalk](capability-crosswalk.md) ·
 [Release profiles](release-profiles.md) ·
 [Component catalog](../components/README.md) ·
-[Integrations](../integrations/README.md) · [QES](qes.md) ·
+[Integrations](../integrations/README.md) · [Signing и QES](qes.md) ·
+[Own-QTSP target](qtsp.md) ·
 [Сигурност и поверителност](security-and-privacy.md) ·
 [Transparency](transparency.md)
 
@@ -51,6 +52,14 @@ flowchart LR
         Incident[SVC-INCIDENT]
     end
 
+    subgraph OwnQTSPTarget[Own-QTSP target trust domain - V2/V3 only]
+        QTSPGateway[Candidate QTSP gateway]
+        QTSPTrust[Candidate RA / CA / status / TSA]
+        QTSPCore[Candidate SAM / rQSCD / HSM]
+        QTSPGateway --> QTSPTrust
+        QTSPGateway --> QTSPCore
+    end
+
     subgraph Platform[Production control plane]
         Release["CI / release controller"]
         Runtime[OPS-PLATFORM]
@@ -70,6 +79,8 @@ flowchart LR
     Wallet --> PID
     Wallet --> Attest
     Wallet <--> Verifier
+    Wallet -. V2/V3 only .-> QTSPGateway
+    QTSPGateway -. independent result .-> Validate
     Selfcare --> WP
     Wallet --> WUS
     Catalog --> PID
@@ -97,6 +108,7 @@ flowchart LR
     External <--> RPPlane
     External <--> Assurance
     External <--> Platform
+    External <--> OwnQTSPTarget
 ```
 
 Външната кутия е декомпозирана с stable `EXT-*` IDs в
@@ -107,6 +119,13 @@ flowchart LR
 за identity-adjacent event types, изрично включени чрез conditional `CAP-050`.
 Независимият CI/release-manifest edge е core `CAP-052`/`SUP-001` и остава
 enabled дори когато всички identity event types са disabled.
+
+Own-QTSP subgraph-ът е full-target descriptive boundary, не нов stable
+component allocation. V1-A няма QES runtime dependency, а V1-B използва
+съществуващия external-QTSP adapter boundary. Candidate labels, отделните trust
+domains и qualification gates за V2/V3 са в
+[own-QTSP архитектурата](qtsp.md); controlled component/contract IDs се добавят
+само чрез отделна atomic catalog промяна.
 
 Presentation-time RP certificate validation е локална или verifier-local върху
 подписани/cacheable trust/status artefacts. Wallet не прави central per-use CA
@@ -125,6 +144,11 @@ state/data/trust, security, deployment и verification path. Тази стран
 Външните systems и authority boundaries имат отделни stable `EXT-*` IDs в
 [integration catalog](../integrations/README.md). Те описват какво проектът
 изисква на границата, без да приписват ownership върху чужда имплементация.
+
+[Own-QTSP target](qtsp.md) използва само descriptive candidate labels, докато
+accountable decomposition бъде приета в component и interface catalogs. Тези
+labels не се броят сред 38-те stable component IDs и не могат да бъдат runtime
+dependency на V1 по силата на architecture diagram.
 
 Контролираните service задължения са в [Service
 requirements](../requirements/services.md), функционалният target е в
@@ -162,7 +186,11 @@ flowchart TB
 
 - wallet secure hardware защитава device-bound keys;
 - държавните услуги имат отделни service identities, policies и audit scopes;
-- QTSP, authoritative sources и националните trust anchors са външни корени на доверие;
+- external QTSP във V1-B, authoritative sources и националните trust anchors са
+  външни корени на доверие;
+- project-operated QTSP target е отделен accountable trust domain от Wallet
+  Provider, със собствени IAM, CA/TSA/SAM/rQSCD/HSM и audit boundaries; CAB,
+  certification body и supervisory/notification functions остават външни;
 - transparency доказва точно определени събития, но не доказва сама по себе си
   законосъобразност или identity-wide completeness;
 - CAB и supervisory functions остават извън имплементационния екип.
@@ -172,7 +200,9 @@ flowchart TB
 Архитектурата определя кои компоненти комуникират; точните protocol, API,
 error, event и adapter contracts имат единствен каноничен дом в
 [Интерфейси и договори](interfaces.md). QES-specific
-authorization profile-ът е в [QES](qes.md).
+authorization profile-ът е в [Signing и QES](qes.md), а target service и
+qualification boundary за собствен доставчик е в
+[Own-QTSP target](qtsp.md).
 
 ## Целева workspace структура
 

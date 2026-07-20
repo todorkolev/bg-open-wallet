@@ -1,37 +1,111 @@
-# Квалифициран електронен подпис, seal граница и preservation
+# Електронно подписване, КЕП, seal граница и preservation
 
 [← Потоци](journeys.md) · [Архитектура](README.md) · [Wiki начало](../README.md) · [Интерфейси](interfaces.md)
 
-Тук е каноничният project profile за natural-person QES и ясно отделената
-граница към qualified seal/preservation. Визуалните user flows остават в
+Тук е каноничният architecture profile за портфейлно подписване: отделен
+device-held УЕП път, natural-person QES и ясно отделената граница към qualified
+seal/preservation. Визуалните user flows остават в
 [потоците](journeys.md#qualified-electronic-signature), а точните
 нормативни и protocol pins се управляват от
 [controlled baseline](../../baseline/conformance-profile.md).
 
-Това е target specification, не декларация, че QES е включен във всеки pilot
-release. `CAP-034`/`CAP-035` са conditional: flow-ът по-долу се изпълнява само
-при избран QES profile и одобрени Q-11/Q-18/Q-20 gates. Ако profile-ът не е
-избран, adapter, provider credentials и user entry points остават disabled и
-acceptance evidence доказва липса на qualified claim.
+Това е target specification, не декларация, че УЕП, QES или собствен QTSP са
+активни в текущия pilot. Съществуващите controlled IDs и
+[signing release-profile overlay](release-profiles.md#signing-release-profile-overlay)
+остава authoritative за scope и claims. Release
+labels по-долу описват signing-specific dependency order; те не enable-ват
+capability, не затварят Q-11/Q-18/Q-20 и не създават production или qualified
+claim.
+
+<a id="signing-release-slices"></a>
+
+## TARGET и release разрези
+
+**TARGET** е един Wallet с два type-separated signing paths:
+
+- device-held УЕП с отделен non-exportable key; target AdES/QC вариантът
+  използва QCP-n certificate от изрично одобрен qualified-certificate issuer;
+- QES с отделен qualified key в remote QSCD и wallet-originated authorization,
+  което се налага от evaluated SAM path преди signing.
+
+Keys, certificate policies, enrollment, authorization, recovery, UI labels,
+validation policies и evidence не се reuse-ват между УЕП и QES. QES request не
+fallback-ва към УЕП и УЕП result не се представя като qualified signature.
+Full target включва собствен, организационно отделен QTSP по
+[own-QTSP target архитектурата](qtsp.md), но първите release разрези не зависят
+от изграждането или qualification-а му.
+
+| Label | Signing scope | Задължителна граница и claim |
+|---|---|---|
+| **V1-A — `UEP_ONLY`** | Само device-held УЕП; всички remote-QES adapters, credentials и entry points са executable-disabled. Certificate-source sub-profile-ът е или ясно означен synthetic/non-qualified test issuer, или отделен одобрен external QTSP за QCP-n и status. | `UEP_ONLY` означава „без QES“, не непременно „без външен certificate issuer“. Без external qualified-certificate source няма AdES/QC или qualified-certificate claim. Разрезът не се представя като production EUDI Wallet, изпълняващ free-QES задължението. |
+| **V1-B — `UEP_EXTERNAL_QTSP`** | V1-A плюс QES през избран съществуващ QTSP/rQSCD зад provider-neutral boundary. | Нужни са Q-11/Q-18/Q-20, qualified status, entitlement и contractually testable evaluated SAD/SAM enforcement. Sandbox result не е production evidence. |
+| **V2 — `OWN_QTSP_CANDIDATE`** | Wallet се свързва към project-operated QTSP candidate с отделни CA/RA, status, TSA и signing domains и exact candidate SAM/rQSCD/HSM configuration. | Certification/qualification candidate; не твърди qualified production service, notification или Trusted List status. |
+| **V3 — `OWN_QTSP_PRODUCTION`** | V2 плюс получени applicable conformity, certification, qualification, notification и operational approvals. | Production activation е разрешено само за exact assessed configuration и реално активните qualified-service statuses. |
+
+V1-A е задължителният безопасен fallback на release scope-а, не fallback на
+конкретна QES transaction. Ако външен provider не покрие V1-B gate-овете,
+release-ът остава V1-A; вече започната QES операция никога не се преобразува в
+УЕП.
+
+External issuer dependency във V1-A, когато е избран AdES/QC, е ограничена до
+издаване/lifecycle на QCP-n, status и евентуален timestamp profile. Тя не дава
+на issuer-а remote signing key и не активира QES/SAM/rQSCD path. Ако такъв
+issuer не е договорен и independently validated, V1-A остава technical/pilot
+AdES със synthetic или non-qualified certificate и без AdES/QC claim.
+
+## Портфейлен УЕП (AdES; target AdES/QC)
+
+УЕП path-ът е архитектурно отделен от QES:
+
+- wallet генерира отделен ECDSA candidate key в одобреното mobile secure
+  hardware; private key е non-exportable и няма server-side recovery;
+- при AdES/QC sub-profile одобрен certificate issuer — external QTSP във V1-A
+  или own QTSP само във V3 — издава QCP-n certificate, който не съдържа QSCD
+  indication и не се представя като QCP-n-qscd;
+- exact document, ByteRange и ToBeSigned се формират и проверяват локално;
+- всяка операция изисква fresh OS-mediated user authentication;
+- success се показва само след standard signature/certificate/status/time и
+  final-document validation;
+- software-key downgrade, silent QES fallback и reuse на УЕП key като QES
+  activation key са забранени.
+
+Qualified certificate сам по себе си не превръща този path в QES. Без такъв
+certificate не се използва AdES/QC label. Article 26 mapping, device
+eligibility, certificate policy, platform-specific assurance и independent
+legal/security review остават gates преди УЕП claim. Ако документът
+по profile остава само на device, full PDF/ByteRange validation също остава на
+device; `SVC-VAL` не получава мълчаливо document upload. Всеки разрешен
+transient server-validation mode изисква отделен reviewed data/retention
+contract.
+
+## QES transaction invariant
+
+Production QES authorization се определя от exact provider/evaluated profile,
+не от project-defined token name. Wallet-ът създава еднократно,
+document-bound authorization върху DTBS/R, key/certificate, audience, purpose,
+nonce, validity, policy и permitted signature count. Provider-supported
+SAD/SCAL mapping пренася тези semantics, а SAM ги валидира непосредствено преди
+една rQSCD/HSM operation. Bearer token, OTP или application-backend JWT сам по
+себе си никога не е достатъчен.
 
 ```mermaid
 sequenceDiagram
     participant U as User
     participant W as Wallet
-    participant A as QTSP adapter
-    participant Q as QTSP / SAM / rQSCD
+    participant A as Provider-neutral boundary
+    participant Q as External or own QTSP / SAM / rQSCD
     participant V as Validation service
     U->>W: Explicit signing action
     W->>U: WYSIWYS context
     U->>W: Authorize transaction
-    W->>W: Create signed AER
-    W->>A: DTBS/R + AER
-    A->>Q: Contract-profile authorization
-    Q-->>A: Signature + receipt
-    A-->>W: Evidence package
-    W->>V: Mandatory independent final validation
-    V-->>W: Machine-readable validation report
-    alt Signature, certificate, timestamp and evidence validate
+    W->>W: Bind one-time provider-profile authorization
+    W->>A: DTBS/R + evaluated SAD inputs
+    A->>Q: Contract-profile authorization for direct SAM enforcement
+    Q-->>A: Signature + optional assurance receipt
+    A-->>W: Standard signature result + optional evidence
+    W->>V: Mandatory independent standard validation
+    V-->>W: Machine-readable signature validation report
+    alt Signature, certificate, service status and time validate
         W-->>U: Confirm successful QES
     else Any final validation check fails
         W-->>U: Failure; no QES success result
@@ -40,18 +114,29 @@ sequenceDiagram
 
 QES success не се връща към RP/user и не се записва като successful,
 докато отделният validation boundary не потвърди signature, certificate
-chain и qualified-service status, revocation/time, timestamp, format/profile и
-приложимата evidence representation, одобрена чрез [Q-20](../governance/decision-register.md#q-20). Този
-validator не е signing adapter-ът и връща доклад по
+chain и qualified-service status, revocation/time, timestamp и format/profile.
+Custom receipt, AER или project evidence не е условие за стандартната валидност
+или legal effect на signature-а и не се подава като mandatory input към
+standard validator. Optional authorization/audit evidence се проверява в
+отделен assurance result по [Q-20](../governance/decision-register.md#q-20),
+без да преобразува standard validation outcome. Този validator
+не е signing adapter-ът и връща доклад по
 [SRV-011](../requirements/services.md#srv-011); exact pass/fail outcome е
 [ACC-009](../requirements/acceptance-criteria.md#acc-009).
 
 ## Пилотен път при избран QES profile
 
-Когато QES profile-ът е избран, основният път е **remote QES чрез съществуващ
-QTSP/rQSCD**, интегриран през CSC API v2 и приложим ETSI profile. Портфейлът не
-генерира и не държи квалифицирания signing key; той осигурява user
-authentication, intent confirmation и signature activation evidence.
+При V1-A QES path-ът е disabled и има negative/gate evidence за липса на QES
+или own-QTSP/own-qualified-service claim; това не отменя отделно валидиран
+AdES/QC/QCP-n external-issuer sub-profile. Когато е избран V1-B, пътят е **remote QES чрез съществуващ
+QTSP/rQSCD**, интегриран през CSC API v2 и приложим ETSI/provider profile.
+Портфейлът не генерира и не държи квалифицирания signing key; той осигурява user
+authentication, intent confirmation и exact transaction authorization.
+
+V2/V3 запазват същия wallet-facing semantic contract, но provider boundary
+сочи към project-operated QTSP от [целевата архитектура](qtsp.md). Смяната на
+operator-а не разрешава reuse на credentials, enrollment state или
+authorization между external и own-QTSP profiles.
 
 Production EUDI Wallet за физически лица трябва да предоставя възможност за QES
 по подразбиране и безплатно. Държавата членка може да определи пропорционално
@@ -76,9 +161,10 @@ Qualified electronic seal е conditional legal-entity flow по `WAL-035` и
 и изисква отделно проверими represented legal entity, representative capacity,
 mandate, qualified-seal credential/certificate, provider/service status,
 DTBS/R-bound authorisation и independent validation. Holder QES credential/key
-никога не се reuse-ва като seal credential/key. `CTR-012` е общата typed
-transport boundary, но profile, credential role, legal effect, errors и
-evidence са разделени.
+никога не се reuse-ва като seal credential/key. Текущият `CTR-012` покрива
+typed V1-B external path през `ADP-QTSP`/`EXT-QTSP`; V2/V3 не го наследяват
+мълчаливо и изискват отделно controlled contract allocation. Във всеки path
+profile, credential role, legal effect, errors и evidence са разделени.
 
 Long-term qualified preservation е отделен conditional external service по
 `SRV-032`, `J-26` и `CTR-041`. Той започва само след успешна independent
@@ -88,8 +174,10 @@ service или общ document archive.
 
 ## Multi-QTSP модел
 
-Wallet използва capability-driven provider catalog. Не се hardcode-ва един
-доставчик. Каталогът съдържа:
+V1-B използва capability-driven provider catalog и не hardcode-ва provider в
+wallet business logic. V2/V3 регистрират own-QTSP profile през същата typed
+wallet-facing boundary, но това не превръща own-QTSP trust domain в external
+adapter или автоматичен failover target. Каталогът съдържа:
 
 - provider legal identity и trust status;
 - enrollment methods;
@@ -102,21 +190,24 @@ Wallet използва capability-driven provider catalog. Не се hardcode-�
 - pricing/entitlement category, когато е разрешено да се показва;
 - availability и incident endpoint.
 
-Ако QES е избран за pilot release-а, integration slice трябва да има един реален
-или qualified pre-production provider endpoint и втори simulator/adapter
-conformance target. Ако не е избран, зеленото evidence е disabled/gate test, а
-не фиктивна provider интеграция. Production profile изисква договорно решение
+За V1-B integration slice трябва да има един реален или qualified
+pre-production provider endpoint и втори simulator/adapter conformance target.
+Ако profile-ът не е избран, зеленото evidence е disabled/gate test, а не
+фиктивна provider интеграция. External provider failover изисква отделно
+enrollment, certificate/lifecycle и legal profile; network retry никога не
+сменя provider или key мълчаливо. Production profile изисква договорно решение
 по Q-11 и Q-18.
 
 ## Силен SCAL2 профил
 
-Device създава подписано **Authorization Evidence Record (AER)** върху:
+Production инвариантът е evaluated provider SAD/SCAL authorization, което се
+проверява от SAM, а не наличието на project-defined AER. Профилът трябва да
+обвързва най-малко:
 
 ```text
-version
-wallet_unit_id (opaque)
-activation_key_id
-qtsp_credential_id/key_id
+profile/version
+wallet or activation-key binding (opaque)
+qualified key/certificate reference
 DTBS/R hash + hash algorithm
 signature format/profile
 transaction nonce
@@ -125,32 +216,50 @@ human-readable context hash
 created_at / expires_at
 user-authentication method class
 wallet/app version and policy version
-optional device-attestation reference
+permitted signature count
+optional profile-approved device-attestation reference
 ```
 
-AER:
+Provider/evaluated authorization:
 
-- се подписва с non-exportable activation key;
+- използва profile-approved proof от non-exportable activation key;
 - е еднократно, audience-bound и краткоживеещо;
-- се проверява от wallet-side authorization adapter преди request-а за signing;
-- за production се проверява и от SAM/authorization component преди HSM signing по одобрен contract и pinned profile;
+- се проверява локално преди request-а и от SAM/authorization component преди
+  HSM signing по одобрен contract и pinned profile;
 - се hash-bind-ва към signature transaction evidence;
 - не съдържа document content или излишни personal attributes;
-- не може да бъде заменено от bearer access token.
+- не може да бъде заменено от bearer access token, backend assertion или
+  reusable session authorization.
+
+**Authorization Evidence Record (AER)** остава legacy/project evidence
+кандидат до `DEC-020`. То може да служи за synthetic fixtures, dispute/audit
+evidence или mapping experiment, но не е самостоятелен production activation
+mechanism, не замества SAD и не доказва SAM enforcement. Production profile не
+може да изисква recipient, standard validator или QTSP да разбира custom AER.
+`DEC-020` може да приеме exact standard/provider representation за отделни
+audit/interoperability цели, но custom AER никога не е activation,
+recipient-validation или signature-validity prerequisite.
 
 ## Влагане на authorization evidence
 
-Поддържат се два interop режима:
+До `DEC-020` се оценяват два legacy/evidence representation режима, без да се
+приписва production enforcement:
 
-1. **Standard-profile embedding** — AER или негов hash/reference се включва в стандартизирано/договорено signed attribute само ако профилът е пинован, валидаторите го разбират и не нарушава baseline format.
-2. **Detached evidence package** — AER, QTSP receipt, timestamp и signature hash се пакетират като подписан evidence object, който `SVC-VAL` може да верифицира независимо.
+1. **Standard-profile embedding** — authorization evidence или негов
+   hash/reference се включва само ако exact standard/provider profile е
+   пинован, независимите валидатори го разбират и baseline format не се нарушава.
+2. **Detached evidence package** — legacy AER, provider receipt, timestamp и
+   signature hash могат да се пакетират като project evidence object за audit и
+   тестове, без recipient dependency.
 
 Текущият selection/default между тези режими и enablement състоянието се
 поддържат само в [Q-20](../governance/decision-register.md#q-20). Representation не доказва provider
 enforcement; production gate-ът се поддържа само в
 [Q-18](../governance/decision-register.md#q-18), а проверимите резултати са
 [ACC-009](../requirements/acceptance-criteria.md#acc-009) и
-[ACC-010](../requirements/acceptance-criteria.md#acc-010).
+[ACC-010](../requirements/acceptance-criteria.md#acc-010). Тези IDs управляват
+evaluated authorization и optional legacy evidence; те не разрешават custom
+AER като production activation или validity path.
 
 ## Формати и validation longevity
 
@@ -175,7 +284,7 @@ material, timestamps и preservation policy; това е отделна услу
 - източник/RP;
 - ясен human-readable summary;
 - hash/identifier и размер;
-- избран QTSP и certificate;
+- signature type/legal effect и certificate issuer/QTSP, когато е приложимо;
 - signature format;
 - правно предупреждение;
 - expiry на authorization challenge.
@@ -188,11 +297,16 @@ canonical rendering или да откаже „подпис на сляпо“,
 
 | Способност | Контрол | Остатъчен риск |
 |---|---|---|
-| подпис без user authorization | AER + SAM + HSM policy + transaction evidence | compromised device/WSCD или certified component defect |
+| подпис без user authorization | evaluated wallet authorization + direct SAM enforcement + HSM policy + protected audit | compromised device/WSCD или certified component defect |
 | подмяна на DTBS/R | hash binding, audience, nonce, WYSIWYS, validator evidence | compromised rendering/device can mislead user |
-| паралелен QES certificate | QTSP governance, certificate transparency commitment, notification, audit | identity-wide detection и QTSP cooperation са външни зависимости |
-| отказ от подписване | multi-provider design, retry/idempotency, clear errors | няма offline QES; provider/legal failover may require new enrollment |
-| фалшив transaction log | QTSP receipt + project commitment + witnesses/independent evidence | collusion across trust roots remains possible |
+| паралелен QES certificate | RA/CA governance, certificate lifecycle, notification и protected audit | identity-wide detection и applicable provider cooperation остават външни зависимости |
+| отказ от подписване | bounded retry/idempotency, explicit provider state и clear errors | няма offline QES; provider/legal failover изисква отделен enrollment |
+| фалшив application result | independent standard validation и SAM/HSM audit reconciliation | collusion или compromise вътре в assessed trust boundary остава core failure |
+
+Public commitment, Merkle log или operator receipt не е условие за валидността
+на citizen signature. Ако conditional transparency profile бъде избран, той е
+отделна assurance capability и не заменя SAM enforcement, standard validation
+или QTSP audit. Release-manifest transparency остава отделен supply-chain gate.
 
 ## Допълнителни контроли
 
@@ -200,8 +314,9 @@ canonical rendering или да откаже „подпис на сляпо“,
 - risk-based step-up, но не hidden scoring без explanation;
 - optional second-channel notification без document payload, disabled освен ако
   `DEC-011` по [Q-11](../governance/decision-register.md#q-11) го enable-не;
-- per-transaction receipt export;
+- per-transaction audit/evidence export, който не е recipient validity dependency;
 - immediate QTSP credential suspension shortcut;
 - no background signing;
-- no batch signing, освен ако profile, UX и legal policy го разрешат изрично;
+- no direct admin/PKCS#11 signing и no batch signing извън exact evaluated
+  profile, UX и legal policy;
 - device integrity signals са risk input, не доказателство за user intent.

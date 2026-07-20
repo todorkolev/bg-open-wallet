@@ -38,7 +38,7 @@ flowchart TD
     ComponentSpecs --> Dossiers["Component capabilities and elements"]
     Integrations --> External["External authority and provider boundaries"]
     Architecture --> Interfaces["Contracts и journeys"]
-    Architecture --> Security["QES, security и transparency"]
+    Architecture --> Security["Signing, QTSP, security и transparency"]
     Delivery --> Assurance["Roadmap и assurance"]
     Delivery --> Packages["Work packages и operations"]
     Governance --> Decisions["Решения"]
@@ -59,10 +59,10 @@ flowchart TD
 |---|---|---|
 | `foundation/` | scope, readiness, baseline overview и речник | [Обхват и цел](foundation/README.md) |
 | `requirements/` | controlled requirement groups и acceptance criteria | [Requirements index](requirements/README.md) |
-| `architecture/` | system/capability/deployment/data views, trust boundaries, contracts, journeys, QES, security и transparency | [Архитектура](architecture/README.md) |
+| `architecture/` | system/capability/deployment/data views, trust boundaries, contracts, journeys, signing/QES, QTSP, security и transparency | [Архитектура](architecture/README.md) |
 | `components/` | канонична функционална и operational спецификация на всеки project component | [Component catalog](components/README.md) |
 | `integrations/` | външни системи, authority/trust boundaries и exit assumptions | [Integration catalog](integrations/README.md) |
-| `delivery/` | roadmap, assurance, work packages, operations и resilience | [Изпълнение и assurance](delivery/README.md) |
+| `delivery/` | roadmap, assurance, work packages, QTSP implementation plan, operations и resilience | [Изпълнение и assurance](delivery/README.md) |
 | `governance/` | decision register и risk register | [Governance index](governance/README.md) |
 | `compliance/` | source applicability, conformance status и gap assessment | [Compliance workspace](compliance/README.md) |
 | `evidence/` | traceability schema, mappings и бъдещи evidence artefacts | [Evidence workspace](evidence/README.md) |
@@ -88,16 +88,18 @@ flowchart TD
 4. [System capabilities](architecture/capabilities.md)
 5. [System-to-component capability crosswalk](architecture/capability-crosswalk.md)
 6. [Release profiles](architecture/release-profiles.md)
-7. [Component catalog](components/README.md)
-8. [Integration catalog](integrations/README.md)
-9. [Upstream reuse assessment](upstream/README.md#candidate-component-adoption-map)
-10. [Интерфейси и договори](architecture/interfaces.md)
-11. [Implementation work packages](delivery/work-packages.md)
-12. [Agent delivery automation](../automation/README.md)
-13. [Acceptance criteria](requirements/acceptance-criteria.md)
-14. [Operations и resilience](delivery/operations.md)
-15. [Compliance и traceability](compliance/README.md)
-16. [Evidence workspace](evidence/README.md)
+7. [QTSP target architecture](architecture/qtsp.md)
+8. [Component catalog](components/README.md)
+9. [Integration catalog](integrations/README.md)
+10. [Upstream reuse assessment](upstream/README.md#candidate-component-adoption-map)
+11. [Интерфейси и договори](architecture/interfaces.md)
+12. [Implementation work packages](delivery/work-packages.md)
+13. [QTSP implementation plan](delivery/qtsp-implementation-plan.md)
+14. [Agent delivery automation](../automation/README.md)
+15. [Acceptance criteria](requirements/acceptance-criteria.md)
+16. [Operations и resilience](delivery/operations.md)
+17. [Compliance и traceability](compliance/README.md)
+18. [Evidence workspace](evidence/README.md)
 
 ### За governance, legal и assurance review
 
@@ -122,13 +124,15 @@ flowchart TD
 | External authorities, providers and trust dependencies | [Integration catalog](integrations/README.md) |
 | Protocol и internal service contracts | [Интерфейси и договори](architecture/interfaces.md) |
 | User journeys и lifecycle semantics | [Потоци и жизнени цикли](architecture/journeys.md) |
-| Qualified-signature project profile | [QES](architecture/qes.md) |
+| УЕП/QES signing profile и authorization invariants | [QES и signing architecture](architecture/qes.md) |
+| QTSP ownership, trust-service boundaries и target evolution | [QTSP architecture](architecture/qtsp.md) |
 | Data, privacy, threat model и security controls | [Сигурност и поверителност](architecture/security-and-privacy.md) |
 | Public commitments, log-gating и witnesses | [Transparency](architecture/transparency.md) |
 | Operational SLO targets, pending retention schedule/domain exceptions, resilience и runbooks | [Operations](delivery/operations.md) |
 | Verification model, roadmap и evidence pack | [Изпълнение и assurance](delivery/README.md) |
 | Exact expected result за всеки `ACC-*` | [Acceptance criteria](requirements/acceptance-criteria.md) |
 | Agent ownership и delivery graph | [Implementation work packages](delivery/work-packages.md) |
+| QTSP delivery phases, gates и workstream dependencies | [QTSP implementation plan](delivery/qtsp-implementation-plan.md) |
 | Agent execution lifecycle, roles, state, recovery и qualification | [`automation/`](../automation/README.md); mutable task/run instances са само в [`backlog/`](../backlog/README.md) |
 | `Q-##` briefs и временни defaults | [Решения](governance/decision-register.md) |
 | Project risks и mitigations | [Risk register](governance/risks.md) |

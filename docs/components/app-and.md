@@ -87,9 +87,10 @@ second state machine.
 - No credential, consent, presentation-pair or identity-derived analytics.
 - Rooted/compromised-device, overlay, screen-capture, replay, downgrade and
   rollback behavior require platform-specific threat-model evidence.
-- W2W, migration, browser/combined/ZKP/payment/representation profiles,
-  optional second-channel notice and production AER remain disabled until their
-  applicable decision/profile gates close.
+- W2W, migration, browser/combined/ZKP/payment/representation profiles and
+  optional second-channel notice remain disabled until their applicable
+  decision/profile gates close. Legacy/project AER remains optional
+  evidence-only and cannot become a signing or validity dependency.
 - `OPEN`: exact Android WSCD certification/attestation matrix and compensating
   controls must be fixed by Q-04/Q-23 review.
 

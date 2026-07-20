@@ -38,6 +38,12 @@ ARCHITECTURE = ROOT / "docs/architecture/README.md"
 CAPABILITIES = ROOT / "docs/architecture/capabilities.md"
 CAPABILITY_CROSSWALK = ROOT / "docs/architecture/capability-crosswalk.md"
 RELEASE_PROFILES = ROOT / "docs/architecture/release-profiles.md"
+QES_PROFILE = ROOT / "docs/architecture/qes.md"
+QTSP_ARCHITECTURE = ROOT / "docs/architecture/qtsp.md"
+QTSP_IMPLEMENTATION_PLAN = ROOT / "docs/delivery/qtsp-implementation-plan.md"
+SIGNING_DESIGN_HISTORY = (
+    ROOT / "docs/drafts/signing-architecture-and-certification.md"
+)
 COMPONENT_INDEX = ROOT / "docs/components/README.md"
 COMPONENT_DIRECTORY = ROOT / "docs/components"
 INTEGRATION_INDEX = ROOT / "docs/integrations/README.md"
@@ -47,6 +53,23 @@ INTERFACES = ROOT / "docs/architecture/interfaces.md"
 OVERVIEW = ROOT / "docs/foundation/README.md"
 RISKS = ROOT / "docs/governance/risks.md"
 JOURNEYS = ROOT / "docs/architecture/journeys.md"
+
+SIGNING_RELEASE_PROFILES = (
+    "UEP_ONLY",
+    "UEP_EXTERNAL_QTSP",
+    "OWN_QTSP_CANDIDATE",
+    "OWN_QTSP_PRODUCTION",
+)
+QTSP_WORKSTREAMS = tuple(f"QTSP-{number:02d}" for number in range(0, 81, 10))
+QTSP_OFFICIAL_REFERENCES = (
+    "https://eur-lex.europa.eu/eli/reg/2024/1183/oj/eng",
+    "https://eur-lex.europa.eu/eli/reg_impl/2025/1567/oj/eng",
+    "https://eur-lex.europa.eu/eli/reg_impl/2025/2162/oj/eng",
+    "https://eur-lex.europa.eu/eli/reg_impl/2024/2981/oj/eng",
+    "https://eur-lex.europa.eu/eli/reg_impl/2025/1943/oj/eng",
+    "https://eur-lex.europa.eu/eli/reg_impl/2025/1945/oj/eng",
+    "https://crc.bg/bg/rubriki/560/elektronni-udostoveritelni-uslugi",
+)
 
 EXPECTED_REQUIREMENT_IDS = (
     {f"WAL-{number:03d}" for number in range(1, 36)}
@@ -3523,6 +3546,134 @@ def validate_traceability(errors: list[str]) -> None:
             )
 
 
+def validate_qtsp_release_plan(errors: list[str]) -> None:
+    """Keep the staged signing profiles and own-QTSP delivery plan aligned."""
+
+    artifacts = {
+        "QES profile": QES_PROFILE,
+        "QTSP architecture": QTSP_ARCHITECTURE,
+        "release profiles": RELEASE_PROFILES,
+        "QTSP implementation plan": QTSP_IMPLEMENTATION_PLAN,
+    }
+    texts: dict[str, str] = {}
+    for label, path in artifacts.items():
+        value = required_text(path, errors, label)
+        if value is not None:
+            texts[label] = value
+
+    for profile in SIGNING_RELEASE_PROFILES:
+        for label, path in artifacts.items():
+            artifact_text = texts.get(label)
+            if artifact_text is not None and profile not in artifact_text:
+                errors.append(f"{path.relative_to(ROOT)}: missing {profile}")
+
+    for label in ("QES profile", "QTSP architecture", "QTSP implementation plan"):
+        artifact_text = texts.get(label)
+        if (
+            artifact_text is not None
+            and "signing-release-profile-overlay" not in artifact_text
+        ):
+            errors.append(
+                f"{artifacts[label].relative_to(ROOT)}: "
+                "must defer signing scope and claims to the canonical overlay"
+            )
+
+    plan_text = texts.get("QTSP implementation plan")
+    if plan_text is not None:
+        for workstream in QTSP_WORKSTREAMS:
+            if not re.search(
+                rf"(?<![A-Z0-9-]){re.escape(workstream)}(?![A-Z0-9-])",
+                plan_text,
+            ):
+                errors.append(
+                    f"{QTSP_IMPLEMENTATION_PLAN.relative_to(ROOT)}: missing {workstream}"
+                )
+        for reference in QTSP_OFFICIAL_REFERENCES:
+            if reference not in plan_text:
+                errors.append(
+                    f"{QTSP_IMPLEMENTATION_PLAN.relative_to(ROOT)}: "
+                    f"missing official reference {reference}"
+                )
+
+    history_text = required_text(
+        SIGNING_DESIGN_HISTORY, errors, "superseded signing design history"
+    )
+    if (
+        history_text is not None
+        and "SUPERSEDED FOR ACTIVE ARCHITECTURE — DESIGN HISTORY ONLY"
+        not in history_text
+    ):
+        errors.append(
+            f"{SIGNING_DESIGN_HISTORY.relative_to(ROOT)}: "
+            "must remain explicitly superseded"
+        )
+
+    technology_text = required_text(
+        TECHNOLOGY_STACK, errors, "implementation technology stack"
+    )
+    if technology_text is not None:
+        for marker in (
+            "docs/architecture/implementation-technology-stack.md",
+            "QTSP-00",
+            "V1-A",
+            "V1-B",
+            "V2",
+            "V3",
+        ):
+            if marker not in technology_text:
+                errors.append(
+                    f"{TECHNOLOGY_STACK.relative_to(ROOT)}: "
+                    f"promotion plan is missing {marker}"
+                )
+
+    qtsp_text = texts.get("QTSP architecture")
+    if qtsp_text is not None:
+        for marker in ("A0", "A6", "G0", "G8", "4-gate-model"):
+            if marker not in qtsp_text:
+                errors.append(
+                    f"{QTSP_ARCHITECTURE.relative_to(ROOT)}: "
+                    f"gate mapping is missing {marker}"
+                )
+
+    if plan_text is not None:
+        for marker in ("V2 candidate environment", "V2 frozen assessment cut"):
+            if marker not in plan_text:
+                errors.append(
+                    f"{QTSP_IMPLEMENTATION_PLAN.relative_to(ROOT)}: "
+                    f"V2 gate semantics are missing {marker!r}"
+                )
+
+    forbidden_aer_dependencies = (
+        "AER-to-SAM",
+        "AER enforcement",
+        "production AER",
+        "transaction-bound SAD/AER",
+        "DEC-020 AER",
+        "AER evidence representation",
+    )
+    for path in markdown_files():
+        relative = path.relative_to(ROOT)
+        if relative.parts[:2] == ("docs", "drafts"):
+            continue
+        page_text = path.read_text(encoding="utf-8")
+        for phrase in forbidden_aer_dependencies:
+            if phrase in page_text:
+                errors.append(
+                    f"{relative}: legacy AER must not be a production dependency "
+                    f"({phrase!r})"
+                )
+
+    legacy_draft = "drafts/signing-architecture-and-certification.md"
+    for path in markdown_files():
+        relative = path.relative_to(ROOT)
+        if relative.parts[:2] == ("docs", "drafts"):
+            continue
+        if legacy_draft in path.read_text(encoding="utf-8"):
+            errors.append(
+                f"{relative}: canonical documentation must not depend on {legacy_draft}"
+            )
+
+
 def main() -> int:
     errors: list[str] = []
     for relative in EXPECTED_BASELINE:
@@ -3539,6 +3690,7 @@ def main() -> int:
     validate_controlled_row_anchors(errors)
     validate_text_format(errors)
     validate_document_model(errors)
+    validate_qtsp_release_plan(errors)
     validate_traceability(errors)
 
     shell_check = subprocess.run(

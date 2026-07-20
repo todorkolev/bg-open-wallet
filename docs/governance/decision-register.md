@@ -35,7 +35,7 @@ pilot release profile. P2 не премахва capability от target architect
 flowchart LR
     A[Q-01..03<br/>owner, baseline, pilot] --> B[Q-04..07<br/>device, PID and WUA profiles]
     A --> C[Q-10..12<br/>RP, QTSP, certification]
-    B --> D[Q-08, Q-09, Q-20<br/>transparency, TEE, AER]
+    B --> D[Q-08, Q-09, Q-20<br/>transparency, TEE, signing authorization]
     C --> D
     D --> E[Q-13..18, Q-21, Q-23..25<br/>lifecycle, privacy and operations]
     E --> F[Q-19, Q-22, Q-26, Q-27<br/>disabled/future profiles after the first pilot]
@@ -74,7 +74,7 @@ disabled/gate test; всяко бъдещо enablement остава блокир
 | [Q-17](#q-17) | Witnesses и measurement governance |
 | [Q-18](#q-18) | Договорен пакет към QTSP |
 | [Q-19](#q-19) | NFC подписване с българската лична карта |
-| [Q-20](#q-20) | Стандартизиран AER/SAD evidence profile |
+| [Q-20](#q-20) | Стандартизиран signature/seal authorization и evidence profile |
 | [Q-21](#q-21) | SVC-VAL validation service и ЦАИС ЕОП |
 | [Q-22](#q-22) | QEAA pilot domain |
 | [Q-23](#q-23) | iOS assurance и компенсаторни мерки |
@@ -559,11 +559,20 @@ Registration procedure, CP/CPS, role separation, sample certificates, appeal/inc
 
 ### Решение, което е нужно
 
+- кой [signing release overlay](../architecture/release-profiles.md#signing-release-profile-overlay)
+  се приема: `V1-A UEP_ONLY`, `V1-B UEP_EXTERNAL_QTSP`,
+  `V2 OWN_QTSP_CANDIDATE` или `V3 OWN_QTSP_PRODUCTION`, и кои доказателства
+  разрешават преминаване между тях;
 - кои QTSP могат да участват;
+- кои legal, product, data-controller, operational, CA/RA, TSA, status,
+  SAM/rQSCD/HSM и incident responsibilities остават при външен QTSP във V1-B
+  и кои биха били project-owned едва във V2/V3;
 - кой финансира задължителната free-QES production възможност за физически лица;
 - дали държавата членка формално въвежда пропорционална граница до непрофесионални цели и как се прилага;
 - единно или provider-specific enrollment;
-- CSC API/SCAL2/AER support;
+- CSC API/SCAL2 и exact evaluated SAD/SAM authorization support; disposition
+  на legacy/project AER като migration/evidence input, но не мълчалив
+  production-enforcement заместител;
 - certificate lifecycle при multiple wallets;
 - дали optional second-channel QES notification по WAL-015 се enable-ва и с
   какви consent, privacy, post-validation и delivery-evidence правила;
@@ -572,16 +581,23 @@ Registration procedure, CP/CPS, role separation, sample certificates, appeal/inc
 
 ### Предложена стойност по подразбиране
 
-Един QTSP за пилота, избран чрез capability/contract fit; архитектурата остава
-multi-provider. Enrollment е on-demand. Bearer-token-only signature activation
-не се приема. Free-QES entitlement се управлява извън wallet-unit броя.
-Optional second-channel QES notification остава disabled в candidate default-а.
-Pilot sandbox/pre-production integration не се представя като изпълнено
-production free-QES задължение.
+До решение default-ът е `V1-A UEP_ONLY` с доказано изключен QES path. `V1-B`
+може да бъде избран само с един външен QTSP, одобрен чрез capability/contract
+fit; архитектурата запазва provider portability. V1 не зависи от собствен
+QTSP. `V2` е бъдещ certification candidate, а `V3` изисква отделни CAB,
+certification/notification, КРС, Trusted List и operational gates. Enrollment
+е on-demand; bearer-token-only или legacy-AER-only signature activation не се
+приема. Free-QES entitlement се управлява извън wallet-unit броя. Optional
+second-channel QES notification остава disabled в candidate default-а. Pilot,
+sandbox и pre-production integration не се представят като production
+free-QES, qualified-service или own-QTSP readiness.
 
 ### Необходими доказателства
 
-Provider capability responses, sandbox access, contract draft, CP/CPS, qualification status, end-to-end AER tests, funding decision.
+Profile decision, provider/owner RACI, capability responses, sandbox access,
+contract draft, CP/CPS, exact qualified/Trusted List status, evaluated
+SAD/SAM negative and end-to-end tests, funding decision и за V2/V3 — CAB/КРС,
+TOE, certification/notification и operational-readiness evidence.
 
 ---
 
@@ -795,7 +811,11 @@ MoU/operating agreement, public keys, witness software reproducibility, equivoca
 
 ### Задължителни теми за решение
 
-- AER/SAD/SAM verification и rejection semantics;
+- приложимият release overlay и дали boundary-то е external-QTSP contract
+  (`V1-B`) или бъдещ project-operated QTSP control set (`V2`/`V3`);
+- exact evaluated SAD/SAM authorization, binding, verification и rejection
+  semantics; legacy/project AER migration disposition и доказателство, че не
+  създава bypass или false enforcement claim;
 - type-separated natural-person signature и legal-entity seal credentials,
   keys, mandate/capacity binding, certificates and legal effects;
 - transaction receipt/evidence export;
@@ -813,20 +833,27 @@ MoU/operating agreement, public keys, witness software reproducibility, equivoca
 
 ### Предложена стойност по подразбиране
 
-Без contractually testable AER-to-SAM/SAD verification, typed signature/seal
-role enforcement и evidence export provider не влиза в production profile.
+Без contractually testable evaluated SAD/SAM verification, typed
+signature/seal role enforcement и evidence export external provider не влиза
+в `V1-B`. Legacy/project AER може да остане detached migration/evidence
+artefact, но не разрешава HSM operation и не доказва SAM enforcement.
 Preservation не влиза без отделен qualified-service/trust, lawful-retention,
-renewal/validation и verifiable-export profile. Detached AER от pilot/simulator flow е
-задължително project evidence, но сам по себе си не доказва, че QTSP е enforced
-authorization-а. Production contract изисква event commitments,
+renewal/validation и verifiable-export profile. За future own-QTSP
+`V2`/`V3` същите obligations се разпределят към вътрешни accountable owners,
+certified/notified product contracts и independently reviewed operational
+controls; собствеността не ги отменя. Production contract/control set изисква
+event commitments,
 unauthorized-signature incident access и audit evidence; само pilot може да
-phase-не event integration и тогава не твърди production fulfillment.
+phase-не event integration и тогава не твърди production, qualified или
+own-QTSP fulfillment.
 
 ### Необходими доказателства
 
-Signed technical annex, conformance environment, typed signature/seal and
-preservation samples/receipts/proofs, audit and incident clauses, CP/CPS and
-qualified-service mapping.
+Signed technical annex или approved internal control allocation според
+overlay-а, conformance environment, evaluated SAD/SAM negative tests, typed
+signature/seal and preservation samples/receipts/proofs, audit and incident
+clauses, CP/CPS, exact product/configuration evidence и qualified-service/
+Trusted List mapping.
 
 ---
 
@@ -862,7 +889,7 @@ Certification report, card technical profile, QTSP statement, real-card mobile p
 
 <a id="q-20"></a>
 
-## Q-20 — Стандартизиран signature/seal AER/SAD evidence profile
+## Q-20 — Стандартизиран signature/seal authorization и evidence profile
 
 - **Приоритет:** P1
 - **Blocker:** public-verifiable signature authorization claim
@@ -873,7 +900,11 @@ Certification report, card technical profile, QTSP statement, real-card mobile p
 
 ### Решение, което е нужно
 
-- как typed signature/seal AER се мапва към ETSI SCAL2/SAD без credential-role substitution;
+- кой exact evaluated SAD/SAM или еквивалентен standard/provider profile
+  управлява signature activation без credential-role substitution;
+- как legacy/project signature/seal AER се мигрира, архивира или премахва и
+  дали остава само detached evidence, без да се представя като SAM
+  enforcement;
 - коя страна го подписва и валидира;
 - дали влиза в CAdES/XAdES/PAdES signed attributes;
 - OID/schema/version;
@@ -885,16 +916,20 @@ Certification report, card technical profile, QTSP statement, real-card mobile p
 ### Предложена стойност по подразбиране
 
 Преди `DEC-020` само WP-00 може да подготвя документация, contract/schema
-описания и isolated synthetic fixtures за detached, signed evidence package;
-feature implementation и QES enablement по default-а са забранени. Signature
-съдържа hash/reference само при договорен и interop-tested profile. Production
-sole-control claim изисква отделно contractually testable AER-to-SAM/SAD
-mapping по Q-18; detached package сам не го доказва. Не се твърди, че
-нестандартен attribute е универсално съвместим.
+описания и isolated synthetic fixtures за detached legacy AER/evidence
+package; feature implementation и QES enablement по default-а са забранени.
+Production authorization използва само exact evaluated и testable SAD/SAM
+path, одобрен за избрания provider/configuration и разпределен по Q-18.
+Detached AER не разрешава signing и сам не доказва sole control или SAM
+enforcement. Signature съдържа hash/reference само при договорен и
+interop-tested standard profile; нестандартен attribute не се представя като
+универсално съвместим.
 
 ### Необходими доказателства
 
-ETSI/QTSP/CAB review, sample signatures, multi-validator tests, evidence-dispute walkthrough.
+ETSI/QTSP/CAB review, evaluated SAD/SAM configuration and negative tests,
+legacy-AER migration decision, sample signatures, multi-validator tests и
+evidence-dispute walkthrough.
 
 ---
 

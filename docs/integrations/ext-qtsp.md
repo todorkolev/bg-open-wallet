@@ -24,7 +24,8 @@ QES and legal-entity seal credentials/keys are separate provider roles.
 
 Requires verified service-specific trust-list entries, contract/liability and
 free-QES entitlement model where applicable, CSC/SCAL/SAD and seal profiles,
-algorithms/formats/TSA, enrollment and suspension/revocation, AER enforcement,
+algorithms/formats/TSA, enrollment and suspension/revocation, direct evaluated
+SAD/SAM enforcement plus explicit optional legacy-AER evidence disposition,
 legal-entity/mandate binding, preservation policy/renewal/export, evidence,
 SLA/incident contacts and production-like conformance tenants.
 
@@ -32,7 +33,8 @@ SLA/incident contacts and production-like conformance tenants.
 
 Trust is checked at enrollment and each transaction: provider/service status,
 certificate/rQSCD qualification, typed credential role, endpoint identity,
-transaction-bound SAD/AER, represented-entity/capacity when sealing, receipt,
+transaction-bound evaluated SAD/SAM authorization, represented-entity/capacity
+when sealing, optional assurance receipt/evidence,
 timestamp and final independent signature/seal/preservation validation.
 
 ## Exchanged data

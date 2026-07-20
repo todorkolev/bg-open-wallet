@@ -312,8 +312,8 @@ Pilot release е блокиран при:
 - PII in logs/transparency entries;
 - status/revocation bypass;
 - non-idempotent issuance that can create unintended duplicates;
-- production QES signing без valid SAD или approved, contractually testable AER-to-SAM/authorization mapping;
-- QES feature flow преди `DEC-020`, без одобрената чрез Q-20 AER evidence representation или с false production sole-control claim;
+- production QES signing без exact, valid and contractually testable evaluated SAD/SCAL authorization, verified directly by SAM;
+- custom/legacy AER като activation, recipient-validation или signature-validity prerequisite, или QES flow с false production sole-control claim; `DEC-020` управлява само optional evidence disposition;
 - missing rollback/recovery test;
 - unreviewed legal/profile deviation.
 

@@ -1,22 +1,31 @@
 # Драфт: две имплементации за УЕП и КЕП
 
-> **Статус:** CONCRETE RECOMMENDATION — NOT ADOPTED
+> **Статус:** SUPERSEDED FOR ACTIVE ARCHITECTURE — DESIGN HISTORY ONLY
 >
 > **Версия:** 0.4
 >
 > **Snapshot:** 20.07.2026 г.
 >
-> **Обхват:** един production EUDI Wallet с отделни УЕП и КЕП услуги,
-> hardware-backed mobile signing, собствен QTSP, exact certified/notified
-> remote QSCD, privacy, assurance, сертификация и AI-agent execution gates
+> **Исторически обхват:** първоначална препоръка за един production EUDI
+> Wallet с отделни УЕП и КЕП услуги, собствен QTSP и remote QSCD; текущите
+> release разрези и gates вече са само в canonical страниците по-долу
 
 [← Работни драфтове](README.md)
 
-Този документ консолидира окончателната работна препоръка от проведеното
-проучване. Той избира една архитектура и не е каталог с равностойни варианти.
-Документът остава неканоничен, докато решението не бъде прието чрез DEC/ADR и
-не бъде пренесено атомарно в architecture, requirements, risks, acceptance,
-delivery, evidence и traceability artefacts.
+> [!WARNING]
+> **Неканонична и заменена за active architecture.** Тази страница пази
+> design history и не определя текущ release, ownership, qualified status или
+> production claim. Каноничните и развиващи се източници са
+> [QES и signing architecture](../architecture/qes.md),
+> [QTSP architecture](../architecture/qtsp.md) и
+> [QTSP implementation plan](../delivery/qtsp-implementation-plan.md).
+> При конфликт те и controlled governance/baseline artefacts имат предимство;
+> own-QTSP остава future gated target, не V1 dependency.
+
+Този документ пази първоначалната работна препоръка от проведеното проучване.
+Тя е заменена за active architecture от staged V1-A/V1-B/V2/V3 модела.
+Оставащите open decisions се затварят чрез DEC/ADR и controlled artefacts, не
+чрез повторно активиране на текста в този design-history файл.
 
 Това не е правно становище, Security Target, certification verdict или
 доказателство, че проектът вече предоставя УЕП, КЕП или сертифициран EUDI

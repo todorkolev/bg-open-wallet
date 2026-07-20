@@ -357,15 +357,16 @@ sequenceDiagram
     RP->>W: DTBS/R + human-readable context
     W->>U: WYSIWYS summary, QTSP и правен ефект
     U->>W: Изрично потвърждение
-    W->>W: Sign single-use, audience- and DTBS/R-bound project AER
-    W->>A: CSC request + DEC-020-approved AER evidence + pinned SAD/SCAL inputs
-    A->>A: Reject expired, replayed, altered or wrong-bound AER
+    W->>W: Create single-use, audience/key/DTBS/R-bound provider authorization
+    W->>A: CSC request + pinned evaluated SAD/SCAL inputs
+    A->>A: Reject expired, replayed, altered or wrong-bound authorization
     opt CAP-050 qes event type enabled
         A->>Log: Prepare request-correlated signing commitment
         Log-->>A: LOG_COMMITMENT_ACCEPTED
     end
-    alt Approved production contract + pinned, testable AER-to-SAM mapping
-        A->>Q: Verify mapped SAD/authorization evidence
+    alt Approved production contract + pinned direct SAD-to-SAM enforcement
+        A->>Q: Send exact evaluated authorization inputs
+        Q->>Q: SAM verifies binding before one rQSCD operation
         Q-->>A: QES + timestamp data
     else Pilot / simulator only
         A->>Q: Exercise contract/simulator authorization mapping
@@ -390,8 +391,9 @@ sequenceDiagram
     end
 ```
 
-Диаграмата е визуален flow. Единственият каноничен AER/SAD, enrollment, format
-и production-gate contract е в [QES](qes.md); точните acceptance резултати са
+Диаграмата е визуален flow. Единственият каноничен SAD/SAM authorization,
+optional legacy-evidence, enrollment, format и production-gate contract е в
+[QES](qes.md); точните acceptance резултати са
 в [ACC-009](../requirements/acceptance-criteria.md#acc-009) и
 [ACC-010](../requirements/acceptance-criteria.md#acc-010).
 

@@ -21,7 +21,9 @@
 >
 > **Извън обхват:** compliance или certification verdict, production provider,
 > procurement на HSM/QSCD/QTSP/CA, автоматично приемане на EU reference code и
-> промяна на controlled requirements
+> промяна на controlled requirements; future own-QTSP `V2`/`V3` component
+> allocation и trust-service technology architecture остават отделен G0-gated
+> delivery track
 
 ## 1. Финално предложение
 
@@ -996,11 +998,21 @@ drivers, credentials и routes отсъстват от image/config/SBOM. Ако
 не е определила профила, component-ът остава disabled — агентът не имплементира
 всички варианти превантивно.
 
-Тази 38+20 матрица приема external QTSP през `ADP-QTSP`/`EXT-QTSP`.
-[Own-QTSP draft-ът](signing-architecture-and-certification.md) не е приет и не
-се прикрива като покрит от adapter-а. Приемането му изисква отделна пълна
-QTSP/SAM/rQSCD/CA/HSM/validation/operations technology architecture,
-certification plan и canonical component expansion преди implementation.
+Тази 38+20 матрица е implementation baseline за `V1-A UEP_ONLY` и
+`V1-B UEP_EXTERNAL_QTSP`. При `V1-B` QES остава external boundary през
+`ADP-QTSP`/`EXT-QTSP`; adapter-ът не е собствен QTSP и не държи qualified
+private key. `V1-A` не активира QES или own-QTSP routes/claims; AdES/QC/QCP-n
+sub-profile има отделен exact external issuer/status dependency, а без него
+остава non-qualified/test AdES.
+
+Future `V2 OWN_QTSP_CANDIDATE` и `V3 OWN_QTSP_PRODUCTION` се управляват от
+[поетапния delivery plan](../delivery/qtsp-implementation-plan.md). Те не са
+прикрито покрити от текущите 38 project components или 20 integrations.
+`QTSP-00` G0 трябва първо да приеме applicant/service scope и описателното
+component/contract/key/data ownership allocation. Едва след това отделна
+атомична canonical промяна може да разшири catalog-ите, contracts и checker
+invariants. До G0 няма нови stable component IDs, permanent own-QTSP
+implementation paths, production credentials или qualified-service claim.
 
 ## 8. Quality, security и supply-chain gates
 
@@ -1160,6 +1172,41 @@ baseline, един review package трябва да съдържа:
 7. atomic update на applicable decisions, components, delivery, risks,
    acceptance and traceability.
 
-Technology selection-ът в този документ е завършен. До adoption package-а той
-не е разрешение AI agent да scaffold-ва production code или compliance
-твърдение.
+Technology selection-ът в този документ е завършен за описания `V1-A`/`V1-B`
+38+20 baseline. Той не избира бъдещия own-QTSP `V2`/`V3` stack и до adoption
+package-а не е разрешение AI agent да scaffold-ва production code или да прави
+compliance/qualified-service твърдение.
+
+### 12.1 Точен promotion план
+
+Целевият единствен каноничен дом е
+`docs/architecture/implementation-technology-stack.md`; този draft path не
+трябва да остане dependency на active component/delivery документация след
+adoption. Promotion-ът е една reviewable, атомична промяна със следния ред:
+
+1. `QTSP-00` G0 фиксира дали adoption cut-ът покрива само текущия V1 38+20
+   catalog или включва вече одобрено own-QTSP component expansion. Неясни
+   descriptive candidates не се добавят в матрицата.
+2. `DEC-002`/technology ADR записват scope, избраните product families,
+   rejected alternatives, authority и change policy; exact versions/digests
+   получават independently verified записи в `baseline/versions.lock`.
+3. Този файл се премества в целевия architecture path и се съкращава до
+   authoritative paved roads, allocation matrices, rejected technologies и
+   version/change policy. Component-specific hardening и deployment controls
+   се пренасят към съответните dossiers, `deployment.md`, delivery gates и
+   acceptance/evidence owners, без загуба на уникален control.
+4. `docs/architecture/README.md`, `docs/README.md`, root navigation,
+   `work-packages.md`, component dossiers и всички inbound links се пренасочват
+   към canonical path в същата промяна; редът се премахва от `drafts/README.md`.
+5. `scripts/check-docs::TECHNOLOGY_STACK` се насочва към canonical path и пази
+   exact component/integration catalog invariant за избрания adoption cut.
+6. Старият draft се премахва от active wiki tree; Git history пази rationale.
+   Merge gate са green `make verify`, независим content/security/licence review
+   и липса на canonical страница, която още твърди несъвместим technology state.
+
+Ако G0 остави own-QTSP за следващ cut, canonical V1 technology baseline изрично
+остава scoped към 38+20, а V2/V3 technology allocation се приема по-късно чрез
+отделна атомична catalog/contract/checker промяна. Ако G0 добави own-QTSP преди
+promotion-а, count-овете и всички засегнати dossiers се разширяват в същия
+adoption commit; не се публикува междинен canonical stack с прикрити QTSP
+отговорности.
