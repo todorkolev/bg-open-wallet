@@ -87,8 +87,6 @@ def check(repo: Path | str, phase: str) -> dict[str, object]:
 
     decisions = load_decisions(root)
     unresolved = unresolved_p0(decisions)
-    if unresolved:
-        blockers.append("UNRESOLVED_P0_DECISIONS")
     backlog = load_backlog(root, ref=head) if head else load_backlog(root)
     coverage_report = coverage(root, backlog) if backlog.tasks else None
     task_decision_blockers: dict[str, list[str]] = {}
@@ -98,11 +96,7 @@ def check(repo: Path | str, phase: str) -> dict[str, object]:
         blocked = list(task_blocking_decisions(task, decisions))
         if blocked:
             task_decision_blockers[task.id] = blocked
-    runnable = (
-        runnable_task_ids(backlog, decisions)
-        if backlog.tasks and not unresolved
-        else []
-    )
+    runnable = runnable_task_ids(backlog, decisions) if backlog.tasks else []
     if phase == "dispatch":
         if branch in {"main", "master"}:
             blockers.append("CAMPAIGN_BRANCH_REQUIRED")

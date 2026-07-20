@@ -320,8 +320,8 @@ source control, CI logs и generic backups.
 |---|---|---|
 | THR-01 | откраднат или malware-компрометиран телефон | WSCD/non-exportable keys, PIN/biometric rate limits, device integrity risk signals, revocation, minimal local exposure |
 | THR-02 | злонамерена или компрометирана RP | registration/access certificate, signed request, anti-overasking, selective disclosure, wallet disclosure authorization |
-| THR-03 | злонамерен PID/attestation issuer | authoritative-source provenance, log commitments, user-visible issuer, monitoring, independent audit |
-| THR-04 | злонамерен/компрометиран QTSP | device-bound authorization, SAM policy, transaction evidence, second channel, contractual audit/transparency |
+| THR-03 | злонамерен PID/attestation issuer | authoritative-source provenance, user-visible issuer/status, monitoring and independent audit; typed log commitments only if the matching `CAP-050` profile is explicitly enabled |
+| THR-04 | злонамерен/компрометиран QTSP | device-bound authorization, direct evaluated SAD/SAM enforcement, transaction evidence, independent final validation and contractual audit; second channel only if `DEC-011` enables it, and typed transparency only if the matching `CAP-050` profile is enabled |
 | THR-05 | паралелно издаване на credential/certificate | issuer controls, public commitments, notification; identity-wide detection остава ограничена до Q-08 |
 | THR-06 | supply-chain compromise | pinned dependencies, SBOM, signed provenance, reproducible verification, binary transparency |
 | THR-07 | malicious operator/insider | separation of duties, workload identity, HSM/TEE, four-eyes, immutable security audit, no support override |
@@ -352,8 +352,9 @@ SBOM, vulnerability triage, signed provenance, license report, artifact и
 deployment-manifest hashes, transparency entry, approval record и
 rollback/migration plan. Android има independently reproducible verification
 procedure. За iOS се изискват source reproducibility, dependency locks, CI
-provenance, notarization/signing evidence и binary transparency; byte-for-byte
-App Store reproducibility не се твърди.
+provenance, code-signing/provisioning evidence, App Store
+submission/review/delivery receipts и binary transparency; byte-for-byte App
+Store reproducibility не се твърди. `notarytool` не е iOS distribution gate.
 
 ## Fail-open / fail-closed матрица
 

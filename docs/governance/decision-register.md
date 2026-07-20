@@ -5,7 +5,7 @@
 > [!IMPORTANT]
 > Описаните временни defaults разрешават само `WP-00` documentation,
 > schema, contract и isolated synthetic-fixture work. Те не разрешават feature
-> implementation, integration с real identities или release claim. Петнадесет
+> implementation, integration с real identities или release claim. Четиринадесет
 > P0 въпроса все още блокират legal authority,
 > production profile или core integration. Default не е институционално решение.
 >
@@ -1179,7 +1179,7 @@ profile не активира QEAA domain. Решението за първия 
 
 ### Предложена стойност по подразбиране
 
-Не се обещава byte-for-byte App Store reproducibility. Изискват се deterministic source build where possible, locked dependencies, CI provenance, release hash transparency, signing/notarization records и independent source/build review.
+Не се обещава byte-for-byte App Store reproducibility. Изискват се deterministic source build where possible, locked dependencies, CI provenance, release hash transparency, code-signing/provisioning evidence, App Store submission/review/delivery receipts и independent source/build review; `notarytool` не е iOS distribution gate.
 
 ### Необходими доказателства
 

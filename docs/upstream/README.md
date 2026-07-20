@@ -144,6 +144,12 @@ gitlinks, lock и catalog остават задължителни, а historical
 ./scripts/upstreams verify
 ```
 
+Командите са ограничени до root каталога в `.gitmodules`. Те не изпълняват
+recursive sync/update и не материализират nested submodules от `.gitmodules`
+файлове, получени от външните repositories. Nested dependency, необходима за
+отделен review, се клонира и pin-ва самостоятелно след проверка на URL, licence
+и commit; не се добавя имплицитно към този catalog workflow.
+
 След `update` прегледайте release notes, compatibility, security и submodule
 diff. `git add upstream/eu-digital-identity-wallet` записва прегледаните commits
 като нови gitlinks. Commit на тази промяна означава, че споделената baseline

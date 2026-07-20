@@ -4,6 +4,10 @@
 repository commit-ва `.gitmodules` и gitlink commit SHA, но не upstream
 файловете.
 
+`scripts/upstreams` управлява само тези root-catalog gitlinks. Nested
+submodules, декларирани от външен repository, не се sync-ват или
+инициализират автоматично.
+
 - [Пълен каталог и инструкции](../docs/upstream/README.md)
 - [Machine-readable organization snapshot](../baseline/eu-digital-identity-wallet-repositories.json)
 - `eu-digital-identity-wallet/` — всички публични repositories на официалната

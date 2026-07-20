@@ -16,8 +16,9 @@ engineering targets, не production SLO или правно одобрени re
   а неизбраните PID/QES event types имат disabled/gate evidence;
 - поне 20 регистрирани RPs;
 - поне 2 PID credential formats;
-- 1 QTSP integration само ако `CAP-034`/`CAP-035` са избрани; иначе QES
-  adapter-ът и enrollment/signing routes остават доказано изключени.
+- поне 2 independently admitted external-QTSP integrations само ако бъдещ
+  `V1-B` избере `CAP-034`/`CAP-035`; иначе QES adapter-ът и
+  enrollment/signing routes остават доказано изключени.
 
 Това е тестова цел, не production forecast.
 

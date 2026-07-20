@@ -68,6 +68,12 @@ def check(repo: Path | str) -> dict[str, object]:
     repository_gate = _repository_gate(root)
     if not repository_gate["passed"]:
         blockers.append("REPOSITORY_VERIFICATION_FAILED")
+    head_after_gate = git_text(root, "rev-parse", "--verify", "HEAD^{commit}")
+    dirty_after_gate = bool(
+        git_text(root, "status", "--porcelain=v1", "--untracked-files=all")
+    )
+    if head_after_gate != head or dirty_after_gate:
+        blockers.append("REPOSITORY_CHANGED_DURING_VERIFICATION")
     if unfinished:
         blockers.append("UNFINISHED_TASKS")
     if open_p0:
@@ -94,7 +100,25 @@ def check(repo: Path | str) -> dict[str, object]:
             head,
             check=False,
         )
+        state_commit = run_git(
+            root,
+            "rev-list",
+            "--parents",
+            "-n",
+            "1",
+            head,
+            check=False,
+        )
         changed_after_review: set[str] = set()
+        state_commit_is_direct_child = False
+        if state_commit.returncode == 0:
+            try:
+                state_commit_is_direct_child = state_commit.stdout.decode("ascii").split() == [
+                    head,
+                    reviewed_commit,
+                ]
+            except UnicodeError:
+                pass
         if state_diff.returncode == 0:
             try:
                 changed_after_review = {
@@ -109,6 +133,7 @@ def check(repo: Path | str) -> dict[str, object]:
             or resolved.stdout.decode("ascii", errors="replace").strip() != reviewed_commit
             or ancestor.returncode
             or state_diff.returncode
+            or not state_commit_is_direct_child
             or not changed_after_review
             or changed_after_review - {campaign.path}
         ):
@@ -164,6 +189,9 @@ def check(repo: Path | str) -> dict[str, object]:
         "task_decision_blockers": task_decision_blockers,
         "coverage": report,
         "repository_verification": repository_gate,
+        "repository_unchanged_during_verification": (
+            head_after_gate == head and not dirty_after_gate
+        ),
         "blockers": sorted(set(blockers)),
         "semantic_review_required": True,
         "review_evidence_procedural_only": True,

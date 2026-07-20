@@ -83,8 +83,16 @@ scope disposition-ът се заменя с изрично human-approved реш
 | `LAW-EU-001` | `PENDING_REVIEW` | Консолидираният eIDAS текст е reading view; конкретното задължение трябва да сочи автентичния изменящ акт, без дублиран provenance. | Legal review избира точния authentic-act source за всяка клауза. |
 | `LAW-EU-011` | `PENDING_REVIEW` | Submission-ът на certified-wallet информация е Member-State duty с неразпределен institutional owner. | Q-01 role map, certification/notification process и legal reviewer. |
 | `LAW-EU-012` | `PENDING_REVIEW` | Remote-QSCD management е предимно QTSP scope и влиза в приложение през 2027 г.; provider/profile няма. | QES provider contract, actor mapping и pre-application legal review. |
+| `LAW-EU-016` | `PENDING_REVIEW` | Peer review of notified electronic-identification schemes е Member-State/Cooperation-Group scope; Bulgarian participants and project evidence hand-off are unassigned. | Q-01 role map, national-scheme process and legal/certification review. |
+| `LAW-EU-017` | `PENDING_REVIEW` | Supervisory reporting duties have not been allocated to a Bulgarian actor or mapped to project evidence. | Q-01 actor map and clause-level supervisory reporting review. |
+| `LAW-EU-018` | `PENDING_REVIEW` | Single Digital Gateway applicability to the selected wallet journeys is not assessed. | Journey-by-journey SDG legal and service-owner review. |
+| `LAW-EU-019` | `PENDING_REVIEW` | OOTS exchange and evidence-request semantics are not mapped to a selected cross-border connector. | OOTS scope decision, controller map and interoperable test profile. |
 | `LAW-EU-021` | `PENDING_REVIEW` | European Accessibility Act applicability и българската транспозиция за wallet UX не са clause-mapped. | Bulgarian transposition review, accessibility profile и `WAL-014` child mappings. |
 | `LAW-EU-022` | `PENDING_REVIEW` | NIS2 entity/actor scope и българската транспозиция не са установени за project components. | Q-01 institutional map, national-source review и scoped security controls. |
+| `LAW-EU-026` | `PENDING_REVIEW` | Web Accessibility Directive applicability to public wallet and self-care channels is not clause-mapped. | Public-sector actor/channel mapping and combined WAD/EAA accessibility review. |
+| `LAW-EU-027` | `PENDING_REVIEW` | CRA product/manufacturer/importer scope and transition dates are not mapped to wallet deliverables. | Product-role classification, vulnerability/incident process and pre-application review. |
+| `LAW-EU-028` | `PENDING_REVIEW` | Interoperable Europe governance duties may affect cross-border public-service integration but no actor is assigned. | Q-01 institutional map and interoperability-assessment review. |
+| `LAW-EU-029` | `PENDING_REVIEW` | NIS2 technical and incident requirements for trust-service actors are not mapped to the external/service boundary. | Trust-service actor classification and security/legal control mapping. |
 | `LAW-EU-030` | `PENDING_REVIEW` | Qualified-certificate/QEAA identity-verification duty зависи от бъдещ QTSP/QEAA actor scope. | QES/QEAA scope decision, provider contract и pre-application review. |
 | `LAW-EU-031` | `PENDING_REVIEW` | Не е решено дали qualified timestamp е външна QTSP dependency или project-operated service scope. | QES profile and contract map, followed by exact timestamp controls. |
 | `LAW-EU-032` | `PENDING_REVIEW` | `SVC-VAL` още не е класифициран като qualified validation service или като consumer на такава услуга. | Validator actor/service decision and qualified-service boundary review. |
@@ -92,8 +100,28 @@ scope disposition-ът се заменя с изрично human-approved реш
 | `LAW-EU-034` | `PENDING_REVIEW` | Exact qualified/advanced signature-validation policy за `SVC-VAL` не е пинована. | Validator profile decision, immutable standards set и child controls. |
 | `LAW-EU-036` | `PENDING_REVIEW` | CAB accreditation/QTSP conformity-assessment duties зависят от national scheme и TOE boundary. | Certification scheme, CAB liaison и reviewed TOE/evidence scope. |
 | `LAW-EU-037` | `PENDING_REVIEW` | General QTSP duties принадлежат на още неизбран external provider и не са contract-mapped. | QES procurement, actor allocation и testable contractual controls. |
+| `LAW-EU-041` | `PENDING_REVIEW` | The 2026 public-sector signature/seal recognition formats, 2027 application and 2028 Annex II artefact-creation cutoff are not reconciled with the older wallet-signing Annex IV profile. | QES/validator format matrix, transition plan and exact conformance tests. |
+| `LAW-EU-042` | `PENDING_REVIEW` | Non-qualified trust-service risk-management duties may apply to `SVC-ATTEST`, but its legal service classification is open. | Q-01/QTSP boundary decision and legal/security actor review. |
 | `GUIDE-EU-003` | `PENDING_REVIEW` | Functional-conformance material е test guidance, а exact suite/release още не е одобрен. | Pin approved test artefacts, then add bounded `TEST-GUIDANCE` rows. |
+| `GUIDE-EU-005` | `PENDING_REVIEW` | The 2026 age-verification Recommendation and blueprint are non-binding guidance and the national/EUDI profile is not selected. | Age-use-case decision, immutable blueprint pin and privacy/interoperability assessment. |
 | `BG-DRAFT-001` | `PENDING_REVIEW` | Consultation draft-ът няма сила на `BG-LAW` и не може да поддържа production claim. | Q-01 legal review; replace with an official State Gazette source after verified promulgation or cite only as an explicit open assumption. |
+
+The separately registered standards in `versions.lock` use their exact
+lowercase IDs, which are not legal-source IDs. Until a `STANDARD` trace row is
+approved, their dispositions are controlled here rather than silently treated
+as selected production profiles.
+
+| Standard ID | Disposition | Защо още няма trace row | Следващ контролиран gate |
+|---|---|---|---|
+| `iso-18013-5` | `PENDING_REVIEW` | The incorporated ISO edition is registered, but the artefact checksum, licence/access evidence and selected protocol options are missing. | Acquire and hash the controlled edition; approve mdoc/proximity profile and tests. |
+| `iso-18013-7` | `PENDING_REVIEW` | The incorporated ISO TS edition is registered without a controlled local artefact or remote-flow profile. | Acquire/hash the edition and approve the remote mdoc option set and tests. |
+| `w3c-vcdm-1.1` | `PENDING_REVIEW` | The incorporated W3C Recommendation has no clause-level representation/proof mapping. | Pin the immutable Recommendation and map the selected representation and proof profile. |
+| `csc-api` | `PENDING_REVIEW` | CSC API 2.0 is registered but no provider-specific/evaluated SAD–SAM profile is approved. | QTSP selection, immutable API artefact and contractual conformance suite. |
+| `webauthn-2` | `PENDING_REVIEW` | The incorporated WebAuthn edition has no approved RP-pseudonym option or cross-RP privacy test. | Pin clauses, derivation/registration profile and negative linkability tests. |
+| `openid4vci` | `PENDING_REVIEW` | Exact edition and EUDI option set are still unspecified guidance candidates. | Select an ARF/RI-compatible immutable edition and issuance conformance profile. |
+| `openid4vp` | `PENDING_REVIEW` | Exact edition, DCQL and client-identification options are not pinned. | Select an immutable edition and presentation/request-validation profile. |
+| `openid4vc-haip` | `PENDING_REVIEW` | HAIP edition and applicability to the selected credential formats are open. | Compatibility review and explicit high-assurance profile decision. |
+| `ietf-sd-jwt-vc` | `PENDING_REVIEW` | The IETF revision and its relationship to the legally named VCDM representation are unresolved. | Pin an immutable RFC/draft only after source-of-norm and interoperability review. |
 
 ## Статуси
 

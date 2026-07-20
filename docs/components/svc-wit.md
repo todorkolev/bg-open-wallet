@@ -4,7 +4,7 @@
 
 | Field | Value |
 |---|---|
-| Kind / ownership | independent transparency witness / organizationally separate operator |
+| Kind / ownership | candidate transparency witness / independent organizational operator and hosting boundary pending Q-17/Q-25 |
 | Target path / work package | `services/witness-service/` / `WP-90` |
 | Specification status | `DRAFT` |
 | Governing decisions | `Q-17`, `Q-25`; `Q-08`/`Q-14` additionally for identity-adjacent event types |

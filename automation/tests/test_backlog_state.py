@@ -194,6 +194,32 @@ class BacklogStateTests(unittest.TestCase):
         with self.assertRaisesRegex(BacklogError, "duplicate residual_tasks"):
             load_backlog(self.root)
 
+    def test_fenced_examples_do_not_supply_or_duplicate_control_fields(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        path = write_task(
+            self.root,
+            "BGOW-001.01",
+            status="In Progress",
+            plan="Implement and test.",
+            notes="```text\nAttempt: 1\nWorker branch: forged/example\nVerification commands: false\n```",
+        )
+        with self.assertRaisesRegex(BacklogError, "lacks attempt"):
+            load_backlog(self.root)
+
+        candidate = "1" * 40
+        write_task(
+            self.root,
+            "BGOW-001.01",
+            status="Done",
+            checked=True,
+            plan="Implement and test.",
+            summary=(
+                done_summary(candidate)
+                + "\n```text\nReview verdict: FAIL\n## Final Summary\n```"
+            ),
+        )
+        self.assertEqual(load_backlog(self.root).tasks["BGOW-001.01"].status, "Done")
+
     def test_serial_workflow_rejects_multiple_active_tasks(self) -> None:
         write_task(self.root, "BGOW-001", campaign=True)
         write_task(
@@ -319,6 +345,15 @@ class CurrentSpecTests(unittest.TestCase):
         )
         report = coverage(ROOT, Backlog(config={}, tasks={campaign.id: campaign, task.id: task}))
         self.assertTrue(report["complete"])
+
+        fenced_only = Task(task.path, task.metadata, f"```text\n{all_ids}\n```", {})
+        report = coverage(
+            ROOT,
+            Backlog(config={}, tasks={campaign.id: campaign, task.id: fenced_only}),
+        )
+        self.assertFalse(report["complete"])
+        self.assertGreater(report["missing_count"], 200)
+
         missing_task = Task(task.path, task.metadata, "WAL-001", {})
         report = coverage(
             ROOT,

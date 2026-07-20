@@ -35,6 +35,8 @@ owner: PENDING
 | Unlinkability and observability | Cross-session/RP/collusion analysis, issuer/provider unobservability, privacy-preserving status and payload-free network evidence | `PENDING` |
 | Telemetry and privacy statistics | Log/metric/trace/crash allowlists, tracker/SDK and egress evidence, aggregation/small-cell/query controls and approved privacy-statistics purpose | `PENDING` |
 | Terminal and communications privacy | `LAW-EU-025`/`LAW-BG-001`–`LAW-BG-003` currentness plus exact information-society/electronic-communications actor, terminal storage/access, traffic/location metadata, notification and consent-or-necessity scope | `PENDING` |
+| Accessibility scope | Combined `LAW-EU-021`/`LAW-EU-026` and Bulgarian-transposition mapping by public/private actor and mobile/web/self-care channel, with EN 301 549/WCAG profile and exercised assistive-technology evidence | `PENDING` |
+| Cyber-product and trust-service scope | Actor/product classification for `LAW-EU-022`, `LAW-EU-027`, `LAW-EU-029` and `LAW-EU-042`, including vulnerability handling, incident clocks and allocation between project services and external trust providers | `PENDING` |
 | Rights and breach operation | Exercised erasure/report flows plus separate GDPR Articles 33–34 and Regulation 2025/847 decision clocks and recipient evidence | `PENDING` |
 | Certification profile | National scheme, CAB scope, target of evaluation and evidence format | `PENDING` |
 
@@ -77,6 +79,7 @@ owner: PENDING
 | Remote signing API | Cloud Signature Consortium API v2.0, 20.04.2023 | `LAW-EU-004`, Annex IV | Candidate QTSP adapter baseline; exact provider profile is pending | `NOT_ASSESSED` |
 | Pseudonym generation | WebAuthn Level 2, W3C Recommendation 08.04.2021 | `LAW-EU-004`, Annex V | RP-specific pseudonym conformance tests required | `NOT_ASSESSED` |
 | Remote onboarding reference | ETSI TS 119 461 V2.1.1 (2025-02), selected clauses and adaptations | `LAW-EU-014`, Annex | Only the route described by Regulation 2026/798; actor/evidence mapping pending | `NOT_ASSESSED` |
+| Public-sector recognition of signatures/seals | XAdES 1.3.1, CAdES 1.3.1, PAdES 1.2.1, JAdES 1.2.1 adaptation and ASiC containers as specified in Annex I | `LAW-EU-041`, Articles 1 and 3; Annexes I–II | Regulation in force 23.02.2026; Annex I recognition under Articles 1(1)/3(1) applies from 23.02.2027, while Articles 1(2)/3(2) preserve recognition of Annex II legacy-format artefacts created before the 23.02.2028 cutoff. Reconciliation with `LAW-EU-004` Annex IV and validator/QTSP output profiles is mandatory before selection. | `NOT_ASSESSED` |
 
 ## Protocol candidates requiring approval
 
@@ -89,8 +92,9 @@ owner: PENDING
 | SD-JWT VC | Exact IETF revision/profile | `OFFICIAL_GUIDANCE` candidate | `PENDING` | no | Must document its relation to the W3C VCDM 1.1 format named by `LAW-EU-004` |
 | Proximity presentation | ISO/IEC 18013-5:2021 profile | `STANDARD_INCORPORATED_BY_LAW` | `PENDING` | no | Reader auth, device engagement, transport and negative cases not assessed |
 | Remote mdoc presentation | ISO/IEC TS 18013-7:2024 profile | `STANDARD_INCORPORATED_BY_LAW` | `PENDING` | no | Exact flow and RI support not assessed |
-| Wallet-to-wallet | Current EUDI TS plus ISO/IEC 18013-5 constraints | `OFFICIAL_GUIDANCE` candidate | `PENDING` | no | Pin accepted EUDI technical specification; do not infer from a moving `main` |
+| Wallet-to-wallet | Current EUDI TS plus ISO/IEC 18013-5 constraints | `OFFICIAL_GUIDANCE` candidate | disabled | no | Pin accepted EUDI technical specification; do not infer from a moving `main` |
 | RP registration API/certificates | Regulation 2025/848 plus accepted EUDI TS | `EU_IMPLEMENTING_REGULATION` + `OFFICIAL_GUIDANCE_CANDIDATE` | `PENDING` | no | Separate access certificate and optional registration certificate profiles |
+| Cross-border once-only evidence | SDG/OOTS Regulations 2018/1724 and 2022/1463 plus selected connector profile | `EU_REGULATION` + `EU_IMPLEMENTING_REGULATION` | `PENDING` | no | Actor, evidence request, preview, consent/choice, source connector and wallet-role boundaries are not assessed |
 | Status/trust | Exact EUDI/ETSI status and trust-list profiles | `PENDING` | `PENDING` | no | Exact sources, schemes, endpoints, observer model, issuer/provider visibility, privacy properties and freshness bounds are unresolved |
 | rQES | CSC 2.0 plus QTSP-specific profile | `STANDARD_INCORPORATED_BY_LAW` + `PENDING` QTSP contract profile | `PENDING` | no | QTSP, certificate, evaluated SAD/SCAL authorization with direct SAM enforcement and free-QES entitlement decisions pending; legacy/project AER disposition is optional evidence and never production enforcement |
 
@@ -128,11 +132,14 @@ defaults.
 
 ## Capability gates
 
-`pilot_state` is intentionally conservative. `disabled` тук означава без
-feature implementation/enablement извън `WP-00` fixtures и без claim/release;
+Тази таблица е non-canonical summary; release truth остава в
+[`docs/architecture/release-profiles.md`](../docs/architecture/release-profiles.md).
+`Candidate/pilot design state` показва дали изобщо има допустима design работа,
+а не активира release feature. `disabled` означава без feature
+implementation/enablement извън `WP-00` fixtures и без claim/release;
 underlying legal obligation не изчезва.
 
-| Capability | Pilot state | Release state | Blocker |
+| Capability | Candidate/pilot design state | Release state | Blocker |
 |---|---|---|---|
 | PID issuance/activation/revocation | `PENDING` | disabled | Approved PID Rulebook pin, national provider, LoA-high evidence, orthogonal activation/unit-state mapping and lifecycle tests |
 | Remote presentation | `PENDING` | disabled | Exact OpenID profile, RP authentication and transaction-log mapping |
@@ -147,7 +154,8 @@ underlying legal obligation не изчезва.
 | QEAA/public-source EAA | disabled | disabled | Explicit future release-profile decision and Regulation 2025/1569 mapping; not selected for the first pilot |
 | WUA/WIA and device attestation | `PENDING` | disabled | Q-04 device matrix, LoA-High-certified WSCA/WSCD evidence, independent recovery authentication, per-keystore KA coverage, current ARF structure and certification boundary |
 | Zero-knowledge proofs | disabled | disabled | Accepted normative profile, privacy/security analysis and interoperability tests |
-| Transparency engine | research only | disabled | Project policy and privacy model; not a substitute for legal wallet logs or issuer status |
+| Identity-transaction transparency (`CAP-050`) | research only | disabled | Q-08/Q-14/Q-17, DPIA, hiding/batching, retention and independent membership/linkability/observer tests; never substitutes for legal wallet logs or issuer status |
+| Binary release transparency (`CAP-052`) | `PENDING` evidence implementation | enabled in active profile, claim still gated | Reproducible build, SBOM/provenance, exact-manifest inclusion/checkpoint, witness and supply-chain-response evidence |
 
 ## Approval record
 

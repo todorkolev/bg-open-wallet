@@ -51,8 +51,8 @@ activation control plane.
 
 | Област | Избран baseline |
 |---|---|
-| Android wallet | fork на EUDI Android wallet; Kotlin 2.4.0, Jetpack Compose, AGP 9.2.1, Gradle 9.5.0, Temurin JDK 21 build/JVM 17 bytecode, compile/target SDK 37 и minSdk 29 |
-| iOS wallet | fork на EUDI iOS wallet; Swift 6 language mode, Swift Package tools 6.2, Xcode 26.4 stable, iOS 17 app и iOS 26.2 ID-provider extension |
+| Android wallet | fork на EUDI Android wallet; Kotlin 2.4.0, Jetpack Compose, AGP 9.2.1, Gradle 9.5.0, Temurin JDK 21 build/JVM 17 bytecode, compile/target SDK 37 и candidate build constraint minSdk 29; supported-user/device floor remains blocked by Q-04 and may revise this constraint |
+| iOS wallet | fork на EUDI iOS wallet; Swift 6 language mode, Swift Package tools 6.2, Xcode 26.4 stable, candidate build constraints iOS 17 app и iOS 26.2 ID-provider extension; supported-user/device floor remains blocked by Q-04 and may revise these constraints |
 | Web | React 19, TypeScript 6.0 strict, Node.js 24 LTS build-only, npm 11, Vite 8, React Router 7, TanStack Query 5, React Hook Form, Zod, i18next, Tailwind CSS 4 и Headless UI 2 |
 | Backend | Eclipse Temurin JDK/JRE 25, Kotlin 2.4, Gradle Kotlin DSL, Spring Boot 4.1 WebFlux/Security, Kotlin coroutines и R2DBC |
 | Един backend server exception | Ktor 3.5.1 server остава само във fork-а на EUDI Wallet Provider; pinned Ktor client остава inherited в избраните EU mobile/backend forks, но не е default за нов код |

@@ -89,6 +89,27 @@ def _changed_paths(repo: Path, base: str, candidate: str) -> list[str]:
     return sorted(set(paths))
 
 
+def _unsafe_candidate_modes(
+    repo: Path, base: str, candidate: str, paths: list[str]
+) -> list[tuple[str, str]]:
+    """Return changed paths that are or become symlinks, gitlinks, or special entries."""
+
+    literal_paths = [f":(top,literal){path}" for path in paths]
+    unsafe: set[tuple[str, str]] = set()
+    for tree in (base, candidate):
+        raw = _git(repo, "ls-tree", "-z", tree, "--", *literal_paths)
+        for entry in (item for item in raw.split(b"\0") if item):
+            try:
+                metadata, encoded_path = entry.split(b"\t", 1)
+                mode = metadata.split(b" ", 1)[0].decode("ascii")
+                path = encoded_path.decode("utf-8")
+            except (ValueError, UnicodeError) as exc:
+                raise BacklogError("candidate tree has malformed or non-UTF-8 entries") from exc
+            if mode not in {"100644", "100755"}:
+                unsafe.add((path, mode))
+    return sorted(unsafe)
+
+
 def verify(
     repo: Path | str,
     task_id: str,
@@ -111,9 +132,20 @@ def verify(
         raise BacklogError("campaign HEAD changed after the task checkpoint; candidate is stale")
     if _git(root, "status", "--porcelain=v1", "--untracked-files=all"):
         raise BacklogError("candidate verification requires a clean campaign worktree")
+    if candidate == base:
+        raise BacklogError("candidate has no changes")
     ancestor = run_git(root, "merge-base", "--is-ancestor", base, candidate, check=False)
     if ancestor.returncode != 0:
         raise BacklogError("candidate is not a descendant of the assigned base")
+    parents = _git(root, "rev-list", "--parents", "-n", "1", candidate).decode().split()
+    if len(parents) != 2:
+        raise BacklogError(
+            "candidate must contain exactly one non-merge commit after the assigned base"
+        )
+    if parents != [candidate, base]:
+        raise BacklogError(
+            "candidate must contain exactly one non-merge commit directly after the assigned base"
+        )
     backlog = load_backlog(root, ref=base)
     task = backlog.tasks.get(task_id)
     if task is None:
@@ -129,6 +161,13 @@ def verify(
     paths = _changed_paths(root, base, candidate)
     if not paths:
         raise BacklogError("candidate has no changes")
+    unsafe_modes = _unsafe_candidate_modes(root, base, candidate, paths)
+    if unsafe_modes:
+        rendered = ", ".join(f"{path} ({mode})" for path, mode in unsafe_modes)
+        raise BacklogError(
+            "candidate changes unsupported Git object modes; "
+            f"symlinks and gitlinks require a separate controlled workflow: {rendered}"
+        )
     forbidden = sorted(
         path
         for path in paths
@@ -154,6 +193,7 @@ def verify(
         "task_file": task.path,
         "base": base,
         "candidate": candidate,
+        "candidate_commit_count": 1,
         "attempt": attempt,
         "changed_paths": paths,
         "allowed_paths": list(task.modified_files),

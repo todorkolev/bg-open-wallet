@@ -66,6 +66,65 @@ def validate_done_history(root: Path, backlog: Backlog, head: str) -> list[str]:
             continue
         if replay["attempt"] != final_attempt:
             errors.append(f"{task.path}: final attempt does not match assigned-base attempt")
+        state_log = run_git(
+            root,
+            "log",
+            "--format=%H",
+            "--max-count=1",
+            head,
+            "--",
+            f":(top,literal){task.path}",
+            check=False,
+        )
+        try:
+            state_commit = state_log.stdout.decode("ascii").strip()
+        except UnicodeError:
+            state_commit = ""
+        if state_log.returncode or not state_commit:
+            errors.append(f"{task.path}: Done state commit is missing from HEAD")
+        else:
+            parent_line = run_git(
+                root,
+                "rev-list",
+                "--parents",
+                "-n",
+                "1",
+                state_commit,
+                check=False,
+            )
+            try:
+                state_history = parent_line.stdout.decode("ascii").split()
+            except UnicodeError:
+                state_history = []
+            if parent_line.returncode or state_history != [state_commit, candidate]:
+                errors.append(
+                    f"{task.path}: Done state must be one non-merge commit directly on candidate"
+                )
+            state_diff = run_git(
+                root,
+                "diff-tree",
+                "--root",
+                "--no-commit-id",
+                "--name-only",
+                "-r",
+                "-z",
+                state_commit,
+                check=False,
+            )
+            changed_paths: set[str] = set()
+            if state_diff.returncode == 0:
+                try:
+                    changed_paths = {
+                        item.decode("utf-8")
+                        for item in state_diff.stdout.split(b"\0")
+                        if item
+                    }
+                except UnicodeError:
+                    pass
+            if state_diff.returncode or changed_paths != {task.path}:
+                errors.append(
+                    f"{task.path}: Done state commit must change only the task file"
+                )
         ancestor = run_git(
             root, "merge-base", "--is-ancestor", candidate, head, check=False
         )

@@ -26,6 +26,7 @@ flowchart TD
     Home --> Compliance["compliance/"]
     Home --> Evidence["evidence/"]
     Home --> Upstream["upstream/"]
+    Home --> Audits["audits/"]
 
     Foundation --> Scope["Обхват и readiness"]
     Foundation --> Baseline["Baseline overview"]
@@ -47,6 +48,7 @@ flowchart TD
     Compliance --> Gap["Applicability и gaps"]
     Evidence --> Trace["Traceability и evidence"]
     Upstream --> Catalog["Linked EU and member-state repositories"]
+    Audits --> AuditRecord["Dated non-canonical audit records"]
 
     Sources["../baseline/ — pinned sources"] --> Baseline
     Sources --> Compliance
@@ -68,6 +70,7 @@ flowchart TD
 | `compliance/` | source applicability, conformance status и gap assessment | [Compliance workspace](compliance/README.md) |
 | `evidence/` | traceability schema, mappings и бъдещи evidence artefacts | [Evidence workspace](evidence/README.md) |
 | `upstream/` | catalog, pins и update workflow за linked EU и member-state repositories | [Upstream repositories](upstream/README.md) |
+| `audits/` | dated point-in-time audit reports; findings link back to canonical homes | [Audit records](audits/README.md) |
 | `drafts/` | неканонични проучвания и предложения преди формално решение | [Работни драфтове](drafts/README.md) |
 
 ## Препоръчани маршрути
@@ -113,6 +116,7 @@ flowchart TD
 5. [Risk register](governance/risks.md)
 6. [Compliance gap assessment](compliance/gap-assessment.md)
 7. [Traceability и evidence](evidence/README.md)
+8. [Latest repository audit](audits/repository-audit-2026-07-20.md)
 
 ## Канонични страници
 

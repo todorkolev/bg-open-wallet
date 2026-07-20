@@ -17,9 +17,10 @@ approval. Never delegate campaign ownership or create a supervisor service.
 2. Run `git status -sb`, `automation/bin/swarm status` and
    `automation/bin/swarm preflight --phase plan`. Create a dedicated campaign
    branch/worktree before task state. This repository preflight does not inspect
-   provider access or the external environment. If it finds unresolved P0
-   decisions, invalid repository state or contradictory requirements,
-   record/report `BLOCKED`; never invent a value.
+   provider access or the external environment. Record unresolved P0 decisions
+   as planning inputs; they block only tasks that declare them in `Blocking
+   decisions:`. If preflight finds invalid repository state or contradictory
+   requirements, record/report `BLOCKED`; never invent a value.
 3. Separately measure the intended Codex/Claude invocation, required product
    toolchains, credentials, disk/resources and external test systems. Record an
    exact `BLOCKED` result when a required fact is unavailable; never turn a
@@ -65,7 +66,8 @@ approval. Never delegate campaign ownership or create a supervisor service.
    give it the exact task at `A`, base `A` and allowed paths. For a task labelled
    `controlled-change`, the main manager creates `C` in an isolated worktree;
    this is required control-path work, not delegated campaign ownership. In
-   either mode `C` must descend from `A`. Keep the campaign branch and `HEAD`
+   either mode `C` must be exactly one non-merge commit whose parent is `A`.
+   Keep the campaign branch and `HEAD`
    exactly at `A`; do not mutate Backlog.md while implementation or review runs.
    A controlled candidate may never change `backlog/tasks/` or
    `backlog/milestones/`.
@@ -85,9 +87,10 @@ approval. Never delegate campaign ownership or create a supervisor service.
    and DoD, set `Done`, and write exactly one each of `Attempt: N`, `Assigned
    base: A`, `Candidate commit: C`, `Reviewed candidate: C`, `Review verdict:
    PASS`, `Verification result: PASS` and `Integration commit: C` in Final
-   Summary. Commit that evidence-bearing state change. If a task is blocked,
-   record it and continue other eligible work serially. Do not ask the user to
-   make normal execution choices.
+   Summary. Commit that evidence-bearing state change as exactly one non-merge
+   commit directly on `C` which changes only the assigned task file. If a task
+   is blocked, record it and continue other eligible work serially. Do not ask
+   the user to make normal execution choices.
 
 Before dispatching any outstanding task, ensure its referenced docs still match
 the current campaign branch. If canonical docs changed, stop that dispatch,

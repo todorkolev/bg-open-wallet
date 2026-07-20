@@ -4,7 +4,7 @@
 
 | Field | Value |
 |---|---|
-| Kind / ownership | trust artefact validation/publication service / national-project role |
+| Kind / ownership | candidate trust artefact validation/publication service / national role and consumer-versus-publisher boundary pending Q-01/Q-12 |
 | Target path / work package | `services/trust-publication/` / `WP-60` |
 | Specification status | `DRAFT` |
 | Governing decisions | `Q-01`, `Q-02`, `Q-12`, `Q-14`, `Q-17` |

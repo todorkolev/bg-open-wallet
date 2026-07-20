@@ -84,6 +84,34 @@ class BacklogError(ValueError):
     """The committed task ledger cannot be interpreted safely."""
 
 
+def _mask_fenced_code(text: str) -> str:
+    """Preserve offsets while hiding CommonMark fenced-code contents."""
+
+    masked: list[str] = []
+    fence_character: str | None = None
+    fence_length = 0
+    for line in text.splitlines(keepends=True):
+        content = line.rstrip("\r\n")
+        ending = line[len(content) :]
+        if fence_character is None:
+            opening = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", content)
+            if opening is None:
+                masked.append(line)
+                continue
+            fence_character = opening.group(1)[0]
+            fence_length = len(opening.group(1))
+        else:
+            closing = re.fullmatch(
+                rf" {{0,3}}{re.escape(fence_character)}{{{fence_length},}}[ \t]*",
+                content,
+            )
+            if closing is not None:
+                fence_character = None
+                fence_length = 0
+        masked.append(" " * len(content) + ending)
+    return "".join(masked)
+
+
 class StrictLoader(yaml.SafeLoader):
     """Safe YAML loader that rejects duplicate mapping keys."""
 
@@ -140,7 +168,7 @@ class Task:
         return "controlled-change" in self.labels
 
     def section(self, name: str) -> str:
-        return self.sections.get(name.casefold(), "")
+        return _mask_fenced_code(self.sections.get(name.casefold(), "")).strip()
 
 
 @dataclass(frozen=True)
@@ -175,7 +203,8 @@ def _split_front_matter(text: str, label: str) -> tuple[dict[str, Any], str]:
 
 
 def _sections(body: str, label: str) -> dict[str, str]:
-    headings = list(re.finditer(r"^##\s+(.+?)\s*$", body, re.MULTILINE))
+    visible_body = _mask_fenced_code(body)
+    headings = list(re.finditer(r"^##\s+(.+?)\s*$", visible_body, re.MULTILINE))
     result: dict[str, str] = {}
     for index, match in enumerate(headings):
         end = headings[index + 1].start() if index + 1 < len(headings) else len(body)
@@ -583,4 +612,4 @@ def task_text(task: Task) -> str:
     """Return the searchable planning contract used by coverage checks."""
 
     references = "\n".join(task.metadata.get("references", []))
-    return f"{task.metadata['title']}\n{references}\n{task.body}"
+    return f"{task.metadata['title']}\n{references}\n{_mask_fenced_code(task.body)}"

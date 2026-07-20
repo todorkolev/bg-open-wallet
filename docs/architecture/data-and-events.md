@@ -104,9 +104,12 @@ Logical store classes are:
 - immutable digest-addressed evidence/object store;
 - isolated encrypted backup vault.
 
-Exact database, queue and storage products are deployment decisions. A managed
-product does not change aggregate ownership or create permission for provider
-access to wallet content.
+Database, queue and storage product families are selected in the
+[implementation technology baseline](implementation-technology-stack.md).
+Exact provider/SKU, physical topology, capacity, patch/digest locks and
+deployment profile remain controlled deployment decisions. A managed product
+does not change aggregate ownership or create permission for provider access
+to wallet content.
 
 ## Event topology
 

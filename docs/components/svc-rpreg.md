@@ -4,7 +4,7 @@
 
 | Field | Value |
 |---|---|
-| Kind / ownership | registry service / authorized registrar operator |
+| Kind / ownership | candidate registry service / registrar operator role pending Q-01/Q-10 authorization |
 | Target path / work package | `services/rp-registry/` / `WP-50` |
 | Specification status | `DRAFT` |
 | Governing decisions | `Q-01`, `Q-10`, `Q-14`, `Q-16`, `Q-25` |

@@ -123,4 +123,6 @@ URL и пинован commit за всяко upstream repository, не него�
 
 Обновяването премества локалните submodule checkouts. След преглед `git add`
 записва новите gitlink пинове; те се commit-ват само когато е желана нова
-споделена baseline версия.
+споделена baseline версия. Командите управляват само gitlink-овете от root
+каталога и умишлено не инициализират nested submodules, декларирани от външните
+repositories.

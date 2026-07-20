@@ -15,9 +15,9 @@ usage() {
 Usage: ./scripts/upstreams <command>
 
 Commands:
-  init       Initialize all upstream submodules at the pinned commits.
-  update     Fetch each configured branch and advance all local checkouts.
-  status     Show all upstream submodule and superproject gitlink changes.
+  init       Initialize root-catalog upstream submodules at the pinned commits.
+  update     Fetch configured branches and advance root-catalog checkouts.
+  status     Show root-catalog submodule and superproject gitlink changes.
   verify     Validate EU catalog entries and every configured upstream gitlink.
   add-all    Maintainer command: add missing repositories from the official EU catalog.
 
@@ -47,35 +47,34 @@ registered_path() {
     | awk -v wanted="$wanted" '$2 == wanted { found=1 } END { exit !found }'
 }
 
+# Third-party .gitmodules files are not part of the reviewed root catalog.
+# Keep automated materialization at the superproject boundary.
 command_init() {
   validate_jobs
-  git -C "$repo_root" submodule sync --recursive
-  GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" submodule update \
-    --init --recursive --depth 1 --jobs "$jobs"
+  git -C "$repo_root" -c submodule.recurse=false \
+    submodule sync -- "$upstream_path"
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" \
+    -c submodule.recurse=false -c fetch.recurseSubmodules=false \
+    submodule update --init --depth 1 --jobs "$jobs" -- "$upstream_path"
 }
 
 command_update() {
   validate_jobs
-  git -C "$repo_root" submodule sync --recursive
-  GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" submodule update \
-    --init --remote --depth 1 --jobs "$jobs"
+  git -C "$repo_root" -c submodule.recurse=false \
+    submodule sync -- "$upstream_path"
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" \
+    -c submodule.recurse=false -c fetch.recurseSubmodules=false \
+    submodule update --init --remote --depth 1 --jobs "$jobs" -- "$upstream_path"
 
-  # The top-level update can change a repository's nested .gitmodules. Refresh
-  # nested URLs after that update, then materialize exactly the recorded commits.
-  # Do not propagate --remote into third-party submodules.
-  export BGOW_UPSTREAM_JOBS="$jobs"
-  GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" submodule foreach --quiet \
-    'git submodule sync --recursive && GIT_LFS_SKIP_SMUDGE=1 git submodule update --init --recursive --checkout --depth 1 --jobs "$BGOW_UPSTREAM_JOBS"'
-  unset BGOW_UPSTREAM_JOBS
-
-  printf '\nUpdated local checkouts. Review them before recording new gitlinks:\n'
+  printf '\nUpdated root-catalog checkouts. Review them before recording new gitlinks:\n'
   git -C "$repo_root" status --short --ignore-submodules=none -- .gitmodules "$upstream_path"
   git -C "$repo_root" diff --submodule=log -- .gitmodules "$upstream_path"
   printf '\nTo record reviewed pins: git add %s\n' "$upstream_path"
 }
 
 command_status() {
-  git -C "$repo_root" submodule status --recursive
+  git -C "$repo_root" -c submodule.recurse=false \
+    submodule status -- "$upstream_path"
 
   printf '\nSuperproject changes:\n'
   git -C "$repo_root" status --short --ignore-submodules=none -- .gitmodules "$upstream_path"
@@ -102,8 +101,9 @@ command_add_all() {
     fi
 
     printf 'Adding %s (%s)\n' "$path" "$branch"
-    GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" submodule add \
-      --depth 1 -b "$branch" "$url" "$path"
+    GIT_LFS_SKIP_SMUDGE=1 git -C "$repo_root" \
+      -c submodule.recurse=false -c fetch.recurseSubmodules=false \
+      submodule add --depth 1 -b "$branch" "$url" "$path"
 
     git -C "$repo_root" config -f .gitmodules "submodule.$path.branch" "$branch"
     git -C "$repo_root" config -f .gitmodules "submodule.$path.shallow" true

@@ -8,11 +8,11 @@
 |---|---|---|
 | <a id="j-01"></a>J-01 | Wallet Unit activation | Wallet Instance и Wallet Provider се автентикират взаимно, създават се user-authentication methods/account и key storage, издават се WIA+KA и unit става `OPERATIONAL`; това само по себе си не е LoA High доказване на civil identity. |
 | <a id="j-02"></a>J-02 | Получаване, ordinary reissuance и activation на PID | PID subject identification/delivery достига LoA High; потребителят вижда issuer, тип, атрибути и срок; PID остава под local `ACTIVATION_PENDING` gate и е използваем само след успешен activation mapping. Approved ordinary reissuance повтаря source/WIA/KA/key/status/profile проверките, пази predecessor/provenance linkage и не се смесва с migration. |
-| <a id="j-03"></a>J-03 | Online presentation | RP е валидирана; заявката е в регистрирания purpose/attribute set; потребителят потвърждава disclosure. |
+| <a id="j-03"></a>J-03 | Online presentation | RP е валидирана; заявката е в регистрирания purpose/attribute set; преди fresh disclosure authorization Wallet показва verified RP identity, purpose, exact attributes, controller, separately sourced lawful basis, recipients и retention declaration. |
 | <a id="j-04"></a>J-04 | Proximity/offline presentation | Представянето работи без wallet network; verifier прилага freshness и risk policy. |
 | <a id="j-05"></a>J-05 | Pseudonymous access | Избраният регистриран pseudonym е стабилен в scope-а на същата RP; user може да има повече от един pseudonym за RP, а различни RP не могат да ги корелират по стойност или protocol metadata. |
 | <a id="j-06"></a>J-06 | Qualified signature | Потребителят вижда DTBS/R контекст, потвърждава, device създава authorization evidence и QTSP връща валидируем QES. |
-| <a id="j-07"></a>J-07 | Загубено устройство | Старият unit влиза в immediate project hold и след потвърждение се revoke-ва terminally; successor минава нова Wallet Unit activation; private keys не се възстановяват от backup. |
+| <a id="j-07"></a>J-07 | Загубено устройство | Независимият channel автентикира holder-а преди приемане на user-requested hold/revocation; след потвърждение старият unit влиза в immediate project hold и се revoke-ва terminally. Отделен evidence-based security/risk hold не се представя като приета user заявка; successor минава нова Wallet Unit activation и private keys не се възстановяват от backup. |
 | <a id="j-08"></a>J-08 | RP data-erasure request | От prior presentation record user избира RP и claim identifiers, Wallet прилага пинования TS7 `supportURI` resolution и отваря external browser/e-mail/phone application; local status различава initiation/hand-off от RP acknowledgement и никога не твърди completed erasure без обвързано RP evidence. Access и complaint requests са отделен optional profile. |
 | <a id="j-09"></a>J-09 | Второ устройство | Capability-то е disabled до `DEC-013`; след решението всеки simultaneously valid wallet unit има отделни keys/attestations и се управлява/отнема независимо според approved entitlement policy. |
 | <a id="j-10"></a>J-10 | Upgrade | Нов build има одобрена provenance/measurement; няма downgrade; credential data се мигрира без export на non-exportable keys. |
@@ -270,7 +270,7 @@ sequenceDiagram
         W->>W: Validate registration certificate and policy binding against pinned local artefacts
     end
     W->>W: Validate issuer/trust chain and credential status/freshness from signed projections
-    W->>U: RP identity, purpose, retention и exact attributes
+    W->>U: RP identity, purpose, exact attributes, controller, lawful basis, recipients, retention
     U->>W: Approve selected disclosure
     W->>W: Holder binding + device authentication bound to request/session
     W->>RP: Selective presentation
@@ -307,7 +307,7 @@ Wallet не решава самостоятелно дали всяка цел �
 криптографски и регистърно заявеното:
 
 1. валидира RP certificate и registry status;
-2. извлича регистрираните `intended_use`, `requested_attribute_set` и `policy_version`, както и project extensions `retention`, `controller` и `legal_basis_reference`, ако са налични;
+2. извлича регистрираните `intended_use`, `requested_attribute_set`, `policy_version`, `retention`, `controller`, `legal_basis_reference` и `recipients`; липсващо задължително display/policy поле блокира authorization, вместо да се скрива от user-а;
 3. сравнява ги с подписаната presentation request;
 4. пресмята минималното сечение между допустими, налични и user-selected атрибути;
 5. блокира неизвестен атрибут, по-широка цел, по-дълъг retention или несъответстващ endpoint;
@@ -612,11 +612,12 @@ sequenceDiagram
     participant New as New Wallet Unit
 
     U->>WP: Report old unit through account / recovery channel
-    WP->>WP: Apply immediate PROJECT_LOCAL_HOLD
     WP->>U: Authenticate registered user + request confirmation
     alt authentication or confirmation fails
-        WP-->>U: Reject terminal revocation; retain/review the safety hold
+        WP-->>U: Reject user-requested hold/revocation; no account state change
+        Note over WP: A separately evidenced security/risk hold may be assessed under its own policy
     else authenticated confirmation succeeds
+        WP->>WP: Apply immediate PROJECT_LOCAL_HOLD
         WP->>WP: Terminally revoke old Wallet Unit
         WP->>Status: Publish privacy-preserving revoked-unit status
         WP->>N: Reason, consequences, functions and recovery measures

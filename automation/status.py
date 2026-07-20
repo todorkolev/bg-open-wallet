@@ -40,7 +40,7 @@ def summarize(repo: Path | str) -> dict[str, object]:
         unresolved = list(task_blocking_decisions(task, decisions))
         if unresolved:
             task_decision_blockers[task.id] = unresolved
-    runnable = [] if global_blockers else runnable_task_ids(backlog, decisions)
+    runnable = runnable_task_ids(backlog, decisions)
 
     if dirty:
         state, next_action = "DIRTY", "Commit or discard repository changes before campaign work."
@@ -48,18 +48,16 @@ def summarize(repo: Path | str) -> dict[str, object]:
         state, next_action = "IDLE", "Wait for an explicit full-implementation request."
     elif report and not report["complete"]:
         state, next_action = "REPLAN_REQUIRED", "Add tasks for every missing current-doc obligation."
-    elif global_blockers:
-        state, next_action = "BLOCKED", "Resolve the open P0 governance decisions."
     elif campaign and campaign.status == "Done" and all(
         task.status == "Done" for task in backlog.tasks.values()
     ):
-        if task_decision_blockers:
-            state, next_action = "BLOCKED", "Resolve task-specific governance decisions."
+        if global_blockers or task_decision_blockers:
+            state, next_action = "BLOCKED", "Resolve the remaining governance decisions."
         else:
             state, next_action = "FINAL_REVIEW", "Run the fail-closed completion check before reporting COMPLETE."
     elif all(task.status == "Done" for task in backlog.tasks.values() if not task.is_campaign):
-        if task_decision_blockers:
-            state, next_action = "BLOCKED", "Resolve task-specific governance decisions."
+        if global_blockers or task_decision_blockers:
+            state, next_action = "BLOCKED", "Resolve the remaining governance decisions."
         else:
             state, next_action = "FINAL_REVIEW", "Re-read current docs and perform independent completion review."
     elif counts["In Progress"] or counts["Rework"]:

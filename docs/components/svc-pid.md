@@ -4,7 +4,7 @@
 
 | Field | Value |
 |---|---|
-| Kind / ownership | credential issuer service / approved PID Provider |
+| Kind / ownership | candidate credential issuer service / PID Provider role pending Q-01/Q-05/Q-06 approval |
 | Target path / work package | `services/pid-provider/` / `WP-40` |
 | Specification status | `DRAFT` |
 | Governing decisions | `Q-01`, `Q-02`, `Q-05`, `Q-06`, `Q-07`, `Q-14`, `Q-24`, `Q-29` |

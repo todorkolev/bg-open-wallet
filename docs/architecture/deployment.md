@@ -10,8 +10,11 @@
 [Evidence](../evidence/README.md) · [Controlled baseline](../../baseline/README.md)
 
 Тази страница определя production deployment **shape** за пълната target
-architecture. Тя не фиксира cloud vendor, product, регион, SLO, RTO/RPO,
-cryptographic suite или protocol version. Тези стойности се активират само чрез
+architecture. Избраните product families са в
+[implementation technology baseline](implementation-technology-stack.md) и
+тази страница не ги отменя. Тя не фиксира provider/SKU, регион, physical
+topology, capacity, SLO, RTO/RPO, cryptographic suite, protocol version или
+exact version/digest locks. Тези стойности се активират само чрез
 controlled baseline, Q-16/Q-25 decisions, component manifests и reviewed
 deployment profile. Runtime API, event, error и adapter semantics остават
 единствено в [contract register](interfaces.md).
@@ -31,7 +34,7 @@ flowchart TB
     end
 
     subgraph Edge["Public edge and application zone"]
-        EDGE["OPS-PLATFORM ingress, WAF, DDoS, rate limits"]
+        EDGE["OPS-PLATFORM ingress, WAF, L7 limits; external volumetric-DDoS boundary"]
         SELF[APP-SELFCARE]
         VER[SVC-VERIFIER]
         RPSDK[PKG-RP-SDK]
@@ -116,7 +119,7 @@ adapter запазва отделния canonical component ID и deployment ide
 |---|---|---|
 | User device | `APP-AND`, `APP-IOS`, OS, WSCD/secure hardware, encrypted local store | Wallet private keys и local transaction history не напускат device boundary; application update и device-integrity policy са подписани и versioned. |
 | Verifier device | `APP-VERIFIER`, reader hardware/OS, optional local cache | Proximity verification и cached trust/status са отделени от central RP telemetry; offline result не се представя като online freshness. |
-| Public edge | `OPS-PLATFORM` ingress/WAF/DDoS/rate limiting, public routes към `APP-SELFCARE` и разрешени service APIs | Няма direct service/DB exposure; TLS termination policy, request limits и egress са profile-controlled; payload logging е забранено. |
+| Public edge | `OPS-PLATFORM` ingress/WAF/application-layer rate limiting plus a separately contracted external volumetric-DDoS/scrubbing boundary, public routes към `APP-SELFCARE` и разрешени service APIs | Няма direct service/DB exposure; project L7 controls are not claimed as volumetric protection; TLS termination policy, request limits и egress са profile-controlled; payload logging е забранено. |
 | Application/API | `APP-SELFCARE`, `SVC-VERIFIER`, static/client assets and RP SDK distribution | Browser session, RP session и workforce session са различни trust domains; frontend няма service credentials или direct DB access. |
 | Private core | `SVC-WP`, `SVC-WUS`, `SVC-PID`, `SVC-ATTEST`, `SVC-RPREG`, `SVC-PREG`, egressless validation/store/read units of `SVC-CATALOG` and `SVC-TRUST`, `SVC-STATUS`, `SVC-VAL`, `SVC-INCIDENT` | Default-deny east/west policy, workload identity, explicit service contracts, per-service data ownership and no shared database. |
 | Restricted integration | `ADP-REG`, `ADP-IDPROOF`, `ADP-MATCH`, `ADP-RP-ACCESS-CA`, `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF`, `ADP-INCIDENT-NOTIF`, `ADP-PROVIDER-NOTIF`, `ADP-SUPPORT`, `ADP-SCA`; only the source-ingestion workers of `SVC-TRUST` and `SVC-CATALOG` | Egress allowlist and credentials isolated per adapter/ingestion-worker identity, bounded retries/circuit breakers and no fallback that changes legal/trust semantics. Core read/admin workloads cannot inherit these egress identities. |
@@ -230,7 +233,8 @@ source and build pipeline are project-controlled. A production release profile
 must bind:
 
 - exact source, dependency lock, SBOM, provenance and binary digest;
-- mobile signing/notarization identity and protected approval path;
+- Android/iOS code-signing identity, provisioning/profile binding, App Store
+  submission/review/delivery receipts and protected approval path;
 - supported/minimum/blocked versions and schema/key compatibility;
 - staged rollout, emergency stop, rollback and user-visible remediation;
 - wallet-side verification of server trust/configuration and release policy;

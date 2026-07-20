@@ -36,6 +36,12 @@ class PreflightTests(unittest.TestCase):
             ),
         )
 
+    def test_open_p0_decisions_are_reported_but_do_not_block_planning(self) -> None:
+        with patch("preflight.load_backlog", return_value=Backlog(config={}, tasks={})):
+            report = check(ROOT, "plan")
+        self.assertTrue(report["unresolved_p0_questions"])
+        self.assertNotIn("UNRESOLVED_P0_DECISIONS", report["blockers"])
+
     def test_decided_question_with_owner_and_record_is_not_blocked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -65,6 +65,25 @@ class CandidateVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(BacklogError, "outside task scope"):
             verify(self.repo, "BGOW-001.01", self.base, candidate)
 
+    def test_rejects_symlink_candidate_even_inside_scope(self) -> None:
+        link = self.repo / "packages/example/[link].txt"
+        link.symlink_to("original.txt")
+        candidate = commit_all(self.repo, "feat: add in-scope symlink")
+        git(self.repo, "reset", "--hard", self.base)
+        with self.assertRaisesRegex(BacklogError, "unsupported Git object modes"):
+            verify(self.repo, "BGOW-001.01", self.base, candidate)
+
+    def test_rejects_deleting_base_symlink_even_inside_scope(self) -> None:
+        link = self.repo / "packages/example/base-link.txt"
+        link.symlink_to("original.txt")
+        special_base = commit_all(self.repo, "test: add base symlink")
+        link.unlink()
+        candidate = commit_all(self.repo, "feat: delete in-scope symlink")
+        git(self.repo, "reset", "--hard", special_base)
+
+        with self.assertRaisesRegex(BacklogError, "unsupported Git object modes"):
+            verify(self.repo, "BGOW-001.01", special_base, candidate)
+
     def test_rejects_protected_path_even_when_task_claims_it(self) -> None:
         git(self.repo, "reset", "--hard", self.base)
         write_task(
@@ -172,6 +191,34 @@ class CandidateVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(BacklogError, "not a descendant"):
             verify(self.repo, "BGOW-001.01", candidate, self.base)
 
+    def test_rejects_multiple_commits_even_when_the_net_diff_is_in_scope(self) -> None:
+        git(self.repo, "reset", "--hard", self.base)
+        forbidden = self.repo / "docs/forbidden.md"
+        forbidden.parent.mkdir(parents=True, exist_ok=True)
+        forbidden.write_text("must not enter candidate history\n", encoding="utf-8")
+        commit_all(self.repo, "feat: add forbidden intermediate content")
+        forbidden.unlink()
+        (self.repo / "packages/example/new.txt").write_text("candidate\n", encoding="utf-8")
+        candidate = commit_all(self.repo, "feat: leave an in-scope net diff")
+        git(self.repo, "reset", "--hard", self.base)
+
+        with self.assertRaisesRegex(BacklogError, "exactly one non-merge commit"):
+            verify(self.repo, "BGOW-001.01", self.base, candidate)
+
+    def test_rejects_merge_candidate(self) -> None:
+        git(self.repo, "checkout", "-b", "candidate-side", self.base)
+        (self.repo / "packages/example/side.txt").write_text("side\n", encoding="utf-8")
+        commit_all(self.repo, "feat: side change")
+        git(self.repo, "checkout", "master")
+        (self.repo / "packages/example/main.txt").write_text("main\n", encoding="utf-8")
+        commit_all(self.repo, "feat: main change")
+        git(self.repo, "merge", "--no-ff", "candidate-side", "-m", "feat: merge candidate")
+        candidate = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "reset", "--hard", self.base)
+
+        with self.assertRaisesRegex(BacklogError, "exactly one non-merge commit"):
+            verify(self.repo, "BGOW-001.01", self.base, candidate)
+
     def test_rejects_late_result_after_campaign_checkpoint_moves(self) -> None:
         candidate = self.candidate("packages/example/new.txt")
         (self.repo / "campaign.txt").write_text("next checkpoint\n", encoding="utf-8")
@@ -215,6 +262,25 @@ class CandidateVerificationTests(unittest.TestCase):
         done_head = commit_all(self.repo, "chore: record reviewed task completion")
         ledger = load_backlog(self.repo, ref=done_head)
         self.assertEqual(validate_done_history(self.repo, ledger, done_head), [])
+
+    def test_done_checkpoint_rejects_unreviewed_side_change(self) -> None:
+        candidate = self.candidate("packages/example/new.txt")
+        verify(self.repo, "BGOW-001.01", self.base, candidate)
+        git(self.repo, "merge", "--ff-only", candidate)
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="Done",
+            modified_files=("packages/example",),
+            checked=True,
+            plan="Implement and test.",
+            summary=done_summary(candidate, assigned_base=self.base),
+        )
+        (self.repo / "unreviewed.txt").write_text("side change\n", encoding="utf-8")
+        done_head = commit_all(self.repo, "chore: mix reviewed state and side change")
+        ledger = load_backlog(self.repo, ref=done_head)
+        errors = validate_done_history(self.repo, ledger, done_head)
+        self.assertTrue(any("must change only the task file" in error for error in errors))
 
 
 if __name__ == "__main__":

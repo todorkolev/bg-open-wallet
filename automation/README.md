@@ -92,6 +92,12 @@ Verification result: PASS
 Integration commit: C
 ```
 
+The evidence-bearing `Done` checkpoint is exactly one non-merge commit directly
+on `C` and changes only that task file. The validator rejects a clean net diff
+that hides an intermediate commit or mixes unreviewed work into this state
+transition. Headings, checkboxes and evidence-like fields inside Markdown code
+fences are treated as examples, never as ledger control data.
+
 There is no Backlog `Review` commit before integration, because that
 would move campaign `HEAD` away from `A` and make the exact fast-forward
 impossible. If the manager or reviewer is interrupted, the independent review
@@ -160,6 +166,12 @@ process. Worktrees isolate ordinary diffs, not malicious code.
 - task state is checkpointed before agent dispatch;
 - stale, non-descendant, protected-path and out-of-scope candidates are
   rejected;
+- changed symlink, gitlink and other non-regular tree entries are rejected
+  unless a future explicit controlled workflow defines their trust boundary;
+- every candidate is exactly one non-merge commit directly on its assigned
+  base, so a clean net diff cannot hide forbidden intermediate history;
+- every `Done` checkpoint is exactly one non-merge, task-file-only commit
+  directly on its reviewed candidate;
 - final closure semantically reviews every current `docs/` and `baseline/` file,
   including requirements, acceptance criteria, contracts, capabilities,
   components, integrations, journeys, risks and work packages;
@@ -168,5 +180,7 @@ process. Worktrees isolate ordinary diffs, not malicious code.
   commit may change only the campaign task while recording zero residuals.
 
 No implementation campaign is currently created by this refactor. Current open
-P0 governance decisions make dispatch preflight fail closed until the canonical
-documentation resolves them.
+P0 governance decisions remain visible in preflight and block the tasks that
+declare them. Foundation tasks with `Blocking decisions: none` may remain
+runnable within the strictly synthetic/default boundary defined by the current
+documentation.
