@@ -74,7 +74,8 @@ assumption в approved baseline.
 
 `COMPONENT.yaml`, задължителните component files, exact verification targets,
 Definition of Ready и Definition of Done се поддържат еднократно в
-[Implementation work packages](work-packages.md#component-repository-contract).
+[quality-gates.md](quality-gates.md); component contract-ът и dependency graph-ът
+са в [Implementation work packages](work-packages.md#component-repository-contract).
 Тази страница определя общите verification нива, roadmap и release evidence.
 
 ## Agent delivery workflow
@@ -216,6 +217,7 @@ Q-22 започва едва след стабилен PID/RP vertical slice и,
 ## Свързани страници
 
 - [Implementation work packages](work-packages.md)
+- [Definition of Ready и Definition of Done](quality-gates.md)
 - [Agent delivery automation](../../automation/README.md)
 - [Agent implementation backlog](../../backlog/README.md)
 - [Acceptance criteria](../requirements/acceptance-criteria.md)

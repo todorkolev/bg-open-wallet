@@ -40,8 +40,9 @@ Practical baseline-ът е:
    Markdown task/run state и campaign branch;
 5. worker и reviewer agents са bounded local sessions/processes в отделни Git
    worktrees и branches в същия container;
-6. task и run state са само `backlog/tasks/*.md`, `backlog/runs/*.md` и Git
-   facts; няма GitHub Issues, database или external scheduler;
+6. frozen system input е content-addressed `backlog/snapshots/*.json`, а task и
+   run state са само `backlog/tasks/*.md`, `backlog/runs/*.md` и Git facts;
+   няма GitHub Issues, database или external scheduler;
 7. deterministic validators и clean-worktree replay проверяват exact candidate
    commits преди manager integration;
 8. предпочитано native agent/container lifecycle, а при липса на такава
@@ -100,6 +101,7 @@ liveness/backoff, без queue, leases или task state. Отложените �
 ```text
 backlog/tasks/*.md       task contract + current durable state
 backlog/runs/*.md        immutable manifest section + mutable run state
+backlog/snapshots/*.json immutable system-spec input, addressed by digest
 Git commits/branches     candidate и integration facts
 evidence refs/digests    durable или reproducibly regenerable резултати
 ```

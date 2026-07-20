@@ -13,6 +13,10 @@ The JSON Schema 2020-12 contracts are:
 - [`review.schema.json`](review.schema.json) — independent reviewer verdict;
 - [`evidence.schema.json`](evidence.schema.json) — exact-commit evidence record.
 
+The producer/consumer snapshot contract is intentionally not owned here. It is
+[`backlog/schemas/spec-snapshot.schema.json`](../../backlog/schemas/spec-snapshot.schema.json),
+and task/run schema version 2 binds it only through `spec_snapshot_digest`.
+
 Markdown front matter contains a JSON object between `---` delimiters. JSON is
 a YAML subset, so tickets remain Markdown/YAML compatible while the bootstrap
 validator stays dependency-free.

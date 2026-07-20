@@ -1,6 +1,6 @@
 ---
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "kind": "task",
   "immutable": {
     "id": "BGOW-001",
@@ -8,9 +8,7 @@
     "campaign_branch": "campaign/BGOW-RUN-001",
     "manifest_digest": "sha256:REPLACE_WITH_64_HEX_CHARACTERS",
     "task_contract_digest": "sha256:REPLACE_WITH_64_HEX_CHARACTERS",
-    "spec_ref": "REPLACE_WITH_40_HEX_COMMIT",
-    "baseline_ref": "REPLACE_WITH_40_HEX_COMMIT",
-    "assurance_policy_ref": "REPLACE_WITH_40_HEX_COMMIT",
+    "spec_snapshot_digest": "sha256:REPLACE_WITH_64_HEX_CHARACTERS",
     "work_package": "WP-00",
     "requirement_ids": ["GOV-001"],
     "acceptance_ids": ["ACC-001"],

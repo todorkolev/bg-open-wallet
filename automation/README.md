@@ -13,6 +13,9 @@ This directory is the single implementation source for the candidate
 project-specific workflow used by coding agents. It deliberately sits outside
 `docs/`: `docs/` specifies the wallet system and its delivery obligations,
 while `automation/` specifies how agents would execute already-approved work.
+The executable automation package does not parse the internal system-doc layout.
+It consumes the content-addressed interface under
+[`backlog/snapshots/`](../backlog/README.md).
 
 The earlier drafts under `docs/drafts/` remain design history and rationale.
 For the materialized R0 scaffold, this directory is the non-duplicated source;
@@ -28,7 +31,7 @@ remain owned by their existing canonical documents.
 | [`roles/`](roles/README.md) | provider-neutral role prompts, written once | hand-maintained canonical source |
 | [`skills/`](skills/README.md) | reusable manager/worker/reviewer procedures | hand-maintained canonical source |
 | [`providers/`](providers/README.md) | deterministic mapping to native agent formats | hand-maintained configuration |
-| [`schemas/`](schemas/README.md) | task, run and result contracts | versioned machine-readable policy |
+| [`schemas/`](schemas/README.md) | task, run and result contracts | versioned automation-consumer policy |
 | [`templates/`](templates/README.md) | inactive examples for new task/run records | copied only by an authorized manager/human |
 | [`generators/`](generators/README.md) | renders native agent definitions | deterministic tooling |
 | [`validators/`](validators/README.md) | validates layout, state and generated drift | deterministic tooling |
@@ -45,30 +48,34 @@ Native discovery paths are adapters, not additional sources of truth:
 - root [`AGENTS.md`](../AGENTS.md) and [`CLAUDE.md`](../CLAUDE.md) only route
   agents to the canonical policy.
 
-Mutable execution state is intentionally separate under
-[`backlog/`](../backlog/README.md). There is no GitHub Issues mirror, workflow
-database or second task tracker.
+The producer/consumer boundary and mutable execution state are intentionally
+separate under [`backlog/`](../backlog/README.md). The shared snapshot schema
+lives there; neither `docs/` nor `automation/` privately owns it. There is no
+GitHub Issues mirror, workflow database or second task tracker.
 
 ## Stable commands
 
 ```bash
 automation/bin/swarm render-agents
 automation/bin/swarm check-generated
+automation/bin/swarm check-markdown
 automation/bin/swarm test
 automation/bin/swarm validate
 ```
 
 `validate` is offline and fail-closed. It validates the R0 layout, canonical
-roles/skills, generated adapters and any Markdown tasks/runs that exist. It
-does not activate a run. R0 deliberately permits only `PLANNED` runs and
+roles/skills, generated adapters, package Markdown and any tasks/runs that
+exist. It does not activate a run. R0 deliberately permits only `PLANNED` runs and
 `PLANNED`/`BLOCKED` tasks; even `VALIDATED` and `READY` remain locked because
 the complete project Definition of Ready is not yet executable. Qualification,
 Git-object/path-diff checks, result/review/evidence binding and the completion
 oracle must be implemented and reviewed before that lock can be removed.
 
-The root `make verify` target runs both the existing documentation/traceability
-gate and this automation gate. It is the stable CI entry point; product build
-targets will be added only with their qualified toolchains.
+`make verify-automation` validates this package and backlog state without
+reading system-spec files. `make verify-docs` validates the system package,
+`make verify-spec-bridge` validates their explicit interface, and root
+`make verify` aggregates the three independent gates. Product build targets
+will be added only with their qualified toolchains.
 
 ## Current boundary
 

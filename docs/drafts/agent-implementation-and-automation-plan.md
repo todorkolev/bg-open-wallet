@@ -21,6 +21,9 @@ lifecycle, roles, schemas, recovery и qualification е в
 [`automation/`](../../automation/README.md), а бъдещото mutable state е само в
 [`backlog/`](../../backlog/README.md). Формалното governance adoption и
 activation остават отделни стъпки.
+Текущият materialized contract използва content-addressed
+`spec_snapshot_digest`, произведен от `tools/spec_bridge/`, вместо да дублира
+specification/baseline/assurance refs във всеки task и run.
 
 Като оригинален draft този документ **не е разрешавал**:
 
@@ -373,8 +376,7 @@ campaign_branch: campaign/BGOW-RUN-001
 risk_class: L1
 manifest_digest: <digest на immutable validated run manifest>
 task_contract_digest: <digest на immutable semantic fields/body>
-spec_ref: <exact frozen specification commit>
-assurance_policy_ref: <immutable assurance policy commit>
+spec_snapshot_digest: <content-addressed frozen delivery snapshot>
 depends_on: []
 owned_paths: []
 acceptance_ids: []
@@ -406,8 +408,8 @@ scope, dependencies, acceptance или owned paths след activation е spec d
 
 Всеки `backlog/runs/<run_id>.md` има две schema-defined части: immutable
 manifest и mutable run state. Immutable manifest-ът съдържа run tuple,
-`campaign_branch`, task IDs + `task_contract_digest` values, dependency/scope
-closure, maximum budgets и assurance policy. `manifest_digest` е digest на
+`campaign_branch`, `spec_snapshot_digest`, task IDs + `task_contract_digest`
+values, dependency/scope closure и maximum budgets. `manifest_digest` е digest на
 canonical serialization само на тази immutable част, като изключва собственото
 поле `manifest_digest`; mutable run/task state и текущото budget usage не
 участват. Така `RUNNING`, `DONE` или retry transition не променя manifest-а и
@@ -415,8 +417,9 @@ canonical serialization само на тази immutable част, като из
 
 Schema/graph validator-ът налага cross-file binding за всяка task instance:
 `task.run_id == run.run_id`, `task.campaign_branch == run.campaign_branch` и
-`task.manifest_digest == run.manifest_digest`. Mismatch е fail-closed spec/state
-drift, а не поле, което manager-ът може да „поправи“ по предположение.
+`task.manifest_digest == run.manifest_digest`, както и еднакъв
+`spec_snapshot_digest`. Mismatch е fail-closed spec/state drift, а не поле,
+което manager-ът може да „поправи“ по предположение.
 
 Всички `backlog/**` runtime файлове за активен run се четат и променят само на
 записания `campaign_branch`; run Markdown файлът записва името му. При restart

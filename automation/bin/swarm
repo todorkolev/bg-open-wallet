@@ -6,7 +6,7 @@ automation_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 repo_root=$(CDPATH= cd -- "$automation_dir/.." && pwd)
 
 usage() {
-  echo "usage: automation/bin/swarm {render-agents|check-generated|test|validate}" >&2
+  echo "usage: automation/bin/swarm {render-agents|check-generated|check-markdown|test|validate}" >&2
   exit 2
 }
 
@@ -19,8 +19,12 @@ case "$command_name" in
   check-generated)
     exec python3 "$automation_dir/generators/render_agent_definitions.py" --check
     ;;
+  check-markdown)
+    exec python3 "$automation_dir/validators/check_markdown.py"
+    ;;
   validate)
     cd "$repo_root"
+    python3 "$automation_dir/validators/check_markdown.py"
     python3 "$automation_dir/validators/validate_automation.py"
     exec python3 -m unittest discover "$automation_dir/tests" -p 'test_*.py'
     ;;

@@ -5,20 +5,18 @@
   "type": "object",
   "required": ["schema_version", "kind", "immutable", "execution"],
   "properties": {
-    "schema_version": {"const": 1},
+    "schema_version": {"const": 2},
     "kind": {"const": "task"},
     "immutable": {
       "type": "object",
-      "required": ["id", "run_id", "campaign_branch", "manifest_digest", "task_contract_digest", "spec_ref", "baseline_ref", "assurance_policy_ref", "work_package", "requirement_ids", "acceptance_ids", "contract_ids", "depends_on", "inputs", "outputs", "blocking_decisions", "owned_paths", "forbidden_paths", "verification_commands", "evidence_outputs", "risk_class", "reviewer_role", "max_attempts", "model_ref"],
+      "required": ["id", "run_id", "campaign_branch", "manifest_digest", "task_contract_digest", "spec_snapshot_digest", "work_package", "requirement_ids", "acceptance_ids", "contract_ids", "depends_on", "inputs", "outputs", "blocking_decisions", "owned_paths", "forbidden_paths", "verification_commands", "evidence_outputs", "risk_class", "reviewer_role", "max_attempts", "model_ref"],
       "properties": {
         "id": {"type": "string", "pattern": "^BGOW-[0-9]{3,}$"},
         "run_id": {"type": "string", "pattern": "^BGOW-RUN-[0-9]{3,}$"},
         "campaign_branch": {"type": "string", "pattern": "^campaign/"},
         "manifest_digest": {"$ref": "#/$defs/digest"},
         "task_contract_digest": {"$ref": "#/$defs/digest"},
-        "spec_ref": {"$ref": "#/$defs/gitRef"},
-        "baseline_ref": {"$ref": "#/$defs/gitRef"},
-        "assurance_policy_ref": {"$ref": "#/$defs/gitRef"},
+        "spec_snapshot_digest": {"$ref": "#/$defs/digest"},
         "work_package": {"type": "string", "pattern": "^WP-[0-9]{2}$"},
         "requirement_ids": {"$ref": "#/$defs/nonEmptyStringArray"},
         "acceptance_ids": {"$ref": "#/$defs/nonEmptyStringArray"},
@@ -59,7 +57,6 @@
   },
   "$defs": {
     "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
-    "gitRef": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
     "stringArray": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
     "nonEmptyStringArray": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
   },

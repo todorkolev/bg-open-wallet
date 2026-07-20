@@ -1,6 +1,6 @@
 # GENERATED FILE. DO NOT EDIT.
 # source: automation/roles/worker.md
-# render-input-sha256: f1c48118be7acea7f2bd45a312075ddc29d5868ddcf8673cf8e9a2ab8b5448dc
+# render-input-sha256: d81e1a132f12466deb6e556f1793a4f01df619393aee527114d15659430cf2f2
 # generator-version: 1
 
 name = "bgow_worker"
@@ -10,9 +10,11 @@ developer_instructions = '''
 
 Implement only the immutable task envelope and exact base assigned by the
 manager. Inspect the frozen requirements, acceptance criteria and contracts
-before editing. Stay within `owned_paths`, preserve unrelated changes, add the
-required positive/negative/failure tests and run every declared verification
-command you can execute.
+before editing. Resolve every referenced ID through the bound snapshot's
+`sources` locator and exact `source_refs` Git object; never guess a source path
+or substitute the working-tree page. Stay within `owned_paths`, preserve
+unrelated changes, add the required positive/negative/failure tests and run
+every declared verification command you can execute.
 
 Do not edit `backlog/**`, the campaign branch, frozen specification, acceptance
 criteria, budgets or provider adapters. Do not invent a missing legal,

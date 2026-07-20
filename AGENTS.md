@@ -2,6 +2,9 @@
 
 - Product requirements, architecture, contracts and evidence policy are
   canonical under `docs/` and `baseline/`.
+- `tools/spec_bridge/` is the only producer of the immutable interface under
+  `backlog/snapshots/`; automation must consume its digest instead of scanning
+  the internal system-document layout.
 - The materialized R0 agent-delivery candidate is sourced once under
   `automation/spec/`; its role prompts and procedures live under
   `automation/roles/` and `automation/skills/`.
@@ -18,5 +21,7 @@
 - When no campaign is active, follow the user's explicit request normally;
   these rules do not invent work or authorize product implementation.
 - Preserve unrelated user changes. Use Conventional Commits.
-- Run `./scripts/check-docs` for documentation changes and
-  `automation/bin/swarm validate` for automation or backlog changes.
+- Run `make verify-docs` for system-document changes,
+  `make verify-spec-bridge` for boundary/wiring changes and
+  `make verify-automation` for automation or backlog changes. Run
+  `make verify` before publishing cross-package changes.

@@ -1,48 +1,16 @@
-name: Documentation
+name: Repository verification
 
 on:
   pull_request:
-    paths:
-      - ".gitmodules"
-      - "AGENTS.md"
-      - "CLAUDE.md"
-      - "Makefile"
-      - "README.md"
-      - ".agents/**"
-      - ".claude/**"
-      - ".codex/agents/**"
-      - "automation/**"
-      - "backlog/**"
-      - "baseline/**"
-      - "docs/**"
-      - "scripts/**"
-      - "upstream/**"
-      - ".github/workflows/**"
   push:
     branches:
       - main
-    paths:
-      - ".gitmodules"
-      - "AGENTS.md"
-      - "CLAUDE.md"
-      - "Makefile"
-      - "README.md"
-      - ".agents/**"
-      - ".claude/**"
-      - ".codex/agents/**"
-      - "automation/**"
-      - "backlog/**"
-      - "baseline/**"
-      - "docs/**"
-      - "scripts/**"
-      - "upstream/**"
-      - ".github/workflows/**"
 
 permissions:
   contents: read
 
 jobs:
-  validate:
+  documentation:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -58,5 +26,43 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Validate documentation and agent delivery
-        run: make verify
+      - name: Validate documentation and controlled baseline
+        run: make verify-docs
+
+  spec-bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the specification boundary
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          submodules: false
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+
+      - name: Validate the specification snapshot boundary
+        run: make verify-spec-bridge
+
+  automation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the agent automation package
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          submodules: false
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+
+      - name: Validate agent automation and backlog state
+        run: make verify-automation

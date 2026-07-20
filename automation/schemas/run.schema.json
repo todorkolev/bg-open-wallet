@@ -5,19 +5,17 @@
   "type": "object",
   "required": ["schema_version", "kind", "manifest", "execution"],
   "properties": {
-    "schema_version": {"const": 1},
+    "schema_version": {"const": 2},
     "kind": {"const": "run"},
     "manifest": {
       "type": "object",
-      "required": ["run_id", "generation", "campaign_branch", "manifest_digest", "spec_ref", "baseline_ref", "assurance_policy_ref", "environment_qualification_digest", "runtime_selection_digest", "task_contract_digests", "task_ids", "required_qualification", "max_parallelism", "max_attempts_total", "max_wall_time_minutes", "max_cost_units"],
+      "required": ["run_id", "generation", "campaign_branch", "manifest_digest", "spec_snapshot_digest", "environment_qualification_digest", "runtime_selection_digest", "task_contract_digests", "task_ids", "required_qualification", "max_parallelism", "max_attempts_total", "max_wall_time_minutes", "max_cost_units"],
       "properties": {
         "run_id": {"type": "string", "pattern": "^BGOW-RUN-[0-9]{3,}$"},
         "generation": {"type": "integer", "minimum": 1},
         "campaign_branch": {"type": "string", "pattern": "^campaign/"},
         "manifest_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
-        "spec_ref": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
-        "baseline_ref": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
-        "assurance_policy_ref": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "spec_snapshot_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "environment_qualification_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "runtime_selection_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
         "task_contract_digests": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}},

@@ -12,6 +12,7 @@ These files are examples, not live state:
 - [`evidence.example.json`](evidence.example.json)
 
 An authorized human/manager may use them to prepare `PLANNED` records after
-replacing every placeholder and computing the digests. R0 rejects `VALIDATED`,
-`READY` and all later states; templates cannot bypass
+replacing every placeholder, selecting an existing content-addressed spec
+snapshot and computing the digests. R0 rejects `VALIDATED`, `READY` and all
+later states; templates cannot bypass
 [`activation-lock.json`](../environment/activation-lock.json).

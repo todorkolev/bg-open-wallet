@@ -1,0 +1,1 @@
+"""Specification bridge tests."""

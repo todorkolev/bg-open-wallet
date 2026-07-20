@@ -1,15 +1,13 @@
 ---
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "kind": "run",
   "manifest": {
     "run_id": "BGOW-RUN-001",
     "generation": 1,
     "campaign_branch": "campaign/BGOW-RUN-001",
     "manifest_digest": "sha256:REPLACE_WITH_64_HEX_CHARACTERS",
-    "spec_ref": "REPLACE_WITH_40_HEX_COMMIT",
-    "baseline_ref": "REPLACE_WITH_40_HEX_COMMIT",
-    "assurance_policy_ref": "REPLACE_WITH_40_HEX_COMMIT",
+    "spec_snapshot_digest": "sha256:REPLACE_WITH_64_HEX_CHARACTERS",
     "environment_qualification_digest": "sha256:REPLACE_WITH_64_HEX_CHARACTERS",
     "runtime_selection_digest": "sha256:REPLACE_WITH_64_HEX_CHARACTERS",
     "task_contract_digests": {"BGOW-001": "sha256:REPLACE_WITH_64_HEX_CHARACTERS"},
@@ -29,7 +27,7 @@
     "final_commit": null,
     "attempts_used": 0,
     "cost_units_used": 0,
-    "residual_tasks": ["BGOW-001"],
+    "residual_tasks": [],
     "failure_class": null,
     "failure_details": null
   }

@@ -14,7 +14,8 @@ manager; spawnable native definitions exist only for workers and reviewers.
 
 A run may be activated only when:
 
-1. the exact specification, baseline and assurance policy commits are pinned;
+1. one content-addressed spec snapshot pins the exact specification, baseline,
+   assurance policy, controlled IDs and quality gates;
 2. every included task passes the project Definition of Ready;
 3. the dependency graph is acyclic and overlapping write scopes are ordered;
 4. no planned human decision exists inside the unattended scope;

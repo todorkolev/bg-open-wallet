@@ -10,7 +10,7 @@ description: Independently review one exact BGOW candidate commit against its fr
 1. Read `automation/roles/reviewer.md`; for an explicitly selected security
    review also read `automation/roles/security-reviewer.md`.
 2. Verify the run/task/attempt IDs, exact base and candidate commits, ancestry,
-   frozen refs and task-contract digest.
+   frozen snapshot digest and task-contract digest.
 3. Review the actual diff and all affected consumers, not the worker summary.
 4. Fail on changes outside owned paths, changes to backlog/frozen policy,
    secrets/PII, weakened tests or unverifiable generated output.

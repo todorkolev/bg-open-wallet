@@ -3,7 +3,9 @@
 [Automation index](../README.md) · [Qualification](../spec/qualification.md)
 
 [`test_validation.py`](test_validation.py) exercises the dependency-free
-task/run invariants. `fixtures/` will contain larger deterministic valid/invalid
+task/run invariants. [`test_markdown_validation.py`](test_markdown_validation.py)
+exercises the package-scoped Markdown checker without reading another
+package's contents. `fixtures/` will contain larger deterministic valid/invalid
 campaign corpora; `qualification/` will contain runtime failure-injection
 scenarios and expected outcomes. Those two suites are empty in the R0 scaffold
 because no runtime/environment is qualified yet. Adding representative corpora

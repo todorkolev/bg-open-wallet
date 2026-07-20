@@ -217,10 +217,10 @@ mutable execution fields се поддържат само според
 
 ```yaml
 work_package: WP-40
+spec_snapshot_digest: <immutable delivery snapshot digest>
 requirement_ids: [WAL-003, WAL-017, SRV-001, SRV-002]
 acceptance_ids: [ACC-002, ACC-016]
 contract_ids: [CTR-002, CTR-003, CTR-004]
-baseline_ref: <reviewed commit containing versions.lock>
 owned_paths: []
 forbidden_paths: []
 inputs: []
@@ -230,8 +230,9 @@ evidence_outputs: []
 blocking_decisions: []
 ```
 
-`baseline_ref` е immutable Git commit. Agent не обновява dependency, правен
-mapping или protocol profile като страничен ефект на feature задача.
+Delivery snapshot-ът съдържа exact specification, baseline и assurance-policy
+Git refs. Agent не обновява dependency, правен mapping или protocol profile
+като страничен ефект на feature задача.
 
 ## Agent autonomy boundary
 
@@ -270,43 +271,15 @@ make verify
 
 ## Definition of Ready
 
-С изключение на bootstrap `WP-00`, work package е `READY`, само ако:
-
-- има requirement IDs и acceptance IDs; coarse parent groups са разбити така,
-  че една задача/status да не скрива независимо задължение, provenance или
-  partial implementation;
-- има ясни входове/изходи и owner на всяко поле;
-- има test oracle, включително positive, negative, privacy и failure-path
-  acceptance tests;
-- има synthetic fixtures; реални данни се използват само когато DPIA и legal
-  authority изрично го разрешават;
-- има dependencies и mock/simulator;
-- има security/privacy constraints;
-- има migration/backward-compatibility очакване;
-- има owner на open institutional dependency;
-- source-of-norm и exact versions са записани в controlled baseline;
-- blocking decisions са `DECIDED` и имат linked accepted `DEC-###`; synthetic substitute е допустим само в bootstrap `WP-00` и не отключва feature package;
-- allowed/forbidden paths не се застъпват с друг активен agent;
-- очакваните evidence artefacts и reviewer role са известни.
+Каноничният checklist с устойчиви `DOR-###` identifiers е в
+[Definition of Ready и Definition of Done](quality-gates.md#definition-of-ready).
+Той не се дублира в work-package graph-а или в конкретни task instances.
 
 ## Definition of Done
 
-Промяна е `Done` само когато:
-
-1. кодът и contract-ите са актуализирани;
-2. positive, negative, replay, malformed и authorization tests са зелени;
-3. threat model/data inventory са проверени;
-4. няма нов Critical/High vulnerability без одобрено exception;
-5. SBOM и provenance са генерирани;
-6. docs/runbook са актуализирани;
-7. traceability matrix сочи test evidence;
-8. integration CI е зелен на Android и iOS consumers, когато contract-ът ги
-   засяга;
-9. няма secrets, PII fixtures или debug endpoints;
-10. change е review-нат от различен owner за security-critical код;
-11. deployable OCI digest минава contract suite върху adopted production
-    runtime/units; текущият concrete draft изисква Rocky Linux 10, Podman 5.8 и
-    rendered Quadlet, а Moby/Compose green не е production-runtime evidence.
+Каноничният checklist с устойчиви `DOD-###` identifiers е в
+[Definition of Ready и Definition of Done](quality-gates.md#definition-of-done).
+`DONE` не установява compliance или certification status.
 
 ## Agent delivery protocol
 
