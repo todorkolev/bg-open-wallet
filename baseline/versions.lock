@@ -1,9 +1,9 @@
 schema_version = 1
-checked_at = "2026-07-17"
+checked_at = "2026-07-20"
 baseline_status = "PENDING"
 assessment_status = "NOT_ASSESSED"
 approval_owner = "PENDING"
-purpose = "Observed immutable references and candidate version selections; not a production approval"
+purpose = "Adopted product-family selection plus observed immutable references and candidate exact pins; not a production approval"
 
 [workspace]
 observed_parent_commit = "45f6b757ddeceb8061bda335a1cba91f110ed2d7"
@@ -13,6 +13,20 @@ catalog_sha256 = "ded54c24a3ee2c48109017eb9f6f976fd645b5bd519431e9471693bf43e1e7
 catalog_repository_count = 85
 catalog_discovered_at = "2026-07-16T22:55:15Z"
 selection_note = "The catalog and gitlinks are inventory. Unlisted repositories are not approved product dependencies."
+
+[technology_selection]
+status = "ADOPTED_PRODUCT_FAMILIES"
+authority_path = "docs/architecture/implementation-technology-stack.md"
+decision_record = "docs/governance/decisions/DEC-028.md"
+architecture_decision_record = "docs/architecture/adr/ADR-001.md"
+active_release = "V1-A_UEP_ONLY"
+external_qes_status = "DISABLED"
+future_external_qes_minimum_providers = 2
+future_external_qes_explicit_user_choice = true
+future_external_qes_preselected_provider_allowed = false
+own_qtsp_allocation = "OUTSIDE_CURRENT_SCOPE"
+exact_pin_status = "PENDING_IMPLEMENTATION_LOCKS"
+note = "The canonical product families are adopted. Exact source commits, patch versions, OCI digests, native dependency locks, licence disposition, SBOM and compatibility evidence remain per-slice gates."
 
 [[upstream]]
 id = "eudi-arf"
@@ -246,6 +260,96 @@ server = "PENDING"
 containers = "PENDING"
 sbom = "PENDING"
 note = "Each selected component must add native lockfiles, artifact digests and SBOM references before approval."
+
+[[technology_product]]
+id = "android-wallet"
+selection = "EUDI Android wallet fork; Kotlin 2.4, Jetpack Compose, AGP/Gradle and Temurin JDK 21 build toolchain"
+selection_status = "SELECTED"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "ios-wallet"
+selection = "EUDI iOS wallet fork; Swift 6, Swift Package Manager and Xcode toolchain"
+selection_status = "SELECTED"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "web"
+selection = "React 19 and TypeScript 6; Node.js 24/npm/Vite build-only toolchain"
+selection_status = "SELECTED"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "backend"
+selection = "Kotlin 2.4 on Temurin JDK/JRE 25 with Spring Boot 4 WebFlux/Security and R2DBC"
+selection_status = "SELECTED"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "backend-eudi-exception"
+selection = "Ktor server only inside the selected EUDI Wallet Provider fork"
+selection_status = "SELECTED_BOUNDED_EXCEPTION"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "state-and-jobs"
+selection = "PostgreSQL 18 and Flyway 12 Community with transactional outbox and durable job tables; no broker, Redis or workflow runtime"
+selection_status = "SELECTED"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "contracts"
+selection = "OpenAPI 3.1, AsyncAPI 3, JSON Schema 2020-12 and OpenAPI Generator 7"
+selection_status = "SELECTED"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "transparency"
+selection = "Go, Sigstore Rekor v2 and OmniWitness"
+selection_status = "SELECTED"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "production-runtime"
+selection = "Rocky Linux 10, SELinux, Podman 5.8, Quadlet/systemd, Ansible Core, gVisor and Nginx/ModSecurity/OWASP CRS"
+selection_status = "SELECTED"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "iam-secrets-and-keys"
+selection = "isolated Keycloak deployments, SPIRE, Apache Guacamole, OpenBao and external certified backend HSM"
+selection_status = "SELECTED"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "observability"
+selection = "auditd, OpenTelemetry, Fluent Bit, Prometheus, Alertmanager, Jaeger v2, OpenSearch and Grafana OSS"
+selection_status = "SELECTED"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "evidence"
+selection = "Kotlin evidence service, PostgreSQL metadata, Cosign-signed DSSE batches and Ceph RGW Object Lock"
+selection_status = "SELECTED"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "quality-and-supply-chain"
+selection = "language-native gates, Opengrep, Gitleaks, ORT, ScanCode, OSV, Trivy, ZAP, MobSF, zizmor, Cosign and Dependency-Track"
+selection_status = "SELECTED"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "source-and-ci"
+selection = "GitHub, pull requests, GitHub Actions and GHCR with local replay through make verify"
+selection_status = "SELECTED"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "ai-development-runtime"
+selection = "provider-neutral Markdown and Git campaign contract with a separately qualified Codex or Claude client"
+selection_status = "SELECTED_OPERATIONAL_CONTRACT"
+exact_pin_status = "PENDING_R0_QUALIFICATION"
 
 [[tooling]]
 id = "github-actions-checkout"

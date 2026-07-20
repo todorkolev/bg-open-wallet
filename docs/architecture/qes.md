@@ -38,7 +38,7 @@ Full target включва собствен, организационно отд
 | Label | Signing scope | Задължителна граница и claim |
 |---|---|---|
 | **V1-A — `UEP_ONLY`** | Само device-held УЕП; всички remote-QES adapters, credentials и entry points са executable-disabled. Certificate-source sub-profile-ът е или ясно означен synthetic/non-qualified test issuer, или отделен одобрен external QTSP за QCP-n и status. | `UEP_ONLY` означава „без QES“, не непременно „без външен certificate issuer“. Без external qualified-certificate source няма AdES/QC или qualified-certificate claim. Разрезът не се представя като production EUDI Wallet, изпълняващ free-QES задължението. |
-| **V1-B — `UEP_EXTERNAL_QTSP`** | V1-A плюс QES през избран съществуващ QTSP/rQSCD зад provider-neutral boundary. | Нужни са Q-11/Q-18/Q-20, qualified status, entitlement и contractually testable evaluated SAD/SAM enforcement. Sandbox result не е production evidence. |
+| **V1-B — `UEP_EXTERNAL_QTSP`** | Бъдещ V1-A extension с QES през provider-neutral boundary, активиран само при поне двама независимо допуснати външни QTSP/rQSCD providers и изричен неутрален избор от потребителя. | Нужни са Q-11/Q-18/Q-20, еднакви admission criteria, qualified status за всеки provider, entitlement и contractually testable evaluated SAD/SAM enforcement. Няма privileged/preselected provider, automatic switching или QES-to-УЕП downgrade. Sandbox result не е production evidence. |
 | **V2 — `OWN_QTSP_CANDIDATE`** | Wallet се свързва към project-operated QTSP candidate с отделни CA/RA, status, TSA и signing domains и exact candidate SAM/rQSCD/HSM configuration. | Certification/qualification candidate; не твърди qualified production service, notification или Trusted List status. |
 | **V3 — `OWN_QTSP_PRODUCTION`** | V2 плюс получени applicable conformity, certification, qualification, notification и operational approvals. | Production activation е разрешено само за exact assessed configuration и реално активните qualified-service statuses. |
 
@@ -126,10 +126,13 @@ standard validator. Optional authorization/audit evidence се проверяв�
 
 ## Пилотен път при избран QES profile
 
-При V1-A QES path-ът е disabled и има negative/gate evidence за липса на QES
-или own-QTSP/own-qualified-service claim; това не отменя отделно валидиран
-AdES/QC/QCP-n external-issuer sub-profile. Когато е избран V1-B, пътят е **remote QES чрез съществуващ
-QTSP/rQSCD**, интегриран през CSC API v2 и приложим ETSI/provider profile.
+При active V1-A QES path-ът е disabled и има negative/gate evidence за
+липса на QES или own-QTSP/own-qualified-service claim; това не отменя
+отделно валидиран AdES/QC/QCP-n external-issuer sub-profile.
+Бъдещото V1-B е **remote QES чрез изрично избран от потребителя
+съществуващ QTSP/rQSCD**, интегриран през CSC API v2 и приложим
+ETSI/provider profile. Provider catalog-ът има поне два independently
+accepted profiles преди activation.
 Портфейлът не генерира и не държи квалифицирания signing key; той осигурява user
 authentication, intent confirmation и exact transaction authorization.
 
@@ -174,10 +177,12 @@ service или общ document archive.
 
 ## Multi-QTSP модел
 
-V1-B използва capability-driven provider catalog и не hardcode-ва provider в
-wallet business logic. V2/V3 регистрират own-QTSP profile през същата typed
-wallet-facing boundary, но това не превръща own-QTSP trust domain в external
-adapter или автоматичен failover target. Каталогът съдържа:
+Active V1-A не излага external-QES provider catalog, enrollment или
+signing entry point. Бъдещото V1-B използва capability-driven provider
+catalog и не hardcode-ва provider в wallet business logic. V2/V3 регистрират
+own-QTSP profile през същата typed wallet-facing boundary, но това не
+превръща own-QTSP trust domain в external adapter или автоматичен failover
+target. Каталогът съдържа:
 
 - provider legal identity и trust status;
 - enrollment methods;
@@ -190,13 +195,14 @@ adapter или автоматичен failover target. Каталогът съд
 - pricing/entitlement category, когато е разрешено да се показва;
 - availability и incident endpoint.
 
-За V1-B integration slice трябва да има един реален или qualified
-pre-production provider endpoint и втори simulator/adapter conformance target.
-Ако profile-ът не е избран, зеленото evidence е disabled/gate test, а не
-фиктивна provider интеграция. External provider failover изисква отделно
-enrollment, certificate/lifecycle и legal profile; network retry никога не
-сменя provider или key мълчаливо. Production profile изисква договорно решение
-по Q-11 и Q-18.
+За V1-B activation трябват поне два реални provider endpoints,
+покрили еднакви admission, contract, trust-status и conformance gates.
+Simulator-ът е допълнителен тестов target, но не се брои като втори
+provider. Wallet-ът показва неутрален изричен избор без privileged,
+sponsored или preselected provider. External provider failover изисква
+отделно enrollment, certificate/lifecycle и legal profile; network retry никога
+не сменя provider или key мълчаливо и не downgrade-ва QES към УЕП.
+Production profile изисква договорно решение по Q-11 и Q-18.
 
 ## Силен SCAL2 профил
 

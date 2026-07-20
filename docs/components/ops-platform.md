@@ -9,12 +9,13 @@
 | Specification status | `DRAFT` |
 | Primary contracts | `CTR-021`, release commitment `CTR-013`, release verification `CTR-014`; supporting `CTR-035`–`CTR-038` |
 
-Този dossier остава technology-neutral до governance adoption, за да не
-дублира все още неприет stack. Единственият завършен technology proposal е
-[implementation technology selection](../drafts/implementation-technology-stack.md);
-докато той не бъде приет атомично тук, в work packages и в
-`baseline/versions.lock`, autonomous implementation е блокирана и агент няма
-право да избира runtime/gateway/data plane сам.
+Каноничният [implementation technology
+baseline](../architecture/implementation-technology-stack.md) избира
+runtime, gateway и data-plane product families за този component.
+Този dossier остава `DRAFT`, докато applicable exact versions,
+digests, licences, environment profile и acceptance evidence не са пиновани;
+агентът следва каноничния baseline и не избира паралелна
+technology или непинован artefact.
 
 ## Purpose and boundary
 
@@ -38,7 +39,7 @@ components with explicit contracts.
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
 | `ELM-OPS-PLATFORM-001` | Environment provisioner | creates isolated accounts/projects, regions and baseline policies | infrastructure-as-code state |
-| `ELM-OPS-PLATFORM-002` | Runtime fabric | runs and supervises workloads and applies service/network controls | provider-neutral OCI runtime and host supervisor until atomic technology adoption |
+| `ELM-OPS-PLATFORM-002` | Runtime fabric | runs and supervises workloads and applies service/network controls | Rocky Linux 10 minimal, SELinux enforcing, Podman 5.8 OCI runtime and Quadlet/systemd host supervision; exact hosting provider remains open |
 | `ELM-OPS-PLATFORM-003` | Edge and egress controls | enforces ingress, WAF, rate, DDoS/CDN and outbound policy | project gateway/network tier plus external volumetric-DDoS/scrubbing contract under Q-25 |
 | `ELM-OPS-PLATFORM-004` | Managed data plane | provides classification-aware relational, object and durable-job profiles | isolated platform services |
 | `ELM-OPS-PLATFORM-005` | Build, release and continuity controller | orchestrates isolated builds; assembles the exact manifest; obtains approved signing through `OPS-KEYS`; records evidence through `OPS-EVIDENCE`; finalizes `CTR-013` and verifies required `CTR-014` material; then controls distribution, deployment, rollback, backup and recovery | CI/release and recovery control plane |
@@ -96,8 +97,10 @@ Primary coverage: `GOV-001`, `OPS-001`, `SUP-001`, `SRV-030`, `ACC-014`,
 ## Decisions, risks and deviations
 
 - `OPEN`: production provider, regional topology, component SLO/RTO/RPO values,
-  data-service profiles, external volumetric-DDoS/scrubbing and distribution
-  contracts/profiles, and break-glass continuity design require approval.
+  exact managed-versus-self-hosted PostgreSQL/Ceph profiles, external
+  volumetric-DDoS/scrubbing and distribution contracts/profiles, and
+  break-glass continuity design require approval. These choices do not reopen
+  the adopted Rocky/Podman/Quadlet/Ansible product family without an ADR.
 - Risk: shared control-plane failure or privilege can cross component boundaries;
   isolation, recovery and administrative separation require independent evidence.
 

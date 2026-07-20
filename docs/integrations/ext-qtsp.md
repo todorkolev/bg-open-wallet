@@ -20,10 +20,15 @@ CSC/preservation endpoints and qualified-status obligations. The wallet project
 owns integration and user intent, not provider certification. Natural-person
 QES and legal-entity seal credentials/keys are separate provider roles.
 
-## Onboarding
+## Onboarding and competitive neutrality
 
-Requires verified service-specific trust-list entries, contract/liability and
-free-QES entitlement model where applicable, CSC/SCAL/SAD and seal profiles,
+Active `V1-A UEP_ONLY` has no external-QES provider route. Future V1-B requires
+at least two external providers to pass the same published and reviewable
+admission criteria. No provider is privileged, sponsored or preselected; the
+user makes an explicit neutral choice before provider-specific enrollment.
+
+Each provider requires verified service-specific trust-list entries,
+contract/liability and free-QES entitlement model where applicable, CSC/SCAL/SAD and seal profiles,
 algorithms/formats/TSA, enrollment and suspension/revocation, direct evaluated
 SAD/SAM enforcement plus explicit optional legacy-AER evidence disposition,
 legal-entity/mandate binding, preservation policy/renewal/export, evidence,
@@ -50,7 +55,9 @@ PID/credentials are shared only when the approved profile requires them.
 Outage, status uncertainty, invalid authorisation, role substitution,
 signature/seal ambiguity, preservation-renewal failure or malformed receipt
 returns no qualified success. Idempotent recovery is bound to the same typed
-transaction and DTBS/R; failover may require separate enrollment and selection.
+provider, transaction and DTBS/R. There is no automatic failover, provider
+switch or QES-to-УЕП downgrade; another provider requires separate enrollment
+and explicit user selection.
 
 ## Evidence
 
@@ -61,7 +68,7 @@ outage/replay exercises and entitlement evidence.
 
 ## Exit strategy
 
-Support multiple providers, credential suspension/revocation, preservation
+Support multiple providers under equal admission criteria, credential suspension/revocation, preservation
 evidence/document export under the approved policy and user re-enrollment.
 Provider exit never transfers qualified private keys into the wallet/project
 boundary, and `OPS-EVIDENCE` never becomes a substitute preservation service.

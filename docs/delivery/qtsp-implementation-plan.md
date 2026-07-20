@@ -3,7 +3,7 @@
 [← Изпълнение и assurance](README.md) ·
 [Implementation work packages](work-packages.md) ·
 [Signing release profiles](../architecture/release-profiles.md#signing-release-profile-overlay) ·
-[Technology selection](../drafts/implementation-technology-stack.md) ·
+[Technology selection](../architecture/implementation-technology-stack.md) ·
 [Controlled baseline](../../baseline/README.md)
 
 > **Статус:** изпълним delivery plan; не е прието решение за component
@@ -41,9 +41,10 @@ conditions и не може да разшири или override-не overlay-а.
    qualified trust-service provider и се валидират независимо. Без такъв
    provider `V1-A` е само ясно означен non-qualified/test AdES profile и няма
    AdES/QC, QCP-n или qualified-certificate claim.
-2. `V1-B` може да показва QES само когато exact външен QTSP, service, signing
-   certificate, QSCD status и transaction са independently validated по
-   одобрения profile. Проектът остава integration client, не QTSP.
+2. `V1-B` може да показва QES само когато поне два exact външни
+   QTSP provider/service profiles, приложимият qualified status, равните
+   admission criteria, изричният user choice и independent final validation са
+   доказани. Проектът остава integration client, не QTSP.
 3. `V2` е candidate среда. Подписи, certificates, trust-list fixtures и CAB
    exercises са test/pre-production artefacts и никога не се представят като
    production QES или като предоставяна qualified trust service.
@@ -64,7 +65,7 @@ conditions и не може да разшири или override-не overlay-а.
 | Profile | Разрешен production scope | Задължително disabled | Допустим claim | Promotion condition |
 |---|---|---|---|---|
 | `V1-A UEP_ONLY` | Одобрен wallet-held УЕП flow с device-bound non-exportable key и ясно разграничен certificate/signature profile. AdES/QC/QCP-n production profile има explicit external qualified-certificate issuer, status и приложим timestamp dependency; без нея се използва само ясно означен non-qualified/test AdES profile. | QES enrollment, SAD/SAM/rQSCD calls, QCP-n/QSCD indication без валиден external provider profile, own-qualified-service branding и own-QTSP routes. | Само точният одобрен УЕП резултат; никога „КЕП“, „QES“ или собствен qualified QTSP. AdES/QC/QCP-n се твърди само при independently validated external certificate/service status. | Wallet/device/security/validation gates за УЕП, exact certificate-source/profile evidence и отрицателен тест, че QES entry points, routes, credentials и claims отсъстват. |
-| `V1-B UEP_EXTERNAL_QTSP` | `V1-A` плюс отделен QES flow през съществуващ външен QTSP и текущата `ADP-QTSP`/`EXT-QTSP` граница. | Own CA, own certificate issuance, own SAM/rQSCD signing, own qualified-service claim и candidate administration в production. | QES само за независимо валидирана transaction от exact qualified external service; проектът не се представя като QTSP. | Външен contract/profile, entitlement, trust-list/service status, independent validation, outage/replay tests и production operations са приети. |
+| `V1-B UEP_EXTERNAL_QTSP` | Бъдещ `V1-A` extension с отделен QES flow през поне двама независимо допуснати външни QTSP и текущата `ADP-QTSP`/`EXT-QTSP` граница. | Own CA, own certificate issuance, own SAM/rQSCD signing, own qualified-service claim и candidate administration в production. | QES само за независимо валидирана transaction от exact qualified external service, избрана изрично и неутрално от user-а; проектът не се представя като QTSP. | Поне два provider-specific contract/profile пакета, еднакви admission criteria, entitlement, trust-list/service status, independent validation, no-switch/no-downgrade, outage/replay tests и production operations са приети. |
 | `V2 OWN_QTSP_CANDIDATE` | Isolated development, integration, pre-assessment и CAB witness environment за candidate trust-service stack; synthetic identities/keys по подразбиране и строго одобрени test ceremonies. | Public production enrollment/signing, production qualified certificates, trusted-list production discovery, automatic migration от външен QTSP и qualified claim. | „Candidate“, „test“ или „pre-assessment“; никога qualified production claim. | `G0`–`G4 PASS` отварят isolated V2 candidate environment; `G5 PASS` freeze-ва independently reviewed V2 assessment cut. `G6`–`G8` остават видимо pending. |
 | `V3 OWN_QTSP_PRODUCTION` | Собствено оперирана exact qualified service граница за одобрения cohort, certificate policy, algorithms, formats и remote-QSCD configuration. | Всеки непинован algorithm/profile, uncertified firmware/configuration, unapproved admin/signing path, automatic UEP/QES/provider fallback и capabilities извън notified/assessed scope. | Qualified claim само когато exact service status, certificate/QSCD evidence, transaction validation и current trusted-list state са валидни. | `G0`–`G8` са PASS, няма expired/conditional blocker, production evidence е independently verified и rollout approval е записано. |
 

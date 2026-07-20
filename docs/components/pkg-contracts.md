@@ -73,8 +73,12 @@ schemas cover the controlled `CTR-001`–`CTR-041` register without redefining i
 
 ## Decisions, risks and deviations
 
-- `OPEN`: supported generator/runtime matrix, compatibility window and package
-  signing/revocation operating policy require baseline approval.
+- `SELECTED`: OpenAPI Generator 7 produces deterministic Kotlin, Swift,
+  TypeScript and Go bindings; the shared web SDK is a framework-neutral
+  TypeScript/npm package. Exact generator patch/config digest and native runtime
+  pins remain controlled lock entries.
+- `OPEN`: compatibility window and package signing/revocation operating policy
+  still require release-specific approval.
 - Risk: a generated model can appear valid while drifting from its pinned schema;
   reproducibility and consumer/provider gates therefore remain release blockers.
 

@@ -1,40 +1,52 @@
 # Конкретен implementation technology stack
 
-[← Работни драфтове](README.md) ·
-[Development environment](development-environment-and-agent-isolation.md) ·
+[← Архитектура](README.md) ·
+[Implementation environment](../../automation/environment/README.md) ·
 [Component catalog](../components/README.md) ·
 [Upstream reuse](../upstream/README.md) ·
+[DEC-028](../governance/decisions/DEC-028.md) ·
+[ADR-001](adr/ADR-001.md) ·
 [Wiki home](../README.md)
 
-> **Статус:** PRODUCT TECHNOLOGY SELECTION COMPLETE — GOVERNANCE ADOPTION
-> PENDING; product stack-ът няма отворен технологичен A/B избор, но exact
-> Codex/Claude development-agent client остава operational qualification
-> decision; implementation и regulatory adoption още не са разрешени
+> **Статус:** GOVERNANCE ADOPTED — CANONICAL V1 TECHNOLOGY BASELINE — UEP_ONLY;
+> product stack-ът няма отворен технологичен A/B избор, но exact Codex/Claude
+> development-agent client остава operational qualification decision, а
+> implementation, production и regulatory activation не се разрешават само от
+> този документ
 >
-> **Версия:** 0.5
+> **Версия:** 1.0
 >
-> **Snapshot:** 19.07.2026 г.
+> **Snapshot:** 20.07.2026 г.
 >
 > **Предмет:** един конкретен OSS product stack за всички 38 project-owned
 > компонента, project-side технологията за 20 external boundaries и
 > development/assurance средата с изрично описана non-OSS AI-tool exception
 >
+> **Активен release scope:** първата активна версия е само `V1-A UEP_ONLY`.
+> External QES е `EXTERNAL_QES_DISABLED`: adapters, routes, credentials и claims
+> са executable-disabled; бъдещият `V1-B UEP_EXTERNAL_QTSP` profile не е част от
+> активния cut. Бъдеща external-QES activation изисква
+> `MIN_ACCEPTED_EXTERNAL_QES_PROVIDERS=2` и `EXPLICIT_USER_PROVIDER_CHOICE`;
+> `NO_PRIVILEGED_OR_PRESELECTED_PROVIDER` — няма автоматичен, привилегирован,
+> скрит или единствен предварително избран provider
+>
 > **Извън обхват:** compliance или certification verdict, production provider,
 > procurement на HSM/QSCD/QTSP/CA, автоматично приемане на EU reference code и
-> промяна на controlled requirements; future own-QTSP `V2`/`V3` component
-> allocation и trust-service technology architecture остават отделен G0-gated
-> delivery track
+> промяна на controlled requirements; external-QES activation и future own-QTSP
+> `V2`/`V3` component allocation и trust-service technology architecture остават
+> отделни gated бъдещи промени (`V2_V3_OWN_QTSP_OUTSIDE_CURRENT_ALLOCATION`)
 
 ## 1. Финално предложение
 
-Този драфт вече не е каталог от product-stack кандидати. За всяка product,
-production-runtime и assurance функция е избрана една технология.
+Този каноничен документ не е каталог от product-stack кандидати. За всяка
+product, production-runtime и assurance функция е избрана една технология.
 Последващите security, licence, compatibility и regulatory gates могат да
 блокират версия, upstream commit или release, но не връщат скрито паралелни
 продукти в baseline-а. Смяна на избрана product технология изисква ADR с
-измерима причина. Provider-neutral manager contract-ът е фиксиран в свързаните
-agent драфтове; exact Codex или Claude client/model/invocation policy се избира
-чрез контролирана R0 qualification преди activation.
+измерима причина. Provider-neutral manager contract-ът е фиксиран в
+[agent-delivery automation](../../automation/README.md); exact Codex или Claude
+client/model/invocation policy се избира чрез контролирана R0 qualification
+преди activation.
 
 | Област | Избран baseline |
 |---|---|
@@ -51,7 +63,7 @@ agent драфтове; exact Codex или Claude client/model/invocation policy
 | Observability/detection | Linux Audit/auditd, OpenTelemetry, OTel Collector Contrib за metrics/traces, Fluent Bit за journald/audit sources, Prometheus, Alertmanager, Jaeger v2, OpenSearch Alerting, Kotlin detection router и Grafana OSS |
 | Evidence | Kotlin evidence service, PostgreSQL metadata, HSM/Cosign-signed DSSE batches, independent verification и Ceph RGW Object Lock |
 | Quality и supply chain | language-native gates, Opengrep, Gitleaks, ORT+ScanCode+OSV, Trivy, ZAP, MobSF, zizmor, Cosign и Dependency-Track |
-| Source и CI | GitHub, pull requests, GitHub Actions и GHCR; всеки required gate има manifest-owned `make verify` target/replay contract; Linux-capable gates работят локално, а Xcode/device targets dispatch-ват към qualified runner и verify-ват evidence |
+| Source и CI | GitHub, pull requests, GitHub Actions и GHCR; всеки implementation slice трябва да добави manifest-owned `make verify` target/replay contract преди activation; Linux-capable gates работят локално, а Xcode/device targets dispatch-ват към qualified runner и verify-ват evidence |
 | AI development runtime | [Materialized R0 candidate](../../automation/README.md): един provider-managed implementation container с persistent workspace; Markdown + Git са единственото task/run state; provider-neutral manager role използва pinned и квалифициран Codex или Claude client с local Git worktrees за bounded worker/reviewer sessions; exact client е pending R0 qualification; няма custom coordinator, Temporal/database, GitHub Issues или mandatory nested runtime |
 
 ```mermaid
@@ -111,17 +123,26 @@ cluster orchestrator.
 
 Каноничните responsibilities, requirements и release scope остават в
 [component dossiers](../components/README.md),
-[capability crosswalk](../architecture/capability-crosswalk.md),
-[interfaces](../architecture/interfaces.md) и
-[release profiles](../architecture/release-profiles.md). Този документ избира
+[capability crosswalk](capability-crosswalk.md),
+[interfaces](interfaces.md) и
+[release profiles](release-profiles.md). Този документ избира
 как да се имплементират; не може да маркира component като `IMPLEMENTED`,
 `VERIFIED` или `COMPLIANT`.
 
-Избраните product/framework линии са фиксирани. Exact patch, source commit,
-image digest и transitive graph се записват в `baseline/versions.lock`, Gradle
+Избраните product/framework линии са фиксирани машинно в
+[`baseline/versions.lock`](../../baseline/versions.lock) като
+`ADOPTED_PRODUCT_FAMILIES`. Exact patch, source commit, image digest и
+transitive graph се записват в същия lock, Gradle
 version catalog, `package-lock.json`, `Package.resolved` или `go.sum` при
 scaffold-а. Security patch update в същата линия не е ново технологично
 решение; major/framework смяна е ADR.
+
+Имената на exact versions по-долу са приети target lines/candidates, не твърдение
+за вече проверен immutable artifact. Статус `PINNED` е допустим едва когато
+`baseline/versions.lock` и съответният native lock съдържат проверими
+version/commit/digest/checksum и evidence references. До тогава
+`exact_pin_status` остава `PENDING` и implementation/release употребата е
+fail-closed по Q-02.
 
 | Статус в този документ | Значение |
 |---|---|
@@ -172,9 +193,10 @@ hardening. Той не означава, че поддържаме резерв�
   Room/DataStore и SQLCipher. Initial fork избира exact upstream alpha exceptions,
   без agent-selected replacement: AndroidX Biometric 1.4.0-alpha07, wallet-core
   biometric-ktx 1.2.0-alpha05, Credentials Registry 1.0.0-alpha04, DataStore
-  1.3.0-alpha09 и build-only Baseline Profile plugin 1.5.0-alpha06. Те са pinned в
-  `baseline/versions.lock`, минават capability/security/API и physical-device matrix
-  преди release; upgrade/replacement е контролиран dependency update с compatibility
+  1.3.0-alpha09 и build-only Baseline Profile plugin 1.5.0-alpha06. Преди
+  implementation те получават verified pins в `baseline/versions.lock` и native
+  Gradle locks; преди release минават capability/security/API и physical-device
+  matrix. Upgrade/replacement е контролиран dependency update с compatibility
   evidence, не неопределена бъдеща stable line.
 - Sonar, Fastlane, Firebase distribution и аналогични demo/upstream CI plugins
   се премахват от Android/iOS production build graph-а. Използват се избраните
@@ -482,9 +504,11 @@ delivered split set върху physical-device matrix. Upload-ът използ�
 Developer API с JIT credential, four-eyes staged-track promotion, receipt/version-code
 reconciliation и tested account/upload-key compromise recovery.
 
-iOS build-ът използва Swift 6 language mode, Swift Package tools 6.2 и exact
-Xcode 26.4 stable build в `baseline/versions.lock`; main app deployment target-ът е iOS
-17, а ID-provider extension target-ът е iOS 26.2. Credential-free self-hosted
+iOS build target-ът е Swift 6 language mode, Swift Package tools 6.2 и Xcode
+26.4 stable. Exact Xcode build identifier и package graph остават `PENDING`,
+докато бъдат проверени и записани в `baseline/versions.lock` и
+`Package.resolved`; main app deployment target-ът е iOS 17, а ID-provider
+extension target-ът е iOS 26.2. Credential-free self-hosted
 macOS 26.4 builder изпълнява tests и `xcodebuild archive CODE_SIGNING_ALLOWED=NO`
 от exact source и публикува digest-bound unsigned `.xcarchive`; той няма
 production Keychain, PKCS#12, App Store credential или upload право.
@@ -885,8 +909,9 @@ journal-ът също се затваря в independently verified DSSE batches
 
 ## 6. Матрица на 38-те project-owned компонента
 
-Всички редове са `SELECTED` в рамките на този драфт. Release profile може да
-остави capability disabled, но не избира втора технология.
+Всички редове са `SELECTED` в рамките на този canonical technology baseline.
+Release profile може да остави capability disabled, но не избира втора
+технология.
 
 38 logical dossiers не стават 38 microservices. Baseline-ът произвежда 20
 application artefact families: три native mobile apps, петнадесет Kotlin OCI images
@@ -998,12 +1023,20 @@ drivers, credentials и routes отсъстват от image/config/SBOM. Ако
 не е определила профила, component-ът остава disabled — агентът не имплементира
 всички варианти превантивно.
 
-Тази 38+20 матрица е implementation baseline за `V1-A UEP_ONLY` и
-`V1-B UEP_EXTERNAL_QTSP`. При `V1-B` QES остава external boundary през
-`ADP-QTSP`/`EXT-QTSP`; adapter-ът не е собствен QTSP и не държи qualified
-private key. `V1-A` не активира QES или own-QTSP routes/claims; AdES/QC/QCP-n
-sub-profile има отделен exact external issuer/status dependency, а без него
-остава non-qualified/test AdES.
+Тази 38+20 матрица е canonical implementation technology baseline, но първият
+активен cut е само `V1-A UEP_ONLY`. Той не активира QES или own-QTSP
+routes/credentials/claims; AdES/QC/QCP-n sub-profile има отделен exact external
+issuer/status dependency, а без него остава non-qualified/test AdES.
+
+`ADP-QTSP`/`EXT-QTSP` и mobile rQES dependencies са запазени като избраната
+project-side технология за бъдещия `V1-B UEP_EXTERNAL_QTSP` profile, но в
+първата активна версия са `EXTERNAL_QES_DISABLED`. Бъдеща activation е отделна
+атомична release промяна и се допуска само при
+`MIN_ACCEPTED_EXTERNAL_QES_PROVIDERS=2`, независимо приети exact
+provider/service profiles и `EXPLICIT_USER_PROVIDER_CHOICE` при използване;
+няма silent routing, автоматичен default или единствен предварително избран
+provider. До тогава external-QES entry points, credentials и claims остават
+executable-disabled.
 
 Future `V2 OWN_QTSP_CANDIDATE` и `V3 OWN_QTSP_PRODUCTION` се управляват от
 [поетапния delivery plan](../delivery/qtsp-implementation-plan.md). Те не са
@@ -1048,11 +1081,14 @@ flowchart LR
 | Continuous component monitoring | OWASP Dependency-Track | post-build SBOM re-analysis; not the merge gate |
 | Production runtime parity | Rocky Linux 10 + Podman 5.8 + rendered Quadlet contract test върху exact OCI digest | production health/failure/volume/mTLS/network/restart behavior |
 
-Всички required checks се orchestrate-ват от root `make verify` и pinned native
-wrappers. Linux-capable targets се изпълняват локално; Xcode/iOS и physical-device
-targets dispatch-ват през manifest към qualified runner/lab и replay-ват signed,
-digest-bound result/evidence. Няма Bazel, SonarQube, Snyk или GitHub Advanced
-Security dependency.
+Текущият root `make verify` проверява документацията, spec bridge-а и agent
+automation contract-а. Всеки implementation slice добавя собствените required
+language, build, security и runtime targets към него преди да бъде отблокиран;
+липсващ target е fail-closed gate, не подразбиращ се успех. Linux-capable
+targets се изпълняват локално; Xcode/iOS и physical-device targets dispatch-ват
+през manifest към qualified runner/lab и replay-ват signed, digest-bound
+result/evidence. Няма Bazel, SonarQube, Snyk или GitHub Advanced Security
+dependency.
 GitHub UI/Dependabot може да добавя signal, но не е единственият gate.
 
 Restricted fetch job-ът архивира lock/digest-bound Maven, Gradle, npm, Go,
@@ -1158,10 +1194,12 @@ portfolio monitoring без платен feature dependency.
 failure test, migration и exit plan — не чрез предварително поддържане на две
 технологии.
 
-## 12. Promotion criteria
+## 12. Ongoing change policy
 
-Преди избраният technology baseline да стане canonical implementation
-baseline, един review package трябва да съдържа:
+Canonical статусът фиксира product family и paved road, но не превръща
+непинован artefact в разрешена implementation или production dependency. Всеки
+implementation/release cut и всяка промяна на избрана technology линия изисква
+review package със:
 
 1. exact source commits, versions, image digests, lockfiles и checksums;
 2. ORT licence/NOTICE disposition и CycloneDX SBOM за всеки artefact;
@@ -1172,41 +1210,34 @@ baseline, един review package трябва да съдържа:
 7. atomic update на applicable decisions, components, delivery, risks,
    acceptance and traceability.
 
-Technology selection-ът в този документ е завършен за описания `V1-A`/`V1-B`
-38+20 baseline. Той не избира бъдещия own-QTSP `V2`/`V3` stack и до adoption
-package-а не е разрешение AI agent да scaffold-ва production code или да прави
-compliance/qualified-service твърдение.
+Technology selection-ът в този документ е завършен за 38+20 catalog-а, но
+активният release scope е само `V1-A UEP_ONLY`. External QES остава
+`EXTERNAL_QES_DISABLED`, а бъдещият own-QTSP `V2`/`V3` stack не е избран. Този
+canonical документ сам по себе си не разрешава AI agent да scaffold-ва
+production code или да прави compliance/qualified-service твърдение.
 
-### 12.1 Точен promotion план
+### 12.1 Контролиран change flow
 
-Целевият единствен каноничен дом е
-`docs/architecture/implementation-technology-stack.md`; този draft path не
-трябва да остане dependency на active component/delivery документация след
-adoption. Promotion-ът е една reviewable, атомична промяна със следния ред:
+1. Product-family или parallel-runtime промяна следва `DEC-028` и получава нов
+   technology ADR с причина, scope, rejected alternatives, migration/rollback
+   и owner. Exact implementation/release artefacts остават по Q-02 и бъдещия
+   `DEC-002`.
+2. Exact versions, source commits, digests и dependency graphs получават
+   independently verified записи в `baseline/versions.lock` и native lockfiles.
+3. Component-specific hardening и deployment controls се обновяват атомично в
+   съответните dossiers, `deployment.md`, delivery gates и acceptance/evidence
+   owners, без загуба или дублиране на authority.
+4. Всяка catalog промяна запазва exact component/integration matrix invariant и
+   обновява navigation, inbound links и machine-checkable guards в същия cut.
+5. External-QES activation изисква поне два независимо приети exact
+   provider/service profiles (`MIN_ACCEPTED_EXTERNAL_QES_PROVIDERS=2`), изричен
+   избор на provider от потребителя (`EXPLICIT_USER_PROVIDER_CHOICE`) и
+   отрицателни тестове за silent/default routing.
+6. Own-QTSP `V2`/`V3` allocation остава future `QTSP-00`/G0 промяна. Тя добавя
+   stable component/contract/key/data ownership само атомично с catalog и
+   checker invariants; текущият 38+20 baseline не прикрива own-QTSP
+   responsibilities.
 
-1. `QTSP-00` G0 фиксира дали adoption cut-ът покрива само текущия V1 38+20
-   catalog или включва вече одобрено own-QTSP component expansion. Неясни
-   descriptive candidates не се добавят в матрицата.
-2. `DEC-002`/technology ADR записват scope, избраните product families,
-   rejected alternatives, authority и change policy; exact versions/digests
-   получават independently verified записи в `baseline/versions.lock`.
-3. Този файл се премества в целевия architecture path и се съкращава до
-   authoritative paved roads, allocation matrices, rejected technologies и
-   version/change policy. Component-specific hardening и deployment controls
-   се пренасят към съответните dossiers, `deployment.md`, delivery gates и
-   acceptance/evidence owners, без загуба на уникален control.
-4. `docs/architecture/README.md`, `docs/README.md`, root navigation,
-   `work-packages.md`, component dossiers и всички inbound links се пренасочват
-   към canonical path в същата промяна; редът се премахва от `drafts/README.md`.
-5. `scripts/check-docs::TECHNOLOGY_STACK` се насочва към canonical path и пази
-   exact component/integration catalog invariant за избрания adoption cut.
-6. Старият draft се премахва от active wiki tree; Git history пази rationale.
-   Merge gate са green `make verify`, независим content/security/licence review
-   и липса на canonical страница, която още твърди несъвместим technology state.
-
-Ако G0 остави own-QTSP за следващ cut, canonical V1 technology baseline изрично
-остава scoped към 38+20, а V2/V3 technology allocation се приема по-късно чрез
-отделна атомична catalog/contract/checker промяна. Ако G0 добави own-QTSP преди
-promotion-а, count-овете и всички засегнати dossiers се разширяват в същия
-adoption commit; не се публикува междинен canonical stack с прикрити QTSP
-отговорности.
+Git history пази предишните technology решения. Merge gate за промяна на този
+baseline са green `make verify`, независим content/security/licence review и
+липса на canonical страница, която твърди несъвместим technology state.

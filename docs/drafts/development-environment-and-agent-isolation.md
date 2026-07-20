@@ -1,7 +1,7 @@
 # Development среда и изолация на implementation агенти
 
 [← Работни драфтове](README.md) ·
-[Technology stack](implementation-technology-stack.md) ·
+[Canonical technology stack](../architecture/implementation-technology-stack.md) ·
 [Agent-driven имплементация](agent-implementation-and-automation-plan.md) ·
 [Wiki home](../README.md)
 

@@ -201,13 +201,16 @@ canonical contract state machine; exact event/data rules are in
 
 ## Stateful platform elements
 
-Platform products are intentionally not selected here. The deployment profile
-must provide the following logical capabilities without turning them into
-shared business ownership:
+Точните product families са избрани в [implementation technology
+baseline-а](implementation-technology-stack.md). Тази страница описва
+deployment границите и не превръща общата платформа в shared
+business owner. Adopted allocation-ът е:
 
 - one authoritative database/schema boundary per stateful component;
-- encrypted cache only for recomputable data with explicit TTL/freshness;
-- durable queue plus transactional outbox/inbox for cross-component workflows;
+- recomputable cache с explicit TTL/freshness остава in-process, HTTP или
+  PostgreSQL-backed; отделен Redis/Valkey product не е в baseline-а;
+- PostgreSQL-backed durable job tables и transactional outbox/inbox за
+  cross-component workflows; отделен broker/workflow runtime изисква ADR;
 - append-only security audit store owned by `OPS-OBS`;
 - immutable, digest-addressed evidence/object store owned by `OPS-EVIDENCE`;
 - immutable, digest-addressed signed artefact and release-manifest repository
@@ -216,8 +219,9 @@ shared business ownership:
 - backup vault and clean-room restore environment;
 - schema migration runner bound to the exact release and component identity.
 
-A database, queue or cache is not a cross-service integration API. Consumers use
-reviewed contracts; direct DB reads and shared tables are forbidden.
+A database, job table or cache is not a cross-service integration API.
+Consumers use reviewed contracts; direct DB reads and shared tables are
+forbidden.
 
 ## Device and application distribution
 

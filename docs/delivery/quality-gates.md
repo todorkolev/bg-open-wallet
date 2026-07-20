@@ -49,7 +49,7 @@ isolated synthetic fixtures преди всички feature gates, но това
 | <a id="dod-008"></a>`DOD-008` | Integration CI е зелен на Android и iOS consumers, когато contract-ът ги засяга. |
 | <a id="dod-009"></a>`DOD-009` | Няма secrets, PII fixtures или debug endpoints. |
 | <a id="dod-010"></a>`DOD-010` | Security-critical кодът е review-нат от различен owner. |
-| <a id="dod-011"></a>`DOD-011` | Deployable OCI digest минава contract suite върху adopted production runtime/units; текущият concrete draft изисква Rocky Linux 10, Podman 5.8 и rendered Quadlet, а Moby/Compose green не е production-runtime evidence. |
+| <a id="dod-011"></a>`DOD-011` | Deployable OCI digest минава contract suite върху adopted production runtime/units; каноничният technology baseline изисква Rocky Linux 10, Podman 5.8 и rendered Quadlet, а Moby/Compose green не е production-runtime evidence. |
 
 `DONE` е engineering state. То не установява `COMPLIANT`, certification,
 notification или институционално приемане.

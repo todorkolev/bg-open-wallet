@@ -27,7 +27,7 @@ own-QTSP runtime dependency и не го override-ва.
 | Release label | Own-QTSP runtime dependency | Разрешено поведение |
 |---|---|---|
 | V1-A — `UEP_ONLY` | Няма own-QTSP или remote-QES dependency. AdES/QC sub-profile има отделна external QTSP зависимост само за QCP-n issuance/status. | Own-QTSP endpoints, credentials, keys, jobs и user entry points отсъстват или са executable-disabled; без external qualified-certificate source остава само synthetic/non-qualified test certificate profile. |
-| V1-B — `UEP_EXTERNAL_QTSP` | Няма. | QES минава само през съществуващия provider-neutral external-QTSP boundary и одобрения provider profile. |
+| V1-B — `UEP_EXTERNAL_QTSP` | Няма. | Бъдещото QES activation минава само през съществуващия provider-neutral external-QTSP boundary, поне два independently accepted provider profiles и изричен неутрален user choice. |
 | V2 — `OWN_QTSP_CANDIDATE` | Да, само в isolated candidate/pre-production environment. | Conformance, adversarial, operational и assessment evidence; без qualified production claim. |
 | V3 — `OWN_QTSP_PRODUCTION` | Да, за exact approved configuration. | Production activation само след applicable qualification, certification, notification, Trusted List и operational gates. |
 

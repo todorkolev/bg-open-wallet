@@ -81,6 +81,7 @@ release-profile страниците по-долу.
 |---|---|
 | получите 10-минутен обзор | [Wiki начало](docs/README.md) |
 | видите системата и границите на доверие | [Архитектура](docs/architecture/README.md) |
+| видите избрания technology stack за първата UEP-only версия | [Implementation technology stack](docs/architecture/implementation-technology-stack.md) |
 | проследите всяка системна способност до компонентните функционалности | [Capability crosswalk](docs/architecture/capability-crosswalk.md) |
 | видите кое е включено, условно или изключено от пилота | [Release profiles](docs/architecture/release-profiles.md) |
 | разгледате спецификацията на всеки компонент | [Component catalog](docs/components/README.md) |

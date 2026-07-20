@@ -7,6 +7,8 @@
 [Data and events](data-and-events.md) · [Потоци и жизнени цикли](journeys.md) ·
 [Capability crosswalk](capability-crosswalk.md) ·
 [Release profiles](release-profiles.md) ·
+[Implementation technology stack](implementation-technology-stack.md) ·
+[Architecture decisions](adr/README.md) ·
 [Component catalog](../components/README.md) ·
 [Integrations](../integrations/README.md) · [Signing и QES](qes.md) ·
 [Own-QTSP target](qtsp.md) ·

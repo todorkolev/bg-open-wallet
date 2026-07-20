@@ -48,7 +48,9 @@ COMPONENT_INDEX = ROOT / "docs/components/README.md"
 COMPONENT_DIRECTORY = ROOT / "docs/components"
 INTEGRATION_INDEX = ROOT / "docs/integrations/README.md"
 INTEGRATION_DIRECTORY = ROOT / "docs/integrations"
-TECHNOLOGY_STACK = ROOT / "docs/drafts/implementation-technology-stack.md"
+TECHNOLOGY_STACK = ROOT / "docs/architecture/implementation-technology-stack.md"
+TECHNOLOGY_ADR = ROOT / "docs/architecture/adr/ADR-001.md"
+TECHNOLOGY_DECISION = ROOT / "docs/governance/decisions/DEC-028.md"
 INTERFACES = ROOT / "docs/architecture/interfaces.md"
 OVERVIEW = ROOT / "docs/foundation/README.md"
 RISKS = ROOT / "docs/governance/risks.md"
@@ -80,7 +82,7 @@ EXPECTED_REQUIREMENT_IDS = (
 )
 EXPECTED_REQUIREMENT_COUNT = len(EXPECTED_REQUIREMENT_IDS)
 EXPECTED_ACCEPTANCE_COUNT = 61
-EXPECTED_QUESTION_COUNT = 27
+EXPECTED_QUESTION_COUNT = 28
 EXPECTED_CONTRACT_COUNT = 41
 EXPECTED_SUCCESS_COUNT = 12
 EXPECTED_RISK_COUNT = 20
@@ -1108,6 +1110,19 @@ def validate_capability_allocation_registries(
                 f"{pilot_state!r}"
             )
 
+    release_states = {
+        identifier: pilot_state
+        for identifier, _, pilot_state in release_rows
+        if release_counts[identifier] == 1
+    }
+    for identifier in ("CAP-034", "CAP-035"):
+        actual_state = release_states.get(identifier)
+        if actual_state != "DISABLED":
+            errors.append(
+                "release profile: active V1-A UEP_ONLY requires "
+                f"{identifier} to be DISABLED, got {actual_state!r}"
+            )
+
     if len(component_capability_ids) != EXPECTED_COMPONENT_CAPABILITY_COUNT:
         errors.append(
             "capability crosswalk: source dossiers must define exactly "
@@ -1403,6 +1418,29 @@ def required_text(path: Path, errors: list[str], label: str) -> str | None:
         if message not in errors:
             errors.append(message)
         return None
+
+
+def unique_h2_section(
+    text: str,
+    heading: str,
+    errors: list[str],
+    location: str,
+) -> str | None:
+    """Return one exact H2 section and reject missing or duplicate authority blocks."""
+
+    matches = list(
+        re.finditer(rf"^##\s+{re.escape(heading)}\s*$", text, re.MULTILINE)
+    )
+    if len(matches) != 1:
+        errors.append(
+            f"{location}: expected exactly one '## {heading}' section, "
+            f"found {len(matches)}"
+        )
+        return None
+    start = matches[0].end()
+    following = re.search(r"^##\s+", text[start:], re.MULTILINE)
+    end = start + following.start() if following else len(text)
+    return text[start:end]
 
 
 def requirement_catalog_text(errors: list[str]) -> str | None:
@@ -2353,6 +2391,194 @@ def validate_controlled_baseline(errors: list[str]) -> None:
     except (OSError, tomllib.TOMLDecodeError) as exc:
         errors.append(f"baseline/versions.lock: cannot parse TOML: {exc}")
         return
+
+    technology_selection = lock.get("technology_selection", {})
+    if not isinstance(technology_selection, dict):
+        errors.append("baseline/versions.lock: technology_selection must be a table")
+        technology_selection = {}
+    expected_technology_selection = {
+        "status": "ADOPTED_PRODUCT_FAMILIES",
+        "authority_path": "docs/architecture/implementation-technology-stack.md",
+        "active_release": "V1-A_UEP_ONLY",
+        "external_qes_status": "DISABLED",
+        "future_external_qes_minimum_providers": 2,
+        "future_external_qes_explicit_user_choice": True,
+        "future_external_qes_preselected_provider_allowed": False,
+        "own_qtsp_allocation": "OUTSIDE_CURRENT_SCOPE",
+        "exact_pin_status": "PENDING_IMPLEMENTATION_LOCKS",
+        "decision_record": "docs/governance/decisions/DEC-028.md",
+        "architecture_decision_record": "docs/architecture/adr/ADR-001.md",
+    }
+    for field, expected in expected_technology_selection.items():
+        actual = technology_selection.get(field)
+        if type(actual) is not type(expected) or actual != expected:
+            errors.append(
+                "baseline/versions.lock: technology_selection."
+                f"{field} must be {type(expected).__name__} {expected!r}, "
+                f"got {type(actual).__name__} {actual!r}"
+            )
+    controlled_technology_paths = {
+        "authority_path": TECHNOLOGY_STACK,
+        "decision_record": TECHNOLOGY_DECISION,
+        "architecture_decision_record": TECHNOLOGY_ADR,
+    }
+    for field, expected_path in controlled_technology_paths.items():
+        path_value = technology_selection.get(field, "")
+        if not isinstance(path_value, str):
+            continue
+        resolved_path = (ROOT / path_value).resolve()
+        try:
+            resolved_path.relative_to(ROOT)
+        except ValueError:
+            errors.append(
+                f"baseline/versions.lock: technology_selection.{field} "
+                "escapes repository"
+            )
+        else:
+            if resolved_path != expected_path.resolve():
+                errors.append(
+                    f"baseline/versions.lock: technology_selection.{field} "
+                    f"must resolve to {expected_path.relative_to(ROOT)}"
+                )
+            elif not resolved_path.is_file():
+                errors.append(
+                    f"baseline/versions.lock: technology_selection.{field} "
+                    "does not exist"
+                )
+
+    technology_products = lock.get("technology_product", [])
+    if not isinstance(technology_products, list) or not all(
+        isinstance(item, dict) for item in technology_products
+    ):
+        errors.append(
+            "baseline/versions.lock: technology_product must be an array of tables"
+        )
+        technology_products = []
+    required_technology_product_ids = {
+        "android-wallet",
+        "ios-wallet",
+        "web",
+        "backend",
+        "backend-eudi-exception",
+        "state-and-jobs",
+        "contracts",
+        "transparency",
+        "production-runtime",
+        "iam-secrets-and-keys",
+        "observability",
+        "evidence",
+        "quality-and-supply-chain",
+        "source-and-ci",
+        "ai-development-runtime",
+    }
+    technology_product_ids: Counter[str] = Counter()
+    for index, item in enumerate(technology_products, 1):
+        prefix = f"baseline/versions.lock technology_product[{index}]"
+        for field in ("id", "selection", "selection_status", "exact_pin_status"):
+            if not isinstance(item.get(field), str) or not item[field].strip():
+                errors.append(f"{prefix}: missing {field}")
+        product_id = item.get("id", "")
+        if isinstance(product_id, str):
+            technology_product_ids[product_id] += 1
+        selection_status = item.get("selection_status")
+        if selection_status not in {
+            "SELECTED",
+            "SELECTED_BOUNDED_EXCEPTION",
+            "SELECTED_OPERATIONAL_CONTRACT",
+        }:
+            errors.append(f"{prefix}: invalid selection_status {selection_status!r}")
+        exact_pin_status = item.get("exact_pin_status")
+        if exact_pin_status not in {"PENDING", "PENDING_R0_QUALIFICATION", "PINNED"}:
+            errors.append(f"{prefix}: invalid exact_pin_status {exact_pin_status!r}")
+        if exact_pin_status == "PINNED":
+            required_pin_fields = (
+                "pin_manifest_uri",
+                "pin_manifest_sha256",
+                "pin_evidence_uri",
+            )
+            for field in required_pin_fields:
+                value = item.get(field)
+                if not isinstance(value, str) or is_placeholder(value):
+                    errors.append(f"{prefix}: PINNED requires non-placeholder {field}")
+
+            manifest_uri = item.get("pin_manifest_uri")
+            manifest_sha256 = item.get("pin_manifest_sha256")
+            evidence_uri = item.get("pin_evidence_uri")
+            if isinstance(manifest_sha256, str) and not re.fullmatch(
+                r"[0-9a-f]{64}", manifest_sha256
+            ):
+                errors.append(
+                    f"{prefix}: pin_manifest_sha256 must be a lowercase SHA-256 digest"
+                )
+            if isinstance(manifest_uri, str) and not is_placeholder(manifest_uri):
+                manifest_valid = validate_artifact_uri(
+                    manifest_uri,
+                    "pin_manifest_uri",
+                    prefix,
+                    errors,
+                )
+                parsed_manifest = urlsplit(manifest_uri)
+                if manifest_valid and not parsed_manifest.scheme:
+                    manifest_path = (ROOT / unquote(parsed_manifest.path)).resolve()
+                    if manifest_path.suffix.lower() in {".md", ".txt"}:
+                        errors.append(
+                            f"{prefix}: pin_manifest_uri must identify a "
+                            "machine-readable manifest"
+                        )
+                    elif isinstance(manifest_sha256, str) and re.fullmatch(
+                        r"[0-9a-f]{64}", manifest_sha256
+                    ):
+                        try:
+                            actual_manifest_digest = hashlib.sha256(
+                                manifest_path.read_bytes()
+                            ).hexdigest()
+                        except OSError as exc:
+                            errors.append(f"{prefix}: cannot hash pin manifest: {exc}")
+                        else:
+                            if actual_manifest_digest != manifest_sha256:
+                                errors.append(
+                                    f"{prefix}: pin_manifest_sha256 does not match "
+                                    "pin_manifest_uri"
+                                )
+                elif (
+                    manifest_valid
+                    and isinstance(manifest_sha256, str)
+                    and re.fullmatch(r"[0-9a-f]{64}", manifest_sha256)
+                ):
+                    digest_match = re.search(r"sha256[:=/]([0-9a-fA-F]{64})", manifest_uri)
+                    if digest_match and digest_match.group(1).lower() != manifest_sha256:
+                        errors.append(
+                            f"{prefix}: pin_manifest_sha256 conflicts with "
+                            "pin_manifest_uri digest"
+                        )
+            if isinstance(evidence_uri, str) and not is_placeholder(evidence_uri):
+                validate_artifact_uri(
+                    evidence_uri,
+                    "pin_evidence_uri",
+                    prefix,
+                    errors,
+                    repository_scope="evidence",
+                )
+            if (
+                isinstance(manifest_uri, str)
+                and isinstance(evidence_uri, str)
+                and manifest_uri == evidence_uri
+            ):
+                errors.append(
+                    f"{prefix}: pin manifest and independent evidence must differ"
+                )
+    for product_id, count in sorted(technology_product_ids.items()):
+        if count > 1:
+            errors.append(
+                f"baseline/versions.lock: duplicate technology_product id {product_id!r}"
+            )
+    actual_technology_product_ids = set(technology_product_ids)
+    if actual_technology_product_ids != required_technology_product_ids:
+        errors.append(
+            "baseline/versions.lock: technology_product IDs differ from canonical "
+            f"set (missing={sorted(required_technology_product_ids - actual_technology_product_ids)}, "
+            f"unexpected={sorted(actual_technology_product_ids - required_technology_product_ids)})"
+        )
 
     workspace = lock.get("workspace", {})
     if not isinstance(workspace, dict):
@@ -3546,6 +3772,309 @@ def validate_traceability(errors: list[str]) -> None:
             )
 
 
+def validate_technology_governance(errors: list[str]) -> None:
+    """Bind the adopted V1 technology scope to its machine and decision records."""
+
+    technology_text = required_text(
+        TECHNOLOGY_STACK, errors, "implementation technology stack"
+    )
+    adr_text = required_text(TECHNOLOGY_ADR, errors, "technology architecture decision")
+    decision_text = required_text(
+        TECHNOLOGY_DECISION, errors, "technology governance decision"
+    )
+    decision_register_text = required_text(
+        DECISIONS_INDEX, errors, "decision register"
+    )
+    try:
+        with (ROOT / "baseline/versions.lock").open("rb") as handle:
+            lock = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError):
+        return
+    technology_selection = lock.get("technology_selection")
+    if not isinstance(technology_selection, dict):
+        return
+
+    if decision_register_text is not None:
+        q28_matches = list(
+            re.finditer(
+                r'<a id="q-28"></a>(.*?)(?=\n---(?:\n|$)|\Z)',
+                decision_register_text,
+                re.DOTALL,
+            )
+        )
+        if len(q28_matches) != 1:
+            errors.append(
+                "docs/governance/decision-register.md: expected exactly one Q-28 "
+                f"decision brief, found {len(q28_matches)}"
+            )
+        else:
+            q28_text = q28_matches[0].group(1)
+            q28_markers = (
+                "**Статус:** DECIDED",
+                "**Отговорник:** Project owner",
+                "**Decision record:** [`DEC-028`](decisions/DEC-028.md)",
+                "../architecture/adr/ADR-001.md",
+                "V1-A UEP_ONLY",
+                "Q-02",
+            )
+            for marker in q28_markers:
+                if marker not in q28_text:
+                    errors.append(
+                        "docs/governance/decision-register.md: Q-28 is missing "
+                        f"governance marker {marker!r}"
+                    )
+
+    if technology_text is not None:
+        first_h2 = re.search(r"^##\s+", technology_text, re.MULTILINE)
+        if first_h2 is None:
+            errors.append(
+                f"{TECHNOLOGY_STACK.relative_to(ROOT)}: missing structured authority block"
+            )
+            authority_block = ""
+        else:
+            authority_block = technology_text[: first_h2.start()]
+
+        for label in (
+            "**Статус:**",
+            "**Активен release scope:**",
+            "**Извън обхват:**",
+        ):
+            count = authority_block.count(label)
+            if count != 1:
+                errors.append(
+                    f"{TECHNOLOGY_STACK.relative_to(ROOT)}: authority block must "
+                    f"contain exactly one {label!r}, found {count}"
+                )
+
+        active_release_markers = {
+            "V1-A_UEP_ONLY": "V1-A UEP_ONLY",
+        }
+        active_release = technology_selection.get("active_release")
+        active_marker = active_release_markers.get(active_release)
+        if active_marker is None:
+            errors.append(
+                f"baseline/versions.lock: unsupported active technology release "
+                f"{active_release!r}"
+            )
+            active_marker = ""
+        marker_groups: tuple[tuple[str, tuple[str, ...]], ...] = (
+            (
+                "canonical governance authority",
+                (
+                    "GOVERNANCE ADOPTED — CANONICAL V1 TECHNOLOGY BASELINE — UEP_ONLY",
+                    "DEC-028.md",
+                    "ADR-001.md",
+                ),
+            ),
+            (
+                "active UEP-only release",
+                (active_marker,) if active_marker else (),
+            ),
+            (
+                "disabled external-QES release",
+                (
+                    "V1-B UEP_EXTERNAL_QTSP",
+                    f"EXTERNAL_QES_{technology_selection.get('external_qes_status')}",
+                ),
+            ),
+            (
+                "future external-QES provider choice",
+                (
+                    "MIN_ACCEPTED_EXTERNAL_QES_PROVIDERS="
+                    f"{technology_selection.get('future_external_qes_minimum_providers')}",
+                    "EXPLICIT_USER_PROVIDER_CHOICE",
+                    "NO_PRIVILEGED_OR_PRESELECTED_PROVIDER",
+                ),
+            ),
+            (
+                "future own-QTSP exclusion",
+                ("V2_V3_OWN_QTSP_OUTSIDE_CURRENT_ALLOCATION",),
+            ),
+        )
+        for scope_label, markers in marker_groups:
+            for marker in markers:
+                count = authority_block.count(marker)
+                if count != 1:
+                    errors.append(
+                        f"{TECHNOLOGY_STACK.relative_to(ROOT)}: {scope_label} "
+                        f"marker {marker!r} must occur exactly once in the "
+                        f"authority block, found {count}"
+                    )
+
+    def record_fields(text: str, label: str) -> dict[str, str]:
+        first_h2 = re.search(r"^##\s+", text, re.MULTILINE)
+        preamble = text[: first_h2.start()] if first_h2 else text
+        values: dict[str, list[str]] = {}
+        for field, value in re.findall(
+            r"^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*$",
+            preamble,
+            re.MULTILINE,
+        ):
+            if field in {"Field", "---"}:
+                continue
+            values.setdefault(field, []).append(value)
+        result: dict[str, str] = {}
+        for field, field_values in values.items():
+            if len(field_values) != 1:
+                errors.append(
+                    f"{label}: metadata field {field!r} occurs {len(field_values)} times"
+                )
+            else:
+                result[field] = re.sub(r"[`*_~]", "", field_values[0]).strip()
+        return result
+
+    record_specs: tuple[
+        tuple[Path, str | None, dict[str, str], tuple[str, ...]], ...
+    ] = (
+        (
+            TECHNOLOGY_DECISION,
+            decision_text,
+            {
+                "Decision ID": "DEC-028",
+                "Question ID": "Q-28",
+                "Status": "ACCEPTED",
+                "Formal norm classes": "PROJECT-POLICY",
+            },
+            (
+                "decision-register.md#q-28",
+                "implementation-technology-stack.md",
+                "ADR-001.md",
+                "baseline/versions.lock",
+            ),
+        ),
+        (
+            TECHNOLOGY_ADR,
+            adr_text,
+            {
+                "Status": "ACCEPTED",
+            },
+            (
+                "DEC-028.md",
+                "implementation-technology-stack.md",
+                "baseline/versions.lock",
+            ),
+        ),
+    )
+    record_decision_sections: dict[Path, str] = {}
+    for path, text, expected_fields, required_references in record_specs:
+        if text is None:
+            continue
+        location = str(path.relative_to(ROOT))
+        fields = record_fields(text, location)
+        for field, expected in expected_fields.items():
+            actual = fields.get(field)
+            if actual != expected:
+                errors.append(
+                    f"{location}: metadata {field!r} must be {expected!r}, "
+                    f"got {actual!r}"
+                )
+        owner = fields.get("Decision owner", "")
+        if is_placeholder(owner):
+            errors.append(f"{location}: accepted record requires Decision owner")
+        scope = fields.get("Scope", "")
+        if is_placeholder(scope):
+            errors.append(f"{location}: accepted record requires Scope")
+        for reference in required_references:
+            if reference not in text:
+                errors.append(f"{location}: missing cross-reference {reference!r}")
+
+        required_sections = (
+            "Decision",
+            "Rejected alternatives",
+            "Consequences",
+            "Review triggers",
+        )
+        if path == TECHNOLOGY_DECISION:
+            required_sections += ("Evidence", "Required controlled-document changes")
+        elif path == TECHNOLOGY_ADR:
+            required_sections += ("Context",)
+        for heading in required_sections:
+            section = unique_h2_section(text, heading, errors, location)
+            if section is not None:
+                if is_placeholder(section):
+                    errors.append(f"{location}: section {heading!r} must not be empty")
+                if heading == "Decision":
+                    record_decision_sections[path] = section
+
+    decision_semantics: tuple[tuple[str, str], ...] = (
+        ("active V1-A profile", r"V1-A\s+UEP_ONLY"),
+        ("disabled external QES", r"external-?QES[\s\S]{0,180}executable-disabled"),
+        ("future V1-B profile", r"V1-B\s+UEP_EXTERNAL_QTSP"),
+        ("minimum two providers", r"(?:at least\s+two|поне\s+двама|поне\s+два)"),
+        (
+            "explicit neutral user choice",
+            r"(?:explicit\s+neutral\s+user\s+choice|изричен\s+неутрален\s+избор)",
+        ),
+        (
+            "no preselected provider",
+            r"(?:preselected\s+provider[\s\S]{0,120}(?:prohibited|forbidden)"
+            r"|Privileged[\s\S]{0,180}preselected\s+provider[\s\S]{0,120}забранени)",
+        ),
+        ("V2/V3 outside allocation", r"Own-QTSP[\s\S]{0,80}V2[\s\S]{0,30}V3[\s\S]{0,100}(?:outside|извън)"),
+        ("pending exact source commit", r"exact\s+source\s+commit"),
+        ("pending image digest", r"image\s+digest"),
+        ("pending SBOM", r"\bSBOM\b"),
+        ("fail-closed pin gate", r"fail-closed"),
+    )
+    for path, section in record_decision_sections.items():
+        location = str(path.relative_to(ROOT))
+        for label, pattern in decision_semantics:
+            if not re.search(pattern, section, re.IGNORECASE):
+                errors.append(f"{location}: Decision section is missing {label}")
+
+    contradiction_tokens = (
+        "EXTERNAL_QES_ENABLED",
+        "EXTERNAL_QES_ACTIVE",
+        "EXPLICIT_USER_PROVIDER_CHOICE=false",
+        "PRESELECTED_PROVIDER_ALLOWED",
+        "V2_V3_OWN_QTSP_INSIDE_CURRENT_ALLOCATION",
+        "V2_V3_OWN_QTSP_CURRENT_ALLOCATION",
+    )
+    contradiction_patterns: tuple[tuple[str, str], ...] = (
+        (
+            "V1-B as the active release",
+            r"(?im)^(?![^\n]*(?:future|бъдещ|not|не|disabled|изключен))"
+            r"[^\n]*(?:active\s+(?:release|profile)|актив(?:ен|на|ният)\s+[^\n]*)"
+            r"[^\n]*(?:V1-B|UEP_EXTERNAL_QTSP)",
+        ),
+        (
+            "fewer than two external-QES providers",
+            r"MIN_ACCEPTED_EXTERNAL_QES_PROVIDERS=(?:0|1)(?!\d)",
+        ),
+        (
+            "preselected external-QES provider allowed",
+            r"(?im)^(?![^\n]*(?:not|no|не|prohibited|forbidden|забран))"
+            r"[^\n]*preselected\s+provider[^\n]*(?:allowed|permitted|разрешен|допустим)",
+        ),
+        (
+            "external QES enabled now",
+            r"(?im)^(?![^\n]*(?:future|бъдещ|not|не|disabled|изключен))"
+            r"[^\n]*external[- ]?QES[^\n]*(?:\bis\s+(?:active|enabled)\b|е\s+(?:активен|включен))",
+        ),
+        (
+            "own-QTSP in the active release",
+            r"(?im)^(?![^\n]*(?:future|бъдещ|outside|извън|not|не))"
+            r"[^\n]*(?:active\s+(?:release|profile)|актив(?:ен|на|ният)\s+[^\n]*)"
+            r"[^\n]*(?:OWN_QTSP|own-QTSP|V2|V3)",
+        ),
+    )
+    governed_documents = (
+        (TECHNOLOGY_STACK, technology_text),
+        (TECHNOLOGY_DECISION, decision_text),
+        (TECHNOLOGY_ADR, adr_text),
+    )
+    for path, text in governed_documents:
+        if text is None:
+            continue
+        location = str(path.relative_to(ROOT))
+        for token in contradiction_tokens:
+            if token in text:
+                errors.append(f"{location}: contradictory technology state {token!r}")
+        for label, pattern in contradiction_patterns:
+            if re.search(pattern, text):
+                errors.append(f"{location}: contradictory technology state: {label}")
+
+
 def validate_qtsp_release_plan(errors: list[str]) -> None:
     """Keep the staged signing profiles and own-QTSP delivery plan aligned."""
 
@@ -3608,24 +4137,6 @@ def validate_qtsp_release_plan(errors: list[str]) -> None:
             "must remain explicitly superseded"
         )
 
-    technology_text = required_text(
-        TECHNOLOGY_STACK, errors, "implementation technology stack"
-    )
-    if technology_text is not None:
-        for marker in (
-            "docs/architecture/implementation-technology-stack.md",
-            "QTSP-00",
-            "V1-A",
-            "V1-B",
-            "V2",
-            "V3",
-        ):
-            if marker not in technology_text:
-                errors.append(
-                    f"{TECHNOLOGY_STACK.relative_to(ROOT)}: "
-                    f"promotion plan is missing {marker}"
-                )
-
     qtsp_text = texts.get("QTSP architecture")
     if qtsp_text is not None:
         for marker in ("A0", "A6", "G0", "G8", "4-gate-model"):
@@ -3673,6 +4184,17 @@ def validate_qtsp_release_plan(errors: list[str]) -> None:
                 f"{relative}: canonical documentation must not depend on {legacy_draft}"
             )
 
+    legacy_technology_draft = "drafts/implementation-technology-stack.md"
+    for path in markdown_files():
+        relative = path.relative_to(ROOT)
+        if relative.parts[:2] == ("docs", "drafts"):
+            continue
+        if legacy_technology_draft in path.read_text(encoding="utf-8"):
+            errors.append(
+                f"{relative}: canonical documentation must not depend on "
+                f"{legacy_technology_draft}"
+            )
+
 
 def main() -> int:
     errors: list[str] = []
@@ -3690,6 +4212,7 @@ def main() -> int:
     validate_controlled_row_anchors(errors)
     validate_text_format(errors)
     validate_document_model(errors)
+    validate_technology_governance(errors)
     validate_qtsp_release_plan(errors)
     validate_traceability(errors)
 

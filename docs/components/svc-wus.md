@@ -45,7 +45,7 @@ flowchart LR
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
 | `ELM-SVC-WUS-001` | Activation endpoint | challenge/session and prerequisite verification | stateless API plus transaction store |
-| `ELM-SVC-WUS-002` | Attestation worker | WUA/WIA/KA issuance orchestration | queue/worker choice `OPEN`; no wallet private key |
+| `ELM-SVC-WUS-002` | Attestation worker | WUA/WIA/KA issuance orchestration | Kotlin worker with PostgreSQL durable job/journal state; no wallet private key |
 | `ELM-SVC-WUS-003` | Unit transaction executor | compare-and-set delegated work under WP command and return a versioned result | per-unit serialized journal/projection, never authoritative lifecycle state |
 | `ELM-SVC-WUS-004` | Recovery reconciler | idempotent commitment/result reconciliation with `SVC-WP` | durable transaction journal |
 
@@ -94,9 +94,13 @@ controls remain `OPEN` until the profile is reviewed.
 
 ## Decisions, risks and deviations
 
-- `OPEN`: database boundary, sync/async semantics and whether this remains an
-  internal `ELM-SVC-WP-*` instead of a standalone component. State authority
-  is not open: it remains with `SVC-WP`.
+- `SELECTED`: when separately deployed, the component follows the canonical
+  Kotlin/PostgreSQL durable-job baseline and does not introduce a broker,
+  Redis or separate workflow runtime.
+- `OPEN`: exact PostgreSQL database/schema recovery boundary, sync/async
+  contract semantics and whether this remains an internal `ELM-SVC-WP-*`
+  instead of a standalone component. State authority is not open: it remains
+  with `SVC-WP`.
 - Q-13 continues to block final multiple-unit behavior.
 - Q-26 cannot be satisfied by reusing `CTR-025`, WIA/KA or the recovery
   reconciler; a future W2W allocation requires its own approved profile and contract.

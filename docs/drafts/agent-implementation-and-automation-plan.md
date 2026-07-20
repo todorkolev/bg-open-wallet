@@ -12,7 +12,7 @@
 
 [← Работни драфтове](README.md) ·
 [Development environment](development-environment-and-agent-isolation.md) ·
-[Technology stack](implementation-technology-stack.md) ·
+[Canonical technology stack](../architecture/implementation-technology-stack.md) ·
 [Canonical agent delivery automation](../../automation/README.md)
 
 Този документ запазва rationale-а на първоначалния работен план. Той не е
@@ -853,7 +853,7 @@ human-created branches/PR-и. Каноничните docs и Git история�
 
 Пълният избран assurance stack и причината SonarQube да не е required
 baseline са в
-[technology stack draft-а](implementation-technology-stack.md#8-quality-security-и-supply-chain-gates).
+[canonical technology stack-а](../architecture/implementation-technology-stack.md#8-quality-security-и-supply-chain-gates).
 
 Инструментален резултат може да подкрепя evidence, но сам по себе си не доказва
 regulatory compliance, certification или пълна reproducibility.

@@ -10,12 +10,13 @@
 > integration. Default не е институционално решение.
 >
 > **Каноничен регистър:** тази страница е единственият live регистър за
-> Q-01…Q-27, техните временни defaults и връзките към бъдещите `DEC-###` записи.
+> Q-01…Q-28, техните временни defaults и връзките към приетите или бъдещите
+> `DEC-###` записи.
 >
 > **Свързани каталози:** [Controlled requirements](../requirements/README.md) и
 > [acceptance criteria](../requirements/acceptance-criteria.md)
 >
-> **Последен преглед:** 18.07.2026 г.
+> **Последен преглед:** 20.07.2026 г.
 
 Всеки brief носи lifecycle metadata само при собственото си `Q-##`:
 
@@ -46,7 +47,8 @@ Milestone constraints: Q-08/Q-09/Q-20 се решават преди M3 само
 се затварят преди M4 в приложимия им selected scope. Q-19, Q-22, Q-26 и Q-27
 не блокират M5, докато съответните capabilities са `DISABLED` и имат зелен
 disabled/gate test; всяко бъдещо enablement остава блокирано от решението и
-пълния acceptance profile.
+пълния acceptance profile. Q-28 вече е `DECIDED` за product-family слоя чрез
+`DEC-028`; то не затваря exact pin/evidence blocker-а по Q-02.
 
 ## Компактен индекс
 
@@ -82,6 +84,7 @@ disabled/gate test; всяко бъдещо enablement остава блокир
 | [Q-25](#q-25) | Production hosting, sovereignty и disaster recovery |
 | [Q-26](#q-26) | Wallet-to-wallet verifier authentication profile |
 | [Q-27](#q-27) | TS10 Migration Object representability |
+| [Q-28](#q-28) | V1 technology product-family baseline |
 
 ## Decision process
 
@@ -201,13 +204,19 @@ Certification scheme owner = …
 
 ### Решение, което е нужно
 
-Да се потвърдят:
+[`DEC-028`](decisions/DEC-028.md) вече фиксира product-family baseline-а,
+активния `V1-A UEP_ONLY` профил и допустимите reuse classes. Q-02 остава
+отворен за immutable release baseline-а и доказателствата, без които избраните
+семейства не могат да станат implementation или production dependencies.
+
+Трябва да се потвърдят:
 
 - ARF версия;
 - EUDI Android/iOS tags и exact commit SHA;
-- server/library versions;
-- per-component reuse mode (`dependency`, `fork`, `reference` или
-  `project-owned`) спрямо target boundary от component catalog-а;
+- exact server/library versions, source commits, checksums и image digests;
+- exact per-component upstream repository/tag/commit и окончателен reuse
+  disposition в рамките на приетия `dependency`, `fork`, `reference` или
+  `project-owned` class спрямо target boundary от component catalog-а;
 - root и transitive licences/notices, SBOM, distribution obligations,
   maintenance posture и допустим upstream update strategy;
 - bounded feature/security/operations delta между candidate code и target
@@ -224,8 +233,9 @@ gitlinks се разглеждат отделно. M0 изисква controlled 
 tag/object verification, source/dependency diff, exact locks и одобрен `DEC`.
 Draft amendments са watch items; protocol freeze е след M3.
 [Upstream reuse assessment-ът](../upstream/README.md#candidate-component-adoption-map)
-е текущият локален shortlist, но не затваря Q-02 и не разрешава production
-употреба или license/compliance claim без `DEC-002`.
+и canonical technology stack-ът ограничават допустимите candidates чрез
+`DEC-028`, но не затварят Q-02 и не разрешават implementation/production
+употреба или license/compliance claim без бъдещ `DEC-002` за exact baseline-а.
 
 ### Алтернативи
 
@@ -557,13 +567,33 @@ Registration procedure, CP/CPS, role separation, sample certificates, appeal/inc
 - **Decision record:** —
 - **Срок / следващ преглед:** UNSCHEDULED
 
+### Одобрена текуща продуктова политика
+
+Active V1 е `V1-A UEP_ONLY`. External-QES provider discovery, enrollment,
+credentials, signing routes, user entry points и claims са disabled или
+отсъстват. Ограниченият external qualified-certificate issuer/status profile
+за AdES/QC не е remote-QES route: issuer-ът не държи qualified signing key и не
+получава signature-creation роля.
+
+Бъдещо активиране на `V1-B UEP_EXTERNAL_QTSP` изисква отделна контролирана
+release-profile промяна и поне два външни доставчика, всеки с независимо
+проверен приложим qualified status. Всички кандидати минават по еднакви,
+публикувани и проверими admission criteria; wallet-ът представя неутрален избор
+и user-ът изрично избира provider. Няма privileged, sponsored или preselected
+provider, автоматично превключване между providers или downgrade на неуспешна
+или започната QES операция към УЕП.
+
+Собственият QTSP остава бъдещ `V2 OWN_QTSP_CANDIDATE`/`V3
+OWN_QTSP_PRODUCTION` path. Тази политика не избира конкретни providers, не
+приема contracts, legal/funding модел, production readiness, certification или
+qualified-service status; затова `Q-11` остава `OPEN` и няма `DEC-011`.
+
 ### Решение, което е нужно
 
-- кой [signing release overlay](../architecture/release-profiles.md#signing-release-profile-overlay)
-  се приема: `V1-A UEP_ONLY`, `V1-B UEP_EXTERNAL_QTSP`,
-  `V2 OWN_QTSP_CANDIDATE` или `V3 OWN_QTSP_PRODUCTION`, и кои доказателства
-  разрешават преминаване между тях;
-- кои QTSP могат да участват;
+- кои поне два external QTSP кандидата покриват еднаквите admission criteria и
+  могат да участват в бъдещ `V1-B`;
+- кои provider-neutral discovery/choice, enrollment и contract доказателства
+  разрешават отделна промяна от active `V1-A` към `V1-B`;
 - кои legal, product, data-controller, operational, CA/RA, TSA, status,
   SAM/rQSCD/HSM и incident responsibilities остават при външен QTSP във V1-B
   и кои биха били project-owned едва във V2/V3;
@@ -581,23 +611,28 @@ Registration procedure, CP/CPS, role separation, sample certificates, appeal/inc
 
 ### Предложена стойност по подразбиране
 
-До решение default-ът е `V1-A UEP_ONLY` с доказано изключен QES path. `V1-B`
-може да бъде избран само с един външен QTSP, одобрен чрез capability/contract
-fit; архитектурата запазва provider portability. V1 не зависи от собствен
-QTSP. `V2` е бъдещ certification candidate, а `V3` изисква отделни CAB,
-certification/notification, КРС, Trusted List и operational gates. Enrollment
-е on-demand; bearer-token-only или legacy-AER-only signature activation не се
-приема. Free-QES entitlement се управлява извън wallet-unit броя. Optional
-second-channel QES notification остава disabled в candidate default-а. Pilot,
-sandbox и pre-production integration не се представят като production
-free-QES, qualified-service или own-QTSP readiness.
+До затваряне на конкретните provider/legal/funding/contract въпроси active
+profile остава `V1-A UEP_ONLY` с доказано изключен QES path. `V1-B` може да
+бъде предложен само с поне два independently qualified external providers,
+еднакви admission criteria и неутрален explicit user choice; нито един provider
+не е privileged или preselected. Enrollment е on-demand и provider-specific;
+няма automatic provider switching или QES-to-UEP downgrade. V1 не зависи от
+собствен QTSP. `V2` е бъдещ certification candidate, а `V3` изисква отделни
+CAB, certification/notification, КРС, Trusted List и operational gates.
+Bearer-token-only или legacy-AER-only signature activation не се приема.
+Free-QES entitlement се управлява извън wallet-unit броя. Optional
+second-channel QES notification остава disabled. Pilot, sandbox и
+pre-production integration не се представят като production free-QES,
+qualified-service или own-QTSP readiness.
 
 ### Необходими доказателства
 
-Profile decision, provider/owner RACI, capability responses, sandbox access,
-contract draft, CP/CPS, exact qualified/Trusted List status, evaluated
-SAD/SAM negative and end-to-end tests, funding decision и за V2/V3 — CAB/КРС,
-TOE, certification/notification и operational-readiness evidence.
+Provider/owner RACI; published equal admission criteria; evidence за поне два
+independently qualified providers и neutral non-preselected user choice;
+capability responses, sandbox access, provider-specific contract drafts,
+CP/CPS, exact qualified/Trusted List status, evaluated SAD/SAM negative and
+end-to-end tests, no-switch/no-downgrade tests, funding decision и за V2/V3 —
+CAB/КРС, TOE, certification/notification и operational-readiness evidence.
 
 ---
 
@@ -1185,6 +1220,44 @@ Pinned ARF и TS10 artefacts, clause/schema diff, approved decision, privacy
 review, JSON/JWE fixtures за metadata/full-credential choices, negative
 downgrade/tamper tests и interop result с поне една независима wallet
 implementation.
+
+---
+
+<a id="q-28"></a>
+
+## Q-28 — V1 technology product-family baseline
+
+- **Приоритет:** P0
+- **Blocker:** изборът на implementation paved road за всички component и integration dossiers
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-028`](decisions/DEC-028.md)
+- **Срок / следващ преглед:** При trigger от `DEC-028`
+
+### Решение
+
+Приет е един product-family baseline за V1 чрез
+[`DEC-028`](decisions/DEC-028.md) и зависимия
+[`ADR-001`](../architecture/adr/ADR-001.md). Активната версия е само
+`V1-A UEP_ONLY`. Точните source commits, patch versions, digests, native locks,
+licence/SBOM и compatibility evidence не са част от това решение и остават
+fail-closed по Q-02.
+
+### Обхват
+
+- application languages, frameworks, state, runtime, IAM/secrets,
+  observability, evidence, quality/supply-chain и CI product families;
+- intended EU `fork`/`dependency`/`reference` reuse classes;
+- забрана за паралелен replacement stack без ново ADR;
+- future external-QES activation само с поне два независимо допуснати
+  доставчика и изричен неутрален избор от потребителя;
+- own-QTSP technology allocation извън текущия V1 scope.
+
+### Доказателства
+
+Canonical technology stack, machine-readable `technology_selection` в
+`baseline/versions.lock`, `ADR-001`, component/integration alignment и
+repository documentation checks.
 
 ---
 

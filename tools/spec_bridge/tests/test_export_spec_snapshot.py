@@ -39,8 +39,12 @@ class SpecificationBridgeTests(unittest.TestCase):
         self.assertEqual(len(catalogs["acceptance_criteria"]), 61)
         self.assertEqual(len(catalogs["contracts"]), 41)
         self.assertEqual(len(catalogs["work_packages"]), 12)
-        self.assertEqual(len(catalogs["questions"]), 27)
-        self.assertEqual(catalogs["decisions"], [])
+        self.assertEqual(len(catalogs["questions"]), 28)
+        self.assertEqual(
+            [decision["id"] for decision in catalogs["decisions"]],
+            ["DEC-028"],
+        )
+        self.assertEqual(catalogs["decisions"][0]["question_id"], "Q-28")
         self.assertEqual(len(catalogs["release_profiles"]), 57)
         self.assertEqual(len(catalogs["capabilities"]), 57)
         self.assertEqual(len(catalogs["components"]), 38)
@@ -82,7 +86,7 @@ class SpecificationBridgeTests(unittest.TestCase):
         )
         self.assertEqual(risk_blocker["ids"], [f"R-{number:02d}" for number in range(1, 21)])
         self.assertEqual(len(snapshot["baseline_artifacts"]), 7)
-        self.assertEqual(len(snapshot["sources"]), 381)
+        self.assertEqual(len(snapshot["sources"]), 383)
 
     def test_disabled_profile_does_not_infer_positive_acceptance_as_negative_gate(self) -> None:
         catalogs = self.build()["catalogs"]

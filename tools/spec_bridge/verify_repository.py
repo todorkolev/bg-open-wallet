@@ -39,7 +39,47 @@ def normalized_repository_url(value: str) -> str:
     return value.removesuffix(".git").rstrip("/")
 
 
-def workflow_uses(path: Path, errors: list[str]) -> list[str]:
+def workflow_uses(path: Path, errors: list[str]) -> list[str] | None:
+    try:
+        import yaml  # type: ignore[import-untyped]
+    except ImportError:
+        yaml = None
+
+    if yaml is not None:
+        try:
+            root = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except OSError as exc:
+            errors.append(f"{path.relative_to(ROOT)}: {exc}")
+            return None
+        except yaml.YAMLError as exc:
+            detail = str(exc).strip().splitlines()
+            errors.append(
+                f"{path.relative_to(ROOT)}: invalid YAML: "
+                + (detail[-1] if detail else "unknown YAML parser error")
+            )
+            return None
+
+        uses: list[str] = []
+
+        def walk(node: object) -> None:
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if str(key) == "uses":
+                        if isinstance(value, str):
+                            uses.append(value)
+                        else:
+                            errors.append(
+                                f"{path.relative_to(ROOT)}: invalid YAML: "
+                                "'uses' value must be a string"
+                            )
+                    walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+
+        walk(root)
+        return uses
+
     reader = (
         "require 'yaml'; begin; content=File.read(ARGV.fetch(0)); begin; "
         "root=YAML.safe_load(content, aliases: true); rescue ArgumentError; "
@@ -58,14 +98,14 @@ def workflow_uses(path: Path, errors: list[str]) -> list[str]:
         )
     except OSError as exc:
         errors.append(f"workflow YAML parser is unavailable: {exc}")
-        return []
+        return None
     if result.returncode:
         detail = (result.stderr or result.stdout).strip().splitlines()
         errors.append(
             f"{path.relative_to(ROOT)}: invalid YAML: "
             + (detail[-1] if detail else "unknown YAML parser error")
         )
-        return []
+        return None
     return result.stdout.splitlines()
 
 
@@ -100,8 +140,13 @@ def validate_workflows(errors: list[str]) -> None:
         errors.append(".github/workflows: no workflows found")
         return
     used: Counter[str] = Counter()
+    parser_failed = False
     for path in workflow_paths:
-        for token in workflow_uses(path, errors):
+        tokens = workflow_uses(path, errors)
+        if tokens is None:
+            parser_failed = True
+            continue
+        for token in tokens:
             location = str(path.relative_to(ROOT))
             if token.startswith("./"):
                 if not (ROOT / token).exists():
@@ -122,8 +167,9 @@ def validate_workflows(errors: list[str]) -> None:
                 errors.append(f"{location}: {repository!r} is not pinned by full SHA")
             elif commit != expected:
                 errors.append(f"{location}: action pin for {repository!r} differs from baseline/versions.lock")
-    for repository in sorted(set(controlled) - set(used)):
-        errors.append(f".github/workflows: controlled action {repository!r} is unused")
+    if not parser_failed:
+        for repository in sorted(set(controlled) - set(used)):
+            errors.append(f".github/workflows: controlled action {repository!r} is unused")
 
     verification_path = ROOT / ".github/workflows/docs.yml"
     try:

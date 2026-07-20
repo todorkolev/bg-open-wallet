@@ -11,7 +11,7 @@
 | Файл | Роля | Текущ статус |
 |---|---|---|
 | [`legal-sources.md`](legal-sources.md) | Контролиран register на EU и национални правни източници, applicability и source-of-norm classification | `NOT_ASSESSED` |
-| [`versions.lock`](versions.lock) | Точни observed Git SHAs, checksums и чакащи version selections | `PENDING` |
+| [`versions.lock`](versions.lock) | Приети чрез [`DEC-028`](../docs/governance/decisions/DEC-028.md) product-family selections, exact observed Git SHAs и чакащи exact version/digest/native-lock/SBOM pins | product families `ADOPTED`; exact pins `PENDING` |
 | [`conformance-profile.md`](conformance-profile.md) | Формати, протоколи, криптографски избори и feature gates | `PENDING` |
 | [`change-watch.md`](change-watch.md) | Нормативни и interoperability промени, които изискват impact analysis | `PENDING` |
 | [`exceptions.md`](exceptions.md) | Контролиран регистър на одобрени отклонения; в момента няма одобрени изключения | `NOT_ASSESSED` |
@@ -39,7 +39,11 @@ flowchart LR
 ```
 
 1. Потвърждава се приложимият източник и датата му на прилагане.
-2. Пинова се точната техническа версия или commit.
+2. Избраното product family се взема от каноничния
+   [implementation technology baseline](../docs/architecture/implementation-technology-stack.md),
+   под governing [`DEC-028`](../docs/governance/decisions/DEC-028.md), след
+   което за exact implementation slice по Q-02 се пиноват source commit, patch
+   version, image digest и native dependency lock.
 3. Одобрява се conformance profile; `PENDING` избор не се превръща в production
    default.
 4. Изискванията, тестовете и evidence се свързват с точни клаузи.

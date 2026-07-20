@@ -5,7 +5,7 @@
 >
 > **Каноничен регистър на решенията:** [Решения и отворени въпроси](governance/decision-register.md)
 >
-> **Последно структуриране:** 18.07.2026 г.
+> **Последно структуриране:** 20.07.2026 г.
 
 Всяка страница има един ясно определен предмет. Няма паралелна монолитна
 спецификация: controlled requirement groups и бъдещите им child controls,
@@ -35,6 +35,7 @@ flowchart TD
     Architecture --> ComponentView["System, deployment, data and trust views"]
     Architecture --> CapMap["System and component capability crosswalk"]
     Architecture --> ReleaseProfiles["Target and pilot release profiles"]
+    Architecture --> TechStack["Canonical V1 UEP-only technology stack"]
     ComponentSpecs --> Dossiers["Component capabilities and elements"]
     Integrations --> External["External authority and provider boundaries"]
     Architecture --> Interfaces["Contracts и journeys"]
@@ -59,7 +60,7 @@ flowchart TD
 |---|---|---|
 | `foundation/` | scope, readiness, baseline overview и речник | [Обхват и цел](foundation/README.md) |
 | `requirements/` | controlled requirement groups и acceptance criteria | [Requirements index](requirements/README.md) |
-| `architecture/` | system/capability/deployment/data views, trust boundaries, contracts, journeys, signing/QES, QTSP, security и transparency | [Архитектура](architecture/README.md) |
+| `architecture/` | system/capability/deployment/data views, implementation technology stack, trust boundaries, contracts, journeys, signing/QES, QTSP, security и transparency | [Архитектура](architecture/README.md) |
 | `components/` | канонична функционална и operational спецификация на всеки project component | [Component catalog](components/README.md) |
 | `integrations/` | външни системи, authority/trust boundaries и exit assumptions | [Integration catalog](integrations/README.md) |
 | `delivery/` | roadmap, assurance, work packages, QTSP implementation plan, operations и resilience | [Изпълнение и assurance](delivery/README.md) |
@@ -88,18 +89,19 @@ flowchart TD
 4. [System capabilities](architecture/capabilities.md)
 5. [System-to-component capability crosswalk](architecture/capability-crosswalk.md)
 6. [Release profiles](architecture/release-profiles.md)
-7. [QTSP target architecture](architecture/qtsp.md)
-8. [Component catalog](components/README.md)
-9. [Integration catalog](integrations/README.md)
-10. [Upstream reuse assessment](upstream/README.md#candidate-component-adoption-map)
-11. [Интерфейси и договори](architecture/interfaces.md)
-12. [Implementation work packages](delivery/work-packages.md)
-13. [QTSP implementation plan](delivery/qtsp-implementation-plan.md)
-14. [Agent delivery automation](../automation/README.md)
-15. [Acceptance criteria](requirements/acceptance-criteria.md)
-16. [Operations и resilience](delivery/operations.md)
-17. [Compliance и traceability](compliance/README.md)
-18. [Evidence workspace](evidence/README.md)
+7. [Implementation technology stack](architecture/implementation-technology-stack.md)
+8. [QTSP target architecture](architecture/qtsp.md)
+9. [Component catalog](components/README.md)
+10. [Integration catalog](integrations/README.md)
+11. [Upstream reuse assessment](upstream/README.md#candidate-component-adoption-map)
+12. [Интерфейси и договори](architecture/interfaces.md)
+13. [Implementation work packages](delivery/work-packages.md)
+14. [QTSP implementation plan](delivery/qtsp-implementation-plan.md)
+15. [Agent delivery automation](../automation/README.md)
+16. [Acceptance criteria](requirements/acceptance-criteria.md)
+17. [Operations и resilience](delivery/operations.md)
+18. [Compliance и traceability](compliance/README.md)
+19. [Evidence workspace](evidence/README.md)
 
 ### За governance, legal и assurance review
 
@@ -120,6 +122,7 @@ flowchart TD
 | Controlled requirement groups и child-control decomposition | [Requirements index](requirements/README.md) |
 | System context, deployment, data и trust boundaries | [Архитектура](architecture/README.md) |
 | Target capabilities, component allocation и pilot scope intent | [Capability crosswalk](architecture/capability-crosswalk.md) и [Release profiles](architecture/release-profiles.md) |
+| Product families, implementation paved roads и component/integration technology allocation | [Implementation technology stack](architecture/implementation-technology-stack.md) |
 | Component capabilities, internal elements и operational contracts | [Component catalog](components/README.md) |
 | External authorities, providers and trust dependencies | [Integration catalog](integrations/README.md) |
 | Protocol и internal service contracts | [Интерфейси и договори](architecture/interfaces.md) |

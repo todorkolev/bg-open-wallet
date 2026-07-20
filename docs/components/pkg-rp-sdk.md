@@ -79,8 +79,12 @@ Primary coverage: `GOV-004`, `WAL-029`, `WAL-030`, `WAL-032`, `WAL-033`,
 
 ## Decisions, risks and deviations
 
-- `OPEN`: supported languages/runtimes, minimum versions, RP session-store
-  contract and proximity-integration boundary require baseline approval.
+- `SELECTED`: the project-owned RP SDK is a generated, framework-neutral
+  TypeScript/npm package; React is used only by examples and project web apps,
+  not as an SDK dependency. Exact Node/npm/TypeScript pins follow the canonical
+  technology baseline and native lockfile.
+- `OPEN`: minimum supported consumer versions, RP session-store contract and
+  proximity-integration boundary require release-specific approval.
 - Risk: examples or generated clients can lag controlled contracts; digest and
   compatibility checks remain mandatory release gates.
 
