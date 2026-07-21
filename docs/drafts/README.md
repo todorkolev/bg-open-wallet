@@ -30,7 +30,7 @@
 | Документ | Статус | Snapshot | Предмет |
 |---|---|---|---|
 | [Agent-driven имплементация и автоматизация](agent-implementation-and-automation-plan.md) | SIMPLIFIED DESIGN MATERIALIZED | 20.07.2026 | Rationale for the direct current-doc → Backlog.md → native-agent workflow under `automation/` |
-| [Development среда и изолация на агенти](development-environment-and-agent-isolation.md) | SIMPLIFIED DESIGN MATERIALIZED | 20.07.2026 | One-host/worktree boundaries and Git/Backlog.md recovery rationale |
+| [Development среда и изолация на агенти](development-environment-and-agent-isolation.md) | SUPERSEDED BY ADR-002 — DESIGN HISTORY ONLY | 20.07.2026 | One-host/worktree recovery rationale; runtime topology is replaced by canonical devcontainer + embedded DinD |
 | [Две имплементации за УЕП и КЕП](signing-architecture-and-certification.md) | SUPERSEDED FOR ACTIVE ARCHITECTURE — DESIGN HISTORY ONLY | 20.07.2026 | Заменена от canonical [QES/signing architecture](../architecture/qes.md), [QTSP architecture](../architecture/qtsp.md) и [QTSP implementation plan](../delivery/qtsp-implementation-plan.md); пази rationale, но не активира release, own-QTSP или qualified claim |
 | [TEE атестация на backend услуги](backend-tee-attestation.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 20.07.2026 | Wallet-verifiable source → reproducible artefact → measurement → fresh attestation → session binding за bounded confidential backend workloads |
 | [Web3 smart account и безопасно възстановяване](web3-smart-account-recovery.md) | WORKING DRAFT — NOT ADOPTED | 19.07.2026 | Recoverable EVM smart account, УЕП/КЕП-assisted signer rotation, challenge/dispute, privacy, custody граница и reuse на EUDI инфраструктурата |

@@ -347,7 +347,7 @@ exact_pin_status = "PENDING"
 
 [[technology_product]]
 id = "ai-development-runtime"
-selection = "provider-neutral Markdown and Git campaign contract with a separately qualified Codex or Claude client"
+selection = "ADR-002 canonical digest-pinned devcontainer with embedded Docker Engine 29.6.2 DinD, component-specific inner containers, and a provider-neutral Markdown/Git campaign contract with a separately qualified Codex or Claude client"
 selection_status = "SELECTED_OPERATIONAL_CONTRACT"
 exact_pin_status = "PENDING_R0_QUALIFICATION"
 

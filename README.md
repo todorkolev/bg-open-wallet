@@ -80,6 +80,7 @@ release-profile страниците по-долу.
 | Ако искате да… | Отворете |
 |---|---|
 | получите 10-минутен обзор | [Wiki начало](docs/README.md) |
+| стартирате development средата | [Development container](.devcontainer/README.md) |
 | видите системата и границите на доверие | [Архитектура](docs/architecture/README.md) |
 | видите избрания technology stack за първата UEP-only версия | [Implementation technology stack](docs/architecture/implementation-technology-stack.md) |
 | проследите всяка системна способност до компонентните функционалности | [Capability crosswalk](docs/architecture/capability-crosswalk.md) |

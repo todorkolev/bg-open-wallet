@@ -6,15 +6,16 @@
 [Upstream reuse](../upstream/README.md) ·
 [DEC-028](../governance/decisions/DEC-028.md) ·
 [ADR-001](adr/ADR-001.md) ·
+[ADR-002](adr/ADR-002.md) ·
 [Wiki home](../README.md)
 
 > **Статус:** GOVERNANCE ADOPTED — CANONICAL V1 TECHNOLOGY BASELINE — UEP_ONLY;
-> product stack-ът няма отворен технологичен A/B избор, но exact Codex/Claude
-> development-agent client остава operational qualification decision, а
-> implementation, production и regulatory activation не се разрешават само от
-> този документ
+> product stack-ът няма отворен технологичен A/B избор; development container
+> configuration-ът е materialized, но exact Codex/Claude client и VPS runtime
+> evidence остават operational qualification decision, а implementation,
+> production и regulatory activation не се разрешават само от този документ
 >
-> **Версия:** 1.0
+> **Версия:** 1.1
 >
 > **Snapshot:** 20.07.2026 г.
 >
@@ -65,7 +66,32 @@ activation control plane.
 | Evidence | Kotlin evidence service, PostgreSQL metadata, HSM/Cosign-signed DSSE batches, independent verification и Ceph RGW Object Lock |
 | Quality и supply chain | language-native gates, Opengrep, Gitleaks, ORT+ScanCode+OSV, Trivy, ZAP, MobSF, zizmor, Cosign и Dependency-Track |
 | Source и CI | GitHub, pull requests, GitHub Actions и GHCR; всеки required gate има manifest-owned `make verify` target/replay contract; Linux-capable gates работят локално, а Xcode/device targets dispatch-ват към qualified runner и verify-ват evidence |
-| AI development runtime | [Simplified implementation workflow](../../automation/README.md): една main Codex/Claude session чете текущите canonical docs и управлява Backlog.md task ledger, Git checkpoints и local worktrees за bounded workers/reviewers; няма custom coordinator, run database, Temporal, GitHub Issues или mandatory nested runtime |
+| AI development runtime | [ADR-002](adr/ADR-002.md) и [implementation workflow](../../automation/README.md): една main Codex/Claude session работи в canonical privileged devcontainer с embedded Docker Engine 29.6.2 DinD, управлява Backlog.md/Git/worktrees и стартира component-specific inner контейнери; няма sidecar, host Docker socket, custom coordinator, run database, Temporal или GitHub Issues |
+
+### 1.1 Development execution capsule
+
+[`.devcontainer/`](../../.devcontainer/README.md) е единствената канонична
+development входна точка за Linux dedicated VPS. Digest-pinned Python 3.13 base,
+Node.js 22.22.2 и official `docker-in-docker` Feature създават manager shell с
+вътрешен Docker Engine 29.6.2. Feature-ът налага privileged mode, стартира
+`dockerd` в същия container и пази `/var/lib/docker` и
+`/var/lib/containerd` в собствени persistent volumes. Няма outer Compose
+service/sidecar и host `/var/run/docker.sock` не се mount-ва.
+
+Devcontainer-ът е repository/agent foundation, не общ application image.
+Всеки component има собствен inner image и dependency lock; бъдещите local
+orchestration manifests разделят project name, network и mutable volumes.
+Manager/bootstrap управлява DinD lifecycle-а. Native worker/reviewer contexts
+споделят `vscode` user-а, така че забраната candidate code да управлява
+daemon-а е проверима authorization policy, не OS sandbox твърдение. Inner
+application container не получава Docker socket.
+
+Provider client/model/authentication не се bake-ват в image-а и се измерват при
+campaign preflight. Static contract-ът се проверява в CI, но exact runtime
+остава `PENDING_R0_QUALIFICATION` до frozen-lockfile build, doctor,
+inner-container/bind-mount, restart/rebuild и cache-persistence smoke върху
+целевия VPS. Development Docker topology не променя production
+Rocky Linux/Podman/Quadlet baseline-а.
 
 ```mermaid
 flowchart LR
@@ -980,7 +1006,7 @@ flowchart TB
 | [ADP-SUPPORT](../components/adp-support.md) | Kotlin REST adapter; ClamAV scans attachments in a separate scanner process | isolated `adapter-worker` profile |
 | [ADP-SCA](../components/adp-sca.md) | Kotlin TS12/OpenID4VP transaction-binding adapter; disabled release profile still uses this implementation | isolated `adapter-worker` profile |
 | [PKG-CONTRACTS](../components/pkg-contracts.md) | OpenAPI 3.1, AsyncAPI 3, JSON Schema 2020-12 and OpenAPI Generator 7 outputs for Kotlin/Swift/TypeScript/Go | versioned source/package with generator/config digest |
-| [PKG-TESTKIT](../components/pkg-testkit.md) | JUnit 5, Spring Test, WireMock, Playwright/MSW and manifest-declared test fixtures with fixed endpoints, started by approved bootstrap/provider tooling; Testcontainers is forbidden in autonomous candidate code because worker няма runtime socket; EUDI ITB runs only in digest-pinned network-isolated `itb-conformance` Compose profile with its foreign MySQL/Redis dependencies and is destroyed after evidence export; EUDI testing application contributes scenarios/fixtures only | versioned test package/images; ITB foreign stack is test-only and excluded from production artefact count/SBOM |
+| [PKG-TESTKIT](../components/pkg-testkit.md) | JUnit 5, Spring Test, WireMock, Playwright/MSW and manifest-declared test fixtures with fixed endpoints, started by approved bootstrap/provider tooling; Testcontainers is forbidden in autonomous candidate code by manager-only DinD authorization policy; EUDI ITB runs only in digest-pinned network-isolated `itb-conformance` Compose profile with its foreign MySQL/Redis dependencies and is destroyed after evidence export; EUDI testing application contributes scenarios/fixtures only | versioned test package/images; ITB foreign stack is test-only and excluded from production artefact count/SBOM |
 | [PKG-POLICY](../components/pkg-policy.md) | typed Kotlin rules, JSON Schema and signed versioned policy bundles | versioned Kotlin package/bundle |
 | [PKG-RP-SDK](../components/pkg-rp-sdk.md) | generated framework-neutral TypeScript/npm SDK and React example | versioned npm package |
 | [OPS-PLATFORM](../components/ops-platform.md) | Rocky Linux 10/SELinux/LUKS2/chrony, Podman/Quadlet/systemd, production gVisor validation profile, Ansible, Nginx edge/internal/egress tiers, nftables, `lego` ACME, SPIRE integration, PostgreSQL/pgBackRest, separated Ceph/cephadm clusters and BuildKit/buildx CI; external fencing, DNS and volumetric-DDoS contracts under `Q-25` | fixed Rocky Linux host fleet plus isolated CI builder |

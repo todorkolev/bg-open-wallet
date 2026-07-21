@@ -212,7 +212,7 @@ qualification boundary за собствен доставчик е в
 
 | Състояние | Директории | Значение |
 |---|---|---|
-| Текущо | root agent instructions, `.agents/`, `.claude/`, `.codex/`, `.github/`, `automation/`, `backlog/`, `docs/`, `baseline/`, `scripts/`, `upstream/` | operationally inactive R0 agent-delivery scaffold, CI, wiki, baseline/change-control инструменти и linked upstream submodules; product компонентите още не са scaffold-нати |
+| Текущо | root agent instructions, `.devcontainer/`, `.agents/`, `.claude/`, `.codex/`, `.github/`, `automation/`, `backlog/`, `docs/`, `baseline/`, `scripts/`, `upstream/` | canonical DinD development entry point, operationally inactive R0 agent-delivery scaffold, CI, wiki, baseline/change-control инструменти и linked upstream submodules; product компонентите още не са scaffold-нати |
 | Целево след одобрен baseline | root build files, current agent-delivery paths, `apps/`, `services/`, `adapters/`, `packages/`, `infra/`, `integration/` | qualified shared workspace/agent-delivery foundation, project-owned components и cross-component tests/orchestration |
 
 ```text
@@ -228,6 +228,7 @@ qualification boundary за собствен доставчик е в
 ├── package-lock.json
 ├── go.work
 ├── go.work.sum
+├── .devcontainer/
 ├── .agents/
 ├── .claude/
 ├── .codex/

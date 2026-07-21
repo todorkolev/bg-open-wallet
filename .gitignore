@@ -3,4 +3,5 @@
 !.codex/agents/
 !.codex/agents/*.toml
 __pycache__/
+.venv/
 automation/node_modules/

@@ -56,3 +56,6 @@ jobs:
 
       - name: Validate agent automation and backlog state
         run: make verify-automation
+
+      - name: Validate the development-container contract
+        run: make verify-devcontainer

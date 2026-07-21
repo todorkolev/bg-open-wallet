@@ -1,27 +1,34 @@
 # Development среда и agent isolation
 
-> **Статус:** SIMPLIFIED DESIGN MATERIALIZED
+> **Статус:** SUPERSEDED BY ADR-002 — DESIGN HISTORY ONLY
 >
 > **Версия:** 1.0
 >
 > **Дата:** 20.07.2026 г.
 >
-> **Runtime authority:** [`automation/`](../../automation/README.md)
+> **Runtime authority:** [ADR-002](../architecture/adr/ADR-002.md) и
+> [`automation/`](../../automation/README.md)
 
 [← Работни драфтове](README.md) ·
 [Canonical technology stack](../architecture/implementation-technology-stack.md) ·
+[ADR-002](../architecture/adr/ADR-002.md) ·
 [Implementation workflow](agent-implementation-and-automation-plan.md) ·
 [Wiki home](../README.md)
 
-Целевият първи runtime е една implementation машина/container с една главна
-Codex сесия; същият договор работи и с Claude. Не са нужни Kubernetes,
-Temporal, coordination database, nested Docker или resident supervisor.
+Този draft пази rationale за една implementation машина, една главна
+Codex/Claude сесия, native worktrees и Git/Backlog.md recovery. Първоначалното
+предложение не изискваше nested Docker. [ADR-002](../architecture/adr/ADR-002.md)
+заменя само runtime topology-то с canonical privileged devcontainer и embedded
+DinD за отделни application контейнери; Kubernetes, Temporal, coordination
+database и resident supervisor остават извън първия runtime.
 
 ## Изолация
 
 Всеки worker и reviewer използва отделен Git worktree/branch. Това предотвратява
 случайно смесване на diff-ове, но не е sandbox срещу malicious process в общия
-OS/Git trust domain. Ако threat model-ът се промени, отделни UID/credentials,
+devcontainer/Git trust domain. Отделните inner контейнери изолират application
+toolchains и mutable state; те не превръщат native agent contexts в security
+sandbox. Ако threat model-ът се промени, отделни UID/credentials, agent
 container или VM са ново архитектурно решение.
 
 Първият runtime е serial: има най-много една active implementation задача и

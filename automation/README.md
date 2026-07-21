@@ -25,6 +25,13 @@ current docs + baseline
 
 ## Entry point
 
+The canonical development shell is the
+[`.devcontainer/`](../.devcontainer/README.md) environment accepted by
+[ADR-002](../docs/architecture/adr/ADR-002.md). When that environment is used,
+the main provider session runs or attaches inside it; application processes use
+separate inner containers, while the Git/Backlog.md campaign lifecycle below
+remains provider-neutral and unchanged.
+
 The user says only:
 
 > Implement the complete system end to end.
