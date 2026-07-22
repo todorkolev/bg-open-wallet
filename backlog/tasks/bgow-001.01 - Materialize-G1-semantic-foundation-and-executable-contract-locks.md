@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: In Progress
+status: Rework
 assignee:
   - '@codex-g1-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-22 09:44'
+updated_date: '2026-07-22 10:40'
 labels:
   - foundation
   - implementation
@@ -205,7 +205,12 @@ Build the canonical snapshot descriptor and resolved implementation locks first;
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-01-attempt-1
-Verification commands: make verify && git diff --check
+Attempt: 2
+Worker branch: codex/bgow-001-01-attempt-2
+Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
+Superseded attempt: 1
+Superseded base: c8dfc7e75676ebc7c4e717d3b4840b7497b58c2f
+Superseded candidate: a73ff81d9f49b76f944bc525bda22ddca384eabb
+Superseded review verdict: REWORK
+Rework focus: derive exact per-row synthetic dispositions; enforce closed nested schemas and semantic input validation; reject inconsistent reports/vectors, placeholder and zero digests, version/profile/run drift and overclaims; execute concrete positive, negative and failure contract cases before emitting candidate results.
 <!-- SECTION:NOTES:END -->
