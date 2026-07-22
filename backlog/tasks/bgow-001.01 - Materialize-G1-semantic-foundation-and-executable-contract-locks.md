@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: In Progress
+status: Rework
 assignee:
   - '@codex-g1-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-22 16:38'
+updated_date: '2026-07-22 23:00'
 labels:
   - foundation
   - implementation
@@ -205,22 +205,24 @@ Build the canonical snapshot descriptor and resolved implementation locks first;
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 4
-Worker branch: codex/bgow-001-01-attempt-4
+Attempt: 5
+Worker branch: codex/bgow-001-01-attempt-5
 Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
 Superseded evidence (immutable; not current acceptance):
-```text
-attempt=2
-base=fc1ec48ea06e2fc965a761c9ad163934dc876292
-candidate=8755ad926576aca99a03237f4d15e51687964749
-review_verdict=REWORK
-attempt=3
-base=a359c6aa7fbce09bffc0afb2fee7c96d7c89f965
-candidate=86edb9643d38e480ca28c80e4c76091d77d9fd2c
-review_verdict=NOT_REVIEWED_CANONICAL_DOCS_CHANGED
+superseded_attempt=2
+superseded_base=fc1ec48ea06e2fc965a761c9ad163934dc876292
+superseded_candidate=8755ad926576aca99a03237f4d15e51687964749
+superseded_review_verdict=REWORK
+superseded_attempt=3
+superseded_base=a359c6aa7fbce09bffc0afb2fee7c96d7c89f965
+superseded_candidate=86edb9643d38e480ca28c80e4c76091d77d9fd2c
+superseded_review_verdict=NOT_REVIEWED_CANONICAL_DOCS_CHANGED
 bounded_alpm_review=PASS_FROZEN_SNAPSHOT_F67A7B09
 supersession_reason=CANONICAL_DOCS_CHANGED_BEFORE_CANDIDATE_REVIEW
-```
+superseded_attempt=4
+superseded_base=ef394a6804d960f3e21e4c9836818072556a0428
+superseded_candidate=133bad1fc9f4fe950573b43fd58bf6aa59fe83fa
+superseded_review_verdict=REWORK
 Canonical documentation update: 260dd48c5a54a8adc5bf62b66145552d6746f520.
-Rework focus: carry forward the durable attempt-3 implementation, rebind it to source base 2ffcf874229814028ba69d31764b0a8f5c9cf837 and canonical snapshot 93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a, then complete the field/activity/record-family/retention graph, all nine action-specific rights flows and the package-facing policy compatibility helper. Preserve the independently passed invariant-ledger, control-oracle and frozen ALPM protections. Regenerate all derived outputs only after the attempt-4 source is complete; then run every declared verification command.
+Rework focus: carry forward all verified attempt-4 protections and generated outputs, then (1) replace caller-asserted control observations with evidence-derived executable semantic oracles for all 146 controls while retaining definition self-tests only as supplementary evidence; (2) bind CTR-020 readiness and execution to the exact packages/testkit/control-plans/synthetic-e2e-v1.json instance, its schema and digest; (3) materialize and test the exact CTR-001/CTR-002 WIA, KA, JOSE, nonce, DPoP/PAR, callback, key-binding, restart and stable failure semantics required by docs/architecture/interfaces.md, rejecting wrong typ, kid, ath, nonce, JKT, proof and callback bindings before retaining READY; and (4) make the public policy compatibility helper validate trusted digest, canonical manifest structure, member-path containment and installed file identities before every read, returning only stable fail-closed policy rejections for malformed, traversal, missing or substituted input. Add focused regressions for every reviewer reproduction, regenerate only after source completion, and run every declared verification command.
 <!-- SECTION:NOTES:END -->
