@@ -4,7 +4,7 @@ title: Implement verifier backend and framework-neutral RP SDK
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:12'
+updated_date: '2026-07-22 09:26'
 labels:
   - feature
   - implementation
@@ -29,6 +29,7 @@ references:
 modified_files:
   - services/verifier
   - packages/rp-sdk
+  - package-lock.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 26000

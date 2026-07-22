@@ -4,7 +4,7 @@ title: Materialize and verify the exact SYNTHETIC_E2E_V1 release candidate
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:12'
+updated_date: '2026-07-22 09:26'
 labels:
   - feature
   - implementation
@@ -56,6 +56,8 @@ dependencies:
   - BGOW-001.42
   - BGOW-001.43
   - BGOW-001.44
+  - BGOW-001.48
+  - BGOW-001.49
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml

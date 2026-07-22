@@ -4,7 +4,7 @@ title: 'Implement iOS wallet shell, secure domain core and distribution identity
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:12'
+updated_date: '2026-07-22 09:26'
 labels:
   - feature
   - implementation
@@ -53,10 +53,10 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Build a bilingual accessible SwiftUI shell with encrypted local stores, backup/snapshot/screen/clipboard controls, payload-free telemetry and explicit synthetic profile labelling
-- [ ] #2 Provide Secure Enclave physical and manifest-selected synthetic opaque key lanes with fresh authorization, non-exportability through contract, NONE assurance and no runtime fallback
+- [ ] #1 Build a bilingual accessible SwiftUI project and portable Swift domain core with encrypted-store boundaries, backup/snapshot/screen/clipboard controls, payload-free telemetry and explicit synthetic profile labelling
+- [ ] #2 Implement Secure Enclave physical and manifest-selected synthetic opaque key adapters with fresh authorization, non-exportability through contract, NONE assurance for synthetic and no runtime fallback; Apple platform evidence is owned by the late qualification task
 - [ ] #3 Implement byte-compatible synthetic-history-export-v1 JWE/KDF/bounds plus streamed no-temp import/export and zero Files/share/cache/database residue for all outcomes
-- [ ] #4 Produce the exact run-derived bundle ID, deterministic safely extractable simulator app tar and qualified-runner development/ad-hoc IPA policy; cross-run, wrong digest/team/profile and store/TestFlight/self-update reject
+- [ ] #4 Implement exact run-derived bundle/project configuration and deterministic simulator-app-tar/physical-IPA verification byte contracts with hostile archive fixtures; actual Xcode build, codesign, simctl and device evidence are deferred to the late qualified-runner task
 <!-- AC:END -->
 
 ## Definition of Done
@@ -69,5 +69,5 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Create the Swift/iOS project, secure domain/storage abstractions, exact shared history export fixtures, release manifest consumer and device-contract adapters. Run cross-platform Swift logic tests in Docker and Xcode simulator/qualified physical lanes for Apple-only build and packaging evidence.
+Create the Swift/iOS project, portable secure domain/storage abstractions, exact shared history-export fixtures, release-manifest consumer, device-contract adapters and archive verifiers. Run Swift 6.2 portable logic, schema, archive and static project tests in Docker; defer actual Xcode, codesign, simctl and physical-device execution to the late iOS qualification task.
 <!-- SECTION:PLAN:END -->

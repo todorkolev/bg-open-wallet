@@ -4,7 +4,7 @@ title: 'Implement Android wallet shell, secure domain core and distribution iden
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:12'
+updated_date: '2026-07-22 09:26'
 labels:
   - feature
   - implementation
@@ -54,9 +54,9 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Build a bilingual accessible Android shell with encrypted device-local stores, no-backup/screenshot/clipboard controls, payload-free telemetry and explicit synthetic profile labelling
-- [ ] #2 Provide physical hardware-backed and manifest-selected synthetic opaque key lanes with fresh authorization, non-exportability through contract, NONE assurance and no runtime fallback
+- [ ] #2 Implement physical hardware-backed and manifest-selected synthetic opaque key adapters with fresh authorization, non-exportability through contract, NONE assurance for synthetic and no runtime fallback; platform hardware evidence is owned by the late qualification task
 - [ ] #3 Implement exact synthetic-history-export-v1 JWE, KDF fixture, bounded streaming import/export and zero temp/share/cache/WAL residue for success, cancellation and every failure
-- [ ] #4 Produce the exact run-derived application ID and signed APK policy consumer; cross-run upgrade, wrong signer/digest/template, stale/blocked/below-minimum and store/self-update paths reject
+- [ ] #4 Produce the exact run-derived application ID and signed APK policy consumer under Docker/KVM Android-emulator verification; cross-run upgrade, wrong signer/digest/template, stale/blocked/below-minimum and store/self-update paths reject
 <!-- AC:END -->
 
 ## Definition of Done
@@ -69,5 +69,5 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Create the Kotlin/Compose Android project, secure domain/storage abstractions, exact history export codec, release manifest consumer and device-contract adapters. Run JVM/Robolectric/static tests in Docker and repository Android emulator or qualified adb lane where required.
+Create the Kotlin/Compose Android project, secure domain/storage abstractions, exact history export codec, release-manifest consumer and both device-contract adapters. Run JVM, Robolectric, static and KVM Android-emulator tests in Docker; defer managed physical-device hardware evidence to the late Android qualification task.
 <!-- SECTION:PLAN:END -->

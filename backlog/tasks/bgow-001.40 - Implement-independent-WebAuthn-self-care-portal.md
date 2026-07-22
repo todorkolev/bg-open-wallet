@@ -4,7 +4,7 @@ title: Implement independent WebAuthn self-care portal
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:13'
+updated_date: '2026-07-22 09:26'
 labels:
   - feature
   - implementation
@@ -28,6 +28,7 @@ references:
   - docs/governance/decisions/DEC-029.md
 modified_files:
   - apps/selfcare-portal
+  - package-lock.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 40000

@@ -4,7 +4,7 @@ title: Implement binary release transparency and independent witnesses
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-07-22 09:07'
+updated_date: '2026-07-22 09:26'
 labels:
   - feature
   - implementation
@@ -29,7 +29,8 @@ references:
 modified_files:
   - services/transparency-service
   - services/witness-service
-  - integration/control-plane/transparency
+  - go.work
+  - go.work.sum
 parent_task_id: BGOW-001
 type: task
 ordinal: 9000

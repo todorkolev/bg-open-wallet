@@ -4,7 +4,7 @@ title: Finalize complete synthetic runtime topology and reproducible release pip
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:12'
+updated_date: '2026-07-22 09:26'
 labels:
   - implementation
   - integration
@@ -19,6 +19,8 @@ dependencies:
   - BGOW-001.36
   - BGOW-001.39
   - BGOW-001.43
+  - BGOW-001.48
+  - BGOW-001.49
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
@@ -32,6 +34,10 @@ references:
   - baseline/versions.lock
 modified_files:
   - Makefile
+  - package.json
+  - package-lock.json
+  - go.work
+  - go.work.sum
   - infra/platform/local
   - infra/platform/release
   - scripts/platform
