@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
+status: In Progress
 assignee:
   - '@codex-g1-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-22 16:27'
+updated_date: '2026-07-22 16:38'
 labels:
   - foundation
   - implementation
@@ -205,6 +205,9 @@ Build the canonical snapshot descriptor and resolved implementation locks first;
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 4
+Worker branch: codex/bgow-001-01-attempt-4
+Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
 Superseded evidence (immutable; not current acceptance):
 ```text
 attempt=2
@@ -219,5 +222,5 @@ bounded_alpm_review=PASS_FROZEN_SNAPSHOT_F67A7B09
 supersession_reason=CANONICAL_DOCS_CHANGED_BEFORE_CANDIDATE_REVIEW
 ```
 Canonical documentation update: 260dd48c5a54a8adc5bf62b66145552d6746f520.
-Rework focus: carry forward the durable attempt-3 implementation, rebind it to the new exact source base and canonical snapshot, then complete the field/activity/record-family/retention graph, all nine action-specific rights flows and the package-facing policy compatibility helper. Preserve the independently passed invariant-ledger, control-oracle and frozen ALPM protections. Regenerate all derived outputs only after the attempt-4 source is complete; then run every declared verification command.
+Rework focus: carry forward the durable attempt-3 implementation, rebind it to source base 2ffcf874229814028ba69d31764b0a8f5c9cf837 and canonical snapshot 93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a, then complete the field/activity/record-family/retention graph, all nine action-specific rights flows and the package-facing policy compatibility helper. Preserve the independently passed invariant-ledger, control-oracle and frozen ALPM protections. Regenerate all derived outputs only after the attempt-4 source is complete; then run every declared verification command.
 <!-- SECTION:NOTES:END -->
