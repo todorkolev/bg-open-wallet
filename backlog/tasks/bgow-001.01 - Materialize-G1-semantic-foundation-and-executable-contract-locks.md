@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: Rework
+status: To Do
 assignee:
   - '@codex-g1-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-22 11:30'
+updated_date: '2026-07-22 16:27'
 labels:
   - foundation
   - implementation
@@ -205,12 +205,19 @@ Build the canonical snapshot descriptor and resolved implementation locks first;
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-01-attempt-3
-Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
-Superseded attempt: 2
-Superseded base: fc1ec48ea06e2fc965a761c9ad163934dc876292
-Superseded candidate: 8755ad926576aca99a03237f4d15e51687964749
-Superseded review verdict: REWORK
-Rework focus: materialize contract-specific versioned wire/state/error schemas and models for every CTR, contract-specific success/malformed/replay/authorization/privacy/outage/crash/downgrade fixtures with executed results, derived compatibility and generator evidence, the complete PKG-POLICY lifecycle/privacy/rights/migration model and helpers, strict duplicate-member and exact canonical-byte validation for every public JSON input, and an explicit exhaustive control-to-primary-task map with the 14 confirmed ownership corrections. Preserve the canonical 88 IMPLEMENT / 15 DISABLED_GATE / 43 PROMOTION_BLOCKED disposition audit and all attempt-1 regression protections.
+Superseded evidence (immutable; not current acceptance):
+```text
+attempt=2
+base=fc1ec48ea06e2fc965a761c9ad163934dc876292
+candidate=8755ad926576aca99a03237f4d15e51687964749
+review_verdict=REWORK
+attempt=3
+base=a359c6aa7fbce09bffc0afb2fee7c96d7c89f965
+candidate=86edb9643d38e480ca28c80e4c76091d77d9fd2c
+review_verdict=NOT_REVIEWED_CANONICAL_DOCS_CHANGED
+bounded_alpm_review=PASS_FROZEN_SNAPSHOT_F67A7B09
+supersession_reason=CANONICAL_DOCS_CHANGED_BEFORE_CANDIDATE_REVIEW
+```
+Canonical documentation update: 260dd48c5a54a8adc5bf62b66145552d6746f520.
+Rework focus: carry forward the durable attempt-3 implementation, rebind it to the new exact source base and canonical snapshot, then complete the field/activity/record-family/retention graph, all nine action-specific rights flows and the package-facing policy compatibility helper. Preserve the independently passed invariant-ledger, control-oracle and frozen ALPM protections. Regenerate all derived outputs only after the attempt-4 source is complete; then run every declared verification command.
 <!-- SECTION:NOTES:END -->
