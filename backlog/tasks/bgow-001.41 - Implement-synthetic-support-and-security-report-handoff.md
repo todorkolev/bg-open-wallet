@@ -4,7 +4,7 @@ title: Implement synthetic support and security-report handoff
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:12'
+updated_date: '2026-07-22 09:35'
 labels:
   - feature
   - implementation
@@ -43,7 +43,7 @@ contract_ids: CTR-016; CTR-034; CTR-037; CTR-038; CTR-042
 acceptance_ids: ACC-023; ACC-042; ACC-057
 component_ids: ADP-SUPPORT
 integration_ids: EXT-SUPPORT
-journey_ids: J-20; J-27
+journey_ids: J-13; J-20; J-27
 risk_ids: R-11; R-18; R-21; R-22; R-27
 <!-- SECTION:DESCRIPTION:END -->
 

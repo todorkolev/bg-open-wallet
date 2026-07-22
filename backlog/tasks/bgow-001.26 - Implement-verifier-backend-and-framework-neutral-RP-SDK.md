@@ -4,7 +4,7 @@ title: Implement verifier backend and framework-neutral RP SDK
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:26'
+updated_date: '2026-07-22 09:35'
 labels:
   - feature
   - implementation
@@ -46,7 +46,7 @@ requirement_ids: WAL-004–WAL-008; WAL-029–WAL-033; SRV-022; SRV-031; DAT-001
 contract_ids: CTR-008; CTR-027; CTR-028; CTR-031; CTR-033
 acceptance_ids: ACC-003–ACC-007; ACC-020; ACC-027; ACC-030; ACC-032; ACC-036; ACC-047–ACC-051; ACC-053; ACC-063; ACC-064; ACC-067
 component_ids: SVC-VERIFIER; PKG-RP-SDK
-journey_ids: J-05; J-09; J-13; J-19
+journey_ids: J-03–J-05; J-15–J-17; J-23–J-24
 risk_ids: R-03; R-04; R-14; R-17; R-19; R-24
 <!-- SECTION:DESCRIPTION:END -->
 

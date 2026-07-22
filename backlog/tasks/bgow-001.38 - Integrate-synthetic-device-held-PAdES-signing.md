@@ -4,7 +4,7 @@ title: Integrate synthetic device-held PAdES signing
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:12'
+updated_date: '2026-07-22 09:35'
 labels:
   - feature
   - implementation
@@ -44,7 +44,7 @@ Outcome: integrate generated-PDF PAdES Baseline B-B signing for both wallets wit
 requirement_ids: WAL-012; WAL-019
 contract_ids: CTR-011; CTR-043; CTR-044
 acceptance_ids: ACC-018; ACC-028; ACC-032; ACC-037; ACC-038
-journey_ids: J-14
+journey_ids: J-06
 risk_ids: R-01; R-03; R-08; R-15; R-18
 <!-- SECTION:DESCRIPTION:END -->
 

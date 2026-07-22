@@ -4,7 +4,7 @@ title: 'Qualify Android APK, managed-device and hardware-key boundaries'
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:26'
-updated_date: '2026-07-22 09:26'
+updated_date: '2026-07-22 09:35'
 labels:
   - feature
   - implementation
@@ -48,7 +48,7 @@ contract_ids: CTR-021; CTR-043
 acceptance_ids: ACC-013; ACC-014; ACC-018; ACC-028–ACC-030; ACC-038; ACC-042–ACC-043; ACC-066
 component_ids: APP-AND
 integration_ids: EXT-DEVICE; EXT-DISTRIBUTION
-journey_ids: J-01; J-14; J-18; J-24
+journey_ids: J-01; J-03–J-04; J-06; J-10
 risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 <!-- SECTION:DESCRIPTION:END -->
 

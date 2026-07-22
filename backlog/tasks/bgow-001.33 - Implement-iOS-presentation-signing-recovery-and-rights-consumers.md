@@ -4,7 +4,7 @@ title: 'Implement iOS presentation, signing, recovery and rights consumers'
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:13'
+updated_date: '2026-07-22 09:35'
 labels:
   - feature
   - implementation
@@ -44,7 +44,7 @@ requirement_ids: WAL-004–WAL-008; WAL-011–WAL-012; WAL-015–WAL-021; WAL-02
 contract_ids: CTR-006; CTR-008–CTR-012; CTR-015–CTR-017; CTR-023–CTR-024; CTR-028; CTR-033; CTR-042–CTR-044
 acceptance_ids: ACC-003–ACC-010; ACC-013; ACC-017–ACC-018; ACC-023–ACC-025; ACC-027–ACC-032; ACC-034; ACC-036–ACC-038; ACC-042; ACC-045; ACC-048–ACC-051; ACC-060; ACC-063–ACC-064; ACC-066–ACC-068
 component_ids: APP-IOS
-journey_ids: J-05; J-09–J-10; J-13–J-19; J-21; J-23–J-25; J-27
+journey_ids: J-03–J-13; J-15–J-17; J-20–J-27
 risk_ids: R-01–R-04; R-08; R-11; R-14–R-15; R-17–R-19; R-24
 <!-- SECTION:DESCRIPTION:END -->
 

@@ -4,7 +4,7 @@ title: Integrate same-device online presentation end to end
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:12'
+updated_date: '2026-07-22 09:35'
 labels:
   - feature
   - implementation
@@ -43,7 +43,7 @@ Outcome: integrate both wallet clients, verifier/RP, PID, generated trust/status
 requirement_ids: WAL-004–WAL-006; WAL-008; WAL-016–WAL-017; SRV-021; SRV-022; DAT-002
 contract_ids: CTR-002; CTR-005; CTR-006; CTR-008–CTR-011; CTR-027; CTR-028
 acceptance_ids: ACC-003–ACC-007; ACC-016; ACC-020; ACC-030; ACC-032; ACC-036; ACC-047; ACC-063; ACC-064; ACC-067
-journey_ids: J-05
+journey_ids: J-03; J-16
 risk_ids: R-03; R-04; R-14; R-17; R-19; R-24
 <!-- SECTION:DESCRIPTION:END -->
 

@@ -4,7 +4,7 @@ title: Implement reference verifier application and verifier-local integration
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:26'
+updated_date: '2026-07-22 09:35'
 labels:
   - feature
   - implementation
@@ -44,7 +44,7 @@ requirement_ids: WAL-004–WAL-006; WAL-008; WAL-014; WAL-016; WAL-026; SRV-022
 contract_ids: CTR-008; CTR-027; CTR-028; CTR-042; CTR-043
 acceptance_ids: ACC-003–ACC-007; ACC-024; ACC-025; ACC-029; ACC-036; ACC-047; ACC-063; ACC-064; ACC-067
 component_ids: APP-VERIFIER
-journey_ids: J-05; J-09; J-13; J-19
+journey_ids: J-03–J-05; J-15–J-17; J-23–J-24
 risk_ids: R-03; R-04; R-14; R-17; R-19
 <!-- SECTION:DESCRIPTION:END -->
 

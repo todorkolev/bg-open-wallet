@@ -4,7 +4,7 @@ title: 'Integrate lost-unit, rights, notice and incident flows end to end'
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:12'
+updated_date: '2026-07-22 09:35'
 labels:
   - feature
   - implementation
@@ -49,7 +49,7 @@ Outcome: integrate independent lost-unit recovery through hold, terminal cascade
 requirement_ids: WAL-010; WAL-020; WAL-023–WAL-024; WAL-028; WAL-036; SRV-005; SRV-017; SRV-020; SRV-029; SRV-033
 contract_ids: CTR-010; CTR-015–CTR-017; CTR-022–CTR-024; CTR-034; CTR-042
 acceptance_ids: ACC-008; ACC-019; ACC-022; ACC-023; ACC-044; ACC-045; ACC-055; ACC-057; ACC-066; ACC-068; ACC-069
-journey_ids: J-06; J-08; J-20–J-22; J-27
+journey_ids: J-07–J-08; J-12–J-13; J-20–J-22; J-27
 risk_ids: R-01; R-06; R-09; R-11; R-14; R-16; R-18; R-21–R-23; R-27; R-29
 <!-- SECTION:DESCRIPTION:END -->
 

@@ -4,7 +4,7 @@ title: 'Implement iOS activation, PID and Proof-of-Age client flows'
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:12'
+updated_date: '2026-07-22 09:35'
 labels:
   - feature
   - implementation
@@ -45,7 +45,7 @@ requirement_ids: WAL-001–WAL-003; WAL-010; WAL-017; WAL-022–WAL-023; WAL-025
 contract_ids: CTR-001; CTR-002; CTR-010; CTR-025; CTR-026; CTR-043
 acceptance_ids: ACC-001; ACC-002; ACC-008; ACC-016; ACC-021–ACC-022; ACC-038–ACC-039; ACC-043–ACC-044; ACC-046; ACC-053; ACC-055–ACC-056; ACC-059
 component_ids: APP-IOS
-journey_ids: J-01–J-03; J-07; J-11–J-12; J-21
+journey_ids: J-01–J-02; J-14
 risk_ids: R-01; R-03; R-06; R-08; R-14; R-18; R-29
 <!-- SECTION:DESCRIPTION:END -->
 

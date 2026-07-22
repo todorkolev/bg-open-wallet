@@ -4,7 +4,7 @@ title: Create final engineering review request and complete handoff
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:12'
+updated_date: '2026-07-22 09:35'
 labels:
   - feature
   - controlled-change
@@ -46,7 +46,7 @@ risk_ids: R-01–R-29
 - [ ] #1 The one final-review request binds the exact profile/overlay/run/source and SHA-256 digests of release manifest, unsigned index, index DSSE and release-binding DSSE without future candidate SHA or verdict
 - [ ] #2 All and only the declared request file changes, passes schema/binding checks and receives a fresh exact-candidate implementation review before any specialist verdict
 - [ ] #3 Exactly one current external DSSE PASS from a distinct verified identity for each ordered PRIVACY, SECURITY and TECHNICAL scope binds the exact FINAL candidate and request-file digest; missing, extra, duplicate, stale, different-candidate or FAIL rejects
-- [ ] #4 Completion verification finds zero residual task, acceptance, DoD, document/profile coverage, repository gate or independent-review gap and the result is labelled synthetic engineering only, never compliance/certification/production
+- [ ] #4 The request, accepted specialist verdicts and task-local handoff cover every applicable control and ACC-001 through ACC-070, preserve exact evidence lineage and label the result synthetic engineering only, never compliance, certification or production approval
 <!-- AC:END -->
 
 ## Definition of Done
@@ -59,5 +59,5 @@ risk_ids: R-01–R-29
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Generate and commit only the derived final-review request from the accepted RC and INDEX bindings. Then collect and verify three distinct external specialist verdicts, complete the task evidence, run independent whole-campaign completion review and perform the final engineering handoff.
+Generate and commit only the derived final-review request from the accepted RC and INDEX bindings. Then collect and verify three distinct external specialist verdicts and complete the task-local evidence and engineering handoff. The fresh whole-campaign zero-residual completion review runs only after FINAL is Done.
 <!-- SECTION:PLAN:END -->
