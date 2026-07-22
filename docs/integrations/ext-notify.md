@@ -2,11 +2,14 @@
 
 [← External integrations](README.md) · [User adapter](../components/adp-notif.md) · [Incident adapter](../components/adp-incident-notif.md)
 
-> **Status:** `DRAFT`
+> **Status:** `DRAFT` — promotion-only external boundary. Active
+> `SYNTHETIC_E2E_V1` does not call
+> this external boundary; it uses the isolated `synthetic-notification-sink-v1`
+> `.test` mailbox under the same `CTR-015` state/failure contract.
 
 ## Authority and ownership
 
-The contracted e-mail/SMS/push/other provider owns channel delivery
+For a future promoted profile, the contracted e-mail/SMS/push/other provider owns channel delivery
 infrastructure. Purpose, recipient selection, deadline and content authority stay
 with the originating message class:
 

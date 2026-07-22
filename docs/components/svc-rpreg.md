@@ -33,7 +33,7 @@ intermediary actor/purpose; these are not represented as Annex I minimum fields.
 flowchart LR
     RP[Relying Party] -->|CTR-005| RPREG[SVC-RPREG]
     RPREG -->|CTR-006| ACA[ADP-RP-ACCESS-CA]
-    RPREG -->|CTR-007| RCA[ADP-RP-REGCERT-CA]
+    RPREG -. future CTR-007 disabled .-> RCA[ADP-RP-REGCERT-CA]
     Wallet[Wallet apps] -->|CTR-017/023| RPREG
     Verifier[SVC-VERIFIER] -->|CTR-005| RPREG
 ```
@@ -42,10 +42,10 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-SVC-RPREG-001` | registrar-approved RP application | versioned legal identity, intended-use, attribute, contact, endpoint, controller/privacy metadata and non-discriminatory alternative-access route record | `WAL-026`, `SRV-007` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-025`, `ACC-040` |
-| `CAP-SVC-RPREG-002` | certificate issuance/change | separate access and optional registration-certificate references/lifecycle evidence | `SRV-007`, `SRV-008` | `ACC-005`, `ACC-020` |
+| `CAP-SVC-RPREG-001` | synthetic registrar fixture | versioned RP/service/instance/purpose/attribute policy and exact `synthetic-assisted-web-v1` route for both use cases; real legal identity/controller/alternative route remains promotion-only | `WAL-026`, `SRV-007` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-025`, `ACC-040` |
+| `CAP-SVC-RPREG-002` | active access-certificate issuance/change; future registration-certificate branch | active separate access-certificate reference/lifecycle evidence; optional registration certificate has only schema/no-route fixture and no adapter runtime/state | `SRV-007`, `SRV-008` | `ACC-005`, `ACC-020` |
 | `CAP-SVC-RPREG-003` | lifecycle command | `REGISTERED`, `SUSPENDED` or `CANCELLED` public state with durable change record | `SRV-008` | `ACC-005`, `ACC-020`, `ACC-033` |
-| `CAP-SVC-RPREG-004` | scheduled or batched use-independent wallet/verifier refresh | signed/versioned, cacheable least-data human/machine bulk view bound to an exact catalogue/policy snapshot, without per-use tracking | `SRV-008`, `SRV-022`, `SRV-025`, `DAT-001`, `DAT-002` | `ACC-003`–`ACC-005`, `ACC-032`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-053`, `ACC-064` |
+| `CAP-SVC-RPREG-004` | scheduled 15-minute use-independent refresh | ES256 least-data envelope binds profile, monotonic sequence, issue/expiry (≤24h), previous/payload digests and exact RP/service/instance/purpose/attribute/alternative route without per-use tracking | `SRV-008`, `SRV-022`, `SRV-025`, `DAT-001`, `DAT-002` | `ACC-003`–`ACC-005`, `ACC-032`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-053`, `ACC-064` |
 | `CAP-SVC-RPREG-005` | explicit user-authorized TS7/TS8 lookup | pinned support/contact channel or explicit no-result without false delivery claim or presentation correlation; the authorization permits this lookup and is not represented as the controller's GDPR basis or consent | `WAL-020`, `WAL-028` | `ACC-023`, `ACC-045` |
 
 | Element ID | Element | Responsibility | Runtime / store |
@@ -60,9 +60,10 @@ flowchart LR
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
 | `CTR-005` | bidirectional/publish-read | RP/registrar clients, wallet and verifier consumers | `001`, `003`, `004` | invalid/unauthorized change is rejected; unavailable/unknown/stale registry view blocks or risk-gates per exact policy without per-use lookup |
-| `CTR-006`, `CTR-007` | bidirectional | RP CA adapters | `002` | unknown/revoked/mismatched certificate remains explicit |
+| `CTR-006` | bidirectional/active | `ADP-RP-ACCESS-CA` | `002` | unknown/revoked/mismatched access certificate remains explicit |
+| `CTR-007` | future/disabled | `ADP-RP-REGCERT-CA` | `002` negative gate only | invocation rejects before process/endpoint/call/state; absence does not block active access-certificate/registry flow |
 | `CTR-017`, `CTR-023` | read with fresh user authorization for the lookup | wallet apps | `005` | denied/stale/no contact returns no false action state |
-| `CTR-031` | read | `SVC-CATALOG` | `001`, `004` | stale/conflicting/unknown catalogue snapshot blocks affected policy publication |
+| `CTR-031` | future/disabled | `SVC-CATALOG` | `001`, `004` | active invocation rejects before call/state; invalid release-bound local RP manifest blocks publication, while future catalogue behavior needs separate promotion |
 | `CTR-042` | bidirectional | data subject through published intake or verified client, plus registry processors | `001`, `003`, `004`, `005` | intake does not require an account; disclosure/mutation uses proportionate verification, and controller, scope, legal exception, processor or backup disposition remains explicit; a retained statutory record is never reported as deleted |
 
 Normal wallet/verifier consumption uses signed cacheable publication with
@@ -92,6 +93,30 @@ Internal `DRAFT`/`REVIEW` are workflow states, not public lifecycle states.
 
 ## Security, privacy and failure handling
 
+Signed least-data publication е exact `bgow-project-wire-v1` compact JWS с
+`kid=<current immutable key_version_id за logical rp-projection-signer>` и
+RP-projection `typ`. JCS payload-ът съдържа точно
+profile/sequence/issue/expiry/previous/payload digests и embedded `payload`;
+`payload_digest` е SHA-256 само върху JCS bytes на `payload`, а chain digest-ът
+е върху ASCII bytes на предходния compact JWS (64 нули за genesis). Extra
+envelope member, non-canonical JSON/header, wrong `kid`/`typ` или chain input
+се отказва.
+
+Двата active records и всички техни actor/instance/endpoint/audience/purpose,
+controller/test-basis/recipient/retention/contact/access-certificate/policy
+стойности са exact в machine profile-а; implementation не генерира defaults.
+`NOT_APPLICABLE_SYNTHETIC` е видим test marker, не legal approval. Unknown,
+missing или extra record field и всяка неподписана/mixed-version стойност се
+отхвърлят преди display или disclosure.
+
+Dynamic access-certificate reference включва exact leaf DER/SPKI digests,
+leaf/issuer key IDs, validity/CRL/status и policy binding. Allowed-attributes
+digest-ът е SHA-256 lowercase hex върху RFC 8785 JCS object с точно members
+`domain=BGOW_RP_ALLOWED_ATTRIBUTES_V1` и UTF-8 lexicographically sorted unique
+`allowed_attributes`. Online record-ът свързва leaf key с
+`verifier-request-signer`; proximity record-ът използва distinct run-scoped
+device-local ReaderAuth key и cross-channel reuse се отказва.
+
 - Prevent unauthorized registry change, role conflation, certificate-reference
   substitution, enumeration and stale-cache false acceptance.
 - Four-eyes and immutable audit apply to privileged lifecycle/policy actions.
@@ -109,7 +134,7 @@ Internal `DRAFT`/`REVIEW` are workflow states, not public lifecycle states.
 
 | Deployment unit | Exposure | Scale/HA | Health/SLO | Backup/upgrade |
 |---|---|---|---|---|
-| admin API/workflow, public query API and projection worker | protected registrar and public read boundaries | multi-zone; read replicas/cache | lookup/change propagation targets `OPEN` | PITR plus signed-history and audit continuity drill |
+| admin API/workflow, public query API and projection worker | protected synthetic registrar/read boundaries; real public exposure `OPEN — PROMOTION ONLY` | active fixture scale and signed projection; production multi-zone/read replicas `OPEN — PROMOTION ONLY` | active signed projection refreshes every 15 minutes and expires within 24 hours; production lookup/change propagation SLO `OPEN — PROMOTION ONLY` | synthetic rebuild/reseed plus signed-history/audit test; production PITR `OPEN — PROMOTION ONLY` |
 
 ## Verification and traceability
 
@@ -118,8 +143,9 @@ edge-log graph reconstruction, enumeration resistance, explicit authorization fo
 TS7/TS8 contact, controller-scoped rights disposition, statutory exceptions,
 processor confirmation and old-backup non-resurrection.
 
-Primary coverage: `SRV-007`, `SRV-008`, verifier/catalogue dependencies
-`SRV-022`, `SRV-025`, `WAL-020`, `WAL-026`, `WAL-028`, `DAT-002`, and
+Primary coverage: `SRV-007`, `SRV-008`, verifier dependencies
+`SRV-022`, the active catalogue negative gate `SRV-025`, `WAL-020`, `WAL-026`,
+`WAL-028`, `DAT-002`, and
 `ACC-003`–`ACC-005`, `ACC-015`, `ACC-020`, `ACC-023`, `ACC-025`, `ACC-032`,
 `ACC-033`, `ACC-040`–`ACC-043`, `ACC-045`, `ACC-047`, `ACC-048`,
 `ACC-053`, `ACC-064`. Relevant end-to-end views are `J-15`, `J-16`, `J-18` and `J-27`;
@@ -127,6 +153,8 @@ privacy-rights handling follows `CTR-042`.
 
 ## Decisions, risks and deviations
 
-- `OPEN`: national registrar authority, certificate providers, signed-view
-  format, lookup authorization, contact publication and retention exceptions.
+- `OPEN — PROMOTION ONLY`: national registrar authority, real certificate
+  providers, production signed-view authorization/contact publication and
+  legal retention exceptions. Active synthetic projection/wire profile and
+  `.test` actors are fixed separately.
 - Project legal-basis/controller/retention fields must not be labelled Annex I minimum.

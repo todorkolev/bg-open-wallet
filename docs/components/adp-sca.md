@@ -7,15 +7,21 @@
 | Kind / ownership | payment-sector connector / project-owned |
 | Target path / work package | `adapters/payment-sca/` / `WP-70` |
 | Specification status | `DRAFT` |
-| Primary contract | `CTR-033` |
+| Primary contract | future/disabled `CTR-033` |
 
 ## Purpose and boundary
 
-`ADP-SCA` connects an approved ASPSP/PSP or payment RP to the project verifier
+`ADP-SCA` is the selected future target boundary for connecting an approved ASPSP/PSP or payment RP to the project verifier
 stack. It normalises provider identity, rulebook/profile, request delivery and
 any later payment-network acknowledgement. It is **not** the Wallet Unit factor
 engine, an SCA Attestation Provider, a generic project Attestation Provider, a
 QES Signature Creation Application or a payment processor.
+
+В `SYNTHETIC_E2E_V1` `CAP-033` е `DISABLED`: няма adapter capability
+implementation, process, deployment, endpoint, issuer route или durable state.
+Допустими са само contract/schema models и negative no-route fixture/stub;
+следващите capability и element таблици описват бъдещия target след promotion,
+а не active implementation scope.
 
 The ASPSP/PSP Attestation Provider issues the SCA Attestation directly to the
 Wallet Unit through the approved external-issuer profile (`CTR-039`). At
@@ -44,10 +50,10 @@ reject, exempt, initiate or settle a payment remains a distinct external state.
 
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
-| `CTR-039` | `EXT-PAYMENT ASPSP Attestation Provider ↔ APP-AND/APP-IOS` | external prerequisite, not adapter issuance | Unknown issuer/rulebook/qualification/status yields no usable SCA Attestation. |
-| `CTR-033` | `EXT-PAYMENT ↔ ADP-SCA/PKG-RP-SDK/SVC-VERIFIER ↔ APP-AND/APP-IOS` | `001`–`005` | Category/type/schema/disclosure/signature/encryption/binding/replay failure is terminal for the request. |
-| `CTR-027` | `EXT-PAYMENT payment RP ↔ PKG-RP-SDK ↔ SVC-VERIFIER` | `002`–`004` | Invalid RP session, request/result binding or callback state fails closed. |
-| `CTR-028` | `SVC-VERIFIER → SVC-TRUST/SVC-STATUS/SVC-VAL` | `001`, `004` | Missing, stale or inconsistent trust/status/validation policy fails closed. |
+| `CTR-039` | future/disabled `EXT-PAYMENT ASPSP Attestation Provider ↔ APP-AND/APP-IOS` | external prerequisite, not adapter issuance | Active invocation rejects before call/state; future unknown issuer/rulebook/qualification/status yields no usable SCA Attestation. |
+| `CTR-033` | future/disabled `EXT-PAYMENT ↔ ADP-SCA/PKG-RP-SDK/SVC-VERIFIER ↔ APP-AND/APP-IOS` | negative gate only; future `001`–`005` | Active invocation rejects before call/state; after promotion, category/type/schema/disclosure/signature/encryption/binding/replay failure is terminal. |
+| `CTR-027` | future SCA specialization over the otherwise active verifier contract | future `002`–`004` | No SCA specialization is exported in active synthetic; after promotion invalid RP session, request/result binding or callback state fails closed. |
+| `CTR-028` | future SCA use of signed trust/status artefacts plus embedded policy; any validation result uses transient `CTR-011` | future `001`, `004` | No SCA state exists actively; there is no signed validation projection/report cache or policy signer, and after promotion missing/stale/inconsistent input fails closed. |
 | `CTR-035`–`CTR-037` | platform identity, keys and audit | `001`, `002`, `005` | Missing authority/key or disallowed telemetry blocks processing; no attestation/payment payload enters generic logs. |
 
 ## State, data and trust
@@ -80,11 +86,11 @@ negative conformance evidence. User cancellation is terminal for that request.
 
 ## Deployment and operations
 
-Provider connectors are separately configured and disabled until actor,
-rulebook, trust/status, privacy, sectoral and conformance profiles are approved.
-Sensitive-data retention and fraud/incident boundaries require an explicit
-controller/processor map. Connector outage cannot create an offline queued
-authorization for a later or changed transaction.
+There is no active `ADP-SCA` deployment. A future connector may be configured
+only after actor, rulebook, trust/status, privacy, sectoral and conformance
+profiles are approved. Sensitive-data retention and fraud/incident boundaries
+then require an explicit controller/processor map; an outage can never create
+an offline queued authorization for a later or changed transaction.
 
 ## Verification and traceability
 
@@ -102,7 +108,7 @@ Primary coverage: `WAL-032`, `SRV-031`, `ACC-050`, `J-17` and `CTR-033`.
 
 ## Decisions, risks and deviations
 
-- `OPEN`: approve the ASPSP Attestation Provider/payment-RP actors, exact TS12
+- `OPEN — PROMOTION ONLY`: approve the ASPSP Attestation Provider/payment-RP actors, exact TS12
   and SCA Attestation Rulebook pins, trust/status, external issuance,
   cryptographic profile, retention and fraud boundary.
 - The applicable PSP retains SCA applicability, exemption, payment acceptance

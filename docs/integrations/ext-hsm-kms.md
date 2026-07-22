@@ -4,6 +4,15 @@
 
 > **Status:** `DRAFT`
 
+> **Active allocation:** `OPS-KEYS` uses only local synthetic SoftHSM2 and does
+> not call an external HSM/KMS. Its typed brokers alone call exact non-seal
+> tokens. The sole direct bootstrap exception is the manager-owned minimized
+> initializer plus pinned OpenBao plugin for only `openbao-seal`, using one
+> run-scoped 256-bit PIN via read-only `0600` tmpfs Compose secret; OpenBao then
+> protects each non-seal PIN for its exact broker. Token-partition escape fails,
+> and seal-PIN loss requires a whole-run rebuild without fallback. External
+> endpoints, credentials, egress, HA/DR and assurance are promotion-only.
+
 ## Authority and ownership
 
 The selected HSM/KMS/secret-service operator and hardware/cloud provider own the

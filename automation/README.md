@@ -56,14 +56,132 @@ no `BOOTSTRAP` agent, scope or lifecycle.
 
 ## Durable model
 
-- `docs/` and `baseline/` describe what must be built now.
+- `docs/`, `baseline/` and tracked upstream gitlinks describe the immutable
+  current input snapshot for every implementation candidate.
 - Backlog.md stores the milestone, tasks, dependencies, acceptance criteria,
   plans, status and final summaries.
 - Git stores checkpoints, candidates, integrations and recovery history.
 - Native Codex/Claude agents execute one committed task or one exact review.
 
-If documentation changes during a campaign, remaining work is replanned against
-the new current files. The system never selects an old documentation snapshot.
+Candidates never edit canonical `docs/`, `baseline/`, `.gitmodules` or anything
+below `upstream/`.
+WP-00 turns their accepted semantics into executable contract code, schemas,
+resolved locks, test vectors and reference traces under declared implementation
+paths. WP-90 may produce only the explicitly allowed derived evidence,
+threat-model and data-inventory artefacts; it does not update the canonical
+traceability registry. If implementation discovers that canonical semantics or
+pins must change, the manager rejects/stops the affected candidate and records
+the exact blocker. Only a separate human-controlled, reviewed specification
+change outside the candidate workflow may update those inputs. After it lands,
+remaining work is fully replanned against the new current files and all affected
+locks/G1/G2 evidence is regenerated. The system never selects an old snapshot.
+
+G1 also emits the versioned implementation control-plan schema and exact
+profile instance required by the evidence model. It joins every canonical
+atomic child exactly once to its row/snapshot digest, concrete component, ACC
+IDs, executable oracle and expected evidence. G1 also emits the exact
+contract-readiness manifest. Its `contracts[]` contains every canonical CTR
+once; every invoked contract is row/snapshot-bound candidate `READY` with
+artifact/profile/compatibility/test evidence and `required_reviewer_role`, and blocked/promotion contracts
+remain explicit non-invoked gates. Its separate
+`external_standard_dispositions[]` contains every standard referenced by the
+selected profile/active contracts once, with impacted CTRs and independent
+implementation versus promotion status. `SPEC_FROZEN` is reserved for a missing execution option,
+schema, decomposition or executable source artefact that the accepted profile
+has not otherwise fixed; it blocks that contract, G2 or feature consumer, not
+unrelated B10 work. A missing licensed normative artefact does not refreeze an
+already accepted, fully machine-defined project-only synthetic profile: its
+contract may be `READY` only against that exact profile and project suite, while
+the standard entry is `LOCKED_PROJECT_PROFILE + PROMOTION_BLOCKED` and no
+standards-conformance claim is allowed. A disabled standard with exact no-route
+evidence is `DISABLED_GATE + NOT_APPLICABLE`, not silently promoted to a
+required source input. Manifest `READY` becomes effective only after the normal
+fresh review of exact candidate C and evidence-bearing G1 `Done` task commit;
+C never invents or self-records its later reviewer/verdict. WP-90 later emits
+the canonical unsigned result index, its detached DSSE signature over the exact
+index-file bytes and the separate release binding. The index binds both G1
+manifest digests and joins every prior accepted control-plan entry to one typed
+outcome and immutable evidence URI; its own review and final review remain
+external campaign evidence. Repository verification plus the independent final
+review fail on an incomplete, duplicate or drifted join; canonical traceability
+and interface statuses remain separate planning/applicability namespaces.
+
+The canonical input-set algorithm is versioned as
+`bgow-canonical-input-set-v1`. Its RFC 8785 JCS descriptor has domain
+`BGOW_CANONICAL_INPUT_SET_V1`, a string schema version and UTF-8-path-sorted
+unique records. The descriptor permits only JSON strings, arrays and objects;
+numbers, booleans and null are invalid. Record schemas are exactly
+`{kind:"canonical_blob",mode,path,content_sha256}` for non-derived stage-0
+`docs/`/`baseline/` blobs, `{kind:"gitmodules_blob",mode,path,content_sha256}`
+for `.gitmodules`, `{kind:"upstream_owned_blob",mode,path,content_sha256}` for
+the required `upstream/README.md` and `upstream/member-states/README.md`, and
+`{kind:"upstream_gitlink",path,git_object_id}` for each upstream repository.
+Blob digests are lowercase hexadecimal SHA-256 over exact stage-0 blob bytes;
+modes and paths are exact index strings, and gitlink IDs are exact lowercase
+Git object IDs. Records have unique paths and are sorted by path's UTF-8 bytes.
+The aggregate is lowercase hexadecimal `SHA-256(RFC8785-JCS(descriptor))` over
+UTF-8 bytes with no BOM or trailing newline. Every other tracked non-gitlink
+under `upstream/` is rejected. Candidate-writable derived roots
+`docs/evidence/artifacts/`, `docs/threat-models/` and
+`docs/data-inventories/` are excluded. Those outputs are inventoried/reviewed
+separately, so creating an evidence index cannot alter or self-reference its
+source snapshot. Every mechanical coverage report builds this descriptor from
+the current stage-0 index and emits `canonical_input_set_version`,
+`canonical_input_set_digest` and `canonical_input_record_count`; validation,
+status, dispatch preflight and completion therefore fail closed on a missing or
+malformed `.gitmodules`, required owned upstream file, unexpected upstream
+regular file or invalid canonical Git object mode.
+
+The committed plan makes the foundation order executable. Exactly one task is
+marked `Foundation gate: G1`, one `Foundation gate: B10` and one `Foundation
+gate: G2` in Description. B10 depends transitively on G1; G2 depends
+transitively on both; every task covering `WP-20`–`WP-99` carries the `feature`
+label and depends transitively on G2. An active or Done task may not have an
+unfinished dependency. Backlog loading and therefore status, validation,
+dispatch preflight and completion fail closed when this invariant is absent,
+mislabeled, bypassed or orphaned.
+
+Every non-campaign task declares exactly one `Work package: WP-##` Description
+line. Mechanical WP coverage reads only that field, never arbitrary prose.
+G1/G2 map to WP-00, B10 maps to WP-10, and any additional WP-10 platform task
+depends on B10 without becoming a feature task. Every task, including the
+campaign and blocked/To-Do work, has a nonempty Plan in reviewed `P`. Every
+non-campaign task also has a nonempty `modified_files` scope and at least one
+local canonical `docs/` or `baseline/` reference. Plan validation rejects
+unnormalized scopes and any scope that can never produce a legal candidate:
+task-ledger, `.gitmodules` and `upstream/` paths in every mode; canonical docs,
+baseline, automation and agent/control paths in ordinary mode; and broad
+controlled scopes outside the explicit controlled-change allowlist.
+
+The release/evidence chain has three unique Description markers. `Release
+gate: RC` is a feature/WP-99 task after every other non-campaign result task;
+the manager-owned `controlled-change` feature/WP-90 `Evidence gate: INDEX`
+task has `modified_files` equal to exactly the unsigned index, detached index-
+signature and release-binding sibling paths and depends on RC. The manager-
+owned `controlled-change` feature/WP-99 `Release gate: FINAL` task depends on
+INDEX and has `modified_files` equal to only
+`docs/evidence/artifacts/synthetic-e2e-v1/final-review-request.json`. Other
+WP-90 or WP-99 implementation slices are necessarily before RC. The validator
+rejects missing, duplicate, misplaced, widened or reordered gates and scopes.
+
+For `Release gate: RC`, candidate `C` exists before external/content-addressed
+distributables, SBOM, provenance and the manifest naming `source_commit=C` are
+generated; those bytes never enter tree `C`. Transparency/witness `ACC-014`
+evidence is then captured, and the fresh review plus task-only `Done` checkpoint
+binds `C` to those digests. `Evidence gate: INDEX` only aggregates these prior
+accepted results and signs/binds the three index artefacts; it cannot create
+the RC candidate, its manifest or its own missing `ACC-014` evidence. Its
+candidate must change all and only those three paths. FINAL changes only the
+derived final-review request: it binds the RC manifest, unsigned index, index
+DSSE and release-binding digests plus exact specialist review scopes, and
+contains neither its future candidate SHA nor a verdict. Fresh specialist
+verdicts remain external task evidence and campaign completion review occurs
+after FINAL is Done, so no implementation, integration or automation source
+can enter the history after the source-bound RC. The enforced state barriers
+are release binding after accepted RC; fresh INDEX candidate review and INDEX
+Done; final-review request; fresh privacy, security and technical verdicts
+bound to the exact FINAL candidate and request digest; FINAL Done; external
+campaign completion review; then campaign state-only Done.
 
 Backlog.md `1.48.0` is pinned under this directory. It is used only as the
 Markdown task ledger and optional local board. We do not use its MCP server,
@@ -86,7 +204,15 @@ task edit → commit checkpoint A → worker creates candidate C from A
 
 `A` cannot be written into the task before it exists: it is the commit produced
 by the active-task checkpoint. The manager reads the resulting SHA and supplies
-it to the worker and reviewer. After integration, the task's Final Summary
+it to the worker and reviewer. The first attempt is exactly `1`; each later
+checkpoint is exactly the previous durable attempt plus one. Every active or
+Rework checkpoint is one non-merge, task-file-only commit. Its reviewed parent
+already contains the nonempty Plan and full task contract. The checkpoint may
+change only status, assignee, benign Backlog timestamp fields and Notes dispatch
+data; Description/decisions, references, dependencies, labels, modified paths,
+Plan, AC/DoD text and every other section remain byte-equivalent at the parsed
+contract level. Task files remain regular non-executable `100644` Git blobs.
+After integration, the task's Final Summary
 records the exact replayable fields:
 
 ```text
@@ -100,39 +226,68 @@ Integration commit: C
 ```
 
 The evidence-bearing `Done` checkpoint is exactly one non-merge commit directly
-on `C` and changes only that task file. The validator rejects a clean net diff
-that hides an intermediate commit or mixes unreviewed work into this state
-transition. Headings, checkboxes and evidence-like fields inside Markdown code
-fences are treated as examples, never as ledger control data.
+on `C` and changes only that task file. It preserves the exact reviewed metadata,
+Description, references, dependencies, scope, Plan, AC/DoD text and Notes;
+only status, assignee/benign timestamp metadata, existing checkbox marks and
+Final Summary may change. The final campaign state commit applies the same
+contract-preservation rule. The validator rejects a clean net diff that hides
+an intermediate commit, executable task-file mode or unreviewed contract/work
+in a state transition. Text before the first H2 section is invalid. Headings,
+checkboxes and evidence-like fields inside Markdown code fences are treated as
+examples, never as ledger control data.
 
 There is no Backlog `Review` commit before integration, because that
 would move campaign `HEAD` away from `A` and make the exact fast-forward
 impossible. If the manager or reviewer is interrupted, the independent review
 is repeated before integration. Recovery derives `A` from the last commit at or
 before current `HEAD` that changed the exact task path; it never assumes
-`HEAD == A`. A crash after fast-forward but before the `Done` commit leaves
-`HEAD == C` while the task still says `In Progress`, so the manager replays the
-`A → C` checks and review before recording the missing evidence state.
+`HEAD == A`. An interruption before integration can leave `HEAD == A`; a crash
+specifically after fast-forward and before the `Done` commit instead leaves
+`HEAD == C` while the task still says `In Progress`. In either case the manager
+replays the `A → C` checks and review before integrating or recording the
+missing evidence state.
 
 Ordinary tasks use a bounded worker. A task labelled `controlled-change` uses
 the same `A → C → review → fast-forward → Done` sequence, but the main manager
-creates `C` in an isolated worktree. This narrow mode covers required WP-10 and
-WP-90 changes under automation, generated agent paths, Backlog configuration
-and the derived evidence/threat-model/data-inventory directories named by the
-delivery plan. It still requires an independent reviewer and exact declared
-paths, and cannot alter Backlog task/milestone state, baseline, requirements or
-governance decisions.
+creates `C` in an isolated worktree. This narrow mode covers required WP-10,
+WP-90 and WP-99 control-path changes under automation, generated agent paths,
+Backlog configuration and the derived evidence/threat-model/data-inventory
+directories named by the delivery plan. It still requires an independent
+reviewer and exact declared paths, and cannot alter Backlog task/milestone
+state, any canonical `docs/` or `baseline/` input, `.gitmodules` or anything
+under `upstream/`.
 
-Every campaign start and recovery reruns a semantic planning review before the
-next dispatch. It compares outstanding tasks with every current file under
+Every campaign start and recovery reruns a semantic planning review on the exact
+committed clean plan SHA before the next dispatch. It compares outstanding tasks
+with every current file under
 `docs/` and `baseline/`, explicitly including requirements, acceptance criteria,
 contracts, capabilities, components, integrations, journeys, risks, work
 packages and gates. The deterministic ID/path report is only a smoke check: it
-cannot prove correct decomposition or implementation. Reviewer `PASS` records
+cannot prove correct decomposition or implementation. Any finding causes a new
+validated plan commit and a fresh review; dispatch preflight/claim may follow
+only a `PASS` explicitly bound to the unchanged current plan SHA. Reviewer
+`PASS` records
 a procedural independent assessment bound to a commit; it does not authenticate
 the reviewer or turn text supplied by the manager into external authority.
 
+If canonical inputs change after accepted work, replan never hides stale `Done`
+evidence. The manager reopens every affected task and transitive dependent in
+reverse topological order (feature leaves before the unique G2/B10/G1 roots),
+preserves the former SHAs/snapshot digest as explicitly superseded immutable
+history, clears current completion assertions, and reuses—never duplicates—the
+foundation tasks. Only a new committed-plan validate/review/preflight loop may
+resume dispatch.
+
 ## Useful commands
+
+During campaign creation, commit the complete draft plan first, then run
+`swarm validate` from that clean commit; repeat edit/commit/validate after every
+mechanical finding. Obtain a fresh semantic-review `PASS` explicitly bound to
+the unchanged green commit (repeat after every semantic finding/edit), and only
+then run
+`preflight --phase dispatch` from the clean campaign worktree, because dispatch
+preflight intentionally validates the committed ledger at `HEAD`. Manager claim
+acquisition and task activation come after that green preflight.
 
 ```bash
 make install-dev
@@ -169,6 +324,9 @@ process. Worktrees isolate ordinary diffs, not malicious code.
   declared paths;
 - required control-path work uses the explicit manager-executed
   `controlled-change` mode and still receives a fresh independent review;
+- the plan validator rejects missing/orphaned G1/B10/G2 foundation tasks and
+  every missing/mislabeled feature task or feature task without a transitive G2
+  dependency;
 - every candidate gets a fresh independent review before integration;
 - task state is checkpointed before agent dispatch;
 - stale, non-descendant, protected-path and out-of-scope candidates are
@@ -187,7 +345,8 @@ process. Worktrees isolate ordinary diffs, not malicious code.
   commit may change only the campaign task while recording zero residuals.
 
 No implementation campaign is currently created by this refactor. Current open
-P0 governance decisions remain visible in preflight and block the tasks that
-declare them. Foundation tasks with `Blocking decisions: none` may remain
-runnable within the strictly synthetic/default boundary defined by the current
-documentation.
+P1/P2 governance decisions remain visible in preflight and block only tasks
+that declare or activate their production-promotion, provider or disabled
+capability scope. The current register has no unresolved P0 decision for
+`SYNTHETIC_E2E_V1`; tasks with `Blocking decisions: none` are runnable only
+inside its exact synthetic boundary and after their applicable DOR gates.

@@ -9,9 +9,11 @@ integrations, lifecycle/recovery, regulatory operations и production assurance.
 > [!IMPORTANT]
 > Target architecture не е сертифициран или нотифициран национален портфейл и
 > не представя временните институционални допускания като окончателни решения.
-> Текущото repository съдържа документация, candidate baseline и upstream
-> gitlinks; product implementation още не е започнала, evidence липсва и всички
-> controlled requirements са `NOT_ASSESSED`. Release profiles могат да изключат
+> Product implementation още не е започнала, evidence липсва и всички
+> controlled requirements са `NOT_ASSESSED`. Приетият чрез `DEC-003`
+> `SYNTHETIC_E2E_V1` profile обаче вече разрешава exact technical campaign
+> с generated data и test roots след приложимите DoR; real-data, pilot,
+> production и compliance promotion остават блокирани. Release profiles могат да изключат
 > capability само чрез изричен disabled/gated state, без да я заличават от
 > архитектурата.
 
@@ -82,7 +84,7 @@ release-profile страниците по-долу.
 | получите 10-минутен обзор | [Wiki начало](docs/README.md) |
 | стартирате development средата | [Development container](.devcontainer/README.md) |
 | видите системата и границите на доверие | [Архитектура](docs/architecture/README.md) |
-| видите избрания technology stack за първата UEP-only версия | [Implementation technology stack](docs/architecture/implementation-technology-stack.md) |
+| видите избрания technology stack за active synthetic end-to-end профила | [Implementation technology stack](docs/architecture/implementation-technology-stack.md) |
 | проследите всяка системна способност до компонентните функционалности | [Capability crosswalk](docs/architecture/capability-crosswalk.md) |
 | видите кое е включено, условно или изключено от пилота | [Release profiles](docs/architecture/release-profiles.md) |
 | разгледате спецификацията на всеки компонент | [Component catalog](docs/components/README.md) |
@@ -92,6 +94,7 @@ release-profile страниците по-долу.
 | проверите controlled legal/version baseline | [Compliance workspace](docs/compliance/README.md) |
 | видите текущите регулаторни и assurance gaps | [Compliance gap assessment](docs/compliance/gap-assessment.md) |
 | видите roadmap, тестове и evidence gates | [Изпълнение и assurance](docs/delivery/README.md) |
+| видите exact разрешения synthetic implementation profile | [Machine profile](baseline/test-profiles/onboarding-synthetic-v1.yaml) |
 | разделите работата между implementation agents | [Implementation work packages](docs/delivery/work-packages.md) |
 | видите как coding agents изпълняват вече одобрена работа | [Agent delivery automation](automation/README.md) |
 | проверите текущите Markdown задачи и implementation progress | [Agent implementation backlog](backlog/README.md) |

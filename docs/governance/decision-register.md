@@ -3,11 +3,18 @@
 [← Изпълнение](../delivery/README.md) · [Governance index](README.md) · [Wiki начало](../README.md) · [Compliance](../compliance/README.md) · [Upstreams →](../upstream/README.md)
 
 > [!IMPORTANT]
-> Описаните временни defaults разрешават само `WP-00` documentation,
-> schema, contract и isolated synthetic-fixture work. Те не разрешават feature
-> implementation, integration с real identities или release claim. Четиринадесет
-> P0 въпроса все още блокират legal authority,
-> production profile или core integration. Default не е институционално решение.
+> Приетият чрез `DEC-003` engineering overlay `SYNTHETIC_E2E_V1` разрешава
+> production-shaped source-code и integration implementation върху генерирани
+> данни и synthetic external-role adapters след нормалните contract, testkit и
+> Definition of Ready gates. Той не разрешава реални/production-like лични
+> данни, production trust roots/endpoints, официален pilot, regulatory dispatch,
+> certification/compliance/LoA/qualified-service claim или runtime simulator
+> fallback. Open production-promotion въпрос не блокира задача само когато тя
+> изрично е в този exact overlay и не упражнява зависимата capability.
+>
+> Временен default извън приет `DEC` продължава да разрешава само `WP-00`
+> documentation, schema, contract и isolated fixture work. Default не е
+> институционално решение и не отключва feature package.
 >
 > **Каноничен регистър:** тази страница е единственият live регистър за
 > Q-01…Q-29, техните временни defaults и връзките към приетите или бъдещите
@@ -16,7 +23,7 @@
 > **Свързани каталози:** [Controlled requirements](../requirements/README.md) и
 > [acceptance criteria](../requirements/acceptance-criteria.md)
 >
-> **Последен преглед:** 20.07.2026 г.
+> **Последен преглед:** 21.07.2026 г.
 
 Всеки brief носи lifecycle metadata само при собственото си `Q-##`:
 
@@ -26,9 +33,16 @@
 - `Срок / следващ преглед`: ISO date или milestone.
 
 `UNASSIGNED` и `UNSCHEDULED` са видими governance gaps, не подразбиращо се
-разрешение за implementation agent. P0/P1/P2 означават съответно blocker преди
-core implementation, необходимо преди handoff и optional след първия core
-pilot release profile. P2 не премахва capability от target architecture.
+разрешение за implementation agent. Приоритетът се тълкува за **най-ранния
+приложим admission stage**, а не като global source-code stop:
+
+- P0 — blocker за active technical implementation profile;
+- P1 — нужен преди provider/real-data/production/certification handoff;
+- P2 — gates само disabled/optional capability след core profile.
+
+P1/P2 не премахват capability от target architecture. Backlog task декларира
+точните си `Blocking decisions`; open P1/P2 остава blocker, ако task-ът реално
+активира неговия stage/capability.
 
 ## Ред на решенията
 
@@ -42,18 +56,27 @@ flowchart LR
     E --> F[Q-19, Q-22, Q-26, Q-27<br/>disabled/future profiles after the first pilot]
 ```
 
-Milestone constraints: Q-14 е P0 и се решава преди data-bearing core
-implementation; до `DEC-014` са допустими само WP-00 contracts/schemas и
-isolated synthetic fixtures, без production-like/real data. Q-08/Q-09/Q-20 се решават преди M3 само ако
-съответните conditional capabilities са избрани; Q-13–Q-18, Q-21 и Q-23–Q-25
-без Q-14 се затварят преди M4 в приложимия им selected scope. Q-19, Q-22, Q-26 и Q-27
-не блокират M5, докато съответните capabilities са `DISABLED` и имат зелен
-disabled/gate test; всяко бъдещо enablement остава блокирано от решението и
-пълния acceptance profile. Q-28 вече е `DECIDED` за product-family слоя чрез
-`DEC-028`; то не затваря exact pin/evidence blocker-а по Q-02.
-Q-04–Q-07 и Q-29 остават отделни P0 gates за executable onboarding: synthetic
-WP-00 artefacts не разрешават mobile/backend feature slice, докато приложимите
-решения, owners и contracts не са приети.
+За active `SYNTHETIC_E2E_V1` са приети Q-02–Q-10, Q-14, Q-15, Q-17, Q-21,
+Q-23, Q-28 и Q-29 в точния им scoped обхват. Това разрешава G0/WP-00 и WP-10
+веднага; feature slice се разрешава едва след G1/G2, `READY` contract-и и всички
+приложими DOR. Симулаторът е test dependency по същия contract, не substitute
+за липсващо решение или shortcut към conformance `PASS`.
+
+Q-01, Q-12, Q-16 и Q-25 остават explicit promotion gates за реални actors,
+CAB/certification, production operations и hosting. Q-11/Q-18/Q-20 остават
+gates за бъдещия disabled external-QES profile. Q-13, Q-19, Q-22, Q-24, Q-26 и
+Q-27 не блокират active core, докато зависимите capabilities остават
+`CONDITIONAL`/`DISABLED` и имат зелен negative gate. Всяко бъдещо enablement
+изисква съответния accepted decision и пълния acceptance profile.
+
+### Admission stages
+
+| Stage | Какво е разрешено | Какво остава блокирано |
+|---|---|---|
+| `SYNTHETIC_IMPLEMENTATION` | Пълен source code, contracts, simulators, local/CI deployments и evidence върху exact `SYNTHETIC_E2E_V1` | Всякакви реални данни/roots/providers/claims; G3 чака G1/G2/DOR |
+| `PROVIDER_SANDBOX` | Само accepted G4 provider package със synthetic identities и същата portable suite | Real data, institutional и production claim |
+| `REAL_DATA_PREPRODUCTION` | Само нов scoped Q-01/Q-03/Q-14/Q-16/Q-25 package и писмена authority | Production release и certification claim |
+| `PRODUCTION_CERTIFICATION` | Само exact approved actors, baseline, CAB/scheme, operations, roots и release evidence | Нищо не се наследява автоматично от synthetic/sandbox success |
 
 ## Компактен индекс
 
@@ -122,7 +145,7 @@ Expiry/review date:
 3. Всяко временно допускане има expiry date.
 4. Всяко решение маркира отделно кое е `EU`/`BG` норма, кое е `ARF`, `EUDI-TS` или външен `STANDARD`, кое е `PROJECT`/`CONTRACT` policy и кое остава `OPEN`; umbrella `ARF/TS` се използва само за още непинована алтернатива. Ако решението променя правен/криптографски/trust profile, се актуализират baseline, threat model и traceability.
 5. „Ще се уточни при имплементация“ не е допустим отговор за P0 въпрос.
-6. Докато няма `DECIDED` въпрос с приет `DEC-###`, **предложената стойност по подразбиране** може да се използва само от `WP-00` за documentation, schema/contract design и isolated synthetic fixtures. Тя не отключва feature work package и не се представя като окончателна институционална позиция.
+6. Докато няма `DECIDED` въпрос с приет `DEC-###`, **предложената стойност по подразбиране** може да се използва само от `WP-00` за documentation, schema/contract design и isolated synthetic fixtures. Тя не отключва feature work package и не се представя като окончателна институционална позиция. Accepted scoped decision може да разреши feature work само в точния си profile/stage; това не решава оставащия real-data/production admission.
 
 ### DEC срещу ADR
 
@@ -146,12 +169,12 @@ record директории и се създават при първия одо�
 
 ## Q-01 — Национален институционален модел
 
-- **Приоритет:** P0
+- **Приоритет:** P1
 - **Blocker:** legal authority, production ownership, key ownership, certification
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Срок / следващ преглед:** Преди G4 или включване на реален actor/provider/data source
 
 ### Решение, което е нужно
 
@@ -221,18 +244,18 @@ GDPR breach-decision owner = …
 ## Q-02 — Пинован baseline и change control
 
 - **Приоритет:** P0
-- **Blocker:** всички компоненти и conformance tests
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Blocker:** exact source/profile baseline за implementation; built artefact pins за всеки slice
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-002`](decisions/DEC-002.md)
+- **Срок / следващ преглед:** При source update, security advisory или post-G3 protocol change
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
-[`DEC-028`](decisions/DEC-028.md) вече фиксира product-family baseline-а,
-активния `V1-A UEP_ONLY` профил и допустимите reuse classes. Q-02 остава
-отворен за immutable release baseline-а и доказателствата, без които избраните
-семейства не могат да станат implementation или production dependencies.
+[`DEC-028`](decisions/DEC-028.md) фиксира product-family baseline-а, а
+[`DEC-002`](decisions/DEC-002.md) приема локално наличния immutable source
+snapshot и per-slice change-control policy за `SYNTHETIC_E2E_V1`. Production
+approval остава отделен evidence state; той не връща Q-02 в неясен design избор.
 
 Трябва да се потвърдят:
 
@@ -250,17 +273,17 @@ GDPR breach-decision owner = …
 - пинована TS3 версия и WIA/KA formats, claims, status и privacy options в WUA профила;
 - cut-off дата за protocol changes.
 
-### Предложена стойност по подразбиране
+### Приет implementation baseline
 
-ARF `v2.9.0` и Android/iOS `2026.06.38-Demo` са само recorded candidates.
-Техните commit objects не са налични в текущите shallow local clones; observed
-gitlinks се разглеждат отделно. M0 изисква controlled fetch/update, local
-tag/object verification, source/dependency diff, exact locks и одобрен `DEC`.
-Draft amendments са watch items; protocol freeze е след M3.
+Използват се exact observed gitlink commits от
+`baseline/versions.lock#implementation_source_baseline`, включително TS3 1.5.2
+и PID Rulebook 1.6. Непроверените candidate tags остават само watch/reference
+metadata. Всеки executable slice пинова native/transitive locks, checksums,
+licences и SBOM inputs преди първия си build commit; protocol freeze е след G3.
 [Upstream reuse assessment-ът](../upstream/README.md#candidate-component-adoption-map)
 и canonical technology stack-ът ограничават допустимите candidates чрез
-`DEC-028`, но не затварят Q-02 и не разрешават implementation/production
-употреба или license/compliance claim без бъдещ `DEC-002` за exact baseline-а.
+`DEC-028`. Source adoption разрешава engineering work, но не production,
+licence/conformity claim или built artefact без task-local evidence.
 
 ### Алтернативи
 
@@ -293,13 +316,13 @@ Draft amendments са watch items; protocol freeze е след M3.
 ## Q-03 — Официален pilot cohort и use cases
 
 - **Приоритет:** P0
-- **Blocker:** DPIA, test data, capacity, acceptance
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Blocker:** technical cohort/use cases; real-data cohort е отделен promotion gate
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-003`](decisions/DEC-003.md)
+- **Срок / следващ преглед:** Преди G4, use-case change или non-synthetic input
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
 - кои потребители участват и колко са;
 - реални или synthetic identities;
@@ -307,9 +330,14 @@ Draft amendments са watch items; protocol freeze е след M3.
 - дали пилотът обработва real QES и real PID;
 - environment boundaries и support model.
 
-### Предложена стойност по подразбиране
+### Приет implementation profile
 
-Затворен cohort до 10 000 wallet units; първи use case — e-government login/presentation; втори — административна транзакция с QES или ЦАИС ЕОП sandbox; synthetic data до изрично разрешение за real identities.
+Няма човешки cohort. Има 100 deterministic generated personas и capacity
+profile до 10 000 Wallet Units. Use cases са direct online synthetic
+e-government login чрез SD-JWT VC и direct proximity synthetic age check чрез
+mdoc само с issuer-derived `age_over_18=true`; raw `birth_date` нито се
+заявява, нито се освобождава. QES и реален ЦАИС ЕОП не участват. Точният profile е
+[`onboarding-synthetic-v1`](../../baseline/test-profiles/onboarding-synthetic-v1.yaml).
 
 ### Ключов избор
 
@@ -326,13 +354,13 @@ One-page Pilot Charter: cohort, use cases, data class, environments, support, en
 ## Q-04 — Поддържани устройства, WSCD и attestation policy
 
 - **Приоритет:** P0
-- **Blocker:** mobile scope, key assurance, certification evidence
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Blocker:** mobile/device contract; certified device evidence е promotion gate
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-004`](decisions/DEC-004.md)
+- **Срок / следващ преглед:** При OS/keystore change или production device admission
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
 - minimum Android/iOS versions;
 - задължителен ли е StrongBox/Secure Enclave;
@@ -346,15 +374,13 @@ One-page Pilot Charter: cohort, use cases, data class, environments, support, en
 - fallback за устройства без необходимия hardware profile;
 - supported device list или capability tiers.
 
-### Предложена стойност по подразбиране
+### Приет implementation profile
 
-Capability tiers:
-
-- Tier A — hardware-backed key + accepted attestation; full pilot functionality;
-- Tier B — secure hardware без пълна remote attestation; limited/demo profile;
-- Tier C — software key/rooted/debug; no PID/QES, developer mode only.
-
-Android използва hardware-backed Keystore/StrongBox, когато е наличен; iOS използва Secure Enclave. Device integrity verdict е risk signal, а key attestation е отделно доказателство.
+Android 10/API 29+ и iOS 17+ са core targets. Physical profile използва
+non-exportable hardware-backed Keystore/StrongBox-when-available или Secure
+Enclave P-256; липсващо изисквано evidence отказва PID flow без software
+fallback. Emulator/simulator има отделен `SYNTHETIC_TEST` adapter без assurance
+claim и е забранен в production artefact/configuration.
 
 Hardware-backed, StrongBox или Secure Enclave не са сами по себе си доказателство за certified WSCA/WSCD или за приемливост по националната certification scheme. Tier A е pilot capability label до изрично CAB/scheme mapping.
 
@@ -371,13 +397,13 @@ support lifetime and independent mobile assurance review.
 ## Q-05 — Автентични източници и canonical PID mapping
 
 - **Приоритет:** P0
-- **Blocker:** real PID issuance, cross-format consistency
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Blocker:** canonical model/cross-format consistency; real source е promotion package
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-005`](decisions/DEC-005.md)
+- **Срок / следващ преглед:** При PID profile update или real authentic-source admission
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
 - кой е authoritative source за всеки PID attribute;
 - RegiX/direct API/друг достъп;
@@ -387,13 +413,14 @@ support lifetime and independent mobile assurance review.
 - canonical schema и mapping към ISO/IEC 18013-5 mdoc и пинования SD-JWT VC профил;
 - clause-level обосновка как SD-JWT VC профилът изпълнява правната референция към W3C VCDM 1.1, без да се приема съответствие преди pin/review.
 
-### Предложена стойност по подразбиране
+### Приет implementation profile
 
-Един canonical PID record, изграден от authoritative adapters; ISO/IEC 18013-5
+Един canonical PID record, изграден от versioned adapters; ISO/IEC 18013-5
 mdoc и SD-JWT VC по отделно пинованите ARF и PID Rulebook sources се генерират
-от същата versioned snapshot. SD-JWT-to-VCDM legal mapping остава недоказан до
-пинован профил и independent review. Ambiguous/partial match блокира issuance.
-Няма free-text manual override от оператор.
+от същата versioned snapshot. `synthetic-registry-v1` е active adapter;
+reserved `SYN-` identifiers не имитират ЕГН/ЛНЧ. Ambiguous/partial match,
+cross-format divergence или missing mandatory field блокира issuance. Няма
+free-text manual override. Real Bulgarian source е G4/G5 admission package.
 
 ### Необходими доказателства
 
@@ -411,12 +438,12 @@ Data-owner approval, attribute provenance table, example records, error/remediat
 
 - **Приоритет:** P0
 - **Blocker:** PID issuance/activation
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-006`](decisions/DEC-006.md)
+- **Срок / следващ преглед:** При production proofing route, еАвтентикация integration или LoA claim
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
 Кои methods и evidence са валидни за LoA High PID subject identification,
 delivery и activation при:
@@ -442,9 +469,13 @@ Wallet-Provider/Wallet-Instance trust и WIA/KA, без автоматично �
 identity. Трябва да се реши дали еАвтентикация е identity-proofing bridge,
 authentication channel, fallback или извън пилота.
 
-### Предложена стойност по подразбиране
+### Приет implementation profile
 
-Ако средството е LoA High, се използва отделният High-eID onboarding route. 2026/798 се прилага само когато базовото eID средство е LoA Substantial и допълнителните дистанционни процедури заедно постигат LoA High. еАвтентикация може да участва само след такава класификация и end-to-end evidence.
+`SVC-PID` е activation owner чрез `CTR-002`; няма PID/account confirmation към
+`SVC-WP`. `synthetic-proofing-v1` упражнява пълната state/replay/outage/binding
+логика с `assurance_claim: SYNTHETIC_ONLY`. еАвтентикация не е active route.
+Всяко бъдещо LoA High или еАвтентикация включване изисква exact provider/profile
+и end-to-end evidence, без промяна на core state machine.
 
 ### Необходими доказателства
 
@@ -461,12 +492,12 @@ to-wallet-key transaction-binding fixtures.
 
 - **Приоритет:** P0
 - **Blocker:** wallet attestation, verifier interoperability
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-007`](decisions/DEC-007.md)
+- **Срок / следващ преглед:** При TS3/OID4VCI update, algorithm change или production root
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
 - точната TS3 версия и съвместимият OID4VCI профил;
 - WIA формат/claims за Wallet Instance и KA формат/claims за WSCA/WSCD/keystore keys;
@@ -476,9 +507,16 @@ to-wallet-key transaction-binding fixtures.
 - WIA/KA privacy options, техническа validity и status-maintenance periods;
 - всяко бъдещо правно/TS изменение като change-watch item.
 
-### Предложена стойност по подразбиране
+### Приет implementation profile
 
-WUA е umbrella понятието за WIA+KA, не трети артефакт. Пилотът пинова точния ARF 2.9/TS3 профил и издава/validate-ва WIA и KA според ролята им. Няма „WIA feature flag“ или migration от WUA-only; бъдещи правни/TS промени се оценяват от change control.
+Пиннат е TS3 1.5.2. WUA е umbrella за отделни ES256 JWT WIA и KA, не трети
+artefact. WIA и KA са еднократни с 15-minute TTL, fresh per-object status index
+и status-reference expiry точно в подписания край на synthetic run плюс 24 часа,
+ограничен от `notAfter` на status root (следователно максимум 31 дни от
+`run_start`). Издаването допуска WIA/KA само ако този хоризонт е строго след
+максималния `validUntil` на всички обвързани PID или Proof-of-Age credentials.
+Те се използват само при issuance; stale/revoked/reused/wrong-bound artefact
+отказва.
 
 ### Необходими доказателства
 
@@ -491,19 +529,21 @@ Final EU text, ARF/profile mapping, RI interoperability results, certification i
 ## Q-08 — Identity-wide transparency без linkability
 
 - **Приоритет:** P0
-- **Blocker:** твърдението „потребителят открива паралелно издаване“, DPIA
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Blocker:** active profile product claim и negative executable gate
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-008`](decisions/DEC-008.md)
+- **Срок / следващ преглед:** Само при proposal за identity-adjacent transparency enablement
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
 Дали системата изобщо трябва да открива всяко PID/QES certificate issuance за една и съща правна самоличност, включително издаване към друг wallet/device, и ако да — по какъв privacy-preserving механизъм.
 
-### Предложена стойност по подразбиране
+### Прието решение
 
-Първият pilot release profile поддържа само request-correlated commitments и user notifications. Не се публикува identity hash. Identity-wide detection не се заявява като гаранция.
+Active V1 не имплементира и не заявява identity-wide detection. Не се
+публикува identity hash и disabled `CAP-050` не прави call, wait, queue, retry
+или precomputation. Binary release transparency по `CAP-052` остава отделна.
 
 ### Възможни направления за оценка
 
@@ -529,13 +569,13 @@ Cryptographic/privacy design review, DPIA, abuse tests, data-controller decision
 ## Q-09 — TEE/attestation инфраструктура и hosting profile
 
 - **Приоритет:** P0
-- **Blocker:** high-assurance backend claims
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Blocker:** backend portability и разграничаване на optional TEE от trust semantics
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-009`](decisions/DEC-009.md)
+- **Срок / следващ преглед:** При selected hosting/HSM profile или scheme requirement
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
 - налични TDX/SEV-SNP/други confidential-computing capabilities;
 - sovereign/public cloud restrictions;
@@ -544,9 +584,12 @@ Cryptographic/privacy design review, DPIA, abuse tests, data-controller decision
 - HSM integration;
 - disaster recovery и migration между hardware generations.
 
-### Предложена стойност по подразбиране
+### Прието решение
 
-TEE се използва само за key-bearing/gate components, когато може реално да се валидира. Иначе HSM/KMS + hardened workload + measured provenance + four-eyes се записват като fallback/deviation.
+TEE е optional defence in depth, не correctness, authorization или trust
+dependency. Key-bearing operations използват provider-neutral KMS/HSM boundary,
+workload identity, provenance и four-eyes. Ако selected deployment изисква TEE,
+invalid/missing attestation отказва admission без downgrade.
 
 ### Решение, което не е допустимо
 
@@ -564,12 +607,12 @@ Hosting inventory, sample attestations, threat model, failover/migration test, p
 
 - **Приоритет:** P0
 - **Blocker:** presentation и anti-overasking
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-010`](decisions/DEC-010.md)
+- **Срок / следващ преглед:** При real RP/registrar/CA admission или profile change
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
 - кой приема/отказва registration;
 - кой валидира legal basis/purpose;
@@ -595,15 +638,15 @@ Hosting inventory, sample attestations, threat model, failover/migration test, p
 - как 2025/848 application date и `CW-002` amendment watch се проверяват преди
   profile freeze и release.
 
-### Предложена стойност по подразбиране
+### Приет implementation profile
 
 Отделна SVC-RPREG услуга и отделни provider policies за access и optional registration certificates; four-eyes approval за activation и attribute-set changes; access-certificate audience/endpoint binding; всяка промяна на intended use/attributes създава нов policy version и registration certificate, когато такъв се издава. Registrar-ът пази записите 10 години в приложимия temporal scope на 2025/848.
 
-Това е candidate project architecture, не прието решение по necessity,
-lawful basis или national registrar ownership. По-строгият default да се
-блокира outside-registration request се записва отделно като `PROJECT_POLICY`;
-той не се приписва на guidance и не може да замести exact binding-clause
-review.
+Това е приета project architecture за synthetic implementation, не решение по
+necessity, lawful basis или national registrar ownership. Active profile
+използва separate synthetic access CA и signed registration-policy projection;
+optional registration certificate остава disabled. Outside-registration,
+stale, revoked, audience или attribute mismatch се блокира fail closed.
 
 ### Необходими доказателства
 
@@ -621,22 +664,22 @@ hosting/subprocessor/transfer boundary; тези dependencies не са реше
 
 ## Q-11 — QTSP участие, free-QES модел и технически профил
 
-- **Приоритет:** P0
+- **Приоритет:** P2
 - **Blocker:** реален rQES
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Срок / следващ преглед:** Преди proposal за `V1-B EXTERNAL_QES`
 
 ### Одобрена текуща продуктова политика
 
-Active V1 е `V1-A UEP_ONLY`. External-QES provider discovery, enrollment,
+Active V1 е `V1-A SYNTHETIC_SIGNING_ONLY`. External-QES provider discovery, enrollment,
 credentials, signing routes, user entry points и claims са disabled или
 отсъстват. Ограниченият external qualified-certificate issuer/status profile
 за AdES/QC не е remote-QES route: issuer-ът не държи qualified signing key и не
 получава signature-creation роля.
 
-Бъдещо активиране на `V1-B UEP_EXTERNAL_QTSP` изисква отделна контролирана
+Бъдещо активиране на `V1-B EXTERNAL_QES` изисква отделна контролирана
 release-profile промяна и поне два външни доставчика, всеки с независимо
 проверен приложим qualified status. Всички кандидати минават по еднакви,
 публикувани и проверими admission criteria; wallet-ът представя неутрален избор
@@ -673,7 +716,7 @@ qualified-service status; затова `Q-11` остава `OPEN` и няма `D
 ### Предложена стойност по подразбиране
 
 До затваряне на конкретните provider/legal/funding/contract въпроси active
-profile остава `V1-A UEP_ONLY` с доказано изключен QES path. `V1-B` може да
+profile остава `V1-A SYNTHETIC_SIGNING_ONLY` с доказано изключен QES path. `V1-B` може да
 бъде предложен само с поне два independently qualified external providers,
 еднакви admission criteria и неутрален explicit user choice; нито един provider
 не е privileged или preselected. Enrollment е on-demand и provider-specific;
@@ -701,12 +744,12 @@ CAB/КРС, TOE, certification/notification и operational-readiness evidence.
 
 ## Q-12 — Национална certification scheme и CAB evidence
 
-- **Приоритет:** P0
+- **Приоритет:** P1
 - **Blocker:** „готов за сертификационен процес“
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Срок / следващ преглед:** Преди CAB/certification handoff или official trust-mark claim
 
 ### Решение, което е нужно
 
@@ -737,7 +780,7 @@ Official scheme/version, CAB checklist, evaluation plan, evidence reuse policy, 
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Срок / следващ преглед:** Преди enablement на `CAP-005` или multiple simultaneous units
 
 ### Решение, което е нужно
 
@@ -770,19 +813,13 @@ Legal/funding policy, QTSP lifecycle support, UI prototype, abuse/recovery threa
 ## Q-14 — Privacy governance, DPIA, lawful bases, retention и transfers
 
 - **Приоритет:** P0
-- **Blocker:** data-bearing core implementation, real-data pilot, RP
-  onboarding, logs/metrics, notifications, support, hosting/transfers,
-  transparency and release/privacy claims
-- **Статус:** OPEN
-- **Отговорник:** Data Governance and Privacy Owner (accountable); DPO дава
-  независимо мнение и monitoring, но не е controller decision owner; Legal
-  lead, Security architect и Operations lead са задължителни co-review roles
-- **Decision record:** —
-- **Срок / следващ преглед:** 2026-07-24, след това weekly до `DEC-014` и
-  допълнително преди profile freeze, първа production-like/real-data употреба,
-  всеки release candidate и CAB/certification handoff
+- **Blocker:** synthetic data boundary за implementation; нов full privacy package преди G4/G5
+- **Статус:** DECIDED
+- **Отговорник:** Project owner; Data Governance and Privacy Owner води всеки promotion review
+- **Decision record:** [`DEC-014`](decisions/DEC-014.md)
+- **Срок / следващ преглед:** Незабавно при non-synthetic input и задължително преди G4/G5
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
 За всяка processing activity и data/metadata class, включително identifiers,
 network metadata, local history, support artefacts, telemetry/statistics,
@@ -812,22 +849,26 @@ backups и public commitments:
 - exact written authority, environment и expiry за преминаване от synthetic
   към production-like/real data.
 
-Q-14 зависи от Q-01 per-processing actor allocation, Q-03 approved cohort/use
-cases, Q-10 RP purpose/attribute governance, Q-16 operating/incident model и
-Q-25 hosting/subprocessor/transfer boundary. Нито една зависимост не се счита
-за решена само защото е описана тук; несъответствие връща Q-14 за review.
+За active isolated profile `DEC-014` отговаря `NO` за real и production-like
+personal data. Поради липса на real data subject actor/basis/notices/Article
+26/28/Chapter V/rights/Article 36 полетата са `NOT_APPLICABLE` само в този
+scope. Q-01, Q-16 и Q-25 остават задължителни dependencies за всяко G4/G5
+promotion; несъответствие или non-synthetic input връща Q-14 за review.
 
-### Предложена стойност по подразбиране
+### Приет implementation profile
 
-Operational logs 30 дни и security audit 180 дни са само capacity-modelling
-candidates за isolated synthetic fixtures, не legal retention decision или
-runtime default. No stored validation reports by default; no identity-derived
-public entries; no central wallet history/usage graph; real-data или
-production-like pilot не започва без approved DPIA, complete role/basis/
-retention/transfer package, written authority и green negative privacy tests.
-Privacy statistics остават synthetic/non-user aggregate, докато purpose,
-fields, aggregation/small-cell/query controls, retention и reviewer не бъдат
-одобрени.
+Допустими са само deterministic generated `SYN-*` data и allowlisted synthetic
+endpoints. Transient raw state е до 15 минути без backup, operational logs са
+30 дни, security audit е 180 дни, validation reports не се пазят, а public
+release manifests нямат identity-derived material. Това са test-enforcement
+periods, не legal retention decision. External telemetry, production-derived
+fixtures и central wallet history/usage graph са забранени.
+При teardown subject/index mappings се изтриват до 24 часа, но anonymous status
+bits, signer custody и publication outbox се запазват само колкото да се
+публикува и byte-replay-ва exact final all-invalid tombstone set до original
+planned teardown+31d. Това е non-identity fail-closed technical retention, не
+основание да се пазят person mappings; early shutdown не съкращава подписания
+public-status horizon.
 
 ### Необходими доказателства
 
@@ -853,10 +894,11 @@ fields, aggregation/small-cell/query controls, retention и reviewer не бъд
 
 ### Минимален изход
 
-`DEC-014` трябва да посочи approved scope и explicit `NO/YES` за real data,
-без да оставя placeholder в actor, basis, retention, transfer или residual-risk
-поле. Ако доказателството липсва, правилният резултат остава `OPEN`/blocked;
-owner/cadence metadata не означава, че substantive decision е взето.
+`DEC-014` посочва explicit `NO` за real data и
+`NOT_APPLICABLE_SYNTHETIC` с причина само за generated application-domain
+records. Това не освобождава реалните workforce/access/audit identifiers
+от applicable controls. Преди G4/G5 е нужен нов complete
+actor/basis/retention/transfer/DPIA package; synthetic acceptance не го замества.
 
 ---
 
@@ -864,14 +906,14 @@ owner/cadence metadata не означава, че substantive decision е вз�
 
 ## Q-15 — Offline freshness и risk policy
 
-- **Приоритет:** P1
+- **Приоритет:** P0
 - **Blocker:** offline acceptance
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-015`](decisions/DEC-015.md)
+- **Срок / следващ преглед:** При status/trust profile change, нов risk class или incident
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
 - risk classes/use cases;
 - max age на trust/status/issuer material;
@@ -880,9 +922,12 @@ owner/cadence metadata не означава, че substantive decision е вз�
 - emergency block distribution;
 - clock skew и offline time source.
 
-### Предложена стойност по подразбиране
+### Приет implementation profile
 
-24 часа за low-risk pilot verification; 4 часа за high-risk administrative use; stale data не се представя като online-validated. High-risk use fail-closed след threshold.
+`LOW` допуска signed material до 24 часа, `ELEVATED` — до 1 час, а `HIGH`
+забранява offline acceptance. Допустимият clock skew е ±5 минути. Stale,
+unknown, revoked или uncertain-time input е hard failure; presentation path
+прави нула network calls.
 
 ### Необходими доказателства
 
@@ -899,7 +944,7 @@ Use-case risk assessment, revocation propagation tests, verifier UX, incident si
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Срок / следващ преглед:** Преди G5/G6 или production handoff
 
 ### Решение, което е нужно
 
@@ -918,6 +963,11 @@ Pilot targets са в [Operations](../delivery/operations.md#slo-latency-и-reco
 стойностите са unset. Handoff не се приема без named service owner, on-call
 rota, incident authority и funded maintenance horizon.
 
+За `SYNTHETIC_E2E_V1` local/CI operator roles са synthetic и няма SLA, 24/7,
+penalty или production-readiness claim. Health, metrics, runbooks,
+backup/restore и incident exercises се имплементират по production-shaped
+contracts; това не определя бъдещия operator или budget.
+
 ### Необходими доказателства
 
 Operating model, budget, RACI, SLO document, support process, DR exercise.
@@ -928,14 +978,14 @@ Operating model, budget, RACI, SLO document, support process, DR exercise.
 
 ## Q-17 — Witnesses и measurement governance
 
-- **Приоритет:** P1
+- **Приоритет:** P0
 - **Blocker:** transparency/release trust
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-017`](decisions/DEC-017.md)
+- **Срок / следващ преглед:** При quorum/topology change, witness incident или production admission
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
 - кои организации са witnesses;
 - N-of-M quorum;
@@ -945,9 +995,25 @@ Operating model, budget, RACI, SLO document, support process, DR exercise.
 - release measurement approvers;
 - emergency security release path.
 
-### Предложена стойност по подразбиране
+### Приет implementation profile
 
-Pilot `2-of-3`: operator, независим публичен/академичен участник и външен security/audit участник. Release measurement approval също изисква поне две различни organizational domains.
+Contract-ът е configurable M-of-N; active synthetic policy е 2-of-3 различни
+key/tenant/process domains. Всеки release и emergency release изисква две
+cosignatures; outage/split view блокира. Exact bundle-ът разделя project JWS
+keys от external C2SP note/cosignature keys, bind-ва parsed origin/tree/root и
+exact external bytes, и допуска само signed-time order
+`issued≤integrated≤witnessed≤expires` вътре в key intervals/run horizon.
+Immutable 2-of-3 bundle трябва да е durable до `issued+15m` и преди head CAS;
+rollback ползва earliest artifact-tuple origin и original bundle, а complete
+digest closure се пази до по-късния teardown+31d/reference-expiry bound. Всеки
+sequence bind-ва и immutable content-addressed historical trust capsule с exact
+bootstrap, достатъчния projection chain и деветте release/log/witness key IDs;
+manifest и bundle носят един и същ capsule digest. Capsule-ът се пази D0
+безсрочно, но не е self-authenticating: caller-ът подава expected bootstrap SPKI
+pin от independent durable release record, а expired material никога не
+разрешава current install/update/policy/runtime решение. Няма
+emergency bypass. Реалните independent organisations, MoU и production keys са
+promotion evidence, не оставащ code choice.
 
 ### Необходими доказателства
 
@@ -964,7 +1030,7 @@ MoU/operating agreement, public keys, witness software reproducibility, equivoca
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Срок / следващ преглед:** Преди proposal за `V1-B`, qseal или preservation enablement
 
 ### Задължителни теми за решение
 
@@ -1023,7 +1089,7 @@ Trusted List mapping.
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Срок / следващ преглед:** Преди enablement на optional NFC signing path
 
 ### Факти, които трябва да се потвърдят
 
@@ -1053,7 +1119,7 @@ Certification report, card technical profile, QTSP statement, real-card mobile p
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Срок / следващ преглед:** Преди `V1-B`, qseal или public authorization-evidence claim
 
 ### Решение, което е нужно
 
@@ -1094,14 +1160,14 @@ evidence-dispute walkthrough.
 
 ## Q-21 — SVC-VAL validation service и ЦАИС ЕОП
 
-- **Приоритет:** P1
-- **Blocker:** втори pilot use case, administrative adoption
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Приоритет:** P0
+- **Blocker:** active validation contract; real ЦАИС ЕОП е отделен promotion gate
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-021`](decisions/DEC-021.md)
+- **Срок / следващ преглед:** При нов artefact type, qualified claim или real ЦАИС ЕОП integration
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
 - какви артефакти валидира SVC-VAL: QES, seals, timestamps, external
   preservation proofs/status, PID/EAA, WIA/KA от WUA профила;
@@ -1111,9 +1177,14 @@ evidence-dispute walkthrough.
 - retention и evidence value;
 - exact ЦАИС ЕОП sandbox flow.
 
-### Предложена стойност по подразбиране
+### Приет implementation profile
 
-Stateless synchronous API за малки payloads и asynchronous job за големи; machine-readable detailed report; no retention by default; един sandbox adapter за ЦАИС ЕОП или друга избрана администрация.
+Един provider-neutral API връща `VALID`, `INVALID`, `INDETERMINATE` или
+`UNSUPPORTED` с exact policy/profile и typed findings. Поддържа PID mdoc/SD-JWT
+VC, WIA/KA, trust/status, release evidence и active synthetic device signing;
+QES/qseal/preservation
+са `UNSUPPORTED`. Няма caller-controlled URL fetch или stored report по
+подразбиране. ЦАИС ЕОП е само synthetic adapter.
 
 ### Необходими доказателства
 
@@ -1130,7 +1201,7 @@ Consumer requirements, sample artefacts, legal policy mapping, performance/secur
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Срок / следващ преглед:** Преди enablement на първи non-PID attestation domain
 
 ### Решение, което е нужно
 
@@ -1160,14 +1231,14 @@ profile не активира QEAA domain. Решението за първия 
 
 ## Q-23 — iOS assurance и компенсаторни мерки
 
-- **Приоритет:** P1
+- **Приоритет:** P0
 - **Blocker:** mobile evidence/certification
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-023`](decisions/DEC-023.md)
+- **Срок / следващ преглед:** При toolchain/platform change или production/certification admission
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
 - какво ниво на reproducibility се изисква;
 - как се доказва source-to-binary provenance;
@@ -1177,9 +1248,13 @@ profile не активира QEAA domain. Решението за първия 
 - jailbreak policy;
 - independent build/review cadence.
 
-### Предложена стойност по подразбиране
+### Приет implementation profile
 
-Не се обещава byte-for-byte App Store reproducibility. Изискват се deterministic source build where possible, locked dependencies, CI provenance, release hash transparency, code-signing/provisioning evidence, App Store submission/review/delivery receipts и independent source/build review; `notarytool` не е iOS distribution gate.
+iOS 17+ използва Secure Enclave P-256 и отделни App Attest/DeviceCheck risk
+signals. Deterministic source build, exact package/toolchain locks, CI
+provenance, entitlement/signing manifest, release hash transparency и
+independent review са задължителни. Няма byte-for-byte App Store или certified
+WSCD claim; simulator/test roots са само за exact synthetic manifest.
 
 ### Необходими доказателства
 
@@ -1196,7 +1271,7 @@ Documented build chain, sample provenance, dependency resolution, mobile assessm
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Срок / следващ преглед:** Преди real legal-lifecycle event или representation enablement
 
 ### Решение, което е нужно
 
@@ -1226,7 +1301,7 @@ Legal process map, data-owner events, appeal/remediation procedure, QTSP/issuer 
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Срок / следващ преглед:** Преди shared pre-production, real data или G6
 
 ### Решение, което е нужно
 
@@ -1263,6 +1338,16 @@ compliance или approved remote support. До Q-01/Q-14 review неизвес�
 access, subprocessor, telemetry endpoint или backup location е fail-closed
 production blocker.
 
+За `SYNTHETIC_E2E_V1` се използва manager-owned embedded Docker Engine 29.6.2
+DinD с repository-owned component Docker Compose profiles, deny-by-default
+egress, test-only OpenBao auto-unseal/wrapping control и `OPS-KEYS`-only direct
+PKCS#11 access до domain-isolated SoftHSM2; workload container не
+получава Docker socket. Application/key backup и restore са забранени: active
+recovery oracle-ът е clean rebuild/reseed/regeneration от подписани non-secret
+manifests и fixtures с purge/no-resurrection проверка. Rocky Linux
+10/Podman 5.8/Quadlet/Ansible, sovereignty, HA/DR, RTO/RPO, real HSM/TEE и
+production-site evidence остават единствено Q-25/promotion scope.
+
 ### Необходими доказателства
 
 Hosting decision, security accreditation, per-class data-location and egress
@@ -1284,7 +1369,7 @@ are dependencies; Q-25 не ги затваря самостоятелно.
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Срок / следващ преглед:** Преди enablement на `CAP-029`
 
 ### Решение, което е нужно
 
@@ -1330,7 +1415,7 @@ sliding-rate-limit tests и transaction-log schema.
 - **Статус:** OPEN
 - **Отговорник:** UNASSIGNED
 - **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Срок / следващ преглед:** Преди enablement на `CAP-030`
 
 ### Решение, което е нужно
 
@@ -1383,7 +1468,7 @@ implementation.
 Приет е един product-family baseline за V1 чрез
 [`DEC-028`](decisions/DEC-028.md) и зависимия
 [`ADR-001`](../architecture/adr/ADR-001.md). Активната версия е само
-`V1-A UEP_ONLY`. Точните source commits, patch versions, digests, native locks,
+`V1-A SYNTHETIC_SIGNING_ONLY`. Точните source commits, patch versions, digests, native locks,
 licence/SBOM и compatibility evidence не са част от това решение и остават
 fail-closed по Q-02.
 
@@ -1411,12 +1496,12 @@ repository documentation checks.
 
 - **Приоритет:** P0
 - **Blocker:** Wallet Unit activation, independent self-care/recovery и всяко account-bound PID activation решение
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
-- **Срок / следващ преглед:** UNSCHEDULED
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-029`](decisions/DEC-029.md)
+- **Срок / следващ преглед:** При production authenticator, multi-unit или high-risk recovery change
 
-### Решение, което е нужно
+### Обхват на приетото решение
 
 - как се създава pseudonymous Wallet Provider account и как duplicate,
   replayed, cancelled и abandoned bootstrap опити се reconcile-ват;
@@ -1434,22 +1519,16 @@ repository documentation checks.
 - как account closure, terminal unit revocation, replacement/reissuance и
   mandatory security/audit retention остават различими.
 
-### Предложена стойност по подразбиране
+### Приет implementation profile
 
-Wallet Provider account остава pseudonymous. WP-00 synthetic profile моделира
-поне един visibly synthetic, phishing-resistant independent factor и доказва
-enrollment преди `OPERATIONAL`; factor, наличен само в същия Wallet Unit/device,
-както и SMS/e-mail knowledge самостоятелно, не се приемат като достатъчна
-independent recovery гаранция. Exact production method не се избира с този
-default. PID proofing/result остава в issuer domain; към `SVC-WP` не се копират
-PID attributes или authentic-source identifier. Ако Q-06 изисква activation
-confirmation, candidate contract-ът използва еднократен opaque,
-purpose-/audience-/transaction-bound handle с кратък срок и explicit replay/
-idempotency semantics.
-
-Default-ът разрешава само WP-00 documentation, contract/schema design и
-isolated synthetic fixtures. Той не разрешава production account enrollment,
-real holder data, recovery feature implementation или activation endpoint.
+Account ID е random opaque 128-bit value. Преди `OPERATIONAL` се enroll-ва поне
+един phishing-resistant WebAuthn credential, независим от Wallet Unit keys и
+достъпен извън изгубената unit; два са operational recommendation. SMS/e-mail
+или recovery code самостоятелно не завършват high-risk reset. Active profile
+има една operational unit; loss води до terminal revocation, нови keys/WIA/KA
+и issuer reissuance, никога key restore. Няма PID/account graph или confirmation
+към `SVC-WP`. G1/G2 използват virtual authenticator, който production admission
+отхвърля.
 
 ### Необходими доказателства
 
@@ -1469,12 +1548,12 @@ profile and positive/negative synthetic fixtures for `ACC-001` and `ACC-055`.
 
 ## Следващо действие
 
-Започнете с Q-01, Q-02 и Q-03. За всеки от тях създайте отделен
-`docs/governance/decisions/DEC-###.md` с owner, evidence и expiry; след одобрение
-актуализирайте baseline, requirements, засегнатите diagrams и traceability.
-След институционалното allocation незабавно назначете owners и review dates за
-Q-04–Q-07 и Q-29; те са общият semantic freeze gate за onboarding. Работният
-Q-01 отговор е:
+Техническата implementation campaign започва с WP-00 semantic foundation и
+WP-10 build foundation върху `SYNTHETIC_E2E_V1`. G1 трябва да materialise и
+review-не invoked contracts/schemas/digests; G2 — deterministic simulators и
+portable negative suite. Едва тогава G3 feature work минава normal DOR. Q-01
+се подготвя паралелно като promotion decision и не се попълва с измислени
+институции. Минималният му бъдещ отговор остава:
 
 ```text
 DEC-001 / Q-01

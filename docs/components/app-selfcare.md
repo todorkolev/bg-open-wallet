@@ -30,7 +30,8 @@ flowchart LR
     SELF -->|CTR-024| WP[SVC-WP]
     SELF -->|CTR-042| RIGHTS[Accountable controller endpoints]
     SELF -->|CTR-016| SUPPORT[ADP-SUPPORT]
-    WP -->|CTR-015| NOTIF[ADP-NOTIF]
+    WP -->|active CTR-015| NOTIF["PKG-TESTKIT synthetic .test sink"]
+    WP -. future CTR-015 external leg .-> FNOTIF[ADP-NOTIF]
 ```
 
 ## Capabilities and internal elements
@@ -39,7 +40,7 @@ flowchart LR
 |---|---|---|---|---|
 | `CAP-APP-SELFCARE-001` | independent account authentication or recovery-method lifecycle action | short-lived, risk-evaluated portal session and authoritative enrollment/change receipt without relying on the Wallet Unit | `WAL-001`, `WAL-010`, `SRV-005`, `SRV-029` | `ACC-001`, `ACC-008`, `ACC-038`, `ACC-055` |
 | `CAP-APP-SELFCARE-002` | unit list/lost-device action | authoritative unit status is shown; accepted action returns a receipt, not a guessed state | `WAL-010`, `SRV-005`, `SRV-017`, `SRV-029` | `ACC-008`, `ACC-044`, `ACC-055` |
-| `CAP-APP-SELFCARE-003` | recovery/support navigation | user receives approved recovery, migration and support routes | `WAL-023`, `WAL-024`, `SRV-029`, `OPS-001` | `ACC-022`, `ACC-023`, `ACC-043`, `ACC-055` |
+| `CAP-APP-SELFCARE-003` | recovery/support navigation | active user receives approved recovery/support routes; migration route is absent until `DEC-027` and future promotion | `WAL-023`, `WAL-024`, `SRV-029`, `OPS-001` | `ACC-022`, `ACC-023`, `ACC-043`, `ACC-055` |
 | `CAP-APP-SELFCARE-004` | notice, controller-scoped rights request or receipt view | payload-minimised notices and per-controller request/disposition receipts are shown under approved retention without collecting returned data or activity history | `SRV-017`, `SRV-033`, `DAT-001` | `ACC-013`, `ACC-042`, `ACC-044`, `ACC-062`, `ACC-068`, `ACC-069` |
 
 | Element ID | Element | Responsibility | Runtime / store |
@@ -53,7 +54,7 @@ flowchart LR
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
 | `CTR-024` | bidirectional | `SVC-WP` | `001`, `002` | timeout/ambiguity leaves enrollment/action pending; replay, wrong-account, factor-unavailable and rate-limit fail closed; portal never invents enrollment, recovery or revocation success |
-| `CTR-015` | read/indirect | `ADP-NOTIF` | `004` | delivery failure is distinct from lifecycle result |
+| `CTR-015` | read/indirect | active `PKG-TESTKIT` synthetic `.test` mailbox sink; future `ADP-NOTIF` | `004` | synthetic receipt is not human delivery; failure is distinct from the already committed lifecycle result; no adapter process or external provider route exists in the active profile |
 | `CTR-016` | outbound | `ADP-SUPPORT` | `003` | payload minimisation and explicit attachment selection/authorization |
 | `CTR-042` | bidirectional/handoff | each accountable controller endpoint under signed policy | `004` | intake remains available without wallet/account; verification before disclosure/mutation and scope are controller-specific and risk-proportionate; hand-off/accepted/partial/retained/processor-pending/completed remain distinct and returned data is never cached by the portal |
 | `CTR-035` | workload only | `OPS-IAM` | all | missing BFF workload authority denies service access; this is not holder authentication |
@@ -62,10 +63,11 @@ flowchart LR
 
 | Asset/state | Data class | Location | Retention reference | Protection/key owner |
 |---|---|---|---|---|
-| holder portal session | D3 | approved session store | short-lived account/recovery profile `OPEN` | wallet-user policy/identity owned by `SVC-WP`; encryption keys via `OPS-KEYS` |
-| lifecycle action receipt | D2–D3 | source service; portal cache optional | lifecycle/audit policy | signed or authenticated service response |
-| support case reference | D2–D3 | support boundary | approved support retention | opaque reference only |
-| privacy-right request/disposition receipt | D2–D3 | source controller; optional portal index | controller policy and short portal TTL | per-controller one-time handle; no returned data or cross-controller search key |
+| holder portal session | D3 | approved session store | 15 минути; WebAuthn challenge 5 минути; no backup/archive/snapshot | wallet-user policy/identity owned by `SVC-WP`; encryption keys via `OPS-KEYS` |
+| lifecycle action receipt | D2–D3 | source service; portal cache optional | until environment teardown, максимум 30 дни; purge до 24 часа; no backup/archive/snapshot | signed or authenticated service response |
+| synthetic notice payload/receipt view | D2 synthetic | isolated `.test` sink / optional ephemeral portal view | payload до 24 часа; minimum receipt metadata 30 дни; no backup | run-scoped one-time reference only |
+| support case reference | D2–D3 | synthetic support boundary | until environment teardown, максимум 30 дни; purge до 24 часа; no backup; real support schedule is promotion-only | opaque reference only |
+| privacy-right request/disposition receipt | D2–D3 | synthetic source controller; optional portal index | until environment teardown, максимум 30 дни; purge до 24 часа; no backup; real controller schedule is promotion-only | per-controller one-time handle; no returned data or cross-controller search key |
 
 ## Security, privacy and failure handling
 
@@ -81,14 +83,20 @@ flowchart LR
 - A rights request never reuses `OPS-IAM` identity or support-case identity as a
   wallet-user master key. Partial/retained states expose only the controlled
   reason/scope/expiry and no hidden processor payload.
-- `SRV-029` controls the component boundary; the exact account-recovery,
-  authentication and degraded-mode profiles remain `OPEN`.
+- `SRV-029` controls the component boundary; `DEC-029` selects independent
+  WebAuthn Level 2 with RP ID `selfcare.bg-open-wallet.test`, sole origin
+  `https://selfcare.bg-open-wallet.test`, discoverable credential, required
+  user verification, ES256, `attestation: none`, single-use 256-bit challenge
+  and 5-minute challenge/15-minute session TTL. Five failed account assertions
+  per 15 minutes cause a 30-minute lockout; the source limit is 20 attempts per
+  15 minutes and all responses are anti-enumeration. Production authenticator
+  classes/attestation and degraded-mode admission remain promotion work.
 
 ## Deployment and operations
 
 | Deployment unit | Exposure | Scale/HA | Health/SLO | Backup/upgrade |
 |---|---|---|---|---|
-| static web UI plus BFF/session boundary | public internet | multi-instance; zone-redundant | recovery availability target `OPEN` | only permitted session/receipt data; key-aware rotation |
+| static web UI plus BFF/session boundary | isolated synthetic public route | multi-instance; zone-redundant target | exact WebAuthn challenge/session/rate-limit health; production availability target remains promotion work | 15-minute session only; application-domain backup prohibited; environment teardown ≤30 дни/purge ≤24 часа |
 
 ## Verification and traceability
 
@@ -96,13 +104,14 @@ Controlled coverage includes `SRV-029`, `SRV-033`, `CTR-024`, `CTR-042`, `J-27`,
 `ACC-001`, `ACC-008`,
 `ACC-013`, `ACC-023`, `ACC-035`, `ACC-038`, `ACC-040`, `ACC-041`,
 `ACC-043`, `ACC-044`, `ACC-055`, `ACC-062`, `ACC-068` and `ACC-069`; the
-end-to-end view is `J-21` and `J-27`.
-Profile-specific child controls remain `OPEN`.
+end-to-end view is `J-21` and `J-27`. Active WebAuthn profile child controls are
+fixed by `DEC-029`; their schema/test materialisation is normal G1/G2 work, not
+an unresolved design question.
 
 ## Decisions, risks and deviations
 
-- `OPEN` under Q-29: recovery assurance/methods, bootstrap/change/loss ceremony,
-  session/retention profile,
-  accessibility targets, permitted notice history and per-controller rights
-  authentication/routes/receipt retention.
+- `DEC-029` decides the active bootstrap/change/loss ceremony, exact WebAuthn
+  parameters, one-unit replacement and isolated synthetic notification sink.
+  Production authenticator/attestation, real institutional notices and
+  per-controller real-data rights routes/retention remain admission work.
 - Q-13 continues to gate multi-unit semantics; the portal does not decide them.

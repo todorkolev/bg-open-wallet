@@ -7,7 +7,10 @@
 > **Runtime boundaries:** [`CTR-012`](../architecture/interfaces.md#ctr-012)
 > for typed signature/seal creation and
 > [`CTR-041`](../architecture/interfaces.md#ctr-041) for qualified preservation.
-> Only `ADP-QTSP` crosses the external provider boundary or holds provider
+> Both contracts are executable-disabled in active V1-A: only schema/models
+> and negative no-route fixtures exist, with no adapter process/image/endpoint,
+> provider credential, egress, queue or state. After promotion only `ADP-QTSP`
+> crosses the external provider boundary or holds provider
 > credentials. `SVC-VAL` and `OPS-EVIDENCE` use the internal side of `CTR-041`
 > for independent validation and bounded evidence references; neither calls the
 > qualified service directly.
@@ -22,7 +25,7 @@ QES and legal-entity seal credentials/keys are separate provider roles.
 
 ## Onboarding and competitive neutrality
 
-Active `V1-A UEP_ONLY` has no external-QES provider route. Future V1-B requires
+Active `V1-A SYNTHETIC_SIGNING_ONLY` has no external-QES provider route. Future V1-B requires
 at least two external providers to pass the same published and reviewable
 admission criteria. No provider is privileged, sponsored or preselected; the
 user makes an explicit neutral choice before provider-specific enrollment.

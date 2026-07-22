@@ -11,9 +11,12 @@
 
 ## Purpose and boundary
 
-`ADP-IDPROOF` mediates the LoA High identification and delivery route used by
-PID issuance. It normalises a completed external proofing ceremony into a
-minimal, verifiable result. It neither authenticates the person by itself nor
+`ADP-IDPROOF` mediates the proofing route selected for PID issuance and
+normalises its terminal outcome into a minimal, verifiable result. The selected
+`SYNTHETIC_E2E_V1` branch is deterministic `synthetic-proofing-v1`: it emits only
+reserved `SYN-*` subject/evidence references with `SYNTHETIC_ONLY` assurance and
+performs no real identity ceremony or external-provider call. A LoA High route
+is promotion-only. The adapter neither authenticates the person by itself nor
 equates Wallet Unit activation with civil-identity proofing.
 
 ## Capabilities and internal elements
@@ -37,17 +40,18 @@ equates Wallet Unit activation with civil-identity proofing.
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
 | `CTR-004` | `SVC-PID/SVC-ATTEST ↔ ADP-IDPROOF` | `001`, `004`, `005` | Only the normalized, purpose-bound result crosses into an issuer; ambiguous/remediation outcomes remain non-success. |
-| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` | `001`–`005` | Cancelled, expired, replayed, downgraded, ambiguous or remediation-required provider results never become success. |
+| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |
 | `CTR-035`, `CTR-036` | `OPS-IAM`, `OPS-KEYS` | `001`–`004` | Missing service authority or an unavailable signing/verification key blocks the transaction. |
 | `CTR-037`, `CTR-038` | `OPS-OBS`, `OPS-EVIDENCE` | all | Audit/evidence failure is explicit; raw proofing artefacts are not copied to telemetry. |
 
 ## State, data and trust
 
-The adapter accepts only an approved proofing authority, method/profile, signing
-chain and freshness window. Durable data is limited to opaque session/subject
-bindings, result, assurance metadata and evidence URI. Biometrics and document
-images are not copied unless a separately approved legal/retention profile
-requires them.
+The adapter accepts only the selected method/profile, signing chain and freshness
+window. In the synthetic branch, purpose, audience, state, nonce, expiry and
+issuer-transaction binding are mandatory, and durable references remain opaque
+and `SYN-*`; raw ceremony, biometric and document artefacts do not exist. A real
+authority/profile may add only the minimum separately authorised evidence under
+its approved legal and retention profile.
 
 ## Security, privacy and failure handling
 
@@ -58,22 +62,30 @@ proofing decision.
 
 ## Deployment and operations
 
-The public callback edge is separated from the issuer network, protected by WAF,
-rate limits and strict redirect allowlists. Provider keys, metadata and endpoint
-changes use controlled rollout and rollback.
+The selected synthetic callback/redirect endpoint is isolated under `.test`,
+has no external egress and cannot be configured as a real authority. A future
+public callback edge is separated from the issuer network, protected by WAF,
+rate limits and strict redirect allowlists. Real provider keys, metadata and
+endpoint changes use controlled rollout and rollback only after promotion.
 
 ## Verification and traceability
 
 Tests cover happy/cancelled/expired/ambiguous flows, replay and mix-up attacks,
 callback substitution, assurance downgrade, duplicate delivery and privacy-safe
-logging. Evidence binds the external result to the exact issuance transaction.
+logging. Evidence binds the selected proofing result to the exact issuance
+transaction.
+For `synthetic-proofing-v1`, fixtures also prove exact `SYN-*`/`SYNTHETIC_ONLY`
+output, purpose/audience/state/nonce/expiry/transaction binding, terminal
+negative outcomes and zero external-provider traffic.
 
 Primary coverage: `SRV-026`, `ACC-002`, `ACC-046`, `ACC-059`, `J-02`, `J-14` and
 `CTR-004` and `CTR-029`.
 
 ## Decisions, risks and deviations
 
-- `OPEN`: select the Bulgarian LoA High authority, approved proofing routes,
+- `SELECTED — SYNTHETIC_E2E_V1`: deterministic `synthetic-proofing-v1` with
+  reserved opaque references and `SYNTHETIC_ONLY`; no LoA or real identity claim.
+- `OPEN — PROMOTION ONLY`: Bulgarian LoA High authority, real proofing routes,
   assurance mapping, evidence retention and assisted-remediation authority.
 - A provider response is not accepted as proof of LoA or subject identity until
   its exact profile and trust chain have been approved.

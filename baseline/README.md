@@ -2,17 +2,19 @@
 
 Тази директория съдържа контролираните, machine-readable или agent-readable
 входове за възпроизводима проектна baseline. Тя **не е декларация за
-съответствие**. Докато Q-01/Q-02 и свързаните правни, privacy и certification
-решения не са одобрени, baseline-ът остава `PENDING`, а оценките —
-`NOT_ASSESSED`.
+съответствие**. `DEC-002`/`DEC-003` приемат immutable source snapshot и
+`SYNTHETIC_E2E_V1` само за technical implementation; overall pilot/production
+baseline остава `PENDING`, а conformity оценките — `NOT_ASSESSED`, докато
+actors, real-data, CAB/certification и production evidence не са одобрени.
 
 ## Артефакти
 
 | Файл | Роля | Текущ статус |
 |---|---|---|
 | [`legal-sources.md`](legal-sources.md) | Контролиран register на EU и национални правни източници, applicability и source-of-norm classification | `NOT_ASSESSED` |
-| [`versions.lock`](versions.lock) | Приети чрез [`DEC-028`](../docs/governance/decisions/DEC-028.md) product-family selections, exact observed Git SHAs и чакащи exact version/digest/native-lock/SBOM pins | product families `ADOPTED`; exact pins `PENDING` |
-| [`conformance-profile.md`](conformance-profile.md) | Формати, протоколи, криптографски избори и feature gates | `PENDING` |
+| [`versions.lock`](versions.lock) | Product families от [`DEC-028`](../docs/governance/decisions/DEC-028.md), exact source snapshot от [`DEC-002`](../docs/governance/decisions/DEC-002.md) и per-slice lock rules | source snapshot `ADOPTED_FOR_SYNTHETIC_IMPLEMENTATION`; built artefact/production pins `PENDING` |
+| [`conformance-profile.md`](conformance-profile.md) | Отделя approved synthetic engineering projection от pilot/production/conformance gates | implementation `APPROVED_SYNTHETIC_ONLY`; approval `PENDING`; assessment `NOT_ASSESSED` |
+| [`test-profiles/onboarding-synthetic-v1.yaml`](test-profiles/onboarding-synthetic-v1.yaml) | Exact machine-readable data/execution/admission profile за пълния synthetic onboarding/presentation/recovery slice | `ADOPTED_FOR_IMPLEMENTATION`; `production_use: PROHIBITED` |
 | [`change-watch.md`](change-watch.md) | Нормативни и interoperability промени, които изискват impact analysis | `PENDING` |
 | [`exceptions.md`](exceptions.md) | Контролиран регистър на одобрени отклонения; в момента няма одобрени изключения | `NOT_ASSESSED` |
 | [`eu-digital-identity-wallet-repositories.json`](eu-digital-identity-wallet-repositories.json) | Catalog snapshot на 85 публични upstream repositories към `2026-07-16T22:55:15Z` (17.07.2026 г., Europe/Sofia) | inventory only |
@@ -42,10 +44,11 @@ flowchart LR
 2. Избраното product family се взема от каноничния
    [implementation technology baseline](../docs/architecture/implementation-technology-stack.md),
    под governing [`DEC-028`](../docs/governance/decisions/DEC-028.md), след
-   което за exact implementation slice по Q-02 се пиноват source commit, patch
-   version, image digest и native dependency lock.
-3. Одобрява се conformance profile; `PENDING` избор не се превръща в production
-   default.
+   което `DEC-002` задава source snapshot, а exact implementation slice пинова
+   patch version, image digest, contract digest и native dependency lock.
+3. Избира се exact execution stage. `SYNTHETIC_E2E_V1` може да имплементира
+   само accepted engineering projection; `PENDING` production/conformance избор
+   не се превръща в runtime default.
 4. Изискванията, тестовете и evidence се свързват с точни клаузи.
 5. Отклонение се допуска само чрез одобрен запис в `exceptions.md`; запис не
    може да отменя законово задължение.
@@ -59,7 +62,9 @@ flowchart LR
   не се представят като закон.
 - Консолидираният EUR-Lex текст е удобен за четене, но автентичните актове в
   Official Journal остават правният източник.
-- `PENDING` означава, че липсва одобрено решение или pin.
+- `PENDING` означава, че липсва одобрено решение или pin за съответния посочен
+  stage. То не отменя отделно означен `ADOPTED_FOR_SYNTHETIC_IMPLEMENTATION`
+  source/profile, но забранява promotion извън него.
 - `NOT_ASSESSED` означава, че няма завършена clause-by-clause оценка и evidence.
 - Нито един от тези статуси не може да се интерпретира като `COMPLIANT`.
 - Register-ът се проверява седмично до M5 и преди всеки release candidate.

@@ -4,9 +4,10 @@
 
 > [!WARNING]
 > Тази страница обобщава контролирания baseline; тя не е правно становище или
-> assessment за съответствие. Candidate версиите, националните роли и source
-> mappings остават `PENDING`/`NOT_ASSESSED`, докато Q-01, Q-02 и съответните
-> human review gates не бъдат формално приключени.
+> assessment за съответствие. `DEC-002` приема immutable source snapshot
+> само за `SYNTHETIC_E2E_V1`; production/conformance candidate versions,
+> националните роли и source mappings остават `PENDING`/
+> `NOT_ASSESSED` до съответните institutional и human-review gates.
 
 ## Слоеве на baseline
 
@@ -48,7 +49,8 @@ Rulebooks Catalog. Неговият observed 1.6 commit е записан във
 промените — в [change watch](../../baseline/change-watch.md).
 
 > [!CAUTION]
-> Candidate или `Demo` artefact не е implementation default. Test endpoints,
+> Candidate или `Demo` binary не е implementation default. Source reuse е
+> допустим само от observed commit-ите по `DEC-002` и след per-slice DoR. Test endpoints,
 > trust anchors, sample credentials, default secrets и debug telemetry никога
 > не преминават в release profile.
 
@@ -77,9 +79,9 @@ protocol baseline се променя само чрез приложимия con
 
 - окончателно Q-01 разпределение на роли, controllers/processors и legal
   mandates;
-- Q-02 approval на candidate releases и локално проверими exact release
-  objects/dependency locks;
-- одобрение на [conformance profile](../../baseline/conformance-profile.md) и
+- per-slice exact dependency locks, checksums/digests, licence/SBOM review и
+  production adoption evidence за всеки реално използван artefact;
+- production/conformance approval на [conformance profile](../../baseline/conformance-profile.md) и
   точните OpenID/ISO/ETSI/CSC профили;
 - clause-level human review на seed-натата
   [traceability matrix](../evidence/traceability.csv);
@@ -88,6 +90,6 @@ protocol baseline се променя само чрез приложимия con
 - DPIA, real-data authority, QTSP contract и production trust/key ceremonies.
 
 Текущият machine-/agent-readable статус е в
-[controlled baseline index](../../baseline/README.md). Институционалният модел и
-version approval се затварят съответно чрез [Q-01](../governance/decision-register.md#q-01) и
-[Q-02](../governance/decision-register.md#q-02).
+[controlled baseline index](../../baseline/README.md). Институционалният модел се затваря чрез
+[Q-01](../governance/decision-register.md#q-01), а implementation source/change policy е
+приета чрез [Q-02](../governance/decision-register.md#q-02) и `DEC-002`.

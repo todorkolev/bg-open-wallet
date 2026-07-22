@@ -2,19 +2,21 @@
 
 [← Delivery и assurance](README.md) · [Wiki начало](../README.md) · [Рискове →](../governance/risks.md)
 
-Тази страница е каноничният operational profile за пилота. Стойностите са
-engineering targets, не production SLO или правно одобрени retention срокове.
+Тази страница е operational engineering profile-ът за
+`SYNTHETIC_E2E_V1`. Стойностите са isolated test targets, не
+production SLO, official-pilot capacity или правно одобрени real-data retention срокове.
 
 ## Pilot capacity profile
 
-- cohort size и use cases: текущият временен default е само в
-  [Q-03](../governance/decision-register.md#q-03);
+- 100 deterministic synthetic personas и capacity model до 10 000 Wallet
+  Units по `DEC-003` и
+  [machine profile](../../baseline/test-profiles/onboarding-synthetic-v1.yaml);
+- два functional RP records/use cases: online synthetic e-government login и
+  proximity synthetic age-over-18 check;
 - 1 000 едновременни активни сесии;
 - burst 100 API requests/s на public services;
-- 1 000 000 identity-transaction transparency entries само ако `CAP-050` е
-  избран; binary release-manifest commitments по `CAP-052` остават enabled,
-  а неизбраните PID/QES event types имат disabled/gate evidence;
-- поне 20 регистрирани RPs;
+- binary release-manifest commitments по `CAP-052`; няма PID/QES/
+  identity-event call, queue, precomputation или capacity target по `DEC-008`;
 - поне 2 PID credential formats;
 - поне 2 independently admitted external-QTSP integrations само ако бъдещ
   `V1-B` избере `CAP-034`/`CAP-035`; иначе QES adapter-ът и
@@ -22,16 +24,49 @@ engineering targets, не production SLO или правно одобрени re
 
 Това е тестова цел, не production forecast.
 
+## Synthetic transport runbook boundary
+
+Run bootstrap-ът създава и заключва exact
+`synthetic-run-transport-v1` преди traffic: CoreDNS 1.14.6 zone digest,
+24 exact lowercase authorities, един edge address, `TRANSPORT_TLS` root/
+leaf digests, SAN set, Nginx/OpenSSL3 provider/token/key и run-start/
+teardown+31d horizon. Root-ът и edge leaf-ът са maximum61d. Manager-ът
+доставя `transport-root.der` out of band с bootstrap JWS; operator-ът не
+публикува discovery URL и не променя system/global trust store.
+Client lane-ът първо верифицира bootstrap с external SPKI pin,
+после exact DER/SPKI/validity/logical-key/purpose/trust-row и scoped
+hostname policy.
+
+Preflight и acceptance доказват TLS-only 1.3, двете exact suites,
+ALPN `h2,http/1.1`, PoA `h2`, disabled zero-RTT/resumption, fresh
+`CertificateVerify`, exact SAN/SNI/authority/Host, authoritative NXDOMAIN за
+unknown name и нула public fallback. Edge process-ът може само read/sign с
+opaque TLS edge key; application process не може да load-не PKCS#11,
+да прочете PIN или да получи private key. Всеки mismatch затваря
+connection-а без plaintext/file-key/user-bypass fallback.
+
+At exact teardown runbook-ът атомарно премахва dynamic routes и
+потвърждава, че само read-only GET/HEAD на exact final
+status/trust/time/certification/release/history objects остава; all other
+requests са fixed `GONE`. Monitor-ът държи DNS, listener и edge-key
+custody до exact teardown+31d, след което спира listener/resolver
+scope, унищожава key/PIN/token custody и доказва, че няма нова
+connection/private operation. Early operational shutdown не скъсява
+вече автентикирания static publication horizon.
+
 ## Real-data и privacy authority gate
 
-Докато [Q-14](../governance/decision-register.md#q-14) е `OPEN`, всички
-identity-bearing development, tests, support, observability и statistics flows
-използват isolated synthetic identities и synthetic source records. Забранени
+Съгласно [`DEC-014`](../governance/decisions/DEC-014.md) всички
+application-domain development, tests, support, observability и statistics flows
+използват isolated generated synthetic identities и source records. Забранени
 са production-like personal fixtures, real authoritative-source connectors,
-real RP presentation data и imported production log/trace/crash samples.
+real RP presentation data и imported production log/trace/crash samples. Workforce,
+repository и access-audit identifiers не се обявяват за synthetic и следват
+отделно applicable privacy/security governance.
 
-Real-data flag или connector може да бъде активиран само за exact environment,
-use case, data classes и срок след immutable evidence за:
+`DEC-014` не съдържа real-data flag. Такъв flag или connector може да
+бъде създаден само след ново Q-14 decision за exact environment, use
+case, data classes и срок с immutable evidence за:
 
 - Q-01 per-processing actor/controller allocation и rights/breach owners;
 - Q-03 approved cohort/use cases и notices;
@@ -60,7 +95,7 @@ data/purposes, rollback owner и immutable evidence URI. Scope или source cha
 | p95 online presentation wallet processing | < 2 s без user think time |
 | p95 QES transaction, когато `CAP-034`/`CAP-035` са избрани | < 30 s без user think time и външен outage |
 | RTO | 4 часа |
-| RPO | 15 минути за registry/state data; 0 загубени finalized security-audit records |
+| RPO | application-domain synthetic state няма backup/RPO и се пресъздава от deterministic fixtures; 0 загубени finalized security-audit records в рамките на 180-дневния audit window |
 
 Production SLO, penalties и operator model са Q-16.
 
@@ -73,6 +108,11 @@ Production SLO, penalties и operator model са Q-16.
 - synthetic transactions със synthetic identities;
 - source/SDK/destination allowlist и runtime egress test; third-party analytics,
   advertising identifiers и unapproved crash/telemetry endpoints са забранени;
+- active mobile profile е `synthetic-local-diagnostics-v1`: diagnostic/crash
+  state е само локален и ephemeral за максимум 24 часа или до края на test-а
+  (което настъпи първо), без raw message/payload; има точно нула network
+  endpoints, uploads, manual/user export, remote support, analytics/crash или
+  third-party SDK и stable installation correlation;
 - purpose, owner, data classes, legal basis, labels/dimensions, aggregation,
   access and retention review за всяка нова метрика;
 - dashboards за issuance failure, status freshness, RP certificate failures и
@@ -84,8 +124,8 @@ presentation, onboarding и QES операции.
 
 ### Privacy statistics gate
 
-Operational metric не се нарича anonymous само защото няма име или PID. До
-Q-14 approval statistics са synthetic и не съдържат stable user/device/
+Оперативна метрика не се нарича anonymous само защото няма име или PID.
+По `DEC-014` application-domain statistics са synthetic и не съдържат stable user/device/
 credential identifier, RP↔user dimension, attribute value, presentation pair
 или рядка комбинация от labels.
 
@@ -101,27 +141,28 @@ anonymisation evidence. Raw events не се пазят само за да се 
 
 ## Retention profile
 
-Точните временни стойности за operational logs, security audit и validation
-reports се поддържат само в [Q-14](../governance/decision-register.md#q-14). След `DEC-014` те се
-заменят с одобрен retention schedule; тук остават само domain-specific
-изключенията и ограниченията, които не произтичат от този временен default.
-
-Q-14 candidate-ите 30 дни за operational logs и 180 дни за security audit са
-само synthetic capacity-modelling inputs. Те не разрешават data-bearing
-runtime, не са minimum periods и не се наследяват от production. Преди
-`DEC-014` съответният real-data retention profile е `PENDING`/disabled.
+`DEC-014` и machine profile-ът приемат следния complete test-enforcement
+schedule за `SYNTHETIC_E2E_V1`. Той е задължителен за synthetic tests, но не
+разрешава real-data runtime, не задава legal minimum periods и не се наследява
+от production. Real-data retention profile остава disabled до ново Q-14
+decision.
 
 | Данни | Operational rule |
 |---|---|
-| RP registration, certificate issuance и последващи промени | 10 години по 2025/848, чл. 10, в приложимия temporal scope от 24.12.2026; не се заменя от общите pilot defaults |
-| operational logs/traces/metrics | real-data fields and duration `PENDING`; body/payload and cross-RP/user graph prohibited; synthetic-only до Q-14 |
-| security audit | отделен purpose/access path; duration `PENDING`; audit need не разрешава credential/presentation/disclosure-authorization payload |
-| validation reports | no retention by default; exact approved purpose/basis/scope/duration is required before storage |
-| privacy statistics | synthetic-only until approved purpose, aggregation/query/access and retention profile; aggregate output не наследява raw-event retention |
+| synthetic environment | teardown най-късно 30 дни след създаването |
+| durable account/Wallet Unit, PID issuance/lifecycle и signed projections | само до environment teardown (максимум 30 дни); active stores, caches, queues и indexes се purge-ват до 24 часа; application-domain backup/archive/snapshot е забранен |
+| transient issuance state | максимум 15 минути или до transaction completion; без backup |
+| verifier raw response/decryption key и минимизиран result | максимум 15 минути; one-time consume/delivery и delete след parse/committed delivery; без backup/archive/snapshot |
+| operational logs/traces/metrics | synthetic allowlisted fields, 30 дни; body/payload and cross-RP/user graph prohibited; real-data fields/duration disabled |
+| security audit | synthetic security fields, separate purpose/access path, 180 дни; audit need не разрешава credential/presentation/disclosure-authorization payload |
+| bounded synthetic test evidence | 180 дни и само run-scoped opaque/minimised evidence, от което account/person mapping не може да се възстанови |
+| validation reports | не се пазят по default; digest и typed outcome могат да влязат само в bounded test evidence |
+| privacy statistics | synthetic-only under `DEC-014`; any non-synthetic use needs approved purpose, aggregation/query/access and retention profile; aggregate output не наследява raw-event retention |
 | local wallet transaction history | device-local and user-controlled; no default central sync/provider access; registrar/audit periods do not apply |
-| transient issuance cache | максимум 15 минути или до transaction completion |
-| binary release-manifest transparency по `CAP-052` | безсрочно само за allowlisted public build data; identity/issuance/signing commitments не наследяват този срок |
-| conditional issuance/QES commitments | retention не се фиксира преди DPIA; pilot environment може да се reset-ва с архивиран test evidence |
+| binary release-manifest transparency по `CAP-052` | allowlisted public non-identity records — безсрочно; operational/finalization journal — 30 дни; security/conflict journal — 180 дни; identity/issuance/signing commitments не наследяват тези срокове и са disabled |
+| synthetic lifecycle notification | `PKG-TESTKIT` `synthetic-notification-sink-v1`: payload/queue content — до 24 часа; minimum delivery receipt metadata — 30 дни; без backup; само isolated `.test` mailbox, без `EXT-NOTIFY`/human delivery/fallback |
+| production RP registrar records | отделен inactive production schedule, включително приложимия 10-годишен срок по 2025/848, чл. 10 от 24.12.2026; никога не се разпространява към synthetic application data |
+| conditional issuance/QES commitments | retention не се фиксира преди DPIA и promotion decision; synthetic environment не архивира identity commitments |
 
 Всеки approved schedule посочва purpose/source, start event, duration, access,
 automatic deletion, backup/archive propagation, restore behavior, legal hold,
@@ -153,12 +194,22 @@ encryption/key access and every external egress path.
 
 ## Backup и disaster recovery
 
-- encrypted, immutable backups за registry/state/configuration;
+- за `SYNTHETIC_E2E_V1` application-domain records, включително account/unit,
+  PID, signed projection, verifier и notification state, нямат backup,
+  archive или snapshot; teardown deletion завършва до 24 часа;
+- encrypted, immutable backups за production registry/state се проектират едва
+  след отделните Q-14/Q-25 schedule и admission; non-identity configuration и
+  release evidence следват собствените си exact retention правила;
 - private wallet keys не се backup-ват centrally;
-- HSM keys следват сертифицирана backup/replication процедура;
-- restore test минимум веднъж на milestone след M1;
+- HSM keys следват сертифицирана backup/replication процедура само в profile,
+  който я допуска; active synthetic application/signing keys не получават
+  централен backup по подразбиране;
+- restore test минимум веднъж на milestone след M1 за store, за който exact
+  schedule разрешава backup; synthetic application-domain test-ът доказва
+  non-resurrection след purge;
 - disaster exercise преди M5;
-- separate credentials и accounts за backup operator;
+- separate credentials и accounts за backup operator, когато такъв scope е
+  admission-нат;
 - backup restore не заобикаля audit, key version или revocation state.
 
 ## Upgrade и rollback

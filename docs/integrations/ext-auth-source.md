@@ -4,6 +4,12 @@
 
 > **Status:** `DRAFT`
 
+> **Active profile allocation:** `SYNTHETIC_E2E_V1` selects the isolated
+> `synthetic-registry-v1` implementation of the logical `EXT-AUTH-SOURCE` port
+> behind `ADP-REG`. It receives only generated `SYN-*` requests and makes no real
+> external endpoint, authority or identity claim. The real-source integration
+> described below remains `OPEN` only for promotion.
+
 ## Authority and ownership
 
 Each legally recognised public/private register or designated intermediary owns
@@ -34,13 +40,24 @@ unrelated attributes and durable identity hashes are prohibited.
 
 Unavailable, stale, partial, ambiguous or schema-incompatible results fail
 closed for issuance/verification. No unofficial cache or manual database query
-is treated as an equivalent source.
+is treated as an equivalent source. In `SYNTHETIC_E2E_V1`, any attempt to reach
+a real external endpoint fails before egress rather than falling back from the
+selected implementation of this logical port.
 
 ## Evidence
 
 Authority/contract, attribute and legal-purpose map, endpoint/key pins, sample
 signed results, conformance/security/privacy tests, access logs and retention
-deletion evidence.
+deletion evidence. Promotion evidence also includes a negative proof that the
+external connector, credentials and endpoints are absent from the synthetic
+runtime and its network trace.
+
+## Profile decision
+
+- `SELECTED — SYNTHETIC_E2E_V1`: the logical `EXT-AUTH-SOURCE` port is served
+  only by `synthetic-registry-v1` through `ADP-REG`; no real external call occurs.
+- `OPEN — PROMOTION ONLY`: mandate, real source, actor/controller allocation,
+  lawful purpose, profile, endpoints, credentials, retention and evidence.
 
 ## Exit strategy
 

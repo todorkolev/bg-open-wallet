@@ -4,6 +4,11 @@
 
 > **Status:** `DRAFT`
 
+> **Active allocation:** no CIRAS/SPOC call, external/human delivery or official
+> acknowledgement exists. Active `ADP-INCIDENT-NOTIF` terminates only at the
+> synthetic institutional `.test` hand-off sink with
+> `external_or_human_delivery: PROHIBITED`; the boundary below is promotion-only.
+
 ## Authority and ownership
 
 The European Commission/CIRAS operator and designated national Single Point of

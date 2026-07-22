@@ -91,8 +91,6 @@ def check(repo: Path | str, phase: str) -> dict[str, object]:
     coverage_report = coverage(root, backlog) if backlog.tasks else None
     task_decision_blockers: dict[str, list[str]] = {}
     for task in backlog.tasks.values():
-        if task.is_campaign:
-            continue
         blocked = list(task_blocking_decisions(task, decisions))
         if blocked:
             task_decision_blockers[task.id] = blocked
@@ -104,6 +102,8 @@ def check(repo: Path | str, phase: str) -> dict[str, object]:
             blockers.append("IMPLEMENTATION_PLAN_MISSING")
         elif coverage_report and not coverage_report["complete"]:
             blockers.append("IMPLEMENTATION_PLAN_INCOMPLETE")
+        if backlog.campaign and backlog.campaign.id in task_decision_blockers:
+            blockers.append("UNRESOLVED_CAMPAIGN_DECISIONS")
         pending = [
             task
             for task in backlog.tasks.values()

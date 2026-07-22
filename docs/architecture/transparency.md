@@ -6,65 +6,60 @@
 не заменя wallet transaction history, status/revocation, правната оценка или
 идентифицирането на всяко издаване за едно лице.
 
-Pilot scope-ът е разделен: `release` commitments, inclusion/checkpoint и
-witness evidence са enabled supply-chain gate по `CAP-052`, `SUP-001` и
-`ACC-014`. `wallet_attestation`, `pid_issuance_commit` и
-`qes_event_commit` са disabled по подразбиране и могат да се включат само чрез
-conditional `CAP-050`, заедно с приложимия domain capability и Q-08/Q-17
-privacy/governance gates. Общата услуга и schema не дават implicit enablement
-на identity-adjacent event type.
+Active scope-ът е разделен: единствено `release` commitments,
+inclusion/consistency/checkpoint и witness evidence са enabled supply-chain gate
+по `CAP-052`, `SUP-001`, `ACC-014` и `DEC-017`. `DEC-008` executable-disables
+`wallet_attestation`, `pid_issuance_commit`, `uep_event_commit`,
+`qes_event_commit`, `qseal_event_commit` и всеки substitute identity-adjacent
+type: няма call, wait, queue, retry, precomputation, schema admission branch или
+shared identity handle. Future enablement изисква ново reviewed decision и
+privacy package; общата услуга не дава implicit enablement.
 
 ## Разделени гаранции
 
 | Цел | Какво доказва | Какво не доказва |
 |---|---|---|
 | T-A Binary transparency | кой source/build/measurement е одобрен и публикуван | че самият одобрен код няма vulnerability или че artefact-ът е разпространен през release channel |
-| T-B Request-correlated issuance/signing | че очаквана issuance/signing операция има immutable commitment, само когато conditional `CAP-050` е избран | всички паралелни издавания за същото физическо лице или операции извън наблюдавания flow |
-| T-C Ecosystem accountability | че issuer/QTSP е публикувал договорения тип събитие и checkpoint | правната валидност на събитието или липсата на извънсистемен канал |
+| T-B Future request-correlated issuance/signing | potential future guarantee only after a new decision enables exact `CAP-050` type; no active schema/code branch | всички паралелни издавания за същото физическо лице или операции извън наблюдавания flow |
+| T-C Future ecosystem accountability | potential future issuer/QTSP event guarantee; executable-disabled in active V1 | правната валидност на събитието или липсата на извънсистемен канал |
 
 ## Публичен event commitment
 
-За всеки enabled пилотен event type публичният запис съдържа само:
+За active `release` event публичният запис съдържа само:
 
 ```text
 log_entry_version
 log_id
 entry_id
-entry_type                 # release, wallet_attestation, pid_issuance_commit,
-                           # qes_event_commit or qseal_event_commit
+entry_type                 # release
 issuer_or_service_id
-opaque_correlation_handle  # random, wallet/request scoped
-artifact_hash              # credential/signature/evidence или release-manifest hash; не identity hash
-provenance_reference       # immutable URI/digest; required for release, optional otherwise
+artifact_hash              # exact release-manifest hash; never identity hash
+provenance_reference       # immutable URI/digest
 policy_version
 created_at
 previous/checkpoint reference
-optional qualified timestamp reference
+optional external release-time anchoring reference
 ```
 
-`qes_event_commit` означава natural-person QES, а `qseal_event_commit` —
-legal-entity qualified seal; schema/validator никога не приема единия type или
-credential role като другия. `opaque_correlation_handle` е задължителен за
-wallet/request-scoped event и се
-създава от този контекст, без да е derive-нат от идентичността. За `release`
-той се пропуска: `artifact_hash` е hash на exact release manifest, а
+Active schema не приема identity/request correlation handle или
+credential/signature event type. `artifact_hash` е 64-char lowercase-hex
+SHA-256 върху ASCII bytes на exact `bgow-project-wire-v1` compact release-manifest
+JWS, а
 `provenance_reference` сочи immutable provenance artefact. Това доказва
 publication/approval в transparency log-а, не реално разпространение през app
-store или друг release channel. Request handle-ът позволява на потребителя да
-потвърди очаквано събитие, но не решава откриването на parallel identity
-issuance.
+store или друг release channel.
 
 > [!WARNING]
-> Privacy-preserving identity-wide detection е отделен research/design въпрос
-> Q-08. Докато няма формално анализиран OPRF/anonymous-index/notification модел,
-> проектът не твърди, че открива всяко удостоверение, издадено на същата
-> самоличност.
+> `DEC-008` избира да няма identity-wide detection в active V1. Не се публикува
+> identity hash, blind index или substitute event и проектът не твърди, че
+> открива всяко удостоверение/подпис, свързано със същата самоличност. Бъдеща
+> промяна изисква ново решение, DPIA и independently tested hiding design.
 
 ## Log-gated издаване
 
-Тази state machine важи за issuance/signing event type само след enablement на
-`CAP-050`; binary release gate-ът използва същите exact-hash/idempotency
-инварианти, но няма credential/signature business state.
+Тази state machine е active само за binary `release` gate-а. Показаните generic
+artifact state names не създават issuance/signing route; такъв route би бил
+допустим единствено след бъдещо enablement на `CAP-050` чрез ново решение.
 
 ```mermaid
 stateDiagram-v2
@@ -87,30 +82,50 @@ stateDiagram-v2
 
 Правила:
 
-- `LOG_COMMITMENT_ACCEPTED` е необходимо, но не достатъчно: credential/signature final success не се връща преди `LOG_FINALIZED` с exact artifact hash;
+- `LOG_COMMITMENT_ACCEPTED` е необходимо, но не достатъчно: release success не
+  се връща преди `LOG_FINALIZED` с exact manifest hash и required witness evidence;
 - всяка стъпка е идемпотентна и crash-recoverable;
 - orphan `LOG_PREPARED` entries се маркират `ABORTED`, без да се изтриват;
 - accepted commitment, след който downstream operation се провали преди artifact creation, се затваря с immutable `ABORTED_AFTER_COMMIT`, което сочи original commitment и failure class;
 - след artifact creation finalization outage остава `FINALIZATION_PENDING` и никога не връща success; retry-то е idempotent и приема само същия artifact hash;
 - hash/conflict mismatch след accepted commitment е terminal `SECURITY_INCIDENT`, който quarantine-ва result-а и блокира retry с друг artifact;
-- artifact hash се финализира след issuance; при несъответствие операцията е security incident;
-- wallet проверява inclusion/consistency асинхронно и алармира при timeout или mismatch;
+- manifest hash се финализира след създаване на exact release artefact; при несъответствие операцията е security incident;
+- release verifier/monitor проверява inclusion/consistency и witness evidence и алармира при timeout или mismatch;
 - key-bearing service и log service са отделни failure domains.
 
-**Точна гаранция:** одобреният code path не може да завърши успешно без accepted
-log commitment и финализиране на exact artifact hash. Гаранцията не обхваща
+**Точна гаранция:** release code path не може да завърши успешно без accepted
+log commitment, финализиране на exact manifest hash и required witness quorum.
+Гаранцията не обхваща
 друг signing key, rogue administrator with external infrastructure,
 compromised trust root или issuer извън договора.
 
 ## Witnesses, gossip и split view
 
-- `SVC-TLOG` публикува signed checkpoints;
-- поне `N` независими witnesses проверяват consistency и ко-подписват/архивират checkpoints;
-- wallet/monitor services изпращат gossip summaries без user identifiers;
+- `SVC-TLOG` публикува signed checkpoint при променящо се дърво поне веднъж на
+  15 минути;
+- active policy е 2-of-3 върху три distinct key/tenant/process domains:
+  `release-operator`, `independent-review` и `audit`;
+- всеки release има inclusion/consistency proof, signed checkpoint и поне две
+  валидни cosignatures от различни domains; duplicate domain не се брои;
+- release monitor services изпращат gossip summaries без user identifiers;
 - несъвместими checkpoints са публично доказателство за equivocation;
-- qualified timestamp/външно anchoring може да добави temporal evidence, но не заменя witnesses;
+- missing quorum, unknown/stale key, inconsistent tree, split view или witness
+  outage под 2-of-3 блокира release; няма emergency bypass;
+- външно release anchoring може да добави temporal evidence, но не заменя
+  witnesses и не е signature timestamp claim;
 - blockchain/EBSI anchoring остава опционално и никога не съдържа лични или linkable данни.
 
-Текущият quorum default, организациите и операторите се поддържат само в
-[Q-17](../governance/decision-register.md#q-17). Тази страница определя механизма, но не дублира
-променливата стойност.
+Contract-ът остава configurable M-of-N, но горната 2-of-3 стойност е exact
+active policy по `DEC-017`, не default. Реални независими organisations, MoU,
+production keys и SLA са promotion evidence; synthetic domains доказват
+механизма, не institutional independence.
+
+## Active synthetic retention
+
+Indefinite retention се отнася само до публичните D0 non-identity release
+manifest/leaf/checkpoint, inclusion/consistency proof и cosignature records.
+Ordinary admission/finalization/retry journal се изтрива до 30 дни, а conflict,
+split-view и security-incident journal/evidence — до 180 дни. Нито един internal
+journal, request handle или бъдещ identity-adjacent type не наследява публичния
+indefinite срок. `DEC-008` забранява identity-adjacent records изцяло в active
+profile; реални retention/hold exceptions изискват ново privacy decision.

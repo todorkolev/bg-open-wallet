@@ -4,6 +4,11 @@
 
 > **Status:** `DRAFT`
 
+> **Active allocation:** there is no external assessment submission, assessor or
+> supervisory receipt. Local synthetic evidence demonstrates only test
+> mechanics and cannot be labelled certification, conformity assessment or
+> supervisory approval; this boundary is promotion-only.
+
 ## Authority and ownership
 
 Accredited Conformity Assessment Bodies, national scheme owners and designated

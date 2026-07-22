@@ -2,15 +2,17 @@
 
 [← Потоци](journeys.md) · [Архитектура](README.md) · [Wiki начало](../README.md) · [Интерфейси](interfaces.md)
 
-Тук е каноничният architecture profile за портфейлно подписване: отделен
-device-held УЕП път, natural-person QES и ясно отделената граница към qualified
+Тук е каноничният architecture profile за портфейлно подписване: active
+synthetic device-signing път без правна квалификация, бъдещ device-held AdES
+candidate, natural-person QES и ясно отделената граница към qualified
 seal/preservation. Визуалните user flows остават в
 [потоците](journeys.md#qualified-electronic-signature), а точните
 нормативни и protocol pins се управляват от
 [controlled baseline](../../baseline/conformance-profile.md).
 
-Това е target specification, не декларация, че УЕП, QES или собствен QTSP са
-активни в текущия pilot. Съществуващите controlled IDs и
+Target секциите не декларират, че УЕП, QES или собствен QTSP са активни.
+Active synthetic route е изрично отделен от тези legal categories.
+Съществуващите controlled IDs и
 [signing release-profile overlay](release-profiles.md#signing-release-profile-overlay)
 остава authoritative за scope и claims. Release
 labels по-долу описват signing-specific dependency order; те не enable-ват
@@ -23,45 +25,87 @@ claim.
 
 **TARGET** е един Wallet с два type-separated signing paths:
 
-- device-held УЕП с отделен non-exportable key; target AdES/QC вариантът
+- future device-held AdES candidate с отделен non-exportable key; target AdES/QC вариантът
   използва QCP-n certificate от изрично одобрен qualified-certificate issuer;
 - QES с отделен qualified key в remote QSCD и wallet-originated authorization,
   което се налага от evaluated SAM path преди signing.
 
 Keys, certificate policies, enrollment, authorization, recovery, UI labels,
-validation policies и evidence не се reuse-ват между УЕП и QES. QES request не
-fallback-ва към УЕП и УЕП result не се представя като qualified signature.
+validation policies и evidence не се reuse-ват между device signing и QES. QES
+request не fallback-ва към synthetic/lower-assurance signing и никой
+non-qualified result не се представя като qualified signature или AdES.
 Full target включва собствен, организационно отделен QTSP по
 [own-QTSP target архитектурата](qtsp.md), но първите release разрези не зависят
 от изграждането или qualification-а му.
 
 | Label | Signing scope | Задължителна граница и claim |
 |---|---|---|
-| **V1-A — `UEP_ONLY`** | Само device-held УЕП; всички remote-QES adapters, credentials и entry points са executable-disabled. Certificate-source sub-profile-ът е или ясно означен synthetic/non-qualified test issuer, или отделен одобрен external QTSP за QCP-n и status. | `UEP_ONLY` означава „без QES“, не непременно „без външен certificate issuer“. Без external qualified-certificate source няма AdES/QC или qualified-certificate claim. Разрезът не се представя като production EUDI Wallet, изпълняващ free-QES задължението. |
-| **V1-B — `UEP_EXTERNAL_QTSP`** | Бъдещ V1-A extension с QES през provider-neutral boundary, активиран само при поне двама независимо допуснати външни QTSP/rQSCD providers и изричен неутрален избор от потребителя. | Нужни са Q-11/Q-18/Q-20, еднакви admission criteria, qualified status за всеки provider, entitlement и contractually testable evaluated SAD/SAM enforcement. Няма privileged/preselected provider, automatic switching или QES-to-УЕП downgrade. Sandbox result не е production evidence. |
+| **V1-A — `SYNTHETIC_SIGNING_ONLY`** | Само `synthetic-device-signing-v1`; всички external-QES/AdES/QC adapters, credentials и entry points са executable-disabled. Certificate lifecycle е изцяло в isolated `synthetic-signing-ca-v1` по `CTR-044`. | Само `SYNTHETIC TEST` PAdES Baseline B-B mechanics result. Няма УЕП/AdES, QC/QCP-n, QES, legal-effect, qualified-service, certification или production claim. |
+| **V1-B — `EXTERNAL_QES`** | Бъдещ V1-A extension с QES през provider-neutral boundary, активиран само при поне двама независимо допуснати външни QTSP/rQSCD providers и изричен неутрален избор от потребителя. | Нужни са Q-11/Q-18/Q-20, еднакви admission criteria, qualified status за всеки provider, entitlement и contractually testable evaluated SAD/SAM enforcement. Няма privileged/preselected provider, automatic switching или QES-to-synthetic/lower-assurance downgrade. Sandbox result не е production evidence. |
 | **V2 — `OWN_QTSP_CANDIDATE`** | Wallet се свързва към project-operated QTSP candidate с отделни CA/RA, status, TSA и signing domains и exact candidate SAM/rQSCD/HSM configuration. | Certification/qualification candidate; не твърди qualified production service, notification или Trusted List status. |
 | **V3 — `OWN_QTSP_PRODUCTION`** | V2 плюс получени applicable conformity, certification, qualification, notification и operational approvals. | Production activation е разрешено само за exact assessed configuration и реално активните qualified-service statuses. |
 
-V1-A е задължителният безопасен fallback на release scope-а, не fallback на
-конкретна QES transaction. Ако външен provider не покрие V1-B gate-овете,
-release-ът остава V1-A; вече започната QES операция никога не се преобразува в
-УЕП.
+### Точен synthetic device-signing profile
 
-External issuer dependency във V1-A, когато е избран AdES/QC, е ограничена до
+За `SYNTHETIC_E2E_V1` `V1-A` не е само етикет „без QES“. Активният
+technical slice е `synthetic-device-signing-v1` със следните immutable
+semantics:
+
+- потребителят преглежда и подписва generated synthetic PDF;
+- output е PAdES Baseline B-B с ECDSA P-256/SHA-256;
+- signed manifest избира точно една от две несмесваеми lanes и runtime fallback
+  между тях е забранен. Physical-device lane използва отделен от
+  PID/WIA/KA/QES keys hardware-backed non-exportable key и fresh OS-mediated
+  user authentication за всяка операция; това е само physical-device test
+  evidence. Synthetic-adapter lane използва opaque test-key handle, който е
+  non-exportable through the contract, и deterministic fresh test authorization;
+  той носи `assurance_claim: NONE` и production admission винаги го отхвърля;
+- certificate-ът е 30-дневен synthetic non-qualified X.509 от
+  `synthetic-signing-ca-v1` по `CTR-044`; test root-ът е забранен в production
+  artefact. Wallet-ът подписва fresh-key PKCS#10 CSR и еднократен 256-bit
+  challenge с TTL 5 минути чрез exact `bgow-project-wire-v1` target-key compact
+  JWS, bound към domain, `profile_id`, raw-DER `csr_sha256`, `request_id`,
+  `run_id` и exact `certificate_challenge`. Replay state се пази
+  24 часа; exact same binding връща същия idempotent result, а conflicting
+  binding се отхвърля. Wallet-ът проверява returned SPKI, identity-free subject,
+  random 128-bit serial, `digitalSignature`-only KeyUsage, липса на QCStatements
+  и validity ≤30 дни;
+- renewal при ≤7 оставащи дни използва fresh key/CSR. Terminal unit или explicit
+  test action revoke-ва leaf-а; signed CRL v2 се публикува до 15 минути с
+  `nextUpdate` ≤60 минути. Revoked status е `INVALID`, stale/unknown е
+  `INDETERMINATE`, а teardown revoke-ва/purge-ва test hierarchy;
+- преди success final PDF/signature/certificate минават typed validation.
+  При server-assisted test document-ът е encrypted, no-backup и се изтрива
+  до 15 минути; няма report storage по подразбиране;
+- timestamp, QCP-n/QC, QES, qualified-service, Article 26/legal-effect и
+  production claims са забранени.
+
+Този profile доказва единствено signing mechanics, key separation, WYSIWYS и
+failure behavior. Той не обявява резултата за УЕП/AdES или за подпис с правен
+ефект; такъв claim
+изисква нов exact legal/security/certificate/interoperability profile.
+
+V1-A е default release scope, не transaction fallback. Ако външен provider не
+покрие V1-B gate-овете, release-ът остава V1-A; вече започната QES операция
+никога не се преобразува в synthetic или lower-assurance signing.
+
+Бъдещ external issuer dependency за отделен, неактивен device-AdES/QC profile е ограничена до
 издаване/lifecycle на QCP-n, status и евентуален timestamp profile. Тя не дава
 на issuer-а remote signing key и не активира QES/SAM/rQSCD path. Ако такъв
-issuer не е договорен и independently validated, V1-A остава technical/pilot
-AdES със synthetic или non-qualified certificate и без AdES/QC claim.
+issuer не е договорен и independently validated, AdES/QC profile-ът остава
+disabled. Този future profile не е вариант или sub-profile на V1-A; active
+V1-A остава само synthetic PAdES mechanics без УЕП/AdES claim.
 
-## Портфейлен УЕП (AdES; target AdES/QC)
+## Бъдещ портфейлен AdES/УЕП candidate (target AdES/QC)
 
 УЕП path-ът е архитектурно отделен от QES:
 
 - wallet генерира отделен ECDSA candidate key в одобреното mobile secure
   hardware; private key е non-exportable и няма server-side recovery;
-- при AdES/QC sub-profile одобрен certificate issuer — external QTSP във V1-A
-  или own QTSP само във V3 — издава QCP-n certificate, който не съдържа QSCD
-  indication и не се представя като QCP-n-qscd;
+- след отделна future device-AdES/QC activation одобрен certificate issuer —
+  external QTSP или own QTSP само във V3 — издава QCP-n certificate, който не
+  съдържа QSCD indication и не се представя като QCP-n-qscd; тази activation не
+  променя и не разширява V1-A;
 - exact document, ByteRange и ToBeSigned се формират и проверяват локално;
 - всяка операция изисква fresh OS-mediated user authentication;
 - success се показва само след standard signature/certificate/status/time и
@@ -124,11 +168,11 @@ standard validator. Optional authorization/audit evidence се проверяв�
 [SRV-011](../requirements/services.md#srv-011); exact pass/fail outcome е
 [ACC-009](../requirements/acceptance-criteria.md#acc-009).
 
-## Пилотен път при избран QES profile
+## Бъдещ път при отделно активиран QES profile
 
 При active V1-A QES path-ът е disabled и има negative/gate evidence за
-липса на QES или own-QTSP/own-qualified-service claim; това не отменя
-отделно валидиран AdES/QC/QCP-n external-issuer sub-profile.
+липса на QES или own-QTSP/own-qualified-service claim. Device-AdES/QC/QCP-n
+също е отделен future profile и не е част от V1-A.
 Бъдещото V1-B е **remote QES чрез изрично избран от потребителя
 съществуващ QTSP/rQSCD**, интегриран през CSC API v2 и приложим
 ETSI/provider profile. Provider catalog-ът има поне два independently
@@ -201,7 +245,8 @@ Simulator-ът е допълнителен тестов target, но не се �
 provider. Wallet-ът показва неутрален изричен избор без privileged,
 sponsored или preselected provider. External provider failover изисква
 отделно enrollment, certificate/lifecycle и legal profile; network retry никога
-не сменя provider или key мълчаливо и не downgrade-ва QES към УЕП.
+не сменя provider или key мълчаливо и не downgrade-ва QES към synthetic,
+lower-assurance или отделен device-AdES path.
 Production profile изисква договорно решение по Q-11 и Q-18.
 
 ## Силен SCAL2 профил
@@ -269,11 +314,13 @@ AER като production activation или validity path.
 
 ## Формати и validation longevity
 
-Няма одобрен production signing profile. Candidate matrix:
+Активният non-production ред е exact `synthetic-device-signing-v1`: generated
+PDF → PAdES Baseline B-B, без timestamp или legal/AdES/QES claim. Няма одобрен
+production signing profile. Future candidate matrix:
 
 | Вход | Резултат при подписване | Long-term upgrade |
 |---|---|---|
-| PDF | candidate PAdES Baseline-B-T | mandatory format family; exact profile/test approval pending; `SVC-VAL`/preservation service може да надгради до B-LT/B-LTA |
+| PDF | candidate PAdES Baseline B-T | mandatory format family; exact profile/test approval pending; `SVC-VAL`/preservation service може да надгради до B-LT/B-LTA |
 | XML | `DISABLED`; XAdES candidate | enable само след одобрен use case, exact profile и conformance tests |
 | произволни бинарни данни | `DISABLED`; CAdES/ASiC candidate | enable само след одобрен use case, exact profile и conformance tests |
 

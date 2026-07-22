@@ -4,6 +4,11 @@
 
 > **Status:** `DRAFT`
 
+> **Active allocation:** Wallet can generate the local TS8-shaped report, but
+> `CTR-017` terminates at the `PKG-TESTKIT` `.test` institutional hand-off. There
+> is no external browser/e-mail/phone dispatch, DPA receipt, human delivery or
+> authority action claim; the boundary below is promotion-only.
+
 ## Authority and ownership
 
 The competent Data Protection Authority owns its reporting channels, competence

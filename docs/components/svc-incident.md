@@ -16,6 +16,12 @@
 assessment, deadline calculation, authorized solution measures, recipient
 packages, suspension/re-establishment/withdrawal orchestration and exercises.
 
+`SYNTHETIC_E2E_V1` selects an exercise-only branch over generated cases and
+decisions. Its `CTR-034` actions target isolated synthetic controls, and its
+`CTR-022` packages go only to the `synthetic-institutional-handoffs-v1` incident
+`.test` sink. No synthetic state is a competent-authority decision, real
+lifecycle action, CIRAS/RP/user dispatch, human receipt or regulatory evidence.
+
 - **Owns:** case workflow, clocks, required-field completeness, approved action
   orchestration, dispatch reconciliation and evidence references.
 - **Does not own:** competent-authority decisions, breach truth, CIRAS/provider
@@ -56,8 +62,8 @@ flowchart LR
 
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
-| `CTR-034` | bidirectional | `SVC-WP` and operational/security control plane | `001`, `002`, `005`, `006` | unauthorized command rejected; partial action remains pending/escalated |
-| `CTR-022` | bidirectional | `ADP-INCIDENT-NOTIF` | `003`, `004`, `006` | recipient-specific failure/retry visible; deadline not reset |
+| `CTR-034` | bidirectional | synthetic `SVC-WP`/control-plane targets in the selected exercise; real targets only after promotion | `001`, `002`, `005`, `006` | unauthorized command rejected; partial action remains pending/escalated; a synthetic action cannot mutate or claim a real lifecycle outcome |
+| `CTR-022` | bidirectional | `ADP-INCIDENT-NOTIF` → selected incident `.test` sink; real channels promotion-only | `003`, `004`, `006` | all synthetic hand-off states remain recipient-specific; `.test` `RECEIVED` does not prove regulatory/human delivery and does not reset the deadline |
 | `CTR-035` | bidirectional | `OPS-IAM` | `001`, `002` | missing named authority/four-eyes denies decision/action |
 | `CTR-037`, `CTR-038` | outbound | `OPS-OBS`, `OPS-EVIDENCE` | all | protected references; no incident payload in general telemetry |
 
@@ -79,8 +85,8 @@ lifecycle terminology.
 
 | Asset/state | Data class | Location | Retention reference | Protection/key owner |
 |---|---|---|---|---|
-| case/assessment/decision | D2–D3 protected | incident case store | regulated/audit retention `OPEN` | named roles via `OPS-IAM` |
-| recipient package/dispatch refs | D2–D3 | protected case/evidence stores | incident notification policy | encryption plus recipient channel |
+| selected synthetic case/assessment/decision | generated D2–D3 | isolated incident case store | environment teardown within 30 days and purge within 24 hours; no application-domain backup | selected `OPS-IAM` roles; no authority claim |
+| selected synthetic recipient package/dispatch refs | generated D2–D3 | protected case/evidence stores and `.test` hand-off | payload ≤24 hours; metadata ≤30 days; no backup | run-scoped opaque destination; no real recipient identity |
 | public/user notice variant | D1–D3 minimised | dispatch boundary | notice policy | approved template/signing role |
 | evidence artefacts | D2–D3 protected | `OPS-EVIDENCE` | assurance policy | immutable evidence identity |
 
@@ -89,10 +95,13 @@ lifecycle terminology.
 - Separate detection, assessment, authority decision, execution and dispatch roles.
 - Prevent deadline tampering, case deletion, unauthorized measure, recipient
   leakage, template field omission and replayed/duplicate commands.
-- CIRAS delivery and authority/user/RP notification states remain recipient-specific.
+- Synthetic `QUEUED`, `HANDED_OFF`, `RECEIVED`, `FAILED_RETRYABLE`,
+  `FAILED_FINAL`, `EXPIRED` and `DELETED` remain recipient-specific; none is a
+  CIRAS, authority, user or RP delivery/action claim.
 - `SRV-028` controls the orchestration boundary and preserves the separation
-  between finding, competent decision, action and delivery. National RACI and
-  profile-specific child controls remain `OPEN`.
+  between finding, competent decision, action and delivery. The synthetic
+  exercise child controls are selected; national RACI and real dispatch/action
+  controls remain promotion-only `OPEN`.
 
 ## Deployment and operations
 
@@ -106,9 +115,17 @@ Controlled coverage includes `SRV-028`, `CTR-034`, `INC-001`–`INC-007`,
 `GOV-002`, `DAT-001`, `SEC-001`, `OPS-001` and `ACC-019`, `ACC-033`,
 `ACC-035`, `ACC-040`, `ACC-041`–`ACC-043`, `ACC-057`, `ACC-058`.
 End-to-end orchestration is `J-20`; privileged decision execution is `J-22`.
+The selected-profile suite uses generated cases and verifies all seven `.test`
+handoff states, 24-hour payload and 30-day metadata limits, no backup, deadline
+continuity and absence of real action, dispatch, human receipt or authority
+claims.
 
 ## Decisions, risks and deviations
 
-- `OPEN`: competent actor/authority, national/CIRAS routes, exact clocks/time
-  source, recipient resolution, retention, public notice policy and operator.
+- `SELECTED — SYNTHETIC_E2E_V1`: generated incident exercise, isolated synthetic
+  action targets and `synthetic-institutional-handoffs-v1` incident `.test` sink;
+  no real decision, action, dispatch, receipt or compliance claim.
+- `OPEN — PROMOTION ONLY`: competent actor/authority, national/CIRAS/user/RP
+  routes, real 24h/72h clocks/time source, recipient resolution, retention,
+  public notice policy and operator.
 - Service automation cannot close a legal decision or claim delivery from hand-off alone.

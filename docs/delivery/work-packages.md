@@ -2,15 +2,18 @@
 
 [← Изпълнение и assurance](README.md) · [Wiki начало](../README.md)
 
-> **Статус:** planning model за бъдеща multi-agent имплементация
+> **Статус:** executable planning model за разрешена `SYNTHETIC_E2E_V1`
+> technical implementation; G4–G6 promotion остава gated
 >
 > Feature task или independently owned work-package slice не се стартира, ако
 > приложимият domain-specific readiness projection по-долу не е изпълнен. Един
 > package може да движи готовите си slices, докато отделен decision-gated final
 > pass остава unassigned. `WP-00` е semantic foundation package: първият му
-> independently reviewed semantic-foundation milestone съдържа controlled
-> baseline, candidate contracts/profile и deterministic reference traces и
-> отключва `WP-10`. След `WP-10 build-foundation READY` същият `WP-00` owner
+> independently reviewed semantic-foundation milestone консумира текущите
+> canonical docs/baseline като immutable inputs и материализира executable
+> contracts/profile locks и deterministic reference traces в implementation
+> paths; това отключва `WP-10`. След `WP-10 build-foundation READY` същият
+> `WP-00` owner
 > довършва executable oracle/simulator slice под `packages/testkit/`; целият
 > `WP-00` не е prerequisite за старта на `WP-10`. Двата owner-а не пишат
 > едновременно по shared root paths.
@@ -25,14 +28,19 @@ agent runtime ги изпълнява serial, по една implementation за�
 
 | Input domain | Изискван gate |
 |---|---|
-| Requirement/control | independently testable atomic control, canonical owner/test и evidence status поне `PLANNED`; conjunctive parent без children не минава gate-а |
-| Controlled baseline/profile | приложимите source, version и conformance gates са `APPROVED`, не `PENDING`/`NOT_ASSESSED` |
-| Governing question | status `DECIDED` и linked accepted `DEC-###`; decision `READY` означава готовност за решение, не прието решение |
-| Interface contract | contract status `READY`: reviewed artifact, exact profile, owner и passing contract tests |
+| Requirement/control | independently testable canonical atomic child with one concrete accountable component, owner and ACC mapping, plus G1 control-plan entry with exact row/snapshot digest, executable oracle and expected evidence. Canonical norm/applicability status may remain `NOT_ASSESSED`/`PLANNED` for an explicitly excluded promotion claim; conjunctive parent without canonical children or incomplete bijective join does not pass. |
+| Controlled baseline/profile | exact implementation source snapshot е `ADOPTED_FOR_SYNTHETIC_IMPLEMENTATION`; every executable source artefact used by the slice has a non-placeholder immutable checksum, and slice-specific option/contract/dependency pins are resolved. Missing execution option/schema/decomposition or executable input is task-local `SPEC_FROZEN`. A licensed normative artefact may retain `artifact_checksum=PENDING` only when an accepted project-only machine profile exhaustively fixes the invoked wire options and project test oracle; then external compatibility/conformity is `PROMOTION_BLOCKED`, the synthetic contract may be `READY` only against that exact profile, and every standards/conformance claim rejects. ISO 18013-5 follows this rule; its licensed edition/review is required before promotion, not before exact project synthetic G2/G3. A disabled standard such as ISO 18013-7 may remain unpinned only with exact `DISABLED_GATE`/no-route evidence and no code/runtime dependency. Production/conformance state may remain `PENDING`/`NOT_ASSESSED` when the task makes no such claim. |
+| Governing question | всеки въпрос, приложим към exact task stage/capability, е `DECIDED` с linked accepted `DEC-###`; open production-only въпрос е неприложим само чрез exact accepted overlay и disabled/external-boundary gate |
+| Interface contract | exact G1 contract-readiness manifest has one row-digest-bound candidate `READY` entry for every contract invoked by the task: versioned artifact, exact profile/digest, owner, required reviewer role, compatibility result and immutable passing candidate contract-test evidence. Effective readiness additionally requires the later fresh `PASS` bound to exact G1 candidate and the evidence-bearing G1 `Done` task commit; the candidate cannot self-report that future review. Canonical `PLANNED` remains immutable planning state; an unresolved active execution choice/input is `SPEC_FROZEN`, while disabled canonical boundaries are `DISABLED_GATE` and unresolved production/conformity admission is `PROMOTION_BLOCKED`. A `READY` synthetic contract may coexist with a separate `PROMOTION_BLOCKED` external-standard disposition only when the machine profile is exhaustive and forbids the external claim. Only effective `READY` contracts may be invoked. |
 | Work-package task/slice | всички горни gates, приложими за този independently testable slice, плюс Definition of Ready са изпълнени |
 
 Временен Q-default не минава нито един от тези gates. Само `WP-00` може да го
-използва за documentation, schema/contract design и isolated synthetic fixtures.
+използва за schema/contract design и isolated synthetic fixtures в
+implementation paths; campaign candidate не редактира canonical `docs/`,
+`baseline/` или gitlinks под `upstream/`.
+Accepted [`SYNTHETIC_E2E_V1`](../architecture/release-profiles.md#engineering-execution-overlay)
+е governing engineering profile, но не прави contract или feature task
+автоматично `READY`.
 
 ## Dependency graph
 
@@ -42,6 +50,7 @@ flowchart LR
     WP00B["WP-00 executable onboarding testkit"]
     WP10[WP-10 Build and platform]
     B10{"WP-10 build-foundation READY"}
+    G2{"G2 executable testkit READY"}
     WP20[WP-20 Android wallet]
     WP21[WP-21 iOS wallet]
     WP30[WP-30 Wallet activation and lifecycle]
@@ -50,19 +59,23 @@ flowchart LR
     WP60[WP-60 Presentation, trust and status]
     WP70["WP-70 Conditional QES/payment and validation"]
     WP80[WP-80 Recovery, migration, support and incidents]
-    WP90[WP-90 Evidence, security and operations]
-    WP99[WP-99 Integrated pilot release]
+    WP90BASE[WP-90 Security and operations implementation]
+    WP99RC[WP-99 Release-candidate materialization]
+    WP90INDEX[WP-90 Evidence index, signature and binding]
+    WP99FINAL[WP-99 Final engineering decision and handoff]
 
     WP00A --> WP10
     WP10 --> B10
     WP00A --> WP00B
     B10 --> WP00B
-    B10 --> WP20
-    B10 --> WP21
-    B10 --> WP30
-    B10 --> WP40
-    B10 --> WP50
-    WP10 --> WP90
+    WP00B --> G2
+    G2 --> WP20
+    G2 --> WP21
+    G2 --> WP30
+    G2 --> WP40
+    G2 --> WP50
+    G2 --> WP90BASE
+    WP10 --> WP90BASE
     WP20 --> WP60
     WP21 --> WP60
     WP30 --> WP60
@@ -77,58 +90,238 @@ flowchart LR
     WP50 -->|TS7 RP lookup dependency| WP80
     WP20 --> WP70
     WP21 --> WP70
-    WP70 --> WP90
-    WP60 --> WP90
-    WP80 --> WP90
-    WP90 --> WP99
+    WP70 --> WP99RC
+    WP60 --> WP99RC
+    WP80 --> WP99RC
+    WP90BASE --> WP99RC
+    WP99RC --> WP90INDEX
+    WP90INDEX --> WP99FINAL
 ```
 
 `WP-00 semantic-foundation READY` е междинен milestone в `WP-00`: reviewed
-controlled documentation, candidate shared schemas/profile, data-only scenario
-manifests and deterministic reference traces. Той отключва `WP-10`, без да
+executable shared schemas/profile locks, data-only scenario manifests and
+deterministic reference traces, derived from the immutable current canonical
+snapshot. Той отключва `WP-10`, без да
 твърди, че целият `WP-00` или executable onboarding lab е завършен. След
 `WP-10 build-foundation READY` същият `WP-00` owner материализира semantic
 oracle и protocol simulators заедно под `packages/testkit/onboarding/`; така
 няма цикъл `WP-00 ↔ WP-10`.
 
+G1 task-ът е `Done`, когато schemas/validators/manifests са пълни и честно
+разделят unresolved execution input (`SPEC_FROZEN`) от production/conformity
+evidence (`PROMOTION_BLOCKED`). Приетият exact project-only ISO 18013-5
+QR/BLE profile може да materialise-не `READY` synthetic contracts и G2/G3
+oracles от machine profile/DEC/upstream locks, но отделният external-standard
+disposition остава `PROMOTION_BLOCKED`, докато controlled licensed artefact и
+independent clause/compatibility review липсват. Никой резултат не може да
+твърди ISO conformity/interoperability. Disabled ISO 18013-7 не се изисква от
+G1/G2, защото active overlay го доказва само чрез no-route gate.
+
 `WP-10 build-foundation READY` е междинен, independently verified milestone,
 не завършване на целия `WP-10`. Той изисква root Gradle/npm/Go workspaces,
-`Makefile`, canonical devcontainer/DinD entry point, Backlog.md config,
+`Makefile`, canonical devcontainer/DinD entry point, repository-owned component
+Docker Compose profiles, Backlog.md config,
 canonical roles/skills, generated native
 adapters с drift check, clean build, baseline lock consumption, минималния
 GitHub Actions workflow и passing local/CI verification върху empty component
-skeleton. Едва тогава активният manager може да dispatch-не `WP-20`–`WP-50`.
-Production hosting, edge, backup/DR и Q-25-gated slices на `WP-10` продължават
-отделно и не блокират feature development след този milestone.
+skeleton. Той отключва само G2 task-а; едва след independently verified
+`G2 executable testkit READY` активният manager може да dispatch-не
+`WP-20`–`WP-50`. Production hosting, edge, backup/DR и Q-25-gated slices на
+`WP-10` продължават отделно и не блокират feature development след G2.
 
 ## Work package catalog
 
-| ID | Резултат | Primary ownership | Основни gates |
+| ID | Резултат | Implementation ownership / read-only inputs | Основни gates |
 |---|---|---|---|
-| <a id="wp-00"></a>`WP-00` | first a headless semantic foundation with exact-pinned baseline, linked-upstream governance, decomposition, candidate shared schemas, provider-neutral onboarding profile and reference traces; after the WP-10 build foundation, versioned semantic oracle, protocol simulators and negative fixtures | `baseline/`, `scripts/`, `upstream/`, `packages/contracts/`, `packages/testkit/`, `packages/policy-model/` | M0; explicit semantic-foundation milestone before WP-10; child-control traceability; contract review; `GOV-004` exact enabled-profile suites and executable disabled-profile gates; synthetic profiles never unlock feature packages |
-| <a id="wp-10"></a>`WP-10` | възпроизводими build, CI, SBOM/licence/provenance, release-controller candidate inputs, runtime/edge foundation и platform backup/DR mechanics | root `AGENTS.md`, `CLAUDE.md`, `Makefile`, Gradle wrapper/settings/version catalog and `gradle/`, npm workspace/lock, Go workspace; `automation/`, `backlog/`, `.devcontainer/`, `.agents/`, `.claude/`, `.codex/`, `.github/`, `infra/platform/local/`, `infra/platform/staging/`, `infra/platform/pilot/`, `infra/platform/production/`, `infra/platform/edge/`, `infra/platform/backup-dr/` | V1; `GOV-001`/`ACC-026` source-and-licence disposition; producer-side `SUP-001` inputs and `ACC-015`/`ACC-043`/`ACC-058`; clean build and exercised restore; full ACC-014 release inclusion/checkpoint/witness verdict remains WP-90/WP-99; production zones remain blocked until Q-25 |
-| <a id="wp-20"></a>`WP-20` | Android wallet shell, secure storage и общ wallet-domain contract | `apps/android-wallet/` | WAL requirements; `ACC-066` Android backup/screen/clipboard/export-residue slice; platform security tests |
-| <a id="wp-21"></a>`WP-21` | iOS wallet shell, secure storage и общ wallet-domain contract | `apps/ios-wallet/` | WAL requirements; `ACC-066` iOS backup/screen/clipboard/export-residue slice; platform security tests |
-| <a id="wp-30"></a>`WP-30` | onboarding, optional Wallet Unit Service, wallet-unit activation, WUA/WIA/KA, lifecycle и validation mechanisms | `services/wallet-provider/`, `services/wallet-unit-services/` | ACC-001/008/038/039/044/055/056; ACC-011 only when the matching disabled-by-default `CAP-050` WUA type is enabled; Q-13/DEC-013 blocks the final multiple-unit pass; Q-29 gates account/recovery bootstrap; SVC-WUS remains disabled until its privacy/certification/degraded-mode gate; `CTR-043` device evidence, independent recovery authentication, LoA-High-certified WSCA/WSCD evidence and per-keystore KA/key-control matrix |
-| <a id="wp-40"></a>`WP-40` | canonical PID и generic attestations, authoritative-source/proofing/matching, issuance, approved ordinary reissuance, activation и revocation; cross-component onboarding test orchestration without taking consumer/component ownership | `services/pid-provider/`, `services/attestation-provider/`, `adapters/authentic-sources/`, `adapters/identity-proofing/`, `adapters/identity-matching/`, `integration/onboarding/`, `integration/attestation/` | ACC-002/016/019/039/046/054/059; ACC-011 only when the matching disabled-by-default `CAP-050` PID type is enabled; Q-06 selects proofing/activation owner and contract, Q-29 gates any account confirmation; separately pinned PID versus generic-attestation trigger/rulebook policies; positive applicable-proofing/source/key transaction binding, orthogonal issuer/unit/activation lifecycle, negative/remediation, matching and QEAA gates |
-| <a id="wp-50"></a>`WP-50` | RP/provider registration, TS2/TS11 catalogues, verifier backend/reference app/RP SDK, signed registry data и separate certificate-provider contracts | `apps/verifier/`, `services/verifier/`, `services/rp-registry/`, `services/provider-registry/`, `services/catalogue/`, `adapters/rp-access-ca/`, `adapters/rp-registration-ca/`, `adapters/provider-notifications/`, `packages/rp-sdk/`, `integration/verifier/`, `integration/provider-registry-catalogue/` | ACC-003/004/005/020/025/040/047/048/051/052/053/062/063/067/069; provider/registrar authority, request-manifest, intermediary-zero-persistence and controller/processor gates; CA keys remain outside registry custody |
-| <a id="wp-60"></a>`WP-60` | online/proximity/browser/W2W/combined/ZKP/representation presentation, local history, trust/status и pseudonyms | `services/trust-publication/`, `services/status-service/`, `integration/presentation/` | ACC-003–007/017/018/024/027/028/030/032/036/039/047/048/049/051/063/064; transcript-collusion and no-phone-home gates; Q-26 blocks W2W completion; conditional capabilities require disabled-gate tests |
-| <a id="wp-70"></a>`WP-70` | core validation report plus disabled-by-default future external-QES enrollment/signature, qualified seal, qualified preservation and payment-SCA slices; QTSP transparency is independently conditional | `adapters/qtsp/`, `adapters/payment-sca/`, `services/validation-service/`, `integration/qes/`, `integration/payment-sca/` | Active V1 runs only the applicable validation slice and proves external QES disabled. Future V1-B requires at least two independently accepted external providers, equal admission criteria, neutral explicit user choice and no switch/downgrade; WAL-027/WAL-032/WAL-035, SRV-032; ACC-009/010/032/034/037/038/050/060/061 only for selected domain profiles and otherwise their disabled/gate results; ACC-011 only when the matching disabled-by-default `CAP-050` QES/qseal type is enabled; ACC-031 only if `DEC-011` enables it; consumes WP-50 RP/payment-SCA and WP-60 trust/status/representation contracts; evaluated SAD/SAM enforcement, DEC-020 optional legacy-evidence disposition, typed seal/mandate and `CTR-041` preservation gates plus pinned CSC/ETSI/TS12 profiles |
-| <a id="wp-80"></a>`WP-80` | independent self-care/lost-device recovery, migration/export, TS7 erasure, notifications, support/DPA и regulatory incident orchestration | `apps/selfcare-portal/`, `services/incident-orchestration/`, `adapters/notifications/`, `adapters/incident-notifications/`, `adapters/support-reporting/`, `integration/recovery-migration-incidents/` | ACC-008/019/022/023/044/045/055/057/066/068/069; consumes WP-40 issuer-owned reissuance/provenance contracts without taking PID/EAA issuance ownership; Q-13 gates multi-unit recovery; ACC-031 only if DEC-011 enables it; Q-27 gates migration; rights orchestration keeps only status/reference and authority decisions remain external |
-| <a id="wp-90"></a>`WP-90` | core release transparency/witness gate, production IAM/keys/observability/evidence assurance, threat models, privacy controls and recovery runbooks/tests; identity-adjacent transparency types remain conditional | `services/transparency-service/`, `services/witness-service/`, `docs/evidence/artifacts/`, `docs/threat-models/`, `docs/data-inventories/`, `infra/iam/`, `infra/key-management/`, `infra/observability/`, `infra/evidence/`, `integration/control-plane/` | full ACC-012/014 release checkpoint/witness evidence; ACC-011/013/070 only for enabled identity-adjacent `CAP-050` types; ACC-015/021/026/029/032/033/035/038/040–043/058/062/065/068/069; DPIA, processing-manifest, metadata-canary and delete-after-restore evidence; V7–V9; no universal admin/key/audit boundary; verifies `OPS-PLATFORM` restore without sharing path ownership |
-| <a id="wp-99"></a>`WP-99` | интегриран release candidate и handoff pack | `integration/release/`; без component ownership | всички приложими `ACC-001`–`ACC-070`; conditional/future capability има disabled/gate test; independent legal, privacy and technical review |
+| <a id="wp-00"></a>`WP-00` | first a headless semantic foundation derived from the exact-pinned immutable baseline/upstream snapshot: executable shared schemas, control/source locks, profile-qualified contract-readiness manifest, provider-neutral onboarding projection and reference traces; after the WP-10 build foundation, versioned semantic oracle, protocol simulators and negative fixtures | `scripts/`, `packages/contracts/`, `packages/testkit/`, `packages/policy-model/`; read-only inputs: `baseline/`, `upstream/` | M0; explicit semantic-foundation milestone before WP-10; generated child-control/evidence index without editing canonical traceability; row/snapshot-bound readiness for every CTR, with all invoked contracts `READY` and all others exact disabled/promotion dispositions; `GOV-004` suites/gates; only the accepted exact synthetic profile may unlock feature slices after G1/G2/DOR |
+| <a id="wp-10"></a>`WP-10` | reproducible build/CI/SBOM/provenance and the exact `synthetic-release-manifest-v1` producer/verifier, active runtime/distribution foundation and separately gated production platform/backup/DR mechanics | root `AGENTS.md`, `CLAUDE.md`, `Makefile`, Gradle wrapper/settings/version catalog and `gradle/`, npm workspace/lock, Go workspace; `automation/`, `backlog/`, `.devcontainer/`, `.agents/`, `.claude/`, `.codex/`, `.github/`, `infra/platform/local/`, `infra/platform/staging/`, `infra/platform/pilot/`, `infra/platform/production/`, `infra/platform/edge/`, `infra/platform/backup-dr/` | Active: exact embedded Docker Engine 29.6.2 DinD, manager-only lifecycle, component Docker Compose profiles, no workload socket, isolated projects/networks/volumes and exact OCI smoke/contract evidence. Verified one-use bootstrap is the sole immutable run horizon: exact `generated_at<run_start<expires_at`, with run duration >24h/≤30d. Bootstrap terminal transition and sole-`NEXT` staging commit strictly before start; initial projection is signed/issued exactly at start, and a missed deadline recreates the run without backdating. All components block before start and verification, reject local override/in-run extension and preserve signed horizons on early shutdown. ES256 `.test` manifest tooling binds one `artifact_set_digest` for the exact 21 rows/20 active families and minimum/blocked/compatible rollback; every row binds exact stored artifact/SBOM/provenance/signature evidence. OCI is one schema-2 single-platform manifest (no index/nesting/artifactType/subject), exact linux/amd64 config with user `65532:65532`, `/opt/bgow/bin/entrypoint`, empty Cmd/Env/history, `/opt/bgow` workdir and exact labels, plus the byte-identical embedded JCS profile at `/opt/bgow/profile/active-local-profile-manifest.json`; ordered rootfs diff IDs, every layer and safe filesystem changeset are verified through the complete digest closure. Android/iOS identity uses full 32-nybble decoded-run suffix and rejects cross-run upgrade. iOS simulator ustar pins 100/155-byte name/prefix unique split and exact two-block termination. All five chain heads have exact 24h validity and current response cap 262,144 bytes. Release manifest changes publish immediately; unchanged policy gets a ≤720m same-version/build/artifact-set successor only after new Rekor and 2/3 witness bindings. Missed heartbeat expires/fail-closes and recovers by normal chain link. Unsigned/stale/chain-break/downgrade/template/digest/closure mismatch rejects. The exact integrated instance is materialised by the later WP-99 RC task. Android APK/`adb`, deterministic iOS `.app.tar` safe verification/extraction/`simctl`, and exact qualified-runner development/ad-hoc physical `.ipa` only. `ACC-015` active recovery is clean rebuild/reseed/regenerate with no application/key backup or production RTO/RPO claim; `ACC-026` owns source/licence/SBOM/provenance disposition. Full transparency verdict remains WP-90/99; Rocky10/Podman5.8/Quadlet/Ansible, stores and production backup/DR stay Q-25/promotion-gated. |
+| <a id="wp-20"></a>`WP-20` | Android wallet shell, secure storage and shared wallet-domain contract | `apps/android-wallet/` | WAL requirements; exact `synthetic-history-export-v1` five-segment compact JWE with PBES2-HS256+A128KW/A128GCM, `p2c=600000`, 16-octet `p2s`, 96-bit IV, 128-bit tag, exact RFC 7518 salt/KDF fixture, 14–128 Unicode-scalar NFC password≤512 UTF-8 bytes, 1–10,000 visible-ASCII IDs≤128 octets, exact RFC 8785 header/scope/plaintext, 4KiB/1MiB/2MiB limits, pre-PBKDF2 rejection/streamed no-temp import and success/cancellation/failure residue negatives; ACC-066 backup/screen/clipboard gates; exact `bg.openwallet.synthetic.r{32-nybble-run-suffix}.wallet` APK signed by `android-synthetic-apk-signer`, verified and clean-installed/upgraded by `adb`, with cross-run and exact manifest negatives; no Play/store/self-update claim |
+| <a id="wp-21"></a>`WP-21` | iOS wallet shell, secure storage and shared wallet-domain contract | `apps/ios-wallet/` | WAL requirements; the same exact `synthetic-history-export-v1` five-segment compact JWE/header/scope/plaintext/password/residue contract as WP-20 and ACC-028; ACC-066 backup/screen/clipboard gates; exact run-derived bundle ID, deterministic simulator `.app.tar` with 100/155-byte ustar split and exactly two terminal zero blocks safely verified/extracted before `simctl`, plus exact `.ipa` bytes in the separate qualified-runner development/ad-hoc physical lane with exact artifact-set negatives; no App Store/TestFlight/self-update claim |
+| <a id="wp-30"></a>`WP-30` | active Wallet Provider onboarding, wallet-unit activation, per-issuance WUA/WIA/KA and lifecycle; optional Wallet Unit Service remains disabled | active ownership: `services/wallet-provider/`; future target `services/wallet-unit-services/` receives no active implementation | ACC-001/008/038/039/044/055/056; `DEC-029` WebAuthn account/recovery bootstrap and one operational unit; activation verifies a separate keystore/user-control challenge and authorises future attestation capability but does not pre-issue credential-flow WIA/KA. Actual one-process WIA and every nonce-bound/one-use KA are issued only after target-issuer `c_nonce`. Q-13 gates only simultaneous multi-unit/entitlement behavior; `DEC-004` synthetic device profile and per-keystore KA/key-control matrix. `SVC-WUS` is represented actively only by WP-00 schema/models and negative `CTR-025` no-route fixture: no module/process/image/endpoint/database/role/credential/queue/journal/state is built. ACC-011 applies only after future matching `CAP-050` promotion. Real LoA-High WSCA/WSCD evidence remains G5/G6 promotion-only; inactive owner `CAP-005`. |
+| <a id="wp-40"></a>`WP-40` | canonical dual-format PID plus exact narrow Proof-of-Age pool; generic attestations and identity matching remain gated | active ownership: `services/pid-provider/`, narrow-PoA profile in `services/attestation-provider/`, `adapters/authentic-sources/`, `adapters/identity-proofing/`, `integration/onboarding/`, `integration/attestation/`; future `adapters/identity-matching/` receives no active implementation | ACC-002/003/016/019/039/046/054/059; PID uses one authorization/token transaction and one one-process WIA plus two ordered exact single-format subflows: issuer Nonce → fresh nonce-bound single-key KA under that WIA → standard Credential Endpoint. One authenticated `invalid_nonce` restarts only the affected three-leg subflow with the same still-unissued target key; PAR/token/other format are not repeated, while second/other/ambiguous failure, expiry or insufficient time fails closed and runs partial compensation. Initial PID authorization supplies a narrow teardown-expiring rotating DPoP refresh family, inactive until PID-pair activation and prohibited for ordinary PID. Every PoA epoch is strict ATTEST standard unprotected `c_nonce` via exact empty request → fresh WP WIA+30-key-bound KA exchange bound to the same nonce (WIA has no nonce claim; KA has `nonce=<exact c_nonce>`) → PID atomic token rotation → PID grant (`CTR-002`) → one standard ATTEST Credential Endpoint request (`CTR-026`) for 30 credentials. Its one `proofs.jwt` has exact JOSE `alg=ES256`, `typ=openid4vci-proof+jwt`, `jwk=<exact crv/kty/x/y-only public projection of KA attested_keys[0]>`, `key_attestation=<exact KA>`, exact body `aud`/`iat`/`nonce`, matching KA nonce and an `attested_keys[0]` signature; no top-level/separate KA is accepted. Daily admitted-true adds `CTR-010` retirement after 120s. Exact body pairs in that order are 16,384/16,384, 65,536/65,536, 65,536/32,768, 16,384/16,384, 65,536/1,048,576 and 32,768/32,768 with exact DPoP/proof headers, 16KiB DATA frames and 5,000–5,100ms release. Admitted-true initial/daily counts are five/six; false/unknown stops after grant leg 4 outside the pool oracle. UTC-minute recovery applies to nonce/WIA/token/grant; retirement alone uses UTC-five-minute recovery. Token Endpoint rejects expired WIA/KA and committed-token replay ends at earliest first-request+24h/teardown/pre-rotation refresh absolute expiry/`WIA.exp`/`KA.exp`. A committed credential body replays only in its first next UTC-minute slot while access token, KA, `c_nonce` and proof (`iat+60s`) remain valid and nonce is unused or identical-digest committed. Starts precede teardown−150s/−300s; daily has no reconnect catch-up. Credential later/expired/different binding is fixed terminal, fails the run and invalidates committed-unclaimed credentials; there is no recovery endpoint or 24h credential replay. Token idempotency never revives expired WIA/KA, and no request/commit/replay occurs at/after teardown. Exact WIA/KA+30 PoA status refs are durable before release and invalid upstream state cascades every unexpired PoA. Generation cutover retires all 30 prior indices and crash-recovers without second active/reuse. Generic EAA/PuB-EAA/QEAA routes and `ADP-MATCH` remain no-route fixtures. |
+| <a id="wp-50"></a>`WP-50` | verifier/RP registry/RP SDK, exact synthetic access CA, ReaderAuth fork/adapter and accessible alternative route; provider registry, catalogue runtime, registration-certificate CA and TS2 notification remain gated | active ownership: `apps/verifier/`, `services/verifier/`, `services/rp-registry/`, `adapters/rp-access-ca/`, `packages/rp-sdk/`, `integration/verifier/`; future target paths `services/provider-registry/`, `services/catalogue/`, `adapters/rp-registration-ca/`, `adapters/provider-notifications/` and `integration/provider-registry-catalogue/` receive no active implementation | ACC-003–007/020/025/036/040/047/052/053/062/063/064/067; ES256 monotonic RP projection, P-256 reader leaf+CRL, 5m/15m one-time verifier state; Android fork must replace null/unset ReaderAuth with Keystore ES256 signer and iOS must require validated ReaderAuth; `synthetic-assisted-web-v1` covers both RP fixtures. `SVC-PREG`, runtime/source-worker `SVC-CATALOG`, `ADP-RP-REGCERT-CA` and `ADP-PROVIDER-NOTIF` are represented actively only by WP-00 schemas/models and negative no-route fixtures: no component process/image/endpoint/credential/egress/queue/cache/state is built. Real registrar/CA/alternative procedure remains G4–G6. |
+| <a id="wp-60"></a>`WP-60` | online and exact QR/BLE proximity presentation, local history, active synthetic trust/status/time core; other channels and external trust/status source ingestion remain gated | `services/trust-publication/`, `services/status-service/`, `integration/presentation/` | ACC-003–007/017/018/024/027/028/030/032/036/039/047/048/049/051/063/064; exact ES256 trust/status/CRL projections, signed-UTC+monotonic time, single-use PoA and full ReaderAuth/transport/termination/no-phone-home matrix. Every status list reserves 4,096 exact decoys, allocates among 12,288 UNUSED only and seals/rolls over at assignment 9,216. RP/trust/PID-status/time chains publish immediate change and ≤15m unchanged heartbeat with durable due/single-writer recovery; PID republishes both full list sets/new epoch before snapshot CAS, missed expiry fail-closes. One-use bootstrap signer is durably stored then destroyed/retired with zero active successor and its terminal row enters initial projection. Active units are the synthetic publishers/validators/readers only; no `trust-fetch-worker`, `status-fetch-worker`, external-source credential or external egress is built. Enabled `CAP-055` requires the project portable suite now; independent OpenID/ISO suites are a separate promotion gate before an external interoperability or conformity claim. Other inactive owners unchanged. |
+| <a id="wp-70"></a>`WP-70` | active typed validation and bounded synthetic device-held PAdES signing, plus negative gates for disabled future external-QES, qualified seal, qualified preservation and payment-SCA slices | active ownership: `services/validation-service/`, `integration/qes/`; future target paths `adapters/qtsp/`, `adapters/payment-sca/` and `integration/payment-sca/` receive no active capability implementation | Active V1 implements `synthetic-device-signing-v1`, final typed validation and exact external-QES/payment-SCA no-route gates. `ADP-QTSP` and `ADP-SCA` are represented actively only by WP-00 schemas/models and negative no-route fixtures: no process/image/endpoint/provider credential/egress/queue/state is built. Future V1-B requires at least two independently accepted external providers, equal admission criteria, neutral explicit user choice and no switch/downgrade; WAL-027/WAL-032/WAL-035, SRV-032; ACC-009/010/032/034/037/038/050/060/061 only for selected domain profiles and otherwise their disabled/gate results; ACC-011 only when matching `CAP-050` is enabled; ACC-031 only if `DEC-011` enables it. Inactive-gate owners: `CAP-033`, `CAP-034`, `CAP-037`, `CAP-038`, plus disabled `CAP-035/qualified-seal` and `CAP-035/qualified-timestamp`. |
+| <a id="wp-80"></a>`WP-80` | WebAuthn self-care/lost-unit recovery plus internal `.test` notification, rights, DPA, support and incident handoffs; migration and real notification channels remain gated | active ownership: `apps/selfcare-portal/`, `services/incident-orchestration/`, `adapters/incident-notifications/`, `adapters/support-reporting/`, `integration/recovery-migration-incidents/`; the active notification mailbox implementation is the WP-00-owned `PKG-TESTKIT` fixture, while future `adapters/notifications/` receives no active implementation | ACC-008/019/022/023/044/045/055/057/066/068/069; notification exact retries/24h/30d and `synthetic-institutional-handoffs-v1` states/TTL/no-backup/no-authority-claim. No active `ADP-NOTIF` process/image/provider endpoint/credential/external queue or real e-mail/SMS/push plug-in exists; queue/state is confined to the isolated `.test` mailbox. Q-13 gates multi-unit, Q-27 migration and ACC-031 optional QES. |
+| <a id="wp-90"></a>`WP-90` | release transparency/witness plus exact synthetic IAM/key/observability/evidence control plane; after the accepted RC, a separate exact evidence-index/signature/binding task; identity transparency, certified custody and production HA remain gated | `services/transparency-service/`, `services/witness-service/`, `docs/evidence/artifacts/`, `docs/threat-models/`, `docs/data-inventories/`, `infra/iam/`, `infra/key-management/`, `infra/observability/`, `infra/evidence/`, `integration/control-plane/` | Pre-RC implementation tasks deliver `synthetic-control-plane-v1`, maker/checker/key-custodian/auditor, two-role approval, no superadmin/key reuse and SPIFFE ≤24h SVID. Implement `synthetic-key-management-v1` with provider `synthetic-key-provider-v1`: separate domain SoftHSM2 tokens and typed `OPS-KEYS` broker as sole direct PKCS#11 caller; applications/wrappers/one-shot jobs receive opaque operations only, while OpenBao 2.6.x/pinned plugin is auto-unseal/wrapping-only and never a general signing route. Full catalogue/lifecycles, non-export/no-backup/no-fallback and `NONE` assurance are mandatory; production manifest rejects it. The RC task exercises those already implemented services and captures `ACC-014` transparency/witness evidence. The unique later `Evidence gate: INDEX` task only aggregates prior accepted results, then produces the unsigned index, detached evidence DSSE and release-binding DSSE without changing the accepted manifest. `synthetic-evidence-v1` stores only SHA-256 digest+typed outcome 180d. Evidence gates are ACC-012/013/014/021/029/033/035/038/041/042/043/058/062/065. Public D0 release proof is indefinite, op journal30d/security180d; Q17 is 2/3≤15m/no bypass. Certified HSM/ceremonies/continuity remain Q-25; inactive owners `CAP-050`, `CAP-053`. |
+| <a id="wp-99"></a>`WP-99` | two uniquely marked gates around the post-candidate evidence step: integrated `SYNTHETIC_E2E_V1` RC materialization, then final engineering decision/handoff; additional integration slices, if needed, are pre-RC; production release/handoff is a separate G4–G6 outcome | `integration/release/`; без component ownership | The unique `Release gate: RC` task runs after every implementation task. Its exact candidate commit C exists first; only then do release tooling create external/content-addressed distributables, SBOM, provenance and manifest with `source_commit=C`, exercise transparency/witness and capture immutable `ACC-014` result evidence. Those self-referentially source-bound bytes are never stored in tree C. Fresh review and the Done checkpoint bind C to their exact digests. After the unique WP-90 `Evidence gate: INDEX` task, the unique `Release gate: FINAL` first creates and commits the exact final-review request candidate. Only then do three distinct external reviewers issue ordered `PRIVACY`, `SECURITY` and `TECHNICAL` verdicts, each bound to that exact FINAL candidate and request-file digest; exactly three current `PASS` verdicts are prerequisite to the FINAL Done checkpoint, while missing/extra/duplicate/stale/different-candidate or `FAIL` evidence rejects. Every applicable `ACC-001`–`ACC-070` receives an exact scoped verdict; each conditional/future capability has a disabled/gate test. The synthetic result is never relabelled as LoA, certification or production pass. |
 
-`WP-10 → WP-90 → WP-99` is intentionally acyclic. `WP-10` owns the build and
-release-controller producer mechanics and emits an exact candidate manifest,
-SBOM/licence/provenance and evidence references. `WP-90` independently supplies
-the `SVC-TLOG`/`SVC-WIT` inclusion, checkpoint and witness gate required by
-`ACC-014`; it does not rebuild or promote the candidate. `WP-99` consumes both
-outcomes and performs the integrated distribution/handoff decision. Likewise,
+`WP-10` release implementation additionally enforces one immutable exact-JCS
+transparency bundle, addressed by exact compact-manifest SHA-256, for every
+recovered sequence and rollback target. Before signing each sequence it also
+creates one ≤1 MiB immutable content-addressed release-verification trust
+capsule containing only the exact bootstrap, its SPKI digest, exact initial
+trust projection, exact manifest-required trust head and exactly the nine
+ordered machine-profile release/log/witness project+external key IDs; manifest
+and bundle bind the capsule digest. Intervening trust projections are separate
+immutable content-addressed compact-JWS objects, each ≤262,144 bytes, retrieved
+backward by `previous_digest` and verified forward from sequence zero; a long
+heartbeat history is never embedded in the capsule. Historical verification requires a caller-held
+independent bootstrap SPKI pin, never trusts capsule discovery/content as its
+own anchor, and never uses expired capsule material for a current install,
+update, policy or runtime decision. External C2SP checkpoint and three
+domain witness signers are distinct from the project JWS signers and use the
+exact pinned note/checkpoint/cosignature formats, key names and trust-projection
+key versions. Verification binds parsed origin/tree-size/root-hash and exact
+note/cosignature bytes, enforces
+`issued_at≤integrated_at≤witnessed_at≤expires_at`, exact key intervals/run
+horizon and durable 2-of-3 quorum by `issued_at+15m` before current-head CAS.
+Policy-only successors preserve the
+exact version/build/artifact-set tuple; artifact-changing successors strictly
+increase both version and build. Rollback selects the tuple's earliest accepted
+genesis/artifact-changing origin and its original verified bundle; a later
+same-tuple policy/heartbeat cannot replace either. The complete transitive
+digest closure remains byte-identical/retrievable until the later of
+teardown+31d and last referencing manifest expiry and until no head/rollback
+reference remains; manifest/transparency/bound-capsule D0 history is indefinite.
+Policy-head acceptance remains separate from
+artifact admissibility, so a valid signed emergency kill is accepted into the
+chain but puts every client in explicit `KILLED` and blocks install/update/run
+until a later valid signed restore or admissible artifact successor.
+
+`WP-40` also implements the initial dedicated PoA-family DPoP bootstrap. Before
+PAR the wallet creates a protected P-256 key distinct from the ordinary PID
+authorization-transaction key. PAR carries ordinary `dpop_jkt` plus exact
+release-bound `proof_of_age_replenishment_dpop_jkt` and
+`proof_of_age_replenishment_dpop_proof`; the compact proof binds both JKTs and
+the exact client/profile/run/scope/PAR endpoint. Consent, accepted PAR,
+authorization code and token transaction retain both JKTs and the proof digest.
+The Token Request carries the ordinary RFC 9449 proof plus a fresh dedicated
+proof for the exact Token Endpoint. The PID access token binds only the ordinary
+JKT and the narrow refresh family only the dedicated JKT. Wrong endpoint/time/
+JKT, proof replay/substitution or one key in both roles produces no family;
+denied/abandoned authorization destroys the dedicated key.
+Every PID/PoA issuance path also enforces WIA `client_status.exp` and KA
+`key_storage_status.exp` at exact teardown+31d (status-root capped, at least 31
+days after WIA/KA issuance/use and strictly after maximum credential
+`validUntil`); the maximum-61-day public-key exception never extends issuance
+or identity retention past teardown.
+
+`WP-40` first implements strict leg gating and durable ambiguity journals for
+nonce/WIA+KA/token/grant: UTC-minute retry uses the same padded body plus fresh
+request-bound proof/DPoP headers, never pool state; token rotation atomically
+consumes prior refresh token and stores successor/access token/response, with
+same-binding replay only to min(first+24h,teardown) and family revocation/run
+failure on conflict. WIA+KA exchange-ът е bound към issued nonce-а; WIA няма
+nonce claim, а KA има `nonce=<exact c_nonce>`. Standard Credential Endpoint
+request-ът има exactly one `proofs.jwt`, signed by `attested_keys[0]`, с exact
+JOSE `alg=ES256`, `typ=openid4vci-proof+jwt`, exact crv/kty/x/y-only public
+`jwk` projection of KA `attested_keys[0]`, `key_attestation`, exact
+body `aud`, `iat`, `nonce` и equality между issued/KA/proof nonce; top-level/
+separate non-standard KA reject-ва. False/unknown terminates after leg 4 and does not enter
+the pool/count oracle. `WP-40` implements its fixed padded HTTP 200
+`PREDICATE_NOT_SATISFIED` + request-ID/no-grant response, atomic PID terminal
+result+family revocation, one idempotent cleanup command, SVC-WP ownership of
+the `CTR-010` WIA/per-KA invalidation outbox and PID's wait for the committed
+receipt before response storage/release. Wallet commit atomically becomes non-
+enrolled, destroys all 30 target keys/WIA/KA/access+refresh tokens/dedicated
+DPoP key and disables scheduling; same-binding ambiguity replays without
+reevaluation/duplicate cleanup and re-enrollment requires fresh explicit
+authorization/current PID policy/family material. It then
+implements two separate durable terminal recovery state machines. `CTR-026`
+binds profile/run/grant `jti`/ordered 30 keys, prepares exact credential/status/
+padded-response bytes, durably associates status and atomically commits the
+batch plus grant consumption; same binding replays the response body
+byte-identically only to min(first+24h,teardown) while every retry uses fresh
+DPoP proof headers; later access is terminal `GONE`. Един authenticated padded
+OpenID4VCI `400 invalid_nonce`, който доказва zero credential/status/grant/batch
+commit, разрешава най-много един full five-leg recovery restart. Преди error
+response SVC-ATTEST terminalize-ва uncommitted request-а и command-ва old grant
+terminalization и old WIA/KA invalidation; след authentication wallet-ът
+destroy-ва old 30 private keys/WIA/KA/nonce/access token/grant, но пази current
+successor refresh token и dedicated family DPoP key. Само ако преди първата
+restart connection остават ≥150s initial или ≥300s daily и всеки преизчислен
+leg gate побира целия restart, а за daily и barrier+retirement, wallet-ът
+генерира 30 new keys и изпълнява fresh nonce→nonce-bound WIA/KA→token rotation
+от current successor→grant→Credential Endpoint. Нито един old nonce/WIA/KA/
+access token/grant/key/proof не се reuse-ва. Друг protocol error, недостатъчен
+deadline, втори `invalid_nonce` или ambiguous restart error terminalize-ва и
+cleanup-ва epoch-а без adaptive retry; петте recovery connections не променят
+normal 5/6 count.
+Ambiguous clients retry only on fixed UTC five-minute boundaries, and unresolved
+bounded-horizon ambiguity fails the run and blocks PoA presentation. `CTR-010` retirement
+binds profile/run/generation/ordered 30 status refs, atomically commits all 30
+transitions+outbox+response and retains the exact binding/response through
+confirmation+24h. Its same-binding HTTP recovery replays byte-identically on
+the fixed schedule only strictly before teardown; at/after teardown it is
+terminal `GONE`. Presentation and every later batch cutover/new generation remain
+blocked until retirement confirmation; no adaptive retry, partial success or
+stacked prior generation is allowed.
+
+`WP-90` key catalogue implements separate project and external transparency
+logical keys/private objects. The external log note uses P-256 C2SP type `0x02`;
+each of the three witness domains has its own Ed25519/`CKM_EDDSA` C2SP type
+`0x04` key in addition to its project P-256 JWS key, with exact workload,
+policy, token and administration boundaries and an executable non-exporting
+broker sign/verify proof. Only the `OPS-KEYS` broker process invokes domain
+SoftHSM PKCS#11; wrappers and jobs use the typed opaque API, and the OpenBao
+plugin is proven unable to provide a general signing route.
+
+`WP-60` trust rotation starts from a sequence-zero projection issued at exact
+`run_start` that prepublishes the only system-wide `NEXT`, for
+`trust-projection-signer`; this successor is generated/staged only after durable
+bootstrap-signer destruction and terminal retirement, never pre-authorized by
+the bootstrap, and all those pre-run transitions commit strictly before
+`run_start`. Before bootstrap signing, exact immutable sequence-zero RP-registry,
+PID-status-snapshot and trusted-time JWS bytes are staged with effective
+`issued_at=run_start`; their three exact digests enter the bootstrap, but their
+current publication/acceptance before start is prohibited. The projection is
+signed/issued exactly at start; a missed deadline
+rejects and recreates the run without backdating. Every pre-cutover accepted projection retains that
+same row; atomic cutover is exact `run_start+24h`, with equal predecessor
+`signing_not_after`/successor `signing_not_before`, zero old-key operation and a
+strictly positive successor interval before teardown. A run of 24 hours or less
+is inadmissible; injected test time cannot rewrite signed timestamps, and early
+shutdown before cutover yields failed rotation evidence rather than a synthetic
+cutover.
+
+`WP-60` also implements the terminal status exception: status root and four
+type-separated leaves cover exact `run_start..teardown+31d` (maximum 61 days),
+then one exact-teardown atomic commit freezes allocation, invalidates every
+assigned WIA/KA/PID/PoA index, preserves decoys, and publishes the final JWT set
+plus shared-epoch PID snapshot with `exp=teardown+31d`. It prepares the final
+trusted-time anchor and exact-predecessor final trust-projection successor that
+digest-binds the complete set; only SVC-TRUST head CAS after every referenced
+byte is durable/fetchable makes it current, and consumers atomically accept the
+whole candidate or keep the prior complete unexpired snapshot. Private keys are policy-sealed after commit,
+only exact stored bytes replay through expiry, and no allocation/issuance/
+reactivation/nonidentical successor is possible. Early shutdown removes
+identity state but retains only anonymous status/trust/time/static-transport
+publication material to the original signed horizon. At teardown dynamic routes
+are removed; exact read-only GET/HEAD final/history bytes remain available over
+the static TLS edge only through +31d, then its listener/key custody ends.
+
+`WP-70` rotation implementation stages a non-selectable fresh signing key/CSR/
+certificate, drains predecessor operations for at most 120 seconds, then commits
+one wallet-local active-handle cutover plus certificate-revocation command.
+`PKG-TESTKIT` idempotently consumes predecessor/orphan revocations and publishes
+CRL within 15 minutes; completion evidence waits for the fresh CRL. Handle and
+private-operation overlap is zero, while an unexpired old status cache may
+temporarily validate the predecessor; after the fresh CRL an untimestamped B-B
+signature is `INVALID_REVOKED`, with no inferred pre-revocation time.
+
+The final path is intentionally acyclic:
+`all implementation tasks (including non-index WP-90) → WP-99 RC → WP-90
+INDEX → WP-99 FINAL`. `WP-10` owns the build and release-controller producer
+mechanics. The unique `Release gate: RC` candidate commit C exists before its
+external/content-addressed distributables, SBOM/licence/provenance and release
+manifest are generated; manifest `source_commit=C`, so none of those
+self-referentially source-bound bytes is stored in tree C. The RC execution then
+uses the already implemented `SVC-TLOG`/`SVC-WIT` services to capture the
+inclusion, checkpoint and witness evidence required by `ACC-014`; fresh review
+and Done evidence bind C to all exact digests. The unique `Evidence gate: INDEX`
+task only aggregates those and all other prior accepted control results into
+the canonical unsigned evidence index, its detached DSSE and the release
+binding; it neither rebuilds nor changes/promotes the accepted release
+manifest. The unique
+`Release gate: FINAL` task consumes those outcomes and performs the integrated
+engineering distribution/handoff decision. Likewise,
 `WP-30`, `WP-40` and `WP-70` do not depend on transparency unless their
 separately gated `CAP-050` event type is enabled.
 
-Shared-root ownership е изчерпателно: `WP-00` притежава `baseline/` и shared
-contract/testkit/policy source; `WP-10` притежава root
+Shared-root ownership е изчерпателно: `WP-00` притежава shared
+contract/testkit/policy implementation source и може само да чете `baseline/`
+и `upstream/`; `WP-10` притежава root
 build/workspace/verification files, agent-delivery automation и GitHub
 configuration. Onboarding oracle/simulator semantics live only under
 `packages/testkit/onboarding/`. Feature WP
@@ -141,20 +334,30 @@ paths. Automation/backlog tooling-ът сам по себе си не създа
 създаването на product implementation directories продължава да се управлява
 от M0 workspace decision и изричния implementation start.
 
-`docs/architecture/adr/` и `docs/governance/decisions/` са human-controlled
-shared record paths, а не feature-agent ownership. Промяна там се подава като
-отделен architecture/decision commit и се интегрира от human owner след преглед
-на засегнатите contracts и consumers. Каноничните wiki каталози около тях се
-поддържат чрез същия review процес.
-
-По време на `WP-00` human integration owner-ът е единствен active owner на
+Целият stage-0 tracked snapshot под canonical `docs/` и `baseline/`, exact
+`.gitmodules`, upstream gitlink path/object IDs и hashed repository-owned
+`upstream/README.md`/`upstream/member-states/README.md` е immutable input за
+implementation campaign candidates —
+включително `docs/architecture/adr/`, `docs/governance/decisions/`,
 `docs/requirements/`, `docs/architecture/interfaces.md` и
-`docs/evidence/traceability.csv`. `WP-00` agents предлагат atomic
-requirement/control, contract и mapping changes, но human integration owner-ът ги интегрира
-като отделни controlled-document commits. След baseline freeze `WP-90` поема
-evidence artefact/store work само под `docs/evidence/artifacts/`, а
-registry/schema changes остават human-controlled; feature agents и independent
-reviewers връщат само reviewable proposals и immutable evidence outputs.
+`docs/evidence/traceability.csv`. Unexpected tracked non-gitlink под
+`upstream/` се отхвърля. Нито ordinary, нито `controlled-change` candidate може
+да редактира този input set. `WP-00` материализира contract code, schemas,
+source/profile locks, test vectors и reference traces само в декларираните
+`packages/`/`scripts/` implementation paths. `WP-90` може да записва derived,
+immutable run evidence само под разрешените `docs/evidence/artifacts/`,
+`docs/threat-models/` и `docs/data-inventories/`; това не променя canonical
+requirement/traceability registry и не установява compliance status.
+
+Ако implementation или review открие, че canonical semantics, source pin,
+allocation или traceability mapping трябва да се промени, manager-ът не допуска
+candidate-а: записва exact gap/blocker в Backlog.md, спира засегнатия dispatch и
+не интегрира зависим code. Промяната се разглежда извън candidate workflow като
+отделна human-controlled specification/baseline промяна. След нейното reviewed
+интегриране manager-ът задължително чете новия current snapshot, replans всички
+remaining tasks, обновява dependencies/contracts/locks и повтаря full coverage,
+G1/G2 и dispatch preflight; никога не patch-ва canonical truth като страничен
+ефект на implementation task.
 
 `integration/` директориите съдържат orchestration, cross-component contracts и
 tests, а не втори owner на component code или reusable testkit assets. Shared
@@ -173,20 +376,22 @@ bounded subtrack, а не нови stable `WP-*` identifiers.
 
 | Onboarding slice | Existing work-package integration point |
 |---|---|
-| G0–G1 — decisions, contracts, synthetic profile, manifests and reference traces | `WP-00`; its headless semantic-foundation milestone unlocks WP-10; unresolved Q/contract remains blocked |
+| G0–G1 — decisions, contracts, synthetic profile, manifests and reference traces | `WP-00`; accepted technical decisions и headless semantic-foundation milestone unlock WP-10; unresolved applicable Q/contract remains blocked |
 | G2 — executable semantic oracle and protocol simulators | `WP-00`; materialised together under `packages/testkit/onboarding/` after the WP-10 build foundation; exact testkit/contract/profile versions live in manifests and released artefacts |
 | G3 — Android/iOS + self-care → Wallet Provider → PID synthetic vertical slice | consumer code остава `WP-20`/`WP-21`; account/Wallet Unit semantics са `WP-30`; proofing/source/PID semantics и `integration/onboarding/` test orchestration са `WP-40`; independent self-care/lost-unit consumer остава `WP-80` |
 | G4 — provider sandbox | exact adapter остава `WP-40` за proofing/source и съответният mobile `WP-20`/`WP-21` за `CTR-043`; shared contract/profile change се връща към `WP-00` |
 | G5–G6 — real-data/pre-production/production evidence | `WP-90` проверява privacy/security/operations evidence; `WP-99` взема integrated release decision без да relabel-ва synthetic/sandbox result |
 
-До G0/G1 няма feature implementation permission. Няма one-off provider branch,
-production `mock=true` или automatic simulator fallback; provider profile-ът
-заменя само adapter/configuration слоя и минава същата portable suite.
+До завършен G1 и executable G2 няма feature implementation permission. След
+тях exact `SYNTHETIC_E2E_V1` feature slices се разрешават по normal DOR. Няма
+one-off provider branch, production `mock=true` или automatic simulator
+fallback; provider profile-ът заменя само adapter/configuration слоя и минава
+същата portable suite.
 
 ## Own-QTSP implementation track
 
 [Поетапният план за собствен QTSP](qtsp-implementation-plan.md) дефинира
-release profiles `V1-A UEP_ONLY`, `V1-B UEP_EXTERNAL_QTSP`,
+release profiles `V1-A SYNTHETIC_SIGNING_ONLY`, `V1-B EXTERNAL_QES`,
 `V2 OWN_QTSP_CANDIDATE` и `V3 OWN_QTSP_PRODUCTION`, както и delivery
 workstreams `QTSP-00`–`QTSP-80`. Те са bounded subtrack, а не нови stable
 `WP-*` identifiers и не променят catalog/count-а по-горе.
@@ -271,8 +476,8 @@ licence, security, contract и conformance gates остават задължит
 
 | Backlog.md поле/секция | Съдържание |
 |---|---|
-| title, type, labels, milestone, dependencies | bounded outcome, work package и dependency graph; `controlled-change` само за manager-executed control-path task |
-| Description | unabridged controlled IDs, optionally grouped by textual labels such as `requirement_ids:`, `acceptance_ids:` and `contract_ids:` (not custom front matter), plus exact `Blocking decisions: none` or `Blocking decisions: Q-..` line |
+| title, type, labels, milestone, dependencies | bounded outcome, work package и dependency graph; exact G1/B10/G2 tasks use `foundation`; every task implementing `WP-20`–`WP-99` uses `feature`; `controlled-change` is only for a manager-executed control-path task |
+| Description | exactly one machine-readable `Work package: WP-##` line; unabridged controlled IDs optionally grouped by textual labels such as `requirement_ids:`, `acceptance_ids:` and `contract_ids:` (not custom front matter); plus exact `Blocking decisions: none` or `Blocking decisions: Q-..` line. Exact foundation tasks additionally carry one `Foundation gate: G1`, `Foundation gate: B10` or `Foundation gate: G2` line. |
 | References | точните текущи `docs/`/`baseline/` файлове и anchors |
 | Modified files | позволените project-relative worker paths |
 | Acceptance Criteria / Definition of Done | observable result и приложимите verification/evidence gates |
@@ -287,10 +492,11 @@ Manager-ът никога не използва task `archive` или `complete`
 
 Manager-ът първо commit-ва active-task checkpoint `A` и едва тогава прочита
 неговия SHA като base; `A` не може да се self-reference-не в самия checkpoint.
-Final Summary записва `Assigned base: A` след exact candidate integration. Ако текущите
-canonical docs се променят, manager-ът replans remaining work вместо да избира
-стара documentation версия. Agent не обновява dependency, правен mapping или
-protocol profile като страничен ефект на feature задача.
+Final Summary записва `Assigned base: A` след exact candidate integration. Ако
+текущите canonical docs се променят извън candidate workflow, manager-ът спира
+dispatch-а и replans remaining work спрямо новия reviewed snapshot вместо да
+избира стара documentation версия. Agent не обновява dependency, правен mapping
+или protocol profile като страничен ефект на feature задача.
 
 ## Agent autonomy boundary
 
@@ -302,6 +508,11 @@ protocol profile като страничен ефект на feature задач�
   или public API major version;
 - тестовите данни са synthetic;
 - промяната не изисква production secret или институционален достъп.
+
+За active campaign тези условия се оценяват спрямо exact
+`SYNTHETIC_E2E_V1`; open promotion decision не се „решава“ от agent и не се
+включва в execution path. Task-ът продължава само ако неговият `Blocking
+decisions` declaration и accepted profile доказват неприложимостта.
 
 Промяна извън тези граници създава ADR/decision request и не се „довършва“ чрез
 скрито допускане.
@@ -356,18 +567,22 @@ traceability/compliance статус. `IMPLEMENTED`, `VERIFIED` и `COMPLIANT` �
 
 ## Contract и ownership правила
 
-1. Само `WP-00` променя shared protocol/data contracts по подразбиране.
+1. Само `WP-00` променя executable shared protocol/data contract artefacts под
+   `packages/contracts/` по подразбиране; canonical contract text под `docs/` и
+   baseline остават immutable campaign inputs.
 2. Feature agent може да предложи contract change, но я отделя в самостоятелен
    commit и записва всички consumers.
 3. Един path има точно един активен owner. Cross-cutting промяна се разделя на
    contract commit и последващи consumer commits.
-4. Използваната crypto library и нейният profile са част от
-   `baseline/versions.lock` и SBOM.
+4. Използваната crypto library и нейният profile консумират immutable pin-а от
+   `baseline/versions.lock`; resolved implementation lock и SBOM се генерират в
+   implementation/release artefacts.
 5. Failure path е част от feature-а, а не отделен backlog: timeout, cancel,
    replay, stale status, partial commit и dependency outage имат deterministic
    result.
-6. Ново изискване или отклонение първо променя requirements/traceability, след
-   това implementation.
+6. Ново изискване или отклонение спира засегнатата задача. Следва отделна
+   human-controlled requirements/traceability промяна извън candidate-а, full
+   replan върху новия snapshot и едва тогава нов implementation attempt.
 
 ## Забранени агентни анти-модели
 
@@ -412,10 +627,34 @@ feature code не се смесват, освен ако reproducible build из
 
 ## Integration order
 
-Първо се изпълнява semantic foundation `WP-00`, след това build-foundation
-slice-ът на `WP-10`. Само след independently verified
-`WP-10 build-foundation READY` `WP-20`, `WP-21`, `WP-30`, `WP-40` и `WP-50`
-могат да се изпълняват в паралелни worktrees; останалите platform slices на
-`WP-10` продължават независимо. `WP-60`, `WP-70` и `WP-80` интегрират тези
-вертикали; `WP-90` проверява целия result, преди `WP-99` да създаде release
-candidate.
+Първо се изпълнява G1 semantic foundation task на `WP-00`, след това B10
+build-foundation slice-ът на `WP-10`, а после G2 executable testkit task-ът на
+`WP-00`. Backlog plan-ът съдържа точно по една задача с Description marker
+`Foundation gate: G1`, `Foundation gate: B10` и `Foundation gate: G2`; B10
+зависи транзитивно от G1, G2 — от G1 и B10. Всяка задача, която реализира
+`WP-20`–`WP-99`, има `feature` label и зависи транзитивно от G2. Липсващ или
+погрешно поставен `feature` label, незавършена dependency за active/Done task и
+всеки orphan gate се валидират fail-closed от automation preflight, а не
+остават само prose convention.
+
+Всеки non-campaign task има точно един `Work package: WP-##` Description ред;
+arbitrary WP mention в prose не участва в mechanical coverage. G1/G2 markers
+са допустими само с `Work package: WP-00`, B10 — само с `WP-10`. Допълнителен
+post-B10 `WP-10` platform task зависи транзитивно от B10, но не получава
+`feature` label и не е принуден да чака G2. Друг `WP-00` task извън exact G1/G2
+markers не е допустим.
+
+Само след independently verified G2 `WP-20`, `WP-21`, `WP-30`, `WP-40` и
+`WP-50` могат да се изпълняват; останалите platform slices на `WP-10`
+продължават независимо. `WP-60`, `WP-70` и `WP-80` интегрират тези вертикали;
+non-index `WP-90` tasks първо реализират transparency, witness, IAM, keys,
+observability и evidence control plane. Планът съдържа точно по един
+`Release gate: RC` (`WP-99`), `Evidence gate: INDEX` (`WP-90`) и `Release gate:
+FINAL` (`WP-99`) marker. RC зависи транзитивно от всяка друга non-campaign
+task освен exact RC/INDEX/FINAL, включително foundation/platform tasks,
+non-index `WP-90` и евентуален pre-RC `WP-99` integration slice;
+INDEX зависи от RC; FINAL зависи от INDEX. Така manifest source commit-ът е
+strict prior ancestor на index candidate-а, а final review/handoff остава извън
+index result rows. При active synthetic campaign candidate-ът е engineering
+result; G4–G6 са отделен provider/real-data/production admission и не се
+подразбират.

@@ -9,11 +9,17 @@ import subprocess
 import sys
 from pathlib import Path
 
-from backlog_state import BacklogError, EVIDENCE_PATTERNS, FINAL_PATTERNS, load_backlog
+from backlog_state import (
+    EVIDENCE_PATTERNS,
+    FINAL_PATTERNS,
+    BacklogError,
+    load_backlog,
+    validate_task_contract_transition,
+)
 from current_spec import coverage
 from decisions import load_decisions, task_blocking_decisions, unresolved_p0
 from git_safe import git_env, git_text, run_git
-from verify_candidate import verify as verify_candidate
+from verify_candidate import validate_task_file_modes, verify as verify_candidate
 
 
 def _repository_gate(root: Path) -> dict[str, object]:
@@ -57,8 +63,6 @@ def check(repo: Path | str) -> dict[str, object]:
     open_p0 = unresolved_p0(decisions)
     task_decision_blockers: dict[str, list[str]] = {}
     for task in backlog.tasks.values():
-        if task.is_campaign:
-            continue
         unresolved = list(task_blocking_decisions(task, decisions))
         if unresolved:
             task_decision_blockers[task.id] = unresolved
@@ -76,8 +80,6 @@ def check(repo: Path | str) -> dict[str, object]:
         blockers.append("REPOSITORY_CHANGED_DURING_VERIFICATION")
     if unfinished:
         blockers.append("UNFINISHED_TASKS")
-    if open_p0:
-        blockers.append("UNRESOLVED_P0_DECISIONS")
     if task_decision_blockers:
         blockers.append("UNRESOLVED_TASK_DECISIONS")
     if not report["complete"]:
@@ -138,6 +140,26 @@ def check(repo: Path | str) -> dict[str, object]:
             or changed_after_review - {campaign.path}
         ):
             blockers.append("FINAL_REVIEW_NOT_BOUND_TO_IMPLEMENTATION_COMMIT")
+        elif changed_after_review == {campaign.path}:
+            try:
+                validate_task_file_modes(
+                    root,
+                    campaign.path,
+                    reviewed_commit,
+                    head,
+                )
+                reviewed_campaign = load_backlog(root, ref=reviewed_commit).campaign
+                if reviewed_campaign is None:
+                    raise BacklogError(
+                        "reviewed commit does not contain the campaign task"
+                    )
+                validate_task_contract_transition(
+                    reviewed_campaign,
+                    campaign,
+                    phase="campaign_done",
+                )
+            except (BacklogError, OSError, ValueError):
+                blockers.append("FINAL_STATE_REWRITES_PLANNING_CONTRACT")
     else:
         blockers.append("FINAL_REVIEW_NOT_BOUND_TO_IMPLEMENTATION_COMMIT")
     for name, pattern in FINAL_PATTERNS.items():

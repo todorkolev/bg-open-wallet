@@ -6,7 +6,8 @@
 двата отделни регистъра:
 
 - [Решения и отворени въпроси](decision-register.md) — `Q-##`, временни
-  defaults и приети `DEC-###` записи, включително
+  defaults, stage-specific open gates и приети `DEC-###` записи,
+  включително active synthetic decisions и
   [technology baseline-а](decisions/DEC-028.md);
 - [Рискове и съзнателни компромиси](risks.md) — owners, mitigations, status и
   exit evidence.

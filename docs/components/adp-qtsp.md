@@ -4,16 +4,19 @@
 
 | Field | Value |
 |---|---|
-| Kind / ownership | qualified signature/seal/preservation adapter / project-owned |
+| Kind / ownership | future qualified signature/seal/preservation adapter / project-owned; executable-disabled in active profile |
 | Target path / work package | `adapters/qtsp/` / `WP-70` |
 | Specification status | `DRAFT` |
 | Primary contracts | `CTR-012`, `CTR-013`, `CTR-041` |
 
 ## Purpose and boundary
 
-`ADP-QTSP` is the provider-neutral boundary for remote qualified signatures,
-qualified seals and conditional external qualified preservation. Active
-`V1-A UEP_ONLY` exposes no external-QES route. A future V1-B translates the
+`ADP-QTSP` is the future provider-neutral boundary for remote qualified
+signatures, qualified seals and conditional external qualified preservation.
+Active `V1-A SYNTHETIC_SIGNING_ONLY` exposes no external-QES/preservation route
+and contains only contract schema/models plus negative `CTR-012`/`CTR-041`
+no-route fixtures. There is no adapter process, image, endpoint, provider
+credential, egress, queue or state. A future V1-B translates the
 approved CSC/ETSI and preservation profiles plus transaction-bound user
 authorisation to the provider explicitly selected by the user from at least two
 independently accepted external providers. It never holds the qualified private key and
@@ -25,7 +28,7 @@ effects remain distinct in every request, result and evidence record.
 
 | Capability ID | Observable result | Controlled coverage |
 |---|---|---|
-| `CAP-ADP-QTSP-001` | Before future V1-B activation, at least two exact-pinned external-provider capability profiles independently pass the same admission, trust, contract and conformance gates. | `WAL-011`, `WAL-021`, `WAL-035`, `SRV-032`, `ACC-009`, `ACC-037`, `ACC-060`, `ACC-061` |
+| `CAP-ADP-QTSP-001` | Active invocation is no-route rejection; before future V1-B activation, at least two exact-pinned provider profiles independently pass equal admission, trust, contract and conformance gates. | `WAL-011`, `WAL-021`, `WAL-035`, `SRV-032`, `ACC-009`, `ACC-037`, `ACC-060`, `ACC-061` |
 | `CAP-ADP-QTSP-002` | Neutral discovery and explicit user choice precede provider-specific enrollment, credential listing and lifecycle operations; no provider is privileged or preselected, and natural-person versus legal-entity roles remain distinct. | `WAL-011`, `WAL-021`, `WAL-035`, `ACC-009`, `ACC-037`, `ACC-060` |
 | `CAP-ADP-QTSP-003` | DTBS/R, evaluated SAD/SAM authorization, entity/capacity context and permitted count remain bound to one typed signature or seal transaction; optional legacy/project AER is evidence-only; when its typed `CAP-050` branch is enabled, this is the prepare-stage producer. | `WAL-012`, `WAL-027`, `WAL-035`, `SRV-018`, `ACC-010`, `ACC-011`, `ACC-037`, `ACC-060` |
 | `CAP-ADP-QTSP-004` | A signature, seal or preservation response becomes an idempotent, independently verifiable result and evidence reference; enabled QES/qseal transparency finalizes the exact result hash before success. | `WAL-012`, `WAL-027`, `WAL-035`, `SRV-018`, `SRV-032`, `ACC-010`, `ACC-011`, `ACC-037`, `ACC-060`, `ACC-061` |
@@ -33,24 +36,24 @@ effects remain distinct in every request, result and evidence record.
 
 | Element ID | Element | Responsibility |
 |---|---|---|
-| `ELM-ADP-QTSP-001` | Provider catalog/profile router | Resolves eligible exact capability, trust and endpoint versions after explicit user choice; never performs silent/default routing or automatic provider switching. |
-| `ELM-ADP-QTSP-002` | Credential lifecycle client | Handles enrolment, listing, suspension and revocation. |
-| `ELM-ADP-QTSP-003` | Signature/seal transaction broker | Binds typed credential, DTBS/R, entity/capacity, authorization and idempotent provider calls. |
-| `ELM-ADP-QTSP-004` | Result/preservation normaliser | Produces validation input, renewal/export state and immutable evidence references. |
+| `ELM-ADP-QTSP-001` | Future provider catalog/profile router | Absent in active; after promotion resolves exact profile only after explicit user choice, without silent/default routing or switching. |
+| `ELM-ADP-QTSP-002` | Future credential lifecycle client | Absent in active; after promotion handles enrolment, listing, suspension and revocation. |
+| `ELM-ADP-QTSP-003` | Future signature/seal transaction broker | Absent in active; after promotion binds credential, DTBS/R, capacity, authorization and idempotent provider call. |
+| `ELM-ADP-QTSP-004` | Future result/preservation normaliser | Absent in active; after promotion produces validation input, renewal/export state and evidence refs. |
 
 ## Interfaces and dependencies
 
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
-| `CTR-012` | `APP-AND/APP-IOS → ADP-QTSP ↔ EXT-QTSP` | `001`–`005` | Unknown capability, invalid/replayed authorization, hash mismatch, timeout or malformed receipt fails closed. |
-| `CTR-013` | conditional typed QES/qseal flow → transparency service | `003`, `004` | Used only when the matching `CAP-050` event type is enabled; QES and qseal types cannot substitute for each other, and publication cannot substitute for independent validation. |
-| `CTR-011` | wallet → `SVC-VAL` with the signed result/evidence returned by this adapter | `004` | This adapter does not call or own `CTR-011`; Wallet success is withheld when independent validation is unavailable or fails. |
-| `CTR-015` | optional second channel via `ADP-NOTIF` | `004` | Disabled unless the governing decision and consent profile enable it. |
-| `CTR-041` | `SVC-VAL/OPS-EVIDENCE ↔ ADP-QTSP ↔ EXT-QTSP` | `001`, `004`, `005` | `ADP-QTSP` is the sole external caller and provider-credential holder; unknown qualification, failed renewal/validation or incomplete export prevents a preservation-success claim. |
+| `CTR-012` | future/disabled `APP-AND/APP-IOS → ADP-QTSP ↔ EXT-QTSP` | `001`–`005` | Active invocation rejects before call/state; future invalid/replayed authorization, mismatch, timeout or malformed receipt fails closed. |
+| `CTR-013` | future conditional typed QES/qseal flow → transparency service | `003`, `004` | No active identity-event route; future use requires matching `CAP-050` and cannot substitute publication for validation. |
+| `CTR-011` | future wallet validation of an adapter result | `004` | No active adapter result exists; future Wallet success is withheld unless independent validation succeeds. |
+| `CTR-015` | future optional second channel | `004` | No active QES transaction or second-channel route. |
+| `CTR-041` | future/disabled `SVC-VAL/OPS-EVIDENCE ↔ ADP-QTSP ↔ EXT-QTSP` | `001`, `004`, `005` | Active invocation rejects before call/state; after promotion only this adapter may hold provider credentials and failed qualification/renewal/export blocks success. |
 
 ## State, data and trust
 
-The adapter handles typed credential/key references, DTBS/R hashes, nonces,
+The active profile stores no adapter data. After promotion, the adapter handles typed credential/key references, DTBS/R hashes, nonces,
 audience, represented-entity/capacity context, authorisation and provider
 receipt—not wallet credentials or document content unless the selected contract
 strictly requires it. Provider identity, qualified-service status, algorithms,
@@ -61,20 +64,23 @@ TSA, preservation policy and evidence profile are exact-pinned.
 Unknown provider capability, wrong/expired/replayed authorisation, DTBS/R
 mismatch, status uncertainty, timeout or malformed receipt fail closed. A retry
 is bound to the same provider, transaction and hash and cannot create a second
-signature, switch providers or downgrade QES to УЕП.
+signature, switch providers or downgrade QES to synthetic/lower-assurance
+signing or to a separately governed future device-AdES path.
 
 ## Deployment and operations
 
-Provider connectors have isolated credentials, rate/circuit limits and explicit
-regional routing. Only this adapter's restricted-egress worker may call the
-qualified preservation provider; `SVC-VAL` and `OPS-EVIDENCE` exchange bounded
-requests/results or evidence references through `CTR-041` and have no provider
-credential or direct egress. Sandbox and production identities, endpoints,
-evidence and status are never interchangeable.
+No `ADP-QTSP` deployment unit exists in active V1-A. There is no process/image,
+endpoint, provider credential, external egress, queue or adapter state. After
+promotion, provider connectors have isolated credentials, rate/circuit limits
+and explicit regional routing; only the adapter's restricted-egress worker may
+call the qualified preservation provider. `SVC-VAL` and `OPS-EVIDENCE` retain
+no direct provider credential/egress. Sandbox and production identities,
+endpoints, evidence and status are never interchangeable.
 
 ## Verification and traceability
 
-Contract/simulator tests cover enrollment, signature, seal, preservation,
+Active tests validate schemas/models and prove immediate no-route rejection and
+absence of every runtime resource. Future contract/simulator tests cover enrollment, signature, seal, preservation,
 cancellation, replay, wrong audience/hash/entity/capacity, credential-role
 substitution, provider timeout, duplicate callback, revoked credential, failed
 renewal/export and independent final validation. Evidence distinguishes
@@ -86,7 +92,7 @@ Primary coverage: `WAL-011`, `WAL-012`, `WAL-021`, `WAL-027`, `WAL-035`,
 
 ## Decisions, risks and deviations
 
-- `OPEN`: resolve `Q-11`, `Q-18` and `Q-20`, admit at least two external
+- `OPEN — PROMOTION ONLY`: resolve `Q-11`, `Q-18` and `Q-20`, admit at least two external
   QTSP/provider profiles under equal criteria, and prove neutral user choice,
   sole control, rQSCD status and evidence retention before V1-B production use.
 - Simulator or CSC interoperability success must never be represented as proof

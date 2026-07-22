@@ -39,12 +39,15 @@ immutability applies only inside the approved purpose and retention window.
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
 | `CTR-038` | ingest/read | CI, components and review processes | `001`–`005` | unknown producer, digest mismatch, unsafe URI or retention conflict rejects the action or records visible pending state |
-| `CTR-041` | bounded evidence refs/read | `ADP-QTSP`, `SVC-VAL` | `002`, `004`, `005` | missing qualification, validation or export proof remains explicit and cannot become a qualified-preservation claim; this repository never calls the external qualified service directly |
+| `CTR-041` | future/disabled; no active evidence transaction state | future `ADP-QTSP`, `SVC-VAL` | `002`, `004`, `005` | active invocation rejects before adapter call/state; after promotion missing qualification, validation or export proof remains explicit and cannot become a qualified-preservation claim, and this repository never calls the external qualified service directly |
 | `CTR-042` | bounded deletion/retention receipt | accountable controllers and recovery workflow | `002`–`005` | stores only minimised proof/reference when required; it never receives the returned rights payload or acts as central coordinator, and pending/partial/retained/backup-erasure states remain explicit |
 
-`PKG-TESTKIT` and release pipelines produce signed result manifests.
-Traceability stores immutable evidence URIs/status, while this component owns
-artefact bytes, integrity and access history.
+`PKG-TESTKIT` and release pipelines produce signed result manifests. The
+derived implementation evidence index joins their immutable URIs/typed outcomes
+to the exact G1 control-plan digest, while this component owns artefact bytes,
+integrity and access history. Canonical `docs/evidence/traceability.csv` remains
+an immutable source/applicability registry during the campaign and its status is
+not rewritten by ingestion.
 
 ## State, data and trust
 
@@ -58,7 +61,50 @@ legal hold, deletion/crypto-erasure and backup behavior. Object/reference IDs
 are evidence-scoped random values and cannot be queried by wallet, credential,
 RP, notification destination or support-case identifier.
 
+For `SYNTHETIC_E2E_V1` the only application-run evidence admitted is a bounded,
+minimised artefact with run-scoped opaque references, retained for the
+180-day test-evidence window and never beyond it. Raw verifier/validation reports are not
+stored: only a digest and typed outcome may enter that artefact. Allowlisted
+public non-identity release manifests/proofs may be retained indefinitely in
+their separate release namespace. Account/unit, PID/projection, notification
+payload/destination and mobile diagnostic state are rejected rather than copied
+here to evade their 30-day teardown, 24-hour purge or no-backup rules.
+
 ## Security, privacy and failure handling
+
+Evidence result и operational-audit batch запазват standard DSSE v1 envelope
+и PAE. Подписваният DSSE payload обаче е exact RFC 8785 JCS UTF-8 от
+`bgow-project-wire-v1`, с отделни payload types и съответно
+`evidence-dsse-signer`/`audit-dsse-signer`. Content address е 64-char
+lowercase-hex SHA-256 на canonical payload bytes, не на пренареден DSSE JSON;
+`subject_digest_input` е винаги `EXACT_RAW_SUBJECT_OCTETS`, а subject digest е
+върху тези exact bytes. Exact metadata
+fields, 64-zero no-supersession sentinel и no-extra-member rule премахват
+producer-specific serialization choices.
+
+Completion index-ът е трифазен и acyclic: unsigned canonical
+`implementation-evidence-index.json`; DSSE signature върху exact file bytes в
+`implementation-evidence-index.dsse.json`; и отделен
+`implementation-evidence-release-binding.dsse.json`, който с
+`release-provenance-signer` bind-ва release-manifest, index-payload и index-DSSE
+digest-ите. Index result set не съдържа собствената signature или release
+binding. Release manifest не съдържа index/binding digest и provenance digest-ът
+му не сочи binding-а; така никой artefact не зависи пряко или косвено от
+собствения си signature/digest.
+
+Преди index generation вече съществуват exact release-candidate commit C,
+external content-addressed distributables/SBOM/provenance/manifest с
+`source_commit=C`, post-manifest transparency/witness result evidence и fresh
+RC review/Done checkpoint, които bind-ват C към exact digest-ите. Source-bound
+release bytes не са в tree C и не създават Git self-reference.
+`implementation_base_commit` е campaign-start commit преди първия
+implementation candidate; `implementation_candidate_commit` е последният
+accepted implementation-task ancestor; `release_candidate_commit` е strict
+prior ancestor на index candidate-а и е точно `source_commit` на manifest-а.
+Същата стойност е `source_commit` и на release binding-а. Никое поле не
+съдържа SHA на WP-90/index candidate-а. Result rows покриват само
+по-рано accepted task controls; index-task review, final review и двата
+signature/binding файла са external Backlog/campaign evidence, не result rows.
 
 Digest mismatch, unknown producer, unsafe URI, missing metadata, retention
 conflict or storage outage rejects ingestion or leaves a visible pending state.
@@ -76,8 +122,12 @@ under `CAP-052` remains a separate non-identity namespace.
 ## Deployment and operations
 
 Uses encrypted, replicated, write-protected storage with separate administration,
-auditor access and tested restore. Deletion/hold actions require policy and audit;
-immutable does not mean unlimited retention.
+auditor access and tested restore. The active lifecycle controller expires
+bounded synthetic test evidence at 180 days and permits indefinite retention
+only in the separate allowlisted non-identity release namespace.
+Deletion/hold actions require policy and audit; immutable does not mean
+unlimited retention, and a hold cannot turn synthetic application records into
+evidence or bypass their no-backup rule.
 Per-object encryption enables crypto-erasure where physical immutable-media
 expiry is delayed. Restore reconciles deletion/expired-key state before index or
 review access; deleted metadata cannot be rebuilt into an identity index.
@@ -97,8 +147,13 @@ Primary coverage: `GOV-001`, `GOV-003`, `GOV-004`, `SUP-001`, `SRV-030`,
 
 ## Decisions, risks and deviations
 
-- `OPEN`: evidence classes, producer authorities, reviewer roles, retention,
-  legal-hold and independent export-verification profiles require approval.
+- `DECIDED` for `SYNTHETIC_E2E_V1`: bounded minimised test evidence is retained
+  180 days; raw validation reports are not stored; allowlisted public
+  non-identity release evidence alone may be indefinite; application-domain
+  records cannot be reclassified as evidence to escape teardown/no-backup.
+- `OPEN` only for promotion: production evidence classes, producer/reviewer
+  authorities, lawful retention/hold and independent export-verification
+  profiles.
 - Risk: immutable storage can conflict with minimisation/deletion obligations;
   classification and lawful retention are mandatory before ingestion.
 - This repository stores bounded assurance artefacts only; qualified

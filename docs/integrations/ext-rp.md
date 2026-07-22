@@ -4,6 +4,12 @@
 
 > **Status:** `DRAFT`
 
+> **Active allocation:** only the two direct synthetic RPs and pinned native
+> online/proximity lanes are executable. Browser/DC API, combined/intermediary
+> routing and optional registration-certificate `CTR-007` are immediate
+> no-route. Institutional `CTR-022`/`CTR-023` hand-offs terminate in synthetic
+> `.test` sinks and do not prove external authority/RP delivery or action.
+
 ## Authority and ownership
 
 Each registered RP owns its service, lawful purpose, data processing and RP
@@ -18,12 +24,12 @@ business outcome.
 
 ## Onboarding
 
-Requires registration, intended use/allowed attributes, contacts/support URI,
-instance endpoints, access certificate/key custody, optional registration
-certificate, controller/retention information and tested verifier integration.
-Onboarding separately verifies the `CTR-022` incident-recipient channel and the
-`CTR-023` public support/erasure route, their authentication, availability,
-retention and escalation contacts.
+Active onboarding requires registration, intended use/allowed attributes,
+synthetic contacts, instance endpoints, access certificate/key custody,
+controller/retention information and tested direct verifier integration. A
+registration certificate, intermediary/browser route and real `CTR-022`/
+`CTR-023` recipient channels are future promotion work with separate
+authentication, availability, retention and escalation evidence.
 
 ## Trust
 
@@ -40,13 +46,14 @@ success as authority.
 |---|---|---|
 | `CTR-005` | RP/registrar registration and signed discovery projection | registration state and certificate-provider state remain distinct; no per-presentation lookup |
 | `CTR-008`, `CTR-027` | wallet presentation and RP/verifier session | only the user-approved presentation crosses; session success is not incident or erasure authority |
-| `CTR-022` | `ADP-INCIDENT-NOTIF` dispatches an approved package to the registered RP channel | queued/delivered/failed/expired are transport states; delivery is not RP acknowledgement, remediation or closure |
-| `CTR-023` | wallet resolves the RP support route through `SVC-RPREG` and hands the user to external browser/e-mail/phone | cancelled/no-channel/lookup-failed/handed-off are local states; hand-off is not authenticated submission, delivery or completed erasure |
+| `CTR-022` | active synthetic institutional hand-off; future `ADP-INCIDENT-NOTIF` dispatch to a registered RP channel | active receipt is `.test` only; future queued/delivered/failed/expired remain transport states, never RP acknowledgement/remediation/closure |
+| `CTR-023` | active synthetic rights hand-off; future external browser/e-mail/phone route resolved through `SVC-RPREG` | active has no external/human delivery; future cancelled/no-channel/lookup-failed/handed-off remain distinct and never prove completed erasure |
 
 ## Exchanged data
 
-Signed presentation request, purpose/attribute set, nonce/state, RP/intermediary
-identity, user-approved presentation and minimal result/errors. The RP receives
+Active signed presentation request, purpose/attribute set, nonce/state, direct
+RP identity, user-approved presentation and minimal result/errors. Future
+intermediary identity appears only after the disabled route is promoted. The RP receives
 only claims approved for that transaction. `CTR-022` separately carries a
 recipient-specific, authority-approved and payload-minimised incident package.
 `CTR-023` carries only the RP/contact/request metadata needed for user-controlled

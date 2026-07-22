@@ -9,7 +9,7 @@
 > **Статус:** изпълним delivery plan; не е прието решение за component
 > allocation, квалифициран статут, сертификация или production activation
 >
-> **Release profiles:** `V1-A UEP_ONLY`, `V1-B UEP_EXTERNAL_QTSP`,
+> **Release profiles:** `V1-A SYNTHETIC_SIGNING_ONLY`, `V1-B EXTERNAL_QES`,
 > `V2 OWN_QTSP_CANDIDATE`, `V3 OWN_QTSP_PRODUCTION`
 >
 > **Основен инвариант:** никой artefact, test environment, успешно подписване,
@@ -34,13 +34,11 @@ conditions и не може да разшири или override-не overlay-а.
 
 ## 1. Непроменими правила за claim и release
 
-1. `V1-A` никога не показва или издава QES/own-qualified-service claim.
-   `UEP_ONLY` означава „без QES“, не задължително „без външен QTSP“: ако
-   production профилът твърди AdES/QC с QCP-n, certificate issuance,
-   certificate status и приложимият timestamp идват от exact approved външен
-   qualified trust-service provider и се валидират независимо. Без такъв
-   provider `V1-A` е само ясно означен non-qualified/test AdES profile и няма
-   AdES/QC, QCP-n или qualified-certificate claim.
+1. `V1-A SYNTHETIC_SIGNING_ONLY` е само synthetic PAdES Baseline B-B mechanics
+   profile: няма external/own-QTSP dependency, УЕП/AdES/QC/QCP-n, timestamp,
+   QES, qualified-service, legal-effect или production claim. Бъдещ
+   device-AdES/QC profile изисква отделна release activation и не е вариант или
+   sub-profile на V1-A.
 2. `V1-B` може да показва QES само когато поне два exact външни
    QTSP provider/service profiles, приложимият qualified status, равните
    admission criteria, изричният user choice и independent final validation са
@@ -51,9 +49,10 @@ conditions и не може да разшири или override-не overlay-а.
 4. `V3` се активира само след всички `G0`–`G8` gates за exact legal entity,
    exact trust service, exact certified/notified remote-QSCD configuration,
    exact certificate/status/validation profiles и exact production topology.
-5. Няма silent fallback между УЕП и КЕП, между външен и собствен QTSP или между
-   certified и uncertified configuration. Всяка смяна е нова typed
-   transaction/enrollment граница с ясно user-facing обозначение.
+5. Няма silent fallback между synthetic signing, future device-AdES и QES,
+   между външен и собствен QTSP или между certified и uncertified
+   configuration. Всяка смяна е нова typed transaction/enrollment граница с
+   ясно user-facing обозначение.
 6. Успешен crypto test доказва само конкретната операция. Той не доказва
    eIDAS qualification, QTSP status, wallet certification, QSCD notification,
    lawful processing или production readiness.
@@ -62,12 +61,12 @@ conditions и не може да разшири или override-не overlay-а.
 
 ## 2. Release profiles
 
-| Profile | Разрешен production scope | Задължително disabled | Допустим claim | Promotion condition |
+| Profile | Разрешен release scope | Задължително disabled | Допустим claim | Promotion condition |
 |---|---|---|---|---|
-| `V1-A UEP_ONLY` | Одобрен wallet-held УЕП flow с device-bound non-exportable key и ясно разграничен certificate/signature profile. AdES/QC/QCP-n production profile има explicit external qualified-certificate issuer, status и приложим timestamp dependency; без нея се използва само ясно означен non-qualified/test AdES profile. | QES enrollment, SAD/SAM/rQSCD calls, QCP-n/QSCD indication без валиден external provider profile, own-qualified-service branding и own-QTSP routes. | Само точният одобрен УЕП резултат; никога „КЕП“, „QES“ или собствен qualified QTSP. AdES/QC/QCP-n се твърди само при independently validated external certificate/service status. | Wallet/device/security/validation gates за УЕП, exact certificate-source/profile evidence и отрицателен тест, че QES entry points, routes, credentials и claims отсъстват. |
-| `V1-B UEP_EXTERNAL_QTSP` | Бъдещ `V1-A` extension с отделен QES flow през поне двама независимо допуснати външни QTSP и текущата `ADP-QTSP`/`EXT-QTSP` граница. | Own CA, own certificate issuance, own SAM/rQSCD signing, own qualified-service claim и candidate administration в production. | QES само за независимо валидирана transaction от exact qualified external service, избрана изрично и неутрално от user-а; проектът не се представя като QTSP. | Поне два provider-specific contract/profile пакета, еднакви admission criteria, entitlement, trust-list/service status, independent validation, no-switch/no-downgrade, outage/replay tests и production operations са приети. |
+| `V1-A SYNTHETIC_SIGNING_ONLY` | Generated synthetic PDF → PAdES Baseline B-B с ECDSA P-256/SHA-256 и synthetic non-qualified X.509/CRL lifecycle по `CTR-044`. Signed manifest избира exactly one lane: physical hardware-backed non-exportable key + fresh OS authentication за всяка operation, или synthetic adapter с opaque non-exportable-through-contract test-key handle + deterministic fresh test authorization, `assurance_claim: NONE` и production reject; runtime fallback е забранен. | Всички external/own-QTSP, device-AdES/QC/QCP-n, timestamp, QES/qseal, legal-effect и production routes/credentials/entry points/claims; unsigned, multiple-lane или fallback configuration. | Само `SYNTHETIC TEST` PAdES Baseline B-B mechanics и typed validation result; никакъв УЕП/AdES/QC/QES/qualified/legal/production claim. | Exact lane-selection negatives; `CTR-044` 256-bit/5-minute `bgow-project-wire-v1` target-key compact JWS challenge proof bound към `domain+profile_id+raw-DER-csr_sha256+request_id+run_id+certificate_challenge`, 24-hour replay state, same-binding/same-result и conflicting-binding/reject tests; SPKI/certificate/CRL/final-validation gates и absence tests за всички disabled routes/claims. |
+| `V1-B EXTERNAL_QES` | Бъдещ `V1-A` extension с отделен QES flow през поне двама независимо допуснати външни QTSP и текущата `ADP-QTSP`/`EXT-QTSP` граница. | Own CA, own certificate issuance, own SAM/rQSCD signing, own qualified-service claim и candidate administration в production. | QES само за независимо валидирана transaction от exact qualified external service, избрана изрично и неутрално от user-а; проектът не се представя като QTSP. | Поне два provider-specific contract/profile пакета, еднакви admission criteria, entitlement, trust-list/service status, independent validation, no-switch/no-downgrade, outage/replay tests и production operations са приети. |
 | `V2 OWN_QTSP_CANDIDATE` | Isolated development, integration, pre-assessment и CAB witness environment за candidate trust-service stack; synthetic identities/keys по подразбиране и строго одобрени test ceremonies. | Public production enrollment/signing, production qualified certificates, trusted-list production discovery, automatic migration от външен QTSP и qualified claim. | „Candidate“, „test“ или „pre-assessment“; никога qualified production claim. | `G0`–`G4 PASS` отварят isolated V2 candidate environment; `G5 PASS` freeze-ва independently reviewed V2 assessment cut. `G6`–`G8` остават видимо pending. |
-| `V3 OWN_QTSP_PRODUCTION` | Собствено оперирана exact qualified service граница за одобрения cohort, certificate policy, algorithms, formats и remote-QSCD configuration. | Всеки непинован algorithm/profile, uncertified firmware/configuration, unapproved admin/signing path, automatic UEP/QES/provider fallback и capabilities извън notified/assessed scope. | Qualified claim само когато exact service status, certificate/QSCD evidence, transaction validation и current trusted-list state са валидни. | `G0`–`G8` са PASS, няма expired/conditional blocker, production evidence е independently verified и rollout approval е записано. |
+| `V3 OWN_QTSP_PRODUCTION` | Собствено оперирана exact qualified service граница за одобрения cohort, certificate policy, algorithms, formats и remote-QSCD configuration. | Всеки непинован algorithm/profile, uncertified firmware/configuration, unapproved admin/signing path, automatic synthetic/device-AdES/QES/provider fallback и capabilities извън notified/assessed scope. | Qualified claim само когато exact service status, certificate/QSCD evidence, transaction validation и current trusted-list state са валидни. | `G0`–`G8` са PASS, няма expired/conditional blocker, production evidence е independently verified и rollout approval е записано. |
 
 `V1-A` и `V1-B` могат да бъдат release-нати независимо от собствената QTSP
 писта. `V2` не променя production routing-а. `V3` е нов controlled release
@@ -496,7 +495,7 @@ named sustained operation не минават gate-а.
 - external-QTSP credentials/keys не се прехвърлят автоматично към own QTSP;
 - own-QTSP enrollment е отделно user-visible действие с new certificate/key
   lifecycle и terms;
-- device-held УЕП key не се превръща в QES key или activation key по
+- future device-AdES key не се превръща в QES key или activation key по
   подразбиране;
 - един pending transaction не сменя provider/profile след authorization;
 - history показва точния provider, service, certificate/key reference и
@@ -515,7 +514,8 @@ named sustained operation не минават gate-а.
 | Provider fallback | Предлага отделно enrollment/transaction към approved external QTSP или alternative channel. | Explicit user choice and new provider credential; няма silent retry на същата authorization. |
 
 Rollback никога не export-ва private signing key от rQSCD, не превръща failed
-QES в УЕП и не показва success преди independent validation. Ако safe rollback
+QES в synthetic/lower-assurance или device-AdES result и не показва success
+преди independent validation. Ако safe rollback
 не е доказан, системата остава в controlled outage.
 
 ### Exit criteria
@@ -552,15 +552,15 @@ multi-person ceremony или 24/7 production organisation. Ако тези ро�
 | Test family | `V1-A` | `V1-B` | `V2` | `V3` |
 |---|---:|---:|---:|---:|
 | Qualified routes/claims absent when disabled | mandatory | own-QTSP mandatory absent | production mandatory absent | not applicable; scope controls mandatory |
-| Wallet-held УЕП key/user-presence/document binding | mandatory, плюс exact external certificate/status evidence за AdES/QC | mandatory if UEP enabled | regression | regression |
+| Synthetic generated-PDF/PAdES Baseline B-B, exactly-one lane, authorization and `CTR-044` challenge binding | mandatory; physical lane = hardware-backed + fresh OS auth; synthetic adapter = opaque handle + deterministic fresh test authorization + `NONE`/production reject; no fallback | disabled-gate; synthetic path cannot substitute QES | isolation regression only | production-absence regression |
 | External QTSP CSC/SAD/provider outage/replay | disabled-gate | mandatory | regression/reference | rollback/fallback only |
 | Own enrollment/certificate lifecycle | absent | absent | synthetic/pre-assessment mandatory | production mandatory |
 | SAM/rQSCD bypass and malicious-backend suite | absent | provider contract evidence | mandatory | mandatory continuous/release |
-| Certificate/status/trust-list/time negatives | UEP profile | external QES profile | candidate profile | production profile + live probes |
-| Independent final validation | exact UEP claim | mandatory QES | mandatory candidate | mandatory QES |
+| Certificate/status/trust-list/time negatives | synthetic `CTR-044` certificate/CRL only; no timestamp/QC | external QES profile | candidate profile | production profile + live probes |
+| Independent final validation | exact synthetic mechanics result; no legal/AdES claim | mandatory QES | mandatory candidate | mandatory QES |
 | CAB/supervisory evidence | not a QES dependency | external-provider evidence | preparation/pending | mandatory current exact evidence |
 | Production HA/DR/ceremonies | wallet scope | adapter/provider scope | candidate exercises | mandatory witnessed exercises |
-| Rollout/stop/rollback | UEP | external QES | isolation kill switch | staged production and formal incident paths |
+| Rollout/stop/rollback | synthetic-only lane/CA kill switch | external QES | isolation kill switch | staged production and formal incident paths |
 
 Всеки release manifest съдържа active profile, enabled/disabled routes,
 service/provider identity, baseline digest, test-suite digest и evidence refs.

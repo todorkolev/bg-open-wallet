@@ -4,6 +4,11 @@
 
 > **Status:** `DRAFT`
 
+> **Active profile:** `CTR-030` is executable-disabled. Only schema/models and
+> a negative no-route fixture exist; there is no `SVC-PREG`/adapter process or
+> image, TS2 endpoint/credential, egress, queue, reconciliation state or
+> synthetic official receipt.
+
 ## Authority and ownership
 
 The European Commission owns the Secure Electronic Notification System, API,

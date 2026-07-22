@@ -53,13 +53,16 @@ snapshot на upstream metadata; думи като `compliant` в него не 
 
 ## Candidate component adoption map
 
-Това е каноничният shortlist и **reuse assessment** за локалния snapshot, а не
-adoption verdict. Exact commit-ът се чете от gitlink-а/manifest-а и не се
-повтаря тук. Всеки candidate остава блокиран от
-[Q-02](../governance/decision-register.md#q-02), докато `WP-00` не завърши
-compatibility, license/dependency, security, maintenance и production-hardening
-review. Неизброено repository остава достъпно в пълния каталог, но не е
-автоматично dependency.
+Това е каноничният reuse assessment за локалния snapshot.
+[`DEC-002`](../governance/decisions/DEC-002.md) приема observed commits като
+source baseline за `SYNTHETIC_E2E_V1`, а
+[`DEC-028`](../governance/decisions/DEC-028.md) и каноничният
+[technology stack](../architecture/implementation-technology-stack.md) избират
+product families. Таблицата по-долу не е binary/production approval:
+всеки executable slice отделно затваря exact dependency, licence,
+security, maintenance и hardening gates преди първия си build. Exact
+commit-ът се чете от gitlink-а и `baseline/versions.lock`. Неизброено
+repository остава reference и не е автоматично dependency.
 
 ### Класове за употреба
 
@@ -82,7 +85,7 @@ flowchart LR
     Fit -->|library| Dependency["DEPENDENCY CANDIDATE"]
     Fit -->|application or service slice| Fork["FORK / PARTIAL CANDIDATE"]
     Fit -->|no fit or no code| Build["REFERENCE / SPEC INPUT / PROJECT-OWNED"]
-    Dependency --> Gate["Q-02 / DEC-002 adoption gate"]
+    Dependency --> Gate["Q-02 / DEC-002 adoption gate<br/>+ per-slice admission"]
     Fork --> Gate
 ```
 

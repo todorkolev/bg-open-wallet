@@ -210,7 +210,7 @@ sequenceDiagram
     participant P as On-device ProofEngine
     participant V as SVC-VERIFIER
     participant VAL as SVC-VAL
-    participant C as Local signed validation projection
+    participant C as Embedded policy + signed trust/status inputs
 
     I->>W: Standard signed credential
     Note over W,C: Signed profile, trust and privacy-preserving status artefacts refresh asynchronously outside the presentation transaction
@@ -222,9 +222,9 @@ sequenceDiagram
     P-->>W: Fresh randomized proof
     W->>V: Proof plus selected profile/snapshot identifiers
     V->>VAL: Bounded exact-profile verification request
-    VAL->>C: Read exact pinned trust/status/catalogue inputs locally
-    C-->>VAL: Typed signed artefacts/findings and freshness
-    VAL-->>V: Structured cryptographic and policy findings
+    VAL->>C: Read exact release-bound policy and pinned trust/status inputs locally
+    C-->>VAL: Unsigned embedded policy + signed artefacts and freshness
+    VAL-->>V: Transient authenticated CTR-011 findings; no reusable projection
     V-->>V: RP-specific business policy, separate from proof validity
     V-->>W: Minimal outcome
 ```

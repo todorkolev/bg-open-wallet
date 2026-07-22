@@ -12,14 +12,17 @@ mirrors or caches do not assume those publication duties.
 
 ## Contract boundary
 
-The separately deployed `SVC-TRUST` source-ingestion worker crosses this boundary
-through `CTR-009` for authoritative trust and service-status artefacts. The
-corresponding `SVC-CATALOG` source-ingestion worker crosses it through `CTR-031`
-only where an authoritative catalogue source is hosted in this ecosystem. Their
+Active `SYNTHETIC_E2E_V1` does not cross this boundary: `SVC-TRUST` uses only
+generated synthetic roots and neither `SVC-TRUST` nor `SVC-CATALOG` has an
+external-fetch process/image, source credential, egress or external-source
+state. After separate promotion, the isolated `SVC-TRUST` source-ingestion
+worker may cross through `CTR-009`; a future `SVC-CATALOG` source worker may
+cross through `CTR-031` only for an approved authoritative catalogue. Their
 validator, archive, admin and read workloads do not inherit external egress or
 source credentials. `CTR-010` is not an
-external-source contract: it publishes project-owned Wallet Unit, PID,
-attestation and provider lifecycle status through `SVC-STATUS`. Internal status
+external-source contract: active namespaces are only WIA/KA, the atomic PID
+pair and narrow single-use PoA status through `SVC-STATUS`; provider status is
+future-only after `SVC-PREG` promotion and has no active projection/state. Internal status
 consumers therefore obtain external trust material from the validated
 `SVC-TRUST` projection rather than calling this integration as `SVC-STATUS`.
 

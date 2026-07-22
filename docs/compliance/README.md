@@ -19,8 +19,10 @@
 
 [Current documentation and compliance gap assessment](gap-assessment.md)
 отделя коригираните inconsistencies от 15-те оставащи legal, technical,
-privacy, certification и evidence blockers. Заключението е `NOT_ASSESSED`, не
-compliance verdict.
+privacy, certification и evidence gaps. Те са blockers за съответните
+promotion/compliance claims, но не са global stop за exact
+`SYNTHETIC_E2E_V1` campaign. Заключението е `NOT_ASSESSED`, не compliance
+verdict.
 
 ## Evidence chain
 

@@ -26,8 +26,8 @@ own-QTSP runtime dependency и не го override-ва.
 
 | Release label | Own-QTSP runtime dependency | Разрешено поведение |
 |---|---|---|
-| V1-A — `UEP_ONLY` | Няма own-QTSP или remote-QES dependency. AdES/QC sub-profile има отделна external QTSP зависимост само за QCP-n issuance/status. | Own-QTSP endpoints, credentials, keys, jobs и user entry points отсъстват или са executable-disabled; без external qualified-certificate source остава само synthetic/non-qualified test certificate profile. |
-| V1-B — `UEP_EXTERNAL_QTSP` | Няма. | Бъдещото QES activation минава само през съществуващия provider-neutral external-QTSP boundary, поне два independently accepted provider profiles и изричен неутрален user choice. |
+| V1-A — `SYNTHETIC_SIGNING_ONLY` | Няма own-QTSP, external-QTSP, remote-QES или device-AdES/QC dependency. Единствената certificate граница е isolated `CTR-044` synthetic test CA, която не е trust service. | Own/external-QTSP endpoints, credentials, keys, jobs, AdES/QC и QES user entry points отсъстват или са executable-disabled; разрешени са само generated-PDF PAdES Baseline B-B mechanics с synthetic non-qualified test certificate и без legal/production claim. |
+| V1-B — `EXTERNAL_QES` | Няма. | Бъдещото QES activation минава само през съществуващия provider-neutral external-QTSP boundary, поне два independently accepted provider profiles и изричен неутрален user choice. |
 | V2 — `OWN_QTSP_CANDIDATE` | Да, само в isolated candidate/pre-production environment. | Conformance, adversarial, operational и assessment evidence; без qualified production claim. |
 | V3 — `OWN_QTSP_PRODUCTION` | Да, за exact approved configuration. | Production activation само след applicable qualification, certification, notification, Trusted List и operational gates. |
 
@@ -35,6 +35,20 @@ V1 не чака изграждане, procurement или assessment на own-QT
 infrastructure или test evidence не може да се използва като скрит signing
 fallback във V1. Обратно, успешен V1-B external-provider flow не доказва
 readiness на V2/V3 и не прехвърля provider certification към проекта.
+
+Бъдещ device-held AdES/QC profile е отделна неактивна release промяна, не
+sub-profile на V1-A. Негов евентуален external QCP-n issuer/status dependency
+не влиза в active V1-A topology, routes, claims или evidence.
+
+В active V1-A signed manifest избира точно една synthetic-signing lane без
+runtime fallback: physical hardware-backed non-exportable key с fresh OS
+authentication за всяка operation или synthetic-adapter opaque
+non-exportable-through-contract test-key handle с deterministic fresh test
+authorization, `assurance_claim: NONE` и production reject. `CTR-044` challenge
+е one-time 256-bit, валиден пет минути, подписан като exact
+`bgow-project-wire-v1` target-key compact JWS и bound към domain, `profile_id`,
+raw-DER `csr_sha256`, `request_id`, `run_id`, `certificate_challenge`; replay state е
+24 часа, same binding връща same result, а conflicting binding се отхвърля.
 
 ## Целева service архитектура
 
@@ -111,17 +125,18 @@ separation.
 
 ## Certificate и subscriber lifecycle
 
-Device-held УЕП и remote QES имат отделни lifecycle-и. Във V1-A AdES/QC
-certificate lifecycle-ът принадлежи на избран external QTSP; собствените
-RA/CA boundaries по-долу се изпълняват като test/candidate във V2 и като
-qualified production services само във V3:
+Бъдещият device-held AdES/QC profile и remote QES имат отделни lifecycle-и и
+нито един от тях не е част от V1-A. Собствените RA/CA boundaries по-долу се
+изпълняват като test/candidate във V2 и като qualified production services само
+във V3:
 
 1. Registration authority изпълнява candidate high-assurance procedure и
    събира само необходимото evidence; във V2 identities/records са test или
    изрично разрешени assessment fixtures, не production subscribers.
-2. За УЕП wallet доказва possession на отделния device-held key; candidate CA
-   упражнява QCP-n profile без QSCD indication. Реален QCP-n се издава от
-   external QTSP във V1-A или от own QTSP едва във V3.
+2. За отделния future device-AdES/QC profile wallet доказва possession на
+   отделния device-held key; candidate CA упражнява QCP-n profile без QSCD
+   indication. Реален QCP-n се издава от отделно одобрен external QTSP profile
+   или от own QTSP едва във V3, никога през V1-A.
 3. За QES candidate remote QSCD създава или държи отделния signing key; wallet създава
    отделен non-exportable activation key и approved procedure bind-ва двете.
 4. Във V2 CA създава само ясно означени candidate/test QCP-n-qscd profile
@@ -194,7 +209,7 @@ rules и recovery evidence.
 | Document content и wallet transaction history | Device-local по подразбиране; transient processing само чрез approved explicit contract. | Central document archive, analytics copy или implicit server validation upload. |
 | DTBS/R и hash | Transient gateway/orchestrator/SAM memory и protected minimal audit reference според policy. | Reuse за друг key/audience/purpose или indefinite transaction profiling. |
 | Candidate test key във V2 / qualified signing key във V3 | Exact isolated candidate or approved production rQSCD/HSM partition според profile-а. | Export, application memory, generic backup, `OPS-KEYS`, support/admin access или qualified label във V2. |
-| Wallet activation key | Device secure hardware. | QTSP/backend generation, export, escrow или reuse като УЕП key. |
+| Wallet activation key | Device secure hardware. | QTSP/backend generation, export, escrow или reuse като future device-AdES/QC key. |
 | Identity/enrollment evidence | RA protected store с approved minimisation и retention. | Wallet presentation history, unrelated credential payload или cross-RP profile. |
 | Certificate/status data | CA/status stores и public trust/status artefacts според applicable profile. | False qualification label или stable public usage correlation handle. |
 | QTSP transaction audit | Protected QTSP audit с key/certificate ref, DTBS/R hash, authorization/SAM decision ref, time, outcome и HSM operation ref. | Document body, biometric data или credential-presentation graph. |
@@ -321,7 +336,7 @@ exact configuration mapping не затваря control group или delivery ga
 Own-QTSP dossier трябва да разделя поне:
 
 - wallet/QES authorization и malicious-backend evidence;
-- Article 26/device-held УЕП assurance, без да го представя като QSCD;
+- future Article 26/device-held AdES assurance, отделно от V1-A и без да го представя като QSCD;
 - RA/CA identity, issuance, certificate, recovery и revocation evidence;
 - TSA time-source, signing-key и timestamp-conformance evidence;
 - status publication, historical reconstruction и outage evidence;
@@ -332,8 +347,9 @@ Own-QTSP dossier трябва да разделя поне:
 - qualified-status/Trusted List/authority records като външно получени status
   artefacts, не project self-attestation.
 
-V1-A evidence доказва, че QES е disabled. V1-B evidence доказва external
-provider contract/profile enforcement, но не own-QTSP readiness. V2 evidence
+V1-A evidence доказва exact synthetic PAdES Baseline B-B mechanics и че
+device-AdES/QC, QES и всички QTSP routes/claims са disabled. V1-B evidence
+доказва external provider contract/profile enforcement, но не own-QTSP readiness. V2 evidence
 остава candidate/assessment evidence. Само V3 може да използва конкретните
 qualified production claims, когато всички delivery gates `G0`–`G8` са PASS и
 mapped `A0`–`A6` evidence е активно и непросрочено.

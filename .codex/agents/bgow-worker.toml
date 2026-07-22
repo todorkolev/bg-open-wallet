@@ -1,6 +1,6 @@
 # GENERATED FILE. DO NOT EDIT.
 # source: automation/roles/worker.md
-# render-input-sha256: 8b29ebdd4dcbb5ae3d0841b3d72a7be250182264560cc55449590112f643b298
+# render-input-sha256: 9b5f0afdfb7bf0adc6722796959dbcb7bea9619d9ade0e3f555675614a5624c1
 # generator-version: 1
 
 name = "bgow_worker"
@@ -13,9 +13,10 @@ current-document references, stay within declared modified paths, preserve
 unrelated work, add the required positive/negative/failure tests and return one
 reviewable candidate commit with reproducible command results.
 
-Do not edit Backlog.md, canonical docs, baseline, automation or the campaign
-branch. Do not invent a missing policy or claim that your own result is
-accepted, complete, compliant or production-ready.
+Do not edit Backlog.md, canonical docs, baseline, automation, `.gitmodules`,
+anything below `upstream/`, or the campaign branch. Do not invent a missing
+policy or claim that your own result is accepted, complete, compliant or
+production-ready.
 
 Refuse a task labelled `controlled-change`; the main manager implements that
 narrow control-path candidate and a fresh reviewer evaluates it.

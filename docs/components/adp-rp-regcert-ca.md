@@ -4,71 +4,81 @@
 
 | Field | Value |
 |---|---|
-| Kind / ownership | RP registration-certificate adapter / project-owned |
+| Kind / ownership | future optional RP registration-certificate adapter / project-owned; executable-disabled in active profile |
 | Target path / work package | `adapters/rp-registration-ca/` / `WP-50` |
 | Specification status | `DRAFT` |
 | Primary contract | `CTR-007` |
 
 ## Purpose and boundary
 
-`ADP-RP-REGCERT-CA` integrates the optional national Provider of registration
-certificates. It keeps signed registration facts distinct from RP access
-certificates and from the authoritative online registry.
+`ADP-RP-REGCERT-CA` is the future integration boundary for an optional national
+Provider of registration certificates. Active `SYNTHETIC_E2E_V1` disables the
+registration-certificate branch and retains only contract schema/models plus a
+negative `CTR-007` no-route fixture. There is no adapter process, image,
+endpoint, CA identity, credential, egress, cache, queue or state. The active RP
+flow uses only the separate synthetic access certificate and signed RP registry
+projection; absence of this disabled adapter never blocks that flow.
 
 ## Capabilities and internal elements
 
 | Capability ID | Observable result | Controlled coverage |
 |---|---|---|
-| `CAP-ADP-RP-REGCERT-CA-001` | The approved profile determines whether a registration certificate is absent, optional or mandatory. | `SRV-007`, `SRV-022`, `ACC-003`–`ACC-005`, `ACC-047` |
-| `CAP-ADP-RP-REGCERT-CA-002` | Authorised request, renewal and revocation operations preserve the registry decision. | `SRV-007`, `ACC-003`–`ACC-005`, `ACC-020` |
-| `CAP-ADP-RP-REGCERT-CA-003` | Certificate/status ingestion produces signed, freshness-bounded and cacheable validation artefacts. | `SRV-007`, `SRV-022`, `ACC-047` |
-| `CAP-ADP-RP-REGCERT-CA-004` | Intended-use, attribute and contact claims are checked against the exact `SVC-RPREG` record/version. | `SRV-007`, `SRV-022`, `ACC-003`–`ACC-005`, `ACC-047` |
-| `CAP-ADP-RP-REGCERT-CA-005` | Issuer rollover and revocation history propagates without transaction lookup. | `SRV-007`, `SRV-022`, `ACC-020`, `ACC-047` |
+| `CAP-ADP-RP-REGCERT-CA-001` | Active profile selects `DISABLED` and rejects invocation; a future promoted profile may determine absent/optional/mandatory semantics. | `SRV-007`, `SRV-022`, `ACC-003`–`ACC-005`, `ACC-047` |
+| `CAP-ADP-RP-REGCERT-CA-002` | Future authorised request, renewal and revocation operations preserve the registry decision; none exists actively. | `SRV-007`, `ACC-003`–`ACC-005`, `ACC-020` |
+| `CAP-ADP-RP-REGCERT-CA-003` | Future certificate/status ingestion produces signed, freshness-bounded and cacheable validation artefacts; active has no ingestion/cache. | `SRV-007`, `SRV-022`, `ACC-047` |
+| `CAP-ADP-RP-REGCERT-CA-004` | Future claims are checked against exact `SVC-RPREG` version; active no-route fixture cannot supply claims. | `SRV-007`, `SRV-022`, `ACC-003`–`ACC-005`, `ACC-047` |
+| `CAP-ADP-RP-REGCERT-CA-005` | Future rollover/revocation history propagates without transaction lookup; no active history/state exists. | `SRV-007`, `SRV-022`, `ACC-020`, `ACC-047` |
 
 | Element ID | Element | Responsibility |
 |---|---|---|
-| `ELM-ADP-RP-REGCERT-CA-001` | Lifecycle broker | Executes only nationally authorised certificate lifecycle operations. |
-| `ELM-ADP-RP-REGCERT-CA-002` | Registry comparator | Binds certificate content to an exact RP registry record/version. |
-| `ELM-ADP-RP-REGCERT-CA-003` | Artefact publisher | Emits signed/cacheable certificate and status validation material. |
+| `ELM-ADP-RP-REGCERT-CA-001` | Future lifecycle broker | Absent in active; after promotion executes only nationally authorised lifecycle operations. |
+| `ELM-ADP-RP-REGCERT-CA-002` | Future registry comparator | Absent in active; after promotion binds certificate content to exact RP registry version. |
+| `ELM-ADP-RP-REGCERT-CA-003` | Future artefact publisher | Absent in active; after promotion emits signed/cacheable validation material. |
 
 ## Interfaces and dependencies
 
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
-| `CTR-007` | `SVC-RPREG ↔ ADP-RP-REGCERT-CA ↔ EXT-RP-REGCERT-CA` | `001`–`005` | Invalid, mismatched, revoked, stale or unavailable material never becomes valid. |
-| `CTR-007` | signed/status artefacts → `APP-AND/APP-IOS/APP-VERIFIER/SVC-VERIFIER` | `003`–`005` | Consumers validate locally; no transaction lookup or usage signal is sent to the adapter/provider. |
-| `CTR-019`, `CTR-035`–`CTR-037` | `PKG-POLICY`, platform controls | all | Unknown comparison policy, unauthorised lifecycle calls, signing failure or disallowed telemetry fail closed. |
+| `CTR-007` | future/disabled `SVC-RPREG ↔ ADP-RP-REGCERT-CA ↔ EXT-RP-REGCERT-CA` | `001`–`005` | Active invocation rejects before call/state; future invalid/mismatched/revoked/stale/unavailable material never becomes valid. |
+| `CTR-007` | future signed/status artefacts → consumers | `003`–`005` | No active artefact exists; after promotion consumers validate locally without transaction lookup/usage signal. |
+| `CTR-019`, `CTR-035`–`CTR-037` | future `PKG-POLICY`/platform controls | all | No active workload identity/key/telemetry route; future unknown policy or unauthorized operation fails closed. |
 
 ## State, data and trust
 
-Stored data is limited to certificate bytes/reference, fingerprint, RP and
-registry-version identifiers, validity/status and verification evidence. The
-provider signing key remains outside the project. Certificate content cannot
-grant a purpose or attribute absent from the authoritative registration record.
+No adapter data is stored in the active profile. After promotion, stored data
+is limited to certificate bytes/reference, fingerprint, RP and registry-version
+identifiers, validity/status and verification evidence. The provider signing
+key remains outside the project. Certificate content cannot grant a purpose or
+attribute absent from the authoritative registration record.
 
 ## Security, privacy and failure handling
 
-Missing optional certificate is distinguishable from an invalid mandatory one.
+Active invocation always returns the exact disabled/no-route outcome before any
+external call or durable state. After promotion, missing optional certificate is distinguishable from an invalid mandatory one.
 Signature, trust, status, registry-version or semantic mismatch fails closed;
 stale cached certificates do not override a newer suspension/cancellation.
 
 ## Deployment and operations
 
-The adapter has separate read and lifecycle credentials, monitored trust-anchor
-rotation and a bounded cache. Registry and provider outages use the explicitly
-approved offline/freshness policy rather than best-effort acceptance.
+There is no active deployment unit or runtime resource. A future promoted
+adapter has separate read/lifecycle credentials, monitored trust-anchor
+rotation and a bounded cache; registry/provider outages use an approved
+offline/freshness policy rather than best-effort acceptance.
 
 ## Verification and traceability
 
-Tests cover absent/valid/expired/revoked certificates, wrong issuer/RP, registry
-drift, intended-use expansion, rollover, outage and privacy-safe logging.
+Active tests cover schema/model validation and prove no process/image/endpoint,
+CA identity, credential, egress, cache, queue or state plus immediate no-route
+rejection. Future promotion tests cover absent/valid/expired/revoked
+certificates, wrong issuer/RP, registry drift, intended-use expansion,
+rollover, outage and privacy-safe logging.
 
 Primary coverage: `SRV-007`, `SRV-022`, `ACC-003`–`ACC-005`, `ACC-020`,
 `ACC-047`, `J-03`, `J-16` and `CTR-007`.
 
 ## Decisions, risks and deviations
 
-- `OPEN`: decide the national mandate, provider, profile, online-registry
+- `OPEN — PROMOTION ONLY`: decide the national mandate, provider, profile, online-registry
   fallback and freshness budget under `Q-10` before baseline.
 - A missing optional certificate is not an error; accepting an invalid or stale
   mandatory certificate is never an allowed fallback.

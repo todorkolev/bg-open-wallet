@@ -23,5 +23,5 @@ description: Implement exactly one manager-assigned BGOW Backlog.md task at an e
    evidence and blockers. Return `READY_FOR_REVIEW`, never `PASS`, `DONE` or
    `COMPLETE`.
 
-Never edit the campaign branch, `backlog/`, `docs/`, `baseline/`, `automation/`
-or generated agent adapters.
+Never edit the campaign branch, `backlog/`, `docs/`, `baseline/`, `automation/`,
+`.gitmodules`, anything below `upstream/`, or generated agent adapters.

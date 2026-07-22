@@ -32,7 +32,13 @@ The manager uses dependencies, current `docs/`/`baseline/` references,
 acceptance criteria, Definition of Done, implementation plan, notes, modified
 files and final summary. Each task description records exactly one
 `Blocking decisions: none` or `Blocking decisions: Q-…` line; the decision
-validator checks it separately. Every non-campaign `Done` task records:
+validator checks it separately. The exact G1/B10/G2 tasks have the `foundation`
+label and matching `Foundation gate: G1|B10|G2` Description line. Every task
+implementing `WP-20`–`WP-99` has the `feature` label and a transitive G2
+dependency; an active or Done task cannot have an unfinished dependency. Every
+non-campaign task also has exactly one `Work package: WP-##` Description line;
+arbitrary WP prose does not satisfy plan coverage. Every non-campaign `Done`
+task records:
 
 ```text
 Attempt: <positive integer>

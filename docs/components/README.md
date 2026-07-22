@@ -25,7 +25,8 @@
 
 ## Карта на компонентите
 
-Диаграмата е ориентационен component view. Edge labels използват само
+Диаграмата е ориентационен full-target component view. Пунктираните future
+edges нямат active runtime. Edge labels използват само
 контролирани или планирани `CTR-*` IDs; подробностите и readiness статусът им са
 канонични в interface register-а.
 
@@ -89,16 +90,18 @@ flowchart LR
 
     AND -->|CTR-001| WP
     IOS -->|CTR-001| WP
-    AND -->|CTR-025 optional| WUS
-    IOS -->|CTR-025 optional| WUS
-    WP -->|CTR-025| WUS
+    AND -. future/disabled CTR-025; active no-route .-> WUS
+    IOS -. future/disabled CTR-025; active no-route .-> WUS
+    WP -. future/disabled CTR-025; active no-route .-> WUS
     WP -->|CTR-010| STATUS
     AND -->|CTR-002| PID
     IOS -->|CTR-002| PID
-    AND -->|CTR-008 / CTR-033| VER
-    IOS -->|CTR-008 / CTR-033| VER
-    AND -->|CTR-012| QTSP
-    IOS -->|CTR-012| QTSP
+    AND -->|active CTR-008| VER
+    IOS -->|active CTR-008| VER
+    AND -. future/disabled CTR-033; active no-route .-> SCA
+    IOS -. future/disabled CTR-033; active no-route .-> SCA
+    AND -. future CTR-012 disabled .-> QTSP
+    IOS -. future CTR-012 disabled .-> QTSP
     SELF -->|CTR-024| WP
     VAPP --> RPSDK
     RPSDK -->|CTR-027| VER
@@ -106,41 +109,42 @@ flowchart LR
     WUS -. CTR-013 CAP-050 optional .-> TLOG
     PID -->|CTR-003| REG
     PID -->|CTR-004| IDP
-    PID -->|CTR-032| MATCH
+    PID -. future/disabled CTR-032; active no-route .-> MATCH
     PID -->|CTR-010| STATUS
     PID -. CTR-013 CAP-050 optional .-> TLOG
     AND -->|CTR-026| ATT
     IOS -->|CTR-026| ATT
-    CAT -->|CTR-031| ATT
-    CAT -->|CTR-031| PID
-    CAT -->|CTR-031| VER
-    CAT -->|CTR-031| RPREG
-    CAT -->|CTR-031| PREG
-    CAT -->|CTR-031| TRUST
-    CAT -->|CTR-031| VAL
-    CAT -->|CTR-031| AND
-    CAT -->|CTR-031| IOS
+    CAT -. future CTR-031 disabled .-> ATT
+    CAT -. future CTR-031 disabled .-> PID
+    CAT -. future CTR-031 disabled .-> VER
+    CAT -. future CTR-031 disabled .-> RPREG
+    CAT -. future CTR-031 disabled .-> PREG
+    CAT -. future CTR-031 disabled .-> TRUST
+    CAT -. future CTR-031 disabled .-> VAL
+    CAT -. future CTR-031 disabled .-> AND
+    CAT -. future CTR-031 disabled .-> IOS
     ATT -->|CTR-010| STATUS
     TRUST -->|CTR-009 authority profile| STATUS
     VER -->|CTR-028| TRUST
     VER -->|CTR-028| STATUS
-    VER -->|CTR-028| VAL
+    VER -->|CTR-011 transient validation| VAL
     VAPP -->|CTR-028 approved cache| TRUST
     VAPP -->|CTR-028 approved cache| STATUS
-    VAPP -->|CTR-028 approved cache| VAL
+    VAPP -->|local validator or CTR-011 transient validation| VAL
     RPREG -->|CTR-006| ACA
-    RPREG -->|CTR-007| RCA
-    PREG -->|CTR-040| CAT
-    PREG -->|CTR-010| STATUS
-    PREG -->|CTR-030| PNOTIF
+    RPREG -. future CTR-007 disabled .-> RCA
+    PREG -. future CTR-040 disabled .-> CAT
+    PREG -. future CTR-010 disabled .-> STATUS
+    PREG -. future CTR-030 disabled .-> PNOTIF
     INC -->|CTR-034| WP
     INC -->|CTR-022| INOTIF
-    WP -->|CTR-015| NOTIF
+    WP -->|active CTR-015 internal sink| TESTKIT
+    WP -. future external notification .-> NOTIF
     AND -->|CTR-016| SUPPORT
     IOS -->|CTR-016| SUPPORT
     SELF -->|CTR-016| SUPPORT
-    RPSDK -->|CTR-033| SCA
-    SCA -->|CTR-033| VER
+    RPSDK -. future/disabled CTR-033; active no-route .-> SCA
+    SCA -. future/disabled CTR-033; active no-route .-> VER
     TLOG -->|CTR-014| WIT
     WIT -->|CTR-014 split-view finding| INC
     CONTRACTS --> AND
@@ -167,6 +171,13 @@ flowchart LR
 `Spec status` е статус на документа, не на имплементацията или compliance
 оценката. Target path е планирана ownership граница и не твърди, че директорията
 или deployable artefact вече съществува.
+
+За active `SYNTHETIC_E2E_V1` target paths на `SVC-PREG`, runtime/source-worker
+частта на `SVC-CATALOG`, `ADP-RP-REGCERT-CA`, `ADP-QTSP` и
+`ADP-PROVIDER-NOTIF` са future-only и не се scaffold-ват/deploy-ват. Активни са
+само техните `WP-00` schema/models и negative no-route fixtures. `ADP-NOTIF`
+има само logical contract; active implementation/queue/state е изцяло в
+isolated `PKG-TESTKIT` `.test` mailbox, без adapter image или external provider.
 
 | ID | Компонент | Kind | Target path | Work package | Spec status | Dossier |
 |---|---|---|---|---|---|---|
@@ -214,7 +225,7 @@ flowchart LR
 | Status | Значение |
 |---|---|
 | `SKELETON` | Идентифицирана е граница, но задължителните раздели не са попълнени. |
-| `DRAFT` | Има reviewable design; `OPEN` редовете и decision gates още блокират baseline. |
+| `DRAFT` | Има reviewable design; неквалифицираните `OPEN` редове и decision gates блокират само профила/branch-а, за който са приложими. Изричното `OPEN — PROMOTION ONLY` не блокира приетия synthetic profile. |
 | `REVIEWED` | Architecture, security, privacy, operations и verification reviewers са приели съдържанието. |
 | `BASELINED` | Спецификацията е фиксирана към reviewed baseline commit и всички приложими gates са затворени. |
 
@@ -260,5 +271,8 @@ deployment lifecycle или trust/failure boundary.
 | Upstream adoption | [Upstream repositories](../upstream/README.md) |
 
 Component страниците могат да сочат requirement/ACC/CTR IDs, но не повтарят
-каноничния им текст. `OPEN` означава, че липсва controlled decomposition или
-решение; не е разрешение за implementation по предположение.
+каноничния им текст. Неквалифицирано `OPEN` означава, че липсва controlled
+decomposition или решение за приложимия profile и не е разрешение за
+implementation по предположение. `OPEN — PROMOTION ONLY` означава, че active
+synthetic branch има отделно exact решение или е executable-disabled, а
+отвореният въпрос се активира едва при promotion.

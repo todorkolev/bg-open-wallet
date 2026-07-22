@@ -65,6 +65,10 @@ Moved artefact не наследява repository pin мълчаливо. PID Ru
 класифицира като `ARF`, защото самият документ е ARF Annex 3.01, но използва
 отделния `GUIDE-EU-004` source reference и catalog commit; `GUIDE-EU-001` покрива
 само пинования architecture-and-reference-framework repository artefact.
+AV technical specification snapshot-ът `3a213e8f…` се проследява чрез
+`GUIDE-EU-005` и `versions.lock`, но само като bounded synthetic input за
+proof-of-age data model/batch/single-use semantics. Той не е ISO 18013-5
+proximity profile, release или production approval.
 
 Един проектен ред може да има повече от един източник. В такъв случай се
 добавят отделни traceability редове със същия `requirement_id` и различен
@@ -103,7 +107,7 @@ scope disposition-ът се заменя с изрично human-approved реш
 | `LAW-EU-041` | `PENDING_REVIEW` | The 2026 public-sector signature/seal recognition formats, 2027 application and 2028 Annex II artefact-creation cutoff are not reconciled with the older wallet-signing Annex IV profile. | QES/validator format matrix, transition plan and exact conformance tests. |
 | `LAW-EU-042` | `PENDING_REVIEW` | Non-qualified trust-service risk-management duties may apply to `SVC-ATTEST`, but its legal service classification is open. | Q-01/QTSP boundary decision and legal/security actor review. |
 | `GUIDE-EU-003` | `PENDING_REVIEW` | Functional-conformance material е test guidance, а exact suite/release още не е одобрен. | Pin approved test artefacts, then add bounded `TEST-GUIDANCE` rows. |
-| `GUIDE-EU-005` | `PENDING_REVIEW` | The 2026 age-verification Recommendation and blueprint are non-binding guidance and the national/EUDI profile is not selected. | Age-use-case decision, immutable blueprint pin and privacy/interoperability assessment. |
+| `GUIDE-EU-005` | `PENDING_REVIEW` | Exact AV repository snapshot `3a213e8f…` is accepted only for the synthetic `eu.europa.ec.av.1` data model, 30-item batch and single-use mechanics. Recommendation, moving blueprint and snapshot remain non-binding; they do not define the project QR/BLE proximity route or select a national/production profile. | Before promotion: immutable released profile or reviewed successor, clause-level privacy/interoperability assessment, national actor/use-case decision and independent evidence; ZKP, remote AV and real proofing remain outside the active profile. |
 | `BG-DRAFT-001` | `PENDING_REVIEW` | Consultation draft-ът няма сила на `BG-LAW` и не може да поддържа production claim. | Q-01 legal review; replace with an official State Gazette source after verified promulgation or cite only as an explicit open assumption. |
 
 The separately registered standards in `versions.lock` use their exact
@@ -113,15 +117,16 @@ as selected production profiles.
 
 | Standard ID | Disposition | Защо още няма trace row | Следващ контролиран gate |
 |---|---|---|---|
-| `iso-18013-5` | `PENDING_REVIEW` | The incorporated ISO edition is registered, but the artefact checksum, licence/access evidence and selected protocol options are missing. | Acquire and hash the controlled edition; approve mdoc/proximity profile and tests. |
+| `iso-18013-5` | `PENDING_REVIEW` | `SYNTHETIC_E2E_V1` has an accepted project-only QR forward-engagement/BLE GATT option set in its machine profile, including mandatory ReaderAuth and fail-closed downgrade behavior. The controlled ISO artefact checksum, licence/access evidence and independent clause review are still missing, so this is not a production/conformance disposition. | Acquire and hash the controlled edition, map every selected option and negative case to clauses, then independently review before promotion. |
 | `iso-18013-7` | `PENDING_REVIEW` | The incorporated ISO TS edition is registered without a controlled local artefact or remote-flow profile. | Acquire/hash the edition and approve the remote mdoc option set and tests. |
 | `w3c-vcdm-1.1` | `PENDING_REVIEW` | The incorporated W3C Recommendation has no clause-level representation/proof mapping. | Pin the immutable Recommendation and map the selected representation and proof profile. |
 | `csc-api` | `PENDING_REVIEW` | CSC API 2.0 is registered but no provider-specific/evaluated SAD–SAM profile is approved. | QTSP selection, immutable API artefact and contractual conformance suite. |
 | `webauthn-2` | `PENDING_REVIEW` | The incorporated WebAuthn edition has no approved RP-pseudonym option or cross-RP privacy test. | Pin clauses, derivation/registration profile and negative linkability tests. |
-| `openid4vci` | `PENDING_REVIEW` | Exact edition and EUDI option set are still unspecified guidance candidates. | Select an ARF/RI-compatible immutable edition and issuance conformance profile. |
-| `openid4vp` | `PENDING_REVIEW` | Exact edition, DCQL and client-identification options are not pinned. | Select an immutable edition and presentation/request-validation profile. |
-| `openid4vc-haip` | `PENDING_REVIEW` | HAIP edition and applicability to the selected credential formats are open. | Compatibility review and explicit high-assurance profile decision. |
-| `ietf-sd-jwt-vc` | `PENDING_REVIEW` | The IETF revision and its relationship to the legally named VCDM representation are unresolved. | Pin an immutable RFC/draft only after source-of-norm and interoperability review. |
+| `openid4vci` | `PENDING_REVIEW` | Version 1.0 Final and the exact synthetic option set are pinned: one wallet-initiated authorization transaction, two ordered single-format PID requests, and a separate 30-credential proof-of-age batch. Production EUDI/source-of-norm assessment remains open. | Independently map and test the selected options against the controlled EUDI/ARF set before promotion. |
+| `openid4vp` | `PENDING_REVIEW` | Version 1.0 Final, DCQL, same-device `direct_post.jwt`, JAR-by-reference and `x509_hash` are fixed for the synthetic SD-JWT VC route; this does not approve cross-device, DC API or remote mdoc. | Production compatibility, trust and request-validation review. |
+| `openid4vc-haip` | `PENDING_REVIEW` | HAIP 1.0 Final is pinned as a synthetic compatibility profile without high-assurance, LoA or conformity claim. | Independent applicability/compatibility review before any promoted assurance claim. |
+| `ietf-sd-jwt-vc` | `PENDING_REVIEW` | Draft-13 and Token Status List draft-14 are pinned for the synthetic wire profile; their relationship to the legally named VCDM representation remains unresolved for production. | Clause/source-of-norm and interoperability review, including any successor-version migration. |
+| `ietf-token-status-list` | `PENDING_REVIEW` | Draft-14 is pinned for synthetic privacy-preserving status with fresh unpredictable indices; it is not a production legal/profile approval. | Production observer-model, source-of-norm, freshness and interoperability review. |
 
 ## Статуси
 
@@ -148,6 +153,168 @@ stateDiagram-v2
 | `COMPLIANT` | Има `implementation_uri`; actor, effective date, приложимостта и evidence са прегледани от изискваните specialist reviewers и финалния reviewer. Това не замества CAB certification. |
 | `NOT_APPLICABLE` | Има specialist review според source class, финален reviewer и записана правна/архитектурна обосновка. |
 | `DEVIATION` | Има `APPROVED`, non-expired `deviation_id`, owner, срок, отделни `APPROVED` решения от Architecture, Security, Privacy owner, Legal и Certification и независимо DPO становище със статус `RECORDED` в `baseline/exceptions.md`; DPO становището не е approval, а failed test сам по себе си не е deviation. |
+
+## Implementation campaign evidence layer
+
+`traceability.csv` е immutable canonical source/applicability и planning
+registry по време на implementation campaign. Неговият status namespace не се
+използва като mutable task status и candidate не попълва `implementation_uri`,
+test result или review колони. Technical implementation evidence се събира чрез
+три versioned, machine-validated слоя:
+
+1. G1 създава control-plan schema/validator под
+   `packages/contracts/evidence/implementation-control-plan/v1/` и exact
+   `SYNTHETIC_E2E_V1` instance под
+   `packages/testkit/control-plans/synthetic-e2e-v1.json`.
+2. G1 създава contract-readiness schema под
+   `packages/contracts/readiness/contract-readiness/v1/` и exact instance
+   `packages/contracts/readiness/synthetic-e2e-v1.json`. `contracts[]` представя
+   всеки canonical CTR точно веднъж с `execution_disposition`; invoked contract
+   може да е само candidate-asserted `READY` за exact profile с artifact/
+   compatibility/test evidence и `required_reviewer_role`. Тази готовност става
+   effective само след последващ fresh review `PASS` върху exact G1 candidate и
+   G1 `Done` task evidence; бъдещият verdict не се self-report-ва в manifest-а.
+   `SPEC_FROZEN` preserves exact unresolved execution option/schema/
+   decomposition or missing executable input as a task-local blocker while
+   allowing unrelated B10 work. Отделното
+   `external_standard_dispositions[]` представя точно веднъж всеки standard,
+   referenced от selected profile/active contracts, с impacted CTRs, отделни
+   implementation/promotion dispositions, checksum/status, project-profile
+   digest, reason, required evidence и `required_reviewer_role`. A missing licensed normative
+   artefact for an otherwise exhaustive accepted project-only profile is
+   `LOCKED_PROJECT_PROFILE + PROMOTION_BLOCKED`; it never authorizes a
+   conformance claim, but it does not refreeze that synthetic contract.
+3. Последващите tasks произвеждат content-addressed test artefacts, а `WP-90`
+   агрегира canonical unsigned result-index payload в
+   `docs/evidence/artifacts/synthetic-e2e-v1/implementation-evidence-index.json`,
+   detached DSSE signature в sibling `implementation-evidence-index.dsse.json`
+   и отделен release-binding DSSE в sibling
+   `implementation-evidence-release-binding.dsse.json`. Това са разрешени
+   derived `controlled-change` artefacts, не canonical registry update и не
+   compliance verdict.
+
+Control-plan validator-ът fail-ва, ако exact current canonical snapshot и
+traceability rows не могат да се join-нат еднозначно. Manifest-ът съдържа:
+
+- schema/profile version and `canonical_input_set_version` =
+  `bgow-canonical-input-set-v1`. `canonical_input_set_digest` е lowercase-hex
+  SHA-256 върху exact RFC 8785 JCS UTF-8 descriptor object с domain
+  `BGOW_CANONICAL_INPUT_SET_V1`, string `schema_version` и unique records,
+  сортирани по UTF-8 bytes на `path`. `canonical_blob` records съдържат path,
+  Git mode и SHA-256 върху exact stage-0 Git blob bytes за tracked
+  `docs/`/`baseline/`; `.gitmodules` е отделен задължителен
+  `gitmodules_blob`. Upstream repositories са `upstream_gitlink` records с
+  exact path/Git object ID, а repository-owned `upstream/README.md` и
+  `upstream/member-states/README.md` са задължителни hashed
+  `upstream_owned_blob` records. Всеки друг tracked non-gitlink под `upstream/`
+  се отхвърля. Candidate-writable derived roots
+  `docs/evidence/artifacts/`, `docs/threat-models/` и
+  `docs/data-inventories/` са изключени и се inventory/review-ват отделно.
+  Manifest-ът pin-ва descriptor digest-а и exact source lineage;
+- за всеки canonical atomic child точно един entry с `requirement_id`,
+  `control_id`, digest на exact canonical CSV row, един concrete accountable
+  `component_id`, owner и приложимите `ACC-*` IDs;
+- disposition `IMPLEMENT`, `DISABLED_GATE` или `PROMOTION_BLOCKED`, exact
+  executable test selector/oracle, positive/negative/failure scope, expected
+  evidence media type/URI template и owning task;
+- canonical parent без child само когато той не е conjunctive, с explicit
+  machine-checkable обосновка; липсващ/дублиран child, selector/multi-component
+  owner, липсващ ACC/oracle/evidence target или digest mismatch спира G1.
+
+Result index-ът bind-ва exact control-plan и contract-readiness manifest
+digests, implementation/release candidate lineage и за всеки control-plan entry
+точно един typed result:
+`PASS`, `FAIL`, `DISABLED_GATE_PASS` или `PROMOTION_BLOCKED`. Всеки executable
+result сочи immutable evidence URI с digest/provenance; promotion blocker сочи
+accepted overlay/gate и доказателство, че capability/route е absent or rejected.
+
+Unsigned index file-ът е RFC 8785 JCS UTF-8 без BOM и съдържа точно
+`schema_version`, `profile_id`, `execution_overlay`,
+`canonical_input_set_version`, `canonical_input_set_digest`,
+`control_plan_digest`, `contract_readiness_manifest_digest`,
+`implementation_base_commit`, `implementation_candidate_commit`,
+`release_candidate_commit`, `generated_at` и `results`. Всеки result съдържа
+точно `control_id`, `requirement_id`, sorted unique `acceptance_ids`,
+`disposition`, `test_selector`, `outcome`, `evidence_uri`,
+`evidence_media_type`, lowercase-hex SHA-256 `evidence_digest`, `producer` и
+`produced_at`; редовете са unique и сортирани по `control_id`.
+
+`implementation_base_commit` е campaign-start commit-ът преди първия
+implementation candidate, `implementation_candidate_commit` е последният
+accepted implementation-task ancestor преди index generation, а
+`release_candidate_commit` е exact `source_commit` на вече accepted
+release-manifest candidate и strict ancestor на index-generating candidate-а.
+Release candidate commit C трябва първо да съществува. Едва след това се
+генерират external/content-addressed distributables, SBOM, provenance и compact
+release-manifest JWS с `source_commit=C`; те не могат да са bytes в tree C,
+защото това би било Git self-reference. Върху manifest-а се изпълняват
+transparency/inclusion/checkpoint/witness gates и се създава immutable
+`ACC-014` evidence. Fresh RC review и Done checkpoint bind-ват C към exact
+external digests и това evidence.
+
+Generation order-ът е непроменим: `prior accepted non-release task evidence →
+exact RC commit C → external source-bound distributables/SBOM/provenance/
+manifest → post-manifest transparency/witness result evidence → fresh RC
+review and Done checkpoint → unsigned index → detached index DSSE →
+release-binding DSSE`. Index-ът не съдържа собствения си бъдещ candidate SHA.
+Неговият task review, final review,
+`implementation-evidence-index.dsse.json` и
+`implementation-evidence-release-binding.dsse.json` са external campaign
+evidence, а не result rows.
+
+Detached index DSSE подписва exact stored index-file bytes без
+reserialization чрез `evidence-dsse-signer`. Release-binding DSSE се подписва
+чрез `release-provenance-signer`; JCS payload-ът му съдържа точно
+`schema_version`, `profile_id`, `execution_overlay`, domain
+`BGOW_IMPLEMENTATION_EVIDENCE_RELEASE_BINDING_V1`, `source_commit`, digest на
+ASCII bytes на compact release-manifest JWS, digest на exact canonical index
+bytes, digest на exact stored index-DSSE bytes и `bound_at`.
+`source_commit` е точно manifest `source_commit` и точно index
+`release_candidate_commit`. Release manifest-ът не съдържа index/binding
+digest и provenance digest-ът му не сочи binding-а.
+
+След RC няма source промени. INDEX candidate-ът променя точно три файла:
+`implementation-evidence-index.json`,
+`implementation-evidence-index.dsse.json` и
+`implementation-evidence-release-binding.dsse.json`; fresh review и INDEX Done
+се извършват върху този exact candidate. След това FINAL candidate-ът променя
+точно `final-review-request.json` и нищо друго. Request-ът е RFC 8785 JCS без
+BOM и има точно integer `schema_version=1`, domain
+`BGOW_FINAL_REVIEW_REQUEST_V1`, exact profile/overlay, 16-octet CSPRNG `run_id`,
+release-manifest `source_commit`, digests на exact manifest JWS, canonical index,
+stored index DSSE и stored release-binding DSSE, RFC 3339 UTC `requested_at` и
+sorted unique scopes `PRIVACY`, `SECURITY`, `TECHNICAL`. Не съдържа candidate
+commit или verdict, защото собственото му commit SHA още не съществува.
+
+След FINAL candidate commit се създават извън candidate tree точно три current
+`synthetic-evidence-v1` DSSE verdict-а — по един от три distinct verified
+scope-specific reviewer identities. `evidence_type` е съответно
+`FINAL_REVIEW_PRIVACY`, `FINAL_REVIEW_SECURITY` или
+`FINAL_REVIEW_TECHNICAL`; `subject_media_type` е media type-ът на request-а,
+`subject_digest_input` е literal `EXACT_RAW_SUBJECT_OCTETS`, а
+`subject_digest` е lowercase SHA-256 на exact stored request-file bytes.
+`source_commit` е exact FINAL candidate SHA, `run_id` е exact request run,
+outcome е само `PASS`/`FAIL`, first verdict използва 64 нули в
+`supersedes_digest`, а replacement сочи exact prior same-request/scope DSSE
+digest. Metadata е D0 и retention е точно 180 дни. Missing, extra, duplicate,
+stale, superseded или different-candidate verdict не се приема; само три
+current `PASS` разрешават FINAL Done, а `FAIL` връща Rework. Final Summary
+записва immutable evidence URI и SHA-256 на exact stored DSSE envelope за всеки
+scope; external campaign completion review предхожда campaign state-only Done.
+
+Дублиран/липсващ control, unknown test, mutable URI, source/profile drift или
+`PASS` без evidence е terminal validation failure. Final completion проверява
+пълния bijective join
+`canonical child row ↔ G1 control plan ↔ G1 contract readiness ↔ result index ↔ immutable evidence` на
+exact reviewed implementation lineage. По този начин technical campaign може
+да завърши без да представя `NOT_ASSESSED` като `VERIFIED`/`COMPLIANT` и без да
+мутира canonical CSV.
+
+Derived outputs се inventory-ват и review-ват отделно и никога не влизат в
+canonical source digest. Така добавянето на самия result index, threat model или
+data inventory не променя input snapshot-а и не създава self-reference; промяна
+на всеки включен canonical file или upstream gitlink задължително invalidates
+G1 readiness и изисква нов plan/evidence lineage.
 
 ## Правила за промяна
 
@@ -181,10 +348,13 @@ stateDiagram-v2
    reference.
 7. Промяна в `baseline/versions.lock` или `legal-sources.md` задейства review на
    засегнатите traceability редове и връща статуса им поне до `PLANNED`.
-8. Conjunctive parent group остава най-много `PLANNED`, докато `WP-00` не я
-   разбие на независимо оценими child controls. Parent достига `VERIFIED` или
-   `COMPLIANT` само когато всички приложими children имат необходимия evidence
-   и review; structural validation не доказва atomicity.
+8. Conjunctive parent group остава най-много `PLANNED`, докато canonical
+   snapshot не съдържа independently assessable child controls. Campaign WP-00
+   валидира и materialise-ва наличните canonical children в G1 control plan, но
+   не ги добавя в CSV. Parent достига `VERIFIED` или `COMPLIANT` само когато
+   всички приложими children имат необходимия canonical evidence/review;
+   technical result index сам по себе си не променя този status и structural
+   validation не доказва atomicity.
    Всеки child `control_id` има собствен traceability ред; `;` grouping на
    child controls е забранено. Няколко реда могат да сочат един и същ parent и
    source file само когато имат различни child IDs и всеки ред фиксира своя
@@ -202,8 +372,8 @@ stateDiagram-v2
 ## Evidence URI
 
 До създаване на immutable evidence store се използват repo-relative URI към
-dedicated versioned artefact под `docs/evidence/`; самите `README.md` и
-`traceability.csv` са регистри, не evidence. Външни artefact URI се допускат
+dedicated versioned artefact под `docs/evidence/artifacts/`; самите `README.md`
+и `traceability.csv` са регистри, не evidence. Външни artefact URI се допускат
 само с безопасен allowlist: credential-free `https://` permalink с 40-hex
 `/commit/`, content digest, числов `/runs/<id>` или `/artifacts/<id>`;
 `urn:sha256:<digest>`; или digest-pinned

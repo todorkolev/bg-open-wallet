@@ -117,6 +117,15 @@ flowchart LR
 [integration catalog](../integrations/README.md). Точните edges са само в
 [contract register](interfaces.md); diagram-ът не създава неописан API.
 
+Active `SYNTHETIC_E2E_V1` не materialise-ва показаните full-target edges за
+`SVC-PREG`, `SVC-CATALOG` runtime/source worker, `ADP-RP-REGCERT-CA`,
+`ADP-QTSP` или `ADP-PROVIDER-NOTIF`: съществуват само schema/models и negative
+no-route fixtures, без process/image/endpoint/credential/egress/queue/cache/
+state. Active `SVC-TRUST`/`SVC-STATUS` запазват synthetic core publisher/
+validator/read paths, но нямат external fetch workers. Active user notice
+terminates в `PKG-TESTKIT` `.test` mailbox; няма `ADP-NOTIF` runtime или real
+e-mail/SMS/push provider route.
+
 Пунктираните Wallet Provider/PID edges към transparency log съществуват само
 за identity-adjacent event types, изрично включени чрез conditional `CAP-050`.
 Независимият CI/release-manifest edge е core `CAP-052`/`SUP-001` и остава
@@ -130,10 +139,14 @@ domains и qualification gates за V2/V3 са в
 само чрез отделна atomic catalog промяна.
 
 Presentation-time RP certificate validation е локална или verifier-local върху
-подписани/cacheable trust/status artefacts. Wallet не прави central per-use CA
-lookup, който би създал usage graph. `SVC-TRUST` публикува/mirror-ва trust
-artefacts, `SVC-STATUS` публикува status, а validation policy се изпълнява в
-Wallet/Verifier и `SVC-VAL` според изричния contract.
+exact unsigned release-bound local PID/RP profile/policy плюс подписани
+issuer/registry/trust/status artefacts. Wallet не прави central per-use CA
+lookup, който би създал usage graph. Active `SVC-TRUST` публикува generated
+synthetic trust artefacts и `SVC-STATUS` публикува active namespaces; external
+trust mirroring/ingestion and fetch workers са future-promotion-only. Validation
+policy е unsigned compiled/embedded release input и се изпълнява в
+Wallet/Verifier и `SVC-VAL`; няма policy signer или signed validation
+projection/cache.
 
 ## Component и integration model
 

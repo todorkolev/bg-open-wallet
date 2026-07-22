@@ -19,6 +19,57 @@ controlled baseline, Q-16/Q-25 decisions, component manifests и reviewed
 deployment profile. Runtime API, event, error и adapter semantics остават
 единствено в [contract register](interfaces.md).
 
+Диаграмата и zone inventory по-долу са **full future target**, не active build
+graph. Exact active `SYNTHETIC_E2E_V1` overlay е по-тесен: няма `SVC-WUS`,
+`SVC-PREG`, `SVC-CATALOG` runtime/source worker, `ADP-MATCH`,
+`ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-PROVIDER-NOTIF` или real `ADP-NOTIF`
+process/profile, нито `catalog-source-worker`, `trust-fetch-worker` или
+`status-fetch-worker`. За тях се изграждат само declared schemas/models и
+immediate negative no-route fixtures. Active `SVC-TRUST`/`SVC-STATUS` core
+publisher/validator/read paths остават, а lifecycle notice state е единствено
+в изолирания `PKG-TESTKIT` `.test` mailbox. Active artefact set е exact
+17-family inventory от technology baseline-а; target zone membership не
+разрешава executable unit.
+
+## Active synthetic run transport overlay
+
+Active Compose runtime-ът има един `synthetic-run-transport-v1` edge
+за всички exact machine-profile HTTPS authorities под
+`bg-open-wallet.test`. Manager-ът генерира immutable CoreDNS zone за
+точно 24 lowercase names, всички към един run-scoped edge address,
+с TTL30. Zone-ата няма wildcard, delegation или public fallback;
+unknown names връщат authoritative `NXDOMAIN`, а activation забранява
+по-нататъчна промяна.
+
+`TRANSPORT_TLS` е отделен trust/key domain с един self-signed
+P-256/SHA-256 pathLen0 root и един direct edge leaf с exact SAN set,
+serverAuth EKU и digitalSignature. Двата са valid exact
+run-start→teardown+31d, maximum61d. `OPS-KEYS` ги издава pre-run и
+след единствения leaf seal-ва root private operation. Manager-ът
+подава exact `transport-root.der` като out-of-band sidecar до bootstrap
+JWS; никога не се discover-ва по network. Всеки client първо
+верифицира bootstrap-а със своя independent signer-SPKI pin, после
+exact DER digest/SPKI/validity/logical-key/purpose/trust-row и тогава
+инсталира root-а само за exact run/names.
+
+Pinned Nginx/OpenSSL3 е единствения TCP443 terminator. Той вижда
+само mounted public chain и opaque `transport-tls-edge-signer` в отделен
+SoftHSM token; narrow persistent ACL е read/
+`TLS13_ECDSA_SECP256R1_SHA256`-sign only с `0600` tmpfs PIN secret. Няма
+PEM/JKS/PKCS12/env/image/volume/backup/evidence private-key copy. TLS е exact
+1.3 с двете AES-GCM suites, ALPN `h2,http/1.1`, PoA=`h2`, zero-RTT
+и resumption disabled. Exact SNI съвпада с `:authority`/`Host`, а
+upstream-ът е static path+authority route през SPIFFE mTLS без forwarded
+identity trust.
+
+В exact teardown edge-ът атомарно премахва всички dynamic routes.
+Остават само GET/HEAD за exact final status/trust/time/
+certification, release и content-addressed-history bytes; всичко друго
+връща fixed `GONE`. Static DNS/TLS plane-ът се пази до exact
+teardown+31d; тогава listener/resolver scope спират и edge key-ът се
+унищожава. Missing/mismatch на SAN/SNI/root/provider/PIN/token/key/
+upstream identity затваря new connection без file/plaintext fallback.
+
 ## Production topology
 
 ```mermaid
@@ -191,11 +242,19 @@ Recovery order is dependency-driven:
 flowchart LR
     IAM["IAM, keys and trust roots"] --> Data["Authoritative component stores"]
     Data --> Core["Core write services"]
-    Core --> Read["Status, trust, catalogue and validation projections"]
+    Core --> Read["Active signed status/trust artefacts"]
+    Core --> Validate["Transient authenticated validation API/result"]
     Read --> Edge["Public APIs and user applications"]
+    Validate --> Edge
     Core --> Async["Queues, notifications and incident workflows"]
     Async --> Evidence["Audit and evidence reconciliation"]
 ```
+
+Active validation policy is exact unsigned compiled/embedded release input and
+its digest is bound by the signed release manifest. `SVC-VAL` returns only a
+transient authenticated, request-bound `CTR-011` report; there is no signed
+validation-policy/report projection, cache or policy signer. `SVC-CATALOG`
+runtime/projection is future-only and is absent from active recovery ordering.
 
 Restore does not silently declare interrupted issuance, QES, notification or
 incident workflows successful. Reconciliation follows the owning aggregate and
@@ -258,9 +317,10 @@ depend exclusively on an unavailable or revoked Wallet Unit.
   by the conformance profile; a network location is not authorization.
 - Each adapter has an independent egress policy, provider credential set,
   circuit breaker and audit scope.
-- The `SVC-TRUST` and `SVC-CATALOG` source-ingestion workers follow the same
-  isolated-egress rule; their validator, archive, admin and read workloads have
-  no direct authoritative-source route or source credentials.
+- After separate promotion, the `SVC-TRUST` and `SVC-CATALOG`
+  source-ingestion workers follow the same isolated-egress rule; they are absent
+  from the active profile. Their validator, archive, admin and read workloads
+  have no direct authoritative-source route or source credentials.
 - Administrative access uses a separate identity/approval plane and controlled
   session recording without business payload.
 - Service, issuer, CA, trust, release, transparency and TLS keys have distinct

@@ -8,43 +8,24 @@ import json
 import sys
 from pathlib import Path
 
-from backlog_state import ACTIVE_PATTERNS, BacklogError, SHA_RE, TASK_ID_RE, load_backlog
+from backlog_state import (
+    ACTIVE_PATTERNS,
+    EVIDENCE_GATE_RE,
+    FINAL_REVIEW_REQUEST_PATHS,
+    IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
+    RELEASE_GATE_RE,
+    CONTROLLED_CHANGE_ALLOWED_SCOPES,
+    STATE_FORBIDDEN_SCOPES,
+    WORKER_FORBIDDEN_SCOPES,
+    BacklogError,
+    SHA_RE,
+    TASK_ID_RE,
+    Task,
+    load_backlog,
+    validate_task_contract_transition,
+)
+from decisions import load_decisions, task_blocking_decisions
 from git_safe import GitError, git_bytes, run_git
-
-
-STATE_FORBIDDEN = (
-    ".git",
-    "backlog/tasks",
-    "backlog/milestones",
-    "backlog/drafts",
-    "backlog/archive",
-    "backlog/completed",
-)
-WORKER_FORBIDDEN = (
-    ".agents",
-    ".codex",
-    ".claude",
-    "AGENTS.md",
-    "CLAUDE.md",
-    "backlog.config.yml",
-    "automation",
-    "backlog",
-    "baseline",
-    "docs",
-)
-CONTROLLED_CHANGE_ALLOWED = (
-    ".agents",
-    ".codex",
-    ".claude",
-    "AGENTS.md",
-    "CLAUDE.md",
-    "automation",
-    "backlog.config.yml",
-    "backlog/README.md",
-    "docs/evidence/artifacts",
-    "docs/threat-models",
-    "docs/data-inventories",
-)
 
 
 def _git(repo: Path, *args: str) -> bytes:
@@ -110,6 +91,155 @@ def _unsafe_candidate_modes(
     return sorted(unsafe)
 
 
+def _checkpoint_changed_paths(repo: Path, checkpoint: str) -> set[str]:
+    raw = _git(
+        repo,
+        "diff-tree",
+        "--root",
+        "--no-commit-id",
+        "--name-only",
+        "--no-renames",
+        "-r",
+        "-z",
+        checkpoint,
+    )
+    try:
+        return {item.decode("utf-8") for item in raw.split(b"\0") if item}
+    except UnicodeError as exc:
+        raise BacklogError("active-task checkpoint contains a non-UTF-8 path") from exc
+
+
+def validate_task_file_modes(
+    repo: Path | str,
+    path: str,
+    *commits: str,
+) -> None:
+    """Require state-only task files to remain non-executable regular blobs."""
+
+    root = Path(repo).resolve()
+    for commit in commits:
+        raw = _git(root, "ls-tree", "-z", commit, "--", f":(top,literal){path}")
+        entries = [entry for entry in raw.split(b"\0") if entry]
+        if len(entries) != 1:
+            raise BacklogError(f"{path}: task file is missing or ambiguous at {commit}")
+        try:
+            metadata, encoded_path = entries[0].split(b"\t", 1)
+            mode, object_type, _object_id = metadata.split(b" ", 2)
+            observed_path = encoded_path.decode("utf-8")
+        except (ValueError, UnicodeError) as exc:
+            raise BacklogError(f"{path}: cannot parse task file mode at {commit}") from exc
+        if observed_path != path or mode != b"100644" or object_type != b"blob":
+            rendered_mode = mode.decode("ascii", errors="replace")
+            raise BacklogError(
+                f"{path}: state-only task file must have Git mode 100644; "
+                f"found {rendered_mode} at {commit}"
+            )
+
+
+def _previous_attempt(repo: Path, parent: str, task_id: str, task_path: str) -> int | None:
+    """Find the most recent durable attempt for this task before a checkpoint."""
+
+    history = _git(
+        repo,
+        "rev-list",
+        parent,
+        "--",
+        f":(top,literal){task_path}",
+    )
+    try:
+        commits = history.decode("ascii").split()
+    except UnicodeError as exc:
+        raise BacklogError("cannot read active-task checkpoint history") from exc
+    for commit in commits:
+        prior = load_backlog(repo, ref=commit).tasks.get(task_id)
+        if prior is None:
+            continue
+        attempts = {
+            int(value)
+            for section in (
+                prior.section("Implementation Notes"),
+                prior.section("Final Summary"),
+            )
+            for value in ACTIVE_PATTERNS["attempt"].findall(section)
+        }
+        if len(attempts) > 1:
+            raise BacklogError(
+                f"{task_path}: previous task state has ambiguous attempt history"
+            )
+        if attempts:
+            return attempts.pop()
+    return None
+
+
+def validate_active_checkpoint(
+    repo: Path | str,
+    checkpoint: str,
+    task_id: str,
+    task_path: str,
+    attempt: int,
+) -> None:
+    """Require checkpoint A to be one task-only commit with the next attempt."""
+
+    root = Path(repo).resolve()
+    parent_line = _git(root, "rev-list", "--parents", "-n", "1", checkpoint)
+    try:
+        history = parent_line.decode("ascii").split()
+    except UnicodeError as exc:
+        raise BacklogError("cannot read active-task checkpoint ancestry") from exc
+    if len(history) != 2 or history[0] != checkpoint:
+        raise BacklogError(
+            "active-task checkpoint must be one non-merge commit with exactly one parent"
+        )
+    changed_paths = _checkpoint_changed_paths(root, checkpoint)
+    if changed_paths != {task_path}:
+        rendered = ", ".join(sorted(changed_paths)) or "none"
+        raise BacklogError(
+            f"active-task checkpoint must change only {task_path}; changed: {rendered}"
+        )
+    validate_task_file_modes(root, task_path, history[1], checkpoint)
+    previous_task = load_backlog(root, ref=history[1]).tasks.get(task_id)
+    checkpoint_task = load_backlog(root, ref=checkpoint).tasks.get(task_id)
+    if previous_task is None or checkpoint_task is None:
+        raise BacklogError(
+            f"{task_path}: active-task checkpoint cannot resolve both task states"
+        )
+    validate_task_contract_transition(
+        previous_task,
+        checkpoint_task,
+        phase="active",
+    )
+    previous_attempt = _previous_attempt(root, history[1], task_id, task_path)
+    expected_attempt = 1 if previous_attempt is None else previous_attempt + 1
+    if attempt != expected_attempt:
+        raise BacklogError(
+            f"{task_path}: attempt must be exactly {expected_attempt}; found {attempt}"
+        )
+
+
+def _validate_post_rc_candidate_paths(task: Task, paths: list[str]) -> None:
+    """Keep every committed post-RC byte outside the source-bound release tree."""
+
+    description = task.section("Description")
+    evidence_markers = EVIDENCE_GATE_RE.findall(description)
+    release_markers = RELEASE_GATE_RE.findall(description)
+    expected: tuple[str, ...] | None = None
+    label = ""
+    if evidence_markers == ["INDEX"]:
+        expected = IMPLEMENTATION_EVIDENCE_INDEX_PATHS
+        label = "Evidence gate: INDEX"
+    elif release_markers == ["FINAL"]:
+        expected = FINAL_REVIEW_REQUEST_PATHS
+        label = "Release gate: FINAL"
+    if expected is None:
+        return
+    if sorted(paths) != sorted(expected):
+        raise BacklogError(
+            f"{label} candidate must change exactly its post-RC evidence artifacts; "
+            "expected: "
+            + ", ".join(expected)
+        )
+
+
 def verify(
     repo: Path | str,
     task_id: str,
@@ -152,15 +282,23 @@ def verify(
         raise BacklogError(f"task {task_id} does not exist at the assigned base")
     if task.status not in {"In Progress", "Rework"}:
         raise BacklogError(f"task {task_id} is not active at the assigned base")
+    unresolved_decisions = task_blocking_decisions(task, load_decisions(root, ref=base))
+    if unresolved_decisions:
+        raise BacklogError(
+            f"task {task_id} has unresolved declared decisions at the assigned base: "
+            + ", ".join(unresolved_decisions)
+        )
     attempts = ACTIVE_PATTERNS["attempt"].findall(task.section("Implementation Notes"))
     if len(attempts) != 1:
         raise BacklogError(f"task {task_id} has no unique active attempt at the assigned base")
     attempt = int(attempts[0])
+    validate_active_checkpoint(root, base, task.id, task.path, attempt)
     if not task.modified_files:
         raise BacklogError(f"task {task_id} has no modified_files scope")
     paths = _changed_paths(root, base, candidate)
     if not paths:
         raise BacklogError("candidate has no changes")
+    _validate_post_rc_candidate_paths(task, paths)
     unsafe_modes = _unsafe_candidate_modes(root, base, candidate, paths)
     if unsafe_modes:
         rendered = ", ".join(f"{path} ({mode})" for path, mode in unsafe_modes)
@@ -171,12 +309,15 @@ def verify(
     forbidden = sorted(
         path
         for path in paths
-        if any(_contains(scope, path) for scope in STATE_FORBIDDEN)
+        if any(_contains(scope, path) for scope in STATE_FORBIDDEN_SCOPES)
         or (
-            any(_contains(scope, path) for scope in WORKER_FORBIDDEN)
+            any(_contains(scope, path) for scope in WORKER_FORBIDDEN_SCOPES)
             and (
                 not task.is_controlled_change
-                or not any(_contains(scope, path) for scope in CONTROLLED_CHANGE_ALLOWED)
+                or not any(
+                    _contains(scope, path)
+                    for scope in CONTROLLED_CHANGE_ALLOWED_SCOPES
+                )
             )
         )
     )

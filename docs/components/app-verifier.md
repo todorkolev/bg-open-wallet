@@ -46,12 +46,12 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-APP-VERIFIER-001` | approved native/browser/combined/intermediary use case | request contains only separated registered actors, purposes and attributes, fresh transaction metadata and exact registered RP/reader signing binding; intermediary branch stays disabled without zero-persistence proof | `SRV-007`, `SRV-022`, `WAL-005`, `WAL-006`, `WAL-008`, `WAL-029`, `WAL-030`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-063`, `ACC-064` |
+| `CAP-APP-VERIFIER-001` | active direct native online/proximity use case; future browser/combined/intermediary | active request contains only registered actor, purpose and attributes, fresh transaction metadata and exact RP/reader signing binding. Disabled channels have no entry point/bridge/route/state and reject before request/disclosure; intermediary requires separate zero-persistence proof before promotion | `SRV-007`, `SRV-022`, `WAL-005`, `WAL-006`, `WAL-008`, `WAL-029`, `WAL-030`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-063`, `ACC-064` |
 | `CAP-APP-VERIFIER-002` | wallet response | machine-readable validation/policy result is rendered with allowlisted claims only and has RP-purpose retention/deletion disposition without cross-session/RP identifier | `SRV-010`, `SRV-011`, `SRV-022`, `DAT-001` | `ACC-005`–`ACC-007`, `ACC-013`, `ACC-030`, `ACC-032`, `ACC-042`, `ACC-047` |
-| `CAP-APP-VERIFIER-003` | offline/proximity session | approved reader signing operation and pinned cached artefacts are used; freshness/risk is shown without wallet/verifier phone-home or interaction telemetry | `WAL-004`, `WAL-016`, `DAT-001`, `DAT-002` | `ACC-006`, `ACC-007`, `ACC-013`, `ACC-036`, `ACC-042`, `ACC-064` |
-| `CAP-APP-VERIFIER-004` | user declines/fails wallet route | approved accessible alternative path remains available | `WAL-014`, `WAL-026` | `ACC-025`, `ACC-029` |
+| `CAP-APP-VERIFIER-003` | offline/proximity session | exact QR/BLE reader role creates a fresh P-256 `EReaderKey` and session state, but signs detached ES256 ReaderAuthenticationBytes with the separate non-exportable RP ReaderAuth key matching its pre-issued maximum-30-day access leaf; it accepts one terminal DeviceResponse/status20 and only `eu.europa.ec.av.1/age_over_18=true`, while cache/time validation makes zero network calls | `WAL-004`, `WAL-016`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-006`, `ACC-007`, `ACC-013`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-064` |
+| `CAP-APP-VERIFIER-004` | user declines wallet route | `synthetic-assisted-web-v1` accessible simulator handles both RP fixtures with a one-time run reference, no wallet/credential/identity graph and only a test result | `WAL-014`, `WAL-026` | `ACC-025`, `ACC-029` |
 | `CAP-APP-VERIFIER-005` | conformance run for an approved profile | deterministic positive/negative fixture result is exported without production personal data; an unapproved W2W profile yields only disabled/gate evidence, not a simulated feature-success result | `SEC-001`, `DAT-001` | `ACC-024`, `ACC-027`, `ACC-035`, `ACC-042` |
-| `CAP-APP-VERIFIER-006` | ZKP or representation response | approved proof/mandate bindings and represented context are validated and displayed separately | `SRV-022`, `WAL-031`, `WAL-033` | `ACC-049`, `ACC-051` |
+| `CAP-APP-VERIFIER-006` | future ZKP or representation response | executable-disabled in active: no prover/verifier/mandate route/parameter/state exists and invocation rejects before request/disclosure; after promotion, proof/mandate bindings and represented context are validated separately | `SRV-022`, `WAL-031`, `WAL-033` | `ACC-049`, `ACC-051` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
@@ -59,22 +59,29 @@ flowchart LR
 | `ELM-APP-VERIFIER-002` | Presentation client | QR/deep-link/proximity orchestration and bounded invocation of the RP-controlled reader/backend signer | per-session random state; no private-key export, cross-session handle or offline interaction event |
 | `ELM-APP-VERIFIER-003` | Result renderer and lifecycle | validation/policy/freshness explanation plus controller-scoped retention/deletion action | allowlisted RP result; no reusable credential copy, raw response or intermediary persistence |
 | `ELM-APP-VERIFIER-004` | Test fixture mode | synthetic interoperability and negative scenarios | isolated synthetic data only |
+| `ELM-APP-VERIFIER-005` | Synthetic alternative-access route | accessible explicit-decline route returning `TEST_ONLY_ALTERNATIVE_COMPLETED` | `.test` one-time fixture state only; no production-equivalence claim |
 
 ## Interfaces and dependencies
 
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
 | `CTR-027` | bidirectional through embedded client | `PKG-RP-SDK` → `SVC-VERIFIER` | `001`, `002`, `005`, `006` | the app cannot bypass SDK session/request/result guards; schema/policy/replay mismatch fails closed |
-| `CTR-008` | bidirectional | `APP-AND`, `APP-IOS` | `001`, `003` | invalid/downgraded session is rejected |
-| `CTR-005`–`CTR-007` | indirect/read | `SVC-RPREG`, certificate adapters | `001` | suspended/cancelled/invalid RP state prevents request |
-| `CTR-028` | direct/read for local proximity; indirect through `SVC-VERIFIER` for online sessions | trust/status/validation projections | `002`, `003`, `006` | only exact-version approved cached artefacts may serve an offline decision; unknown/stale/error/policy conflict is never coerced to valid or online-fresh |
-| `CTR-031` | direct/read or approved cache | `SVC-CATALOG` | `001`, `003`, `006` | unknown/stale/conflicting schema or rulebook blocks/risk-gates the exact profile |
+| `CTR-008` | bidirectional | `APP-AND`, `APP-IOS` | `001`, `003` | online `request_uri` GETs before first accepted response/expiry replay the byte-identical 300-second JAR without regenerating key/nonce/state/time; later GET is fixed 410/GONE without session/presentation data and non-GET rejects. Proximity absent/invalid ReaderAuth, wrong transcript/RP/certificate/profile, extra request/element, DeviceMAC, transport downgrade or non-status20 completion rejects; sent/ambiguous single-use credential is not retried |
+| `CTR-005`, `CTR-006` | indirect/read active | `SVC-RPREG`, `ADP-RP-ACCESS-CA` artefacts | `001` | suspended/cancelled/invalid RP/access-certificate state prevents request |
+| `CTR-007` | future/disabled | registration-certificate schema/no-route fixture | `001` negative gate only | invocation rejects before adapter call/state; absence does not block active registry/access-certificate validation |
+| `CTR-028` | direct/read for local proximity; indirect through `SVC-VERIFIER` for online sessions | signed trust/status artefacts only | `002`, `003`, `006` | exact unsigned embedded validation policy is release-manifest-digest-bound; validation is local or a transient authenticated `CTR-011` call/result, never a signed projection/reusable cache; unknown/stale/error/policy conflict is never coerced |
+| `CTR-031` | future/disabled | `SVC-CATALOG` | `001`, `003`, `006` | active synthetic has no resolver, external fetch, cache or catalogue state; invocation rejects before call, while unknown local release-bound schema/profile fails closed |
 | `CTR-042` | controller-scoped lifecycle | RP/controller endpoint and its stores/processors | `002` | access/export/expiry/deletion is exact-RP scoped; partial/retained/processor/backup state remains explicit without cross-RP subject search |
 | `CTR-043` | bidirectional/local or RP-controlled signer call | `EXT-DEVICE` reader OS, secure keystore or approved RP signer | `001`, `003` | missing, revoked, stale, wrong-instance, non-approved or exportable key/certificate blocks request signing; no test-key fallback |
 
-The RP controls reader-instance key custody and certificate use. A configured
+The RP controls reader-instance key custody and certificate use. The selected
+Android verifier-core snapshot does not implement ReaderAuth; the active fork/
+adapter therefore signs with a non-exportable Android Keystore P-256 key and
+never passes null/unset ReaderAuth. On iOS the app rejects unless
+`readerAuthResults.isValidated == true`. A configured
 certificate is not proof of registration or validity: status and RP bindings are
-resolved through `CTR-005`–`CTR-007`. The CA owns issuance/status semantics, not
+resolved actively through `CTR-005`/`CTR-006`; `CTR-007` remains future-disabled.
+The active access CA owns its issuance/status semantics, not
 the RP private key or application session. If signing is delegated to a backend
 HSM, that RP-controlled deployment uses its approved key-management boundary;
 the reference client receives only the signed result and certificate/reference.
@@ -94,9 +101,10 @@ terminal failure.
 
 | Asset/state | Data class | Location | Retention reference | Protection/key owner |
 |---|---|---|---|---|
-| presentation session | D2–D3 | app/backend session store | use-case profile `OPEN` | opaque correlation; short TTL |
+| selected synthetic presentation request/session | D2–D3 | app request guard or device-local session store | request ≤5 minutes; local response/session bytes delete after parse or committed result and absolutely within 15 minutes; no backup | opaque per-session correlation; no cross-session identifier; remote raw response/key stay only in `SVC-VERIFIER` |
+| selected synthetic minimised result | D3 | one-time RP delivery boundary | delete after committed one-time delivery and absolutely within 15 minutes; no backup | RP-purpose allowlist; only digest and typed outcome may enter bounded evidence |
 | disclosed result | D3 | RP business boundary | RP-declared policy | RP controller; field minimisation |
-| reader/RP-instance certificate and signing key | certificate/reference D2; private key D4 | certificate in signed configuration; key in RP-controlled reader secure keystore or approved backend HSM | registration/certificate and rotation policy | RP instance custodian; issuing CA controls certificate lifecycle, never the private key |
+| reader/RP-instance certificate and signing key | certificate/reference D2; private key D4 | certificate/reference in the signed RP registry/access-certificate projection; key in RP-controlled reader secure keystore or approved backend HSM | registration/certificate and rotation policy | RP instance custodian; issuing CA controls certificate lifecycle, never the private key |
 | synthetic fixture | synthetic | isolated test store | testkit policy | no production connector |
 
 ## Security, privacy and failure handling
@@ -113,14 +121,16 @@ terminal failure.
   result handling make no status/telemetry request.
 - Controller deletion/expiry covers session/result, caches, queues/dead letters
   and backups; restore applies deletion markers before serving.
-- `SRV-022` controls the verifier-system boundary; controller/retention and
-  profile-specific feature decomposition remain `OPEN`.
+- `SRV-022` controls the verifier-system boundary. `DEC-010`/`DEC-014`/
+  `DEC-015` fix the synthetic RP projection, no-storage/15-minute transient
+  data and LOW-risk offline profile; real controller/retention and additional
+  feature profiles remain promotion/future work.
 
 ## Deployment and operations
 
 | Deployment unit | Exposure | Scale/HA | Health/SLO | Backup/upgrade |
 |---|---|---|---|---|
-| reference client plus optional BFF and reader integration | target RP surface; production exposure `OPEN` | horizontal for remote flows; device-local proximity mode | production and reader-key/status targets `OPEN` | no credential archive or private-key backup in the app; key recovery follows the RP secure-boundary policy |
+| reference client plus optional BFF and reader integration | exact synthetic RP surface; production exposure `OPEN — PROMOTION ONLY` | horizontal for remote flows; device-local proximity mode | active 5/15-minute, trust/status and reader rules са exact в machine profile/`ACC-047`; production SLO и production reader-key/status targets `OPEN — PROMOTION ONLY` | no credential archive or private-key backup in the app; key recovery follows the RP secure-boundary policy |
 
 ## Verification and traceability
 
@@ -138,10 +148,16 @@ CA key or demo signing key is never loaded by the application.
 
 ## Decisions, risks and deviations
 
-- `OPEN`: reference-only versus reusable product scope, RP controller/retention
-  profile, offline device support, exact SDK boundary, Q-10 RP certificate/key
-  binding and the reader device/key profile required to make its `CTR-043`
-  branch ready.
+- `SELECTED — SYNTHETIC_E2E_V1`: online request TTL is 5 minutes; encrypted raw
+  response and its one-time decryption key remain only in `SVC-VERIFIER` and are
+  deleted after parse and within 15 minutes; local proximity bytes follow the
+  same absolute bound. The minimised result is deleted after committed one-time
+  delivery and within 15 minutes; storage backup is prohibited and replay state
+  is retained only for the exact 24-hour replay window.
+- G1 fixes the exact reusable/reference allocation, SDK boundary and
+  manifest-bound synthetic access-certificate/reader key contract under
+  `DEC-010`/`DEC-015`; real controller/retention, CA and reader hardware
+  admission remain G4–G6 evidence.
 - W2W verifier-wallet behavior remains disabled until Q-26 is decided.
 - `ACC-017` is not allocated to the generic conformance capability; a future
   APP-side W2W capability requires its own approved profile, contract and dossier update.

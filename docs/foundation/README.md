@@ -45,6 +45,22 @@ mindmap
       Evidence pack
 ```
 
+## Активен технически implementation profile
+
+`SYNTHETIC_E2E_V1` е приетият execution/data overlay върху
+непроменения `V1-A_SYNTHETIC_SIGNING_ONLY`. Той разрешава production-shaped
+source code за пълния onboarding→PID→presentation→validation→recovery
+поток, но само с generated synthetic identities, test roots и заменяеми
+external-role adapters. Профилът изрично забранява real/
+production-like personal data, production use и regulatory, LoA High,
+certification и qualified-service claims.
+
+Точните стойности са в
+[`baseline/test-profiles/onboarding-synthetic-v1.yaml`](../../baseline/test-profiles/onboarding-synthetic-v1.yaml),
+а редът G1→G2→G3 и promotion gates са в
+[onboarding implementation plan](../delivery/onboarding-implementation-plan.md).
+Нерешените институционални въпроси блокират G4–G6, не G1–G3.
+
 ## Pilot release profile
 
 Functional и assurance резултатите са обобщени чрез `SUC-001`–`SUC-012`
@@ -57,17 +73,28 @@ Functional и assurance резултатите са обобщени чрез `S
 capability records или component boundaries от target архитектурата:
 
 - един PID issuer, един canonical PID attribute set и поне два RP use cases;
-- online presentation по OpenID4VP + пинован ISO/IEC 18013-7 profile и
-  proximity presentation по ISO/IEC 18013-5;
+- една wallet-initiated OpenID4VCI authorization transaction за PID с точно две
+  отделни ordered single-format requests — `PID_MDOC`, после
+  `PID_SD_JWT_VC`; mixed-format PID batch и partial-success reuse са забранени;
+- `SVC-ATTEST` издава exact synthetic proof-of-age batch: 30 single-use,
+  30-дневни `eu.europa.ec.av.1` mdocs, всеки с fresh P-256 key и единствено
+  issuer-signed boolean `age_over_18`; AV snapshot `3a213e8f…` е bounded
+  data-model/batch input, не production или proximity profile;
+- online presentation по OpenID4VP 1.0 Final + HAIP 1.0 Final и SD-JWT VC
+  draft-13; proximity presentation е project synthetic ISO/IEC 18013-5
+  forward-engagement `mdoc:` QR + BLE GATT profile с mandatory ES256 ReaderAuth,
+  device signature, един `age_over_18` request, нула runtime network calls и
+  fail-closed downgrade; remote mdoc/ISO 18013-7 не е част от active use case;
 - wallet-to-wallet (`CAP-029`) и TS10 migration (`CAP-030`) са `DISABLED` за
   първия pilot; Q-26/Q-27 блокират само бъдещото им enablement, а не M5, ако
   disabled/gate evidence е зелен;
 - multiple-unit/replacement е `CONDITIONAL`; external QES е `DISABLED` в
-  active `V1-A_UEP_ONLY` и може да стане conditional само чрез бъдещ `V1-B`
+  active `V1-A_SYNTHETIC_SIGNING_ONLY` и може да стане conditional само чрез бъдещ `V1-B`
   profile след Q-11/Q-18 и provider-admission gates; identity-transaction
-  transparency е `CONDITIONAL` и executable-disabled до Q-08/Q-17 и privacy
-  gates. Binary release-manifest transparency остава enabled supply-chain
-  control по `CAP-052`/`SUP-001`;
+  transparency е `CONDITIONAL`, но executable-disabled от `DEC-008` за
+  active profile. Binary release-manifest transparency остава enabled
+  supply-chain control по `CAP-052`/`SUP-001` с `DEC-017` 2-of-3 witness
+  policy;
 - signing delivery следва отделния
   [release-profile overlay](../architecture/release-profiles.md#signing-release-profile-overlay):
   V1 не зависи от собствен QTSP, а бъдещите own-QTSP candidate/production
@@ -77,11 +104,11 @@ capability records или component boundaries от target архитектур�
   release-profile матрицата, без мълчаливо scope разширение.
 
 > [!IMPORTANT]
-> Първият pilot release profile използва synthetic identities и synthetic
-> authentic-source data, докато
-> няма изрично институционално разрешение за реални данни, определени
-> controller/processor роли, notices, access controls, incident/support процес
-> и одобрена DPIA. Наличието на работещ flow не отменя тази граница.
+> `DEC-014` фиксира `real_data=NO` за текущата техническа
+> имплементация. Official pilot с реални лица/данни изисква ново
+> изрично решение, actor/controller allocation, notices, access
+> controls, incident/support process и одобрена DPIA. Работещият
+> synthetic flow не отменя тази граница.
 
 ## Какво target architecture не твърди като готово
 
@@ -100,7 +127,8 @@ capability records или component boundaries от target архитектур�
 - всички sector QEAA attestations в pilot implementation; target архитектурата
   съдържа generic provider/catalogue boundaries, а първият domain изисква Q-22;
 - централизирана история на използванията;
-- identity-wide detection на всяко паралелно издаване, докато Q-08 не е решен.
+- identity-wide detection на всяко паралелно издаване; `DEC-008` го
+  изключва от active profile по privacy причини.
 
 ## Критерий за готовност
 
@@ -115,12 +143,12 @@ Definition of Done за цялата target architecture и неизбрана c
 
 | ID | Критерий | Канонични verification източници |
 |---|---|---|
-| <a id="suc-001"></a>SUC-001 | Android и iOS портфейлите завършват активация, PID issuance, online presentation и proximity presentation в поддържан тестов профил. | [WAL-001](../requirements/wallet.md#wal-001), [WAL-003](../requirements/wallet.md#wal-003), [WAL-004](../requirements/wallet.md#wal-004), [WAL-017](../requirements/wallet.md#wal-017); [ACC-001](../requirements/acceptance-criteria.md#acc-001), [ACC-002](../requirements/acceptance-criteria.md#acc-002), [ACC-036](../requirements/acceptance-criteria.md#acc-036) |
-| <a id="suc-002"></a>SUC-002 | PID се издава в ISO/IEC 18013-5 mdoc и в SD-JWT VC профила на отделно пинованите ARF и PID Rulebook sources; traceability записът отделно мапва втория профил към правната референция към W3C VCDM 1.1, но съответствието не се счита за установено преди пинован clause-level mapping и independent review. | [WAL-003](../requirements/wallet.md#wal-003), [SRV-002](../requirements/services.md#srv-002), [ACC-002](../requirements/acceptance-criteria.md#acc-002), [traceability](../evidence/traceability.csv) |
+| <a id="suc-001"></a>SUC-001 | Android и iOS портфейлите завършват активация, двуформатното PID issuance, отделното 30-item single-use proof-of-age issuance, online presentation и exact QR/BLE proximity presentation в поддържания synthetic профил. | [WAL-001](../requirements/wallet.md#wal-001), [WAL-003](../requirements/wallet.md#wal-003), [WAL-004](../requirements/wallet.md#wal-004), [WAL-017](../requirements/wallet.md#wal-017); [ACC-001](../requirements/acceptance-criteria.md#acc-001), [ACC-002](../requirements/acceptance-criteria.md#acc-002), [ACC-036](../requirements/acceptance-criteria.md#acc-036) |
+| <a id="suc-002"></a>SUC-002 | PID mdoc и SD-JWT VC се издават от един immutable `CanonicalPidRecord` в една authorization transaction, но с две отделни single-format requests и fresh key/proof/nonce за всяка. Профилът използва отделно пинованите ARF и PID Rulebook sources; traceability записът мапва втория формат към правната референция към W3C VCDM 1.1, без production-conformance claim преди clause-level mapping и independent review. | [WAL-003](../requirements/wallet.md#wal-003), [SRV-002](../requirements/services.md#srv-002), [ACC-002](../requirements/acceptance-criteria.md#acc-002), [traceability](../evidence/traceability.csv) |
 | <a id="suc-003"></a>SUC-003 | Регистрирана RP може да заяви само предварително деклариран набор атрибути; нерегистрирана или несъответстваща заявка се блокира. | [WAL-005](../requirements/wallet.md#wal-005), [WAL-008](../requirements/wallet.md#wal-008), [SRV-007](../requirements/services.md#srv-007), [SRV-008](../requirements/services.md#srv-008); [ACC-003](../requirements/acceptance-criteria.md#acc-003)–[ACC-005](../requirements/acceptance-criteria.md#acc-005), [ACC-020](../requirements/acceptance-criteria.md#acc-020) |
 | <a id="suc-004"></a>SUC-004 | **Conditional (`CAP-034`/`CAP-035`):** приложимият [signing overlay](../architecture/release-profiles.md#signing-release-profile-overlay) е избран изрично; преди V1-B activation поне два реални external QTSP providers независимо минават еднакви admission/qualification/contract/conformance gates, а user-selected provider изпълнява одобрения end-to-end authorization flow. При V1-A QES adapter/feature path е доказано disabled. Нито един pilot резултат не е own-QTSP или production qualified claim. | [Release profile](../architecture/release-profiles.md#pilot-capability-matrix); [WAL-011](../requirements/wallet.md#wal-011), [WAL-012](../requirements/wallet.md#wal-012), [WAL-027](../requirements/wallet.md#wal-027), [SRV-011](../requirements/services.md#srv-011); [ACC-009](../requirements/acceptance-criteria.md#acc-009), [ACC-010](../requirements/acceptance-criteria.md#acc-010), [ACC-037](../requirements/acceptance-criteria.md#acc-037) |
 | <a id="suc-005"></a>SUC-005 | Без достъп до изгубеното устройство регистрираният holder може да се автентикира през независим канал, да приложи safety hold и да поиска terminal Wallet Unit revocation без пренасяне на wallet private keys. Multiple-unit entitlement и replacement relation са задължителни само ако conditional `CAP-005` е избран; иначе extension path-ът има зелен disabled/gate test. | [Release profile](../architecture/release-profiles.md#pilot-capability-matrix); [WAL-010](../requirements/wallet.md#wal-010), [SRV-005](../requirements/services.md#srv-005), [SRV-017](../requirements/services.md#srv-017), [SRV-029](../requirements/services.md#srv-029); [ACC-008](../requirements/acceptance-criteria.md#acc-008), [ACC-044](../requirements/acceptance-criteria.md#acc-044), [ACC-055](../requirements/acceptance-criteria.md#acc-055) |
-| <a id="suc-006"></a>SUC-006 | Credential/PID/Wallet Unit validity и revocation, както и приложимите Wallet Solution/RP registration suspension states, се проверяват по отделните им online profiles; офлайн представянето прилага документирана freshness политика. | [WAL-016](../requirements/wallet.md#wal-016), [SRV-010](../requirements/services.md#srv-010), [SRV-016](../requirements/services.md#srv-016), [SRV-020](../requirements/services.md#srv-020); [ACC-006](../requirements/acceptance-criteria.md#acc-006), [ACC-007](../requirements/acceptance-criteria.md#acc-007), [ACC-030](../requirements/acceptance-criteria.md#acc-030), [ACC-039](../requirements/acceptance-criteria.md#acc-039) |
+| <a id="suc-006"></a>SUC-006 | Credential/PID/Wallet Unit validity и revocation, както и приложимите Wallet Solution/RP registration suspension states, се проверяват по отделните им online profiles; offline flow използва ES256 signed-time chain, `signed UTC + monotonic delta`, 24h/1h LOW/ELEVATED bounds и hard fail при reboot-state loss, rollback или chain break. | [WAL-016](../requirements/wallet.md#wal-016), [SRV-010](../requirements/services.md#srv-010), [SRV-016](../requirements/services.md#srv-016), [SRV-020](../requirements/services.md#srv-020); [ACC-006](../requirements/acceptance-criteria.md#acc-006), [ACC-007](../requirements/acceptance-criteria.md#acc-007), [ACC-030](../requirements/acceptance-criteria.md#acc-030), [ACC-039](../requirements/acceptance-criteria.md#acc-039) |
 | <a id="suc-007"></a>SUC-007 | Няма централизирана история на представянията, issuer/provider phone-home или joinable payload/network metadata в operational logs, traces, crash, edge или support systems. | [WAL-009](../requirements/wallet.md#wal-009), [WAL-013](../requirements/wallet.md#wal-013), [DAT-001](../requirements/cross-cutting.md#dat-001), [DAT-002](../requirements/cross-cutting.md#dat-002), [DAT-003](../requirements/cross-cutting.md#dat-003), [SRV-012](../requirements/services.md#srv-012); [ACC-013](../requirements/acceptance-criteria.md#acc-013), [ACC-018](../requirements/acceptance-criteria.md#acc-018), [ACC-028](../requirements/acceptance-criteria.md#acc-028), [ACC-063](../requirements/acceptance-criteria.md#acc-063)–[ACC-065](../requirements/acceptance-criteria.md#acc-065) |
 | <a id="suc-008"></a>SUC-008 | Всеки component, който е enabled, deployed или използван като dependency в избрания pilot profile, има SBOM, provenance, threat model, data inventory, тестове и възпроизводима процедура за build; неизбраните target dossiers не се представят като изградени. | [GOV-003](../requirements/cross-cutting.md#gov-003), [SEC-001](../requirements/cross-cutting.md#sec-001), [SUP-001](../requirements/cross-cutting.md#sup-001); [ACC-014](../requirements/acceptance-criteria.md#acc-014), [ACC-026](../requirements/acceptance-criteria.md#acc-026), [ACC-035](../requirements/acceptance-criteria.md#acc-035), [ACC-041](../requirements/acceptance-criteria.md#acc-041) |
 | <a id="suc-009"></a>SUC-009 | Всички `ACC-001`–`ACC-070`, приложими към избрания release profile, са зелени; conditional/future capability има зелен disabled/gate test, докато не бъде включена. | [Acceptance catalog](../requirements/acceptance-criteria.md), [verification levels](../delivery/README.md#нива-на-проверка), immutable result URIs in [evidence](../evidence/README.md) |

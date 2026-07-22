@@ -9,7 +9,12 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "automation"))
 
-from backlog_state import BacklogError, load_backlog  # noqa: E402
+from backlog_state import (  # noqa: E402
+    FINAL_REVIEW_REQUEST_PATHS,
+    IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
+    BacklogError,
+    load_backlog,
+)
 from support import (  # noqa: E402
     active_notes,
     commit_all,
@@ -18,7 +23,7 @@ from support import (  # noqa: E402
     init_repo,
     write_task,
 )
-from validate import validate_done_history  # noqa: E402
+from validate import validate_active_history, validate_done_history  # noqa: E402
 from verify_candidate import verify  # noqa: E402
 
 
@@ -31,34 +36,220 @@ class CandidateVerificationTests(unittest.TestCase):
         write_task(
             self.repo,
             "BGOW-001.01",
-            status="In Progress",
             modified_files=("packages/example",),
             plan="Implement and test.",
-            notes=active_notes(),
         )
         (self.repo / "packages/example").mkdir(parents=True)
         (self.repo / "packages/example/original.txt").write_text("base\n", encoding="utf-8")
         (self.repo / "services/example").mkdir(parents=True)
         (self.repo / "services/example/source.txt").write_text("outside\n", encoding="utf-8")
-        self.base = commit_all(self.repo)
+        (self.repo / "docs/governance").mkdir(parents=True)
+        (self.repo / "docs/governance/decision-register.md").write_text(
+            "## Q-01 — Fixture\n\n"
+            "- **Приоритет:** P0\n"
+            "- **Статус:** DECIDED\n"
+            "- **Отговорник:** Test owner\n"
+            "- **Decision record:** DEC-001\n",
+            encoding="utf-8",
+        )
+        self.plan_base = commit_all(self.repo, "chore: commit implementation plan")
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="In Progress",
+            modified_files=("packages/example",),
+            plan="Implement and test.",
+            notes=active_notes(),
+        )
+        self.base = commit_all(self.repo, "chore: activate task attempt 1")
         self.active_base = self.base
 
     def tearDown(self) -> None:
         self.temp.cleanup()
 
     def candidate(self, path: str) -> str:
-        target = self.repo / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("candidate\n", encoding="utf-8")
+        return self.candidate_paths((path,))
+
+    def candidate_paths(self, paths: tuple[str, ...]) -> str:
+        for path in paths:
+            target = self.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("candidate\n", encoding="utf-8")
         candidate = commit_all(self.repo, "feat: candidate")
         git(self.repo, "reset", "--hard", self.active_base)
         return candidate
+
+    def prepare_scoped_task(
+        self,
+        scopes: tuple[str, ...],
+        *,
+        controlled: bool = False,
+        plan: str = "Implement and test.",
+    ) -> str:
+        git(self.repo, "reset", "--hard", self.plan_base)
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            controlled_change=controlled,
+            modified_files=scopes,
+            plan=plan,
+        )
+        if git(self.repo, "status", "--porcelain"):
+            commit_all(self.repo, "chore: review exact scoped task plan")
+        branch = (
+            "manager/BGOW-001.01/attempt-1"
+            if controlled
+            else "worker/BGOW-001.01/attempt-1"
+        )
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="In Progress",
+            controlled_change=controlled,
+            modified_files=scopes,
+            plan=plan,
+            notes=active_notes(branch=branch),
+        )
+        checkpoint = commit_all(self.repo, "chore: activate exact scoped task")
+        self.active_base = checkpoint
+        return checkpoint
+
+    def prepare_post_rc_task(self, marker: str) -> tuple[str, str]:
+        git(self.repo, "reset", "--hard", self.plan_base)
+        accepted = "1" * 40
+        common_done = {
+            "status": "Done",
+            "checked": True,
+            "plan": "Implement and test.",
+            "summary": done_summary(accepted),
+        }
+        write_task(self.repo, "BGOW-001.01", foundation_gate="G1", **common_done)
+        write_task(
+            self.repo,
+            "BGOW-001.02",
+            foundation_gate="B10",
+            dependencies=("BGOW-001.01",),
+            **common_done,
+        )
+        write_task(
+            self.repo,
+            "BGOW-001.03",
+            foundation_gate="G2",
+            dependencies=("BGOW-001.02",),
+            **common_done,
+        )
+        write_task(
+            self.repo,
+            "BGOW-001.04",
+            feature=True,
+            work_package="WP-20",
+            dependencies=("BGOW-001.03",),
+            **common_done,
+        )
+        write_task(
+            self.repo,
+            "BGOW-001.05",
+            feature=True,
+            work_package="WP-99",
+            release_gate="RC",
+            dependencies=("BGOW-001.04",),
+            **common_done,
+        )
+        index_state = (
+            common_done
+            if marker == "FINAL"
+            else {"plan": "Aggregate the exact accepted evidence."}
+        )
+        write_task(
+            self.repo,
+            "BGOW-001.06",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-90",
+            evidence_gate="INDEX",
+            dependencies=("BGOW-001.05",),
+            modified_files=IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
+            **index_state,
+        )
+        write_task(
+            self.repo,
+            "BGOW-001.07",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-99",
+            release_gate="FINAL",
+            dependencies=("BGOW-001.06",),
+            modified_files=FINAL_REVIEW_REQUEST_PATHS,
+            plan="Record the exact external-review request.",
+        )
+        commit_all(self.repo, "chore: plan post-RC gates")
+
+        if marker == "INDEX":
+            task_id = "BGOW-001.06"
+            write_task(
+                self.repo,
+                task_id,
+                status="In Progress",
+                controlled_change=True,
+                feature=True,
+                work_package="WP-90",
+                evidence_gate="INDEX",
+                dependencies=("BGOW-001.05",),
+                modified_files=IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
+                plan="Aggregate the exact accepted evidence.",
+                notes=active_notes(branch="manager/BGOW-001.06/attempt-1"),
+            )
+        else:
+            task_id = "BGOW-001.07"
+            write_task(
+                self.repo,
+                task_id,
+                status="In Progress",
+                controlled_change=True,
+                feature=True,
+                work_package="WP-99",
+                release_gate="FINAL",
+                dependencies=("BGOW-001.06",),
+                modified_files=FINAL_REVIEW_REQUEST_PATHS,
+                plan="Record the exact external-review request.",
+                notes=active_notes(branch="manager/BGOW-001.07/attempt-1"),
+            )
+        checkpoint = commit_all(self.repo, f"chore: activate {marker} task")
+        self.active_base = checkpoint
+        return task_id, checkpoint
 
     def test_accepts_descendant_inside_committed_scope(self) -> None:
         candidate = self.candidate("packages/example/new.txt")
         report = verify(self.repo, "BGOW-001.01", self.base, candidate)
         self.assertEqual(report["changed_paths"], ["packages/example/new.txt"])
         self.assertEqual(report["attempt"], 1)
+
+    def test_post_rc_candidates_change_only_their_exact_evidence_artifacts(self) -> None:
+        task_id, checkpoint = self.prepare_post_rc_task("INDEX")
+        index_candidate = self.candidate_paths(IMPLEMENTATION_EVIDENCE_INDEX_PATHS)
+        self.assertEqual(
+            verify(self.repo, task_id, checkpoint, index_candidate)["changed_paths"],
+            sorted(IMPLEMENTATION_EVIDENCE_INDEX_PATHS),
+        )
+
+        missing_index_candidate = self.candidate_paths(
+            IMPLEMENTATION_EVIDENCE_INDEX_PATHS[:-1]
+        )
+        with self.assertRaisesRegex(BacklogError, "must change exactly"):
+            verify(self.repo, task_id, checkpoint, missing_index_candidate)
+
+        task_id, checkpoint = self.prepare_post_rc_task("FINAL")
+        final_candidate = self.candidate_paths(FINAL_REVIEW_REQUEST_PATHS)
+        self.assertEqual(
+            verify(self.repo, task_id, checkpoint, final_candidate)["changed_paths"],
+            list(FINAL_REVIEW_REQUEST_PATHS),
+        )
+
+        extra_path_candidate = self.candidate_paths(
+            FINAL_REVIEW_REQUEST_PATHS + ("automation/post-rc-source.py",)
+        )
+        with self.assertRaisesRegex(BacklogError, "must change exactly"):
+            verify(self.repo, task_id, checkpoint, extra_path_candidate)
 
     def test_rejects_out_of_scope_diff(self) -> None:
         candidate = self.candidate("services/example/new.txt")
@@ -74,9 +265,19 @@ class CandidateVerificationTests(unittest.TestCase):
             verify(self.repo, "BGOW-001.01", self.base, candidate)
 
     def test_rejects_deleting_base_symlink_even_inside_scope(self) -> None:
+        git(self.repo, "reset", "--hard", self.plan_base)
         link = self.repo / "packages/example/base-link.txt"
         link.symlink_to("original.txt")
-        special_base = commit_all(self.repo, "test: add base symlink")
+        commit_all(self.repo, "test: add planned base symlink")
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="In Progress",
+            modified_files=("packages/example",),
+            plan="Implement and test.",
+            notes=active_notes(),
+        )
+        special_base = commit_all(self.repo, "chore: activate symlink task")
         link.unlink()
         candidate = commit_all(self.repo, "feat: delete in-scope symlink")
         git(self.repo, "reset", "--hard", special_base)
@@ -85,32 +286,13 @@ class CandidateVerificationTests(unittest.TestCase):
             verify(self.repo, "BGOW-001.01", special_base, candidate)
 
     def test_rejects_protected_path_even_when_task_claims_it(self) -> None:
-        git(self.repo, "reset", "--hard", self.base)
-        write_task(
-            self.repo,
-            "BGOW-001.01",
-            status="In Progress",
-            modified_files=("docs",),
-            plan="Implement and test.",
-            notes=active_notes(),
-        )
-        protected_base = commit_all(self.repo, "test protected contract")
-        self.active_base = protected_base
+        protected_base = self.prepare_scoped_task(("packages/example",))
         candidate = self.candidate("docs/new.md")
         with self.assertRaisesRegex(BacklogError, "protected paths"):
             verify(self.repo, "BGOW-001.01", protected_base, candidate)
 
     def test_rejects_backlog_configuration_even_when_task_claims_it(self) -> None:
-        write_task(
-            self.repo,
-            "BGOW-001.01",
-            status="In Progress",
-            modified_files=("backlog.config.yml",),
-            plan="Implement and test.",
-            notes=active_notes(),
-        )
-        protected_base = commit_all(self.repo, "test backlog config contract")
-        self.active_base = protected_base
+        protected_base = self.prepare_scoped_task(("packages/example",))
         config = self.repo / "backlog.config.yml"
         config.write_text(
             config.read_text(encoding="utf-8").replace('project_name: "Test"', 'project_name: "Changed"'),
@@ -122,31 +304,16 @@ class CandidateVerificationTests(unittest.TestCase):
             verify(self.repo, "BGOW-001.01", protected_base, candidate)
 
     def test_shared_agent_configuration_requires_controlled_change(self) -> None:
-        write_task(
-            self.repo,
-            "BGOW-001.01",
-            status="In Progress",
-            modified_files=(".agents",),
-            plan="Implement and test.",
-            notes=active_notes(),
-        )
-        protected_base = commit_all(self.repo, "test shared agent contract")
-        self.active_base = protected_base
+        protected_base = self.prepare_scoped_task(("packages/example",))
         candidate = self.candidate(".agents/skills/example/SKILL.md")
         with self.assertRaisesRegex(BacklogError, "protected paths"):
             verify(self.repo, "BGOW-001.01", protected_base, candidate)
 
-        write_task(
-            self.repo,
-            "BGOW-001.01",
-            status="In Progress",
-            controlled_change=True,
-            modified_files=(".agents",),
+        controlled_base = self.prepare_scoped_task(
+            (".agents",),
+            controlled=True,
             plan="Update the shared agent procedure.",
-            notes=active_notes(branch="manager/BGOW-001.01/attempt-1"),
         )
-        controlled_base = commit_all(self.repo, "chore: checkpoint controlled agent task")
-        self.active_base = controlled_base
         controlled_candidate = self.candidate(".agents/skills/example/SKILL.md")
         report = verify(
             self.repo,
@@ -157,17 +324,11 @@ class CandidateVerificationTests(unittest.TestCase):
         self.assertEqual(report["execution_mode"], "manager-controlled")
 
     def test_manager_controlled_task_can_change_controlled_docs_not_task_state(self) -> None:
-        write_task(
-            self.repo,
-            "BGOW-001.01",
-            status="In Progress",
-            controlled_change=True,
-            modified_files=("docs/evidence/artifacts",),
+        controlled_base = self.prepare_scoped_task(
+            ("docs/evidence/artifacts",),
+            controlled=True,
             plan="Produce the specified evidence artifact.",
-            notes=active_notes(branch="manager/BGOW-001.01/attempt-1"),
         )
-        controlled_base = commit_all(self.repo, "chore: checkpoint controlled task")
-        self.active_base = controlled_base
         candidate = self.candidate("docs/evidence/artifacts/result.md")
         report = verify(self.repo, "BGOW-001.01", controlled_base, candidate)
         self.assertEqual(report["execution_mode"], "manager-controlled")
@@ -182,6 +343,226 @@ class CandidateVerificationTests(unittest.TestCase):
         baseline_candidate = self.candidate("baseline/versions.lock")
         with self.assertRaisesRegex(BacklogError, "protected paths"):
             verify(self.repo, "BGOW-001.01", controlled_base, baseline_candidate)
+
+    def test_upstream_and_gitmodules_are_forbidden_in_every_candidate_mode(self) -> None:
+        for controlled in (False, True):
+            for scope, path in (
+                ("upstream", "upstream/local-file.txt"),
+                (".gitmodules", ".gitmodules"),
+            ):
+                with self.subTest(controlled=controlled, path=path):
+                    checkpoint = self.prepare_scoped_task(
+                        ("packages/example",),
+                        controlled=controlled,
+                        plan="Attempt a protected input change.",
+                    )
+                    candidate = self.candidate(path)
+                    with self.assertRaisesRegex(BacklogError, "protected paths"):
+                        verify(self.repo, "BGOW-001.01", checkpoint, candidate)
+
+    def test_rejects_mixed_active_checkpoint_in_verify_and_recovery(self) -> None:
+        git(self.repo, "reset", "--hard", self.plan_base)
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="In Progress",
+            modified_files=("packages/example",),
+            plan="Implement and test.",
+            notes=active_notes(),
+        )
+        (self.repo / "docs/canonical.md").parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / "docs/canonical.md").write_text("mixed\n", encoding="utf-8")
+        mixed_base = commit_all(self.repo, "chore: mix active state and canonical input")
+        self.active_base = mixed_base
+        candidate = self.candidate("packages/example/new.txt")
+        with self.assertRaisesRegex(BacklogError, "must change only"):
+            verify(self.repo, "BGOW-001.01", mixed_base, candidate)
+
+        backlog = load_backlog(self.repo, ref=mixed_base)
+        errors = validate_active_history(self.repo, backlog, mixed_base)
+        self.assertTrue(any("must change only" in error for error in errors))
+
+    def test_active_checkpoint_rejects_executable_task_file_mode(self) -> None:
+        git(self.repo, "reset", "--hard", self.plan_base)
+        task_path = write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="In Progress",
+            modified_files=("packages/example",),
+            plan="Implement and test.",
+            notes=active_notes(),
+        )
+        task_path.chmod(0o755)
+        executable_base = commit_all(self.repo, "chore: activate executable task file")
+        self.active_base = executable_base
+        candidate = self.candidate("packages/example/new.txt")
+        with self.assertRaisesRegex(BacklogError, "Git mode 100644"):
+            verify(self.repo, "BGOW-001.01", executable_base, candidate)
+
+    def test_active_checkpoint_cannot_rewrite_the_reviewed_planning_contract(self) -> None:
+        cases = (
+            ("widen scope", ("packages/example", "services/example"), None),
+            (
+                "change references",
+                ("packages/example",),
+                ("references: [docs/requirements/wallet.md]", "references: [baseline/README.md]"),
+            ),
+            (
+                "change blocking decisions",
+                ("packages/example",),
+                ("Blocking decisions: none", "Blocking decisions: Q-01"),
+            ),
+            (
+                "weaken acceptance text",
+                ("packages/example",),
+                ("#1 Observable result", "#1 Smaller result"),
+            ),
+            (
+                "change implementation plan",
+                ("packages/example",),
+                ("Implement and test.", "Implement a different contract."),
+            ),
+        )
+        for label, scopes, replacement in cases:
+            with self.subTest(label=label):
+                git(self.repo, "reset", "--hard", self.plan_base)
+                task_path = write_task(
+                    self.repo,
+                    "BGOW-001.01",
+                    status="In Progress",
+                    modified_files=scopes,
+                    plan="Implement and test.",
+                    notes=active_notes(),
+                )
+                if replacement is not None:
+                    old, new = replacement
+                    task_path.write_text(
+                        task_path.read_text(encoding="utf-8").replace(old, new),
+                        encoding="utf-8",
+                    )
+                rewritten_base = commit_all(
+                    self.repo, f"chore: activate task and {label}"
+                )
+                self.active_base = rewritten_base
+                candidate = self.candidate("packages/example/rewrite.txt")
+                with self.assertRaisesRegex(BacklogError, "immutable planning"):
+                    verify(
+                        self.repo,
+                        "BGOW-001.01",
+                        rewritten_base,
+                        candidate,
+                    )
+
+    def test_rejects_merge_active_checkpoint_in_verify_and_recovery(self) -> None:
+        git(self.repo, "reset", "--hard", self.plan_base)
+        campaign_branch = git(self.repo, "branch", "--show-current")
+        git(self.repo, "checkout", "-b", "checkpoint-side", self.plan_base)
+        (self.repo / "side.txt").write_text("side\n", encoding="utf-8")
+        commit_all(self.repo, "test: side parent")
+        git(self.repo, "checkout", campaign_branch)
+        git(self.repo, "merge", "--no-ff", "--no-commit", "checkpoint-side")
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="In Progress",
+            modified_files=("packages/example",),
+            plan="Implement and test.",
+            notes=active_notes(),
+        )
+        merge_base = commit_all(self.repo, "chore: merge active checkpoint")
+        self.active_base = merge_base
+        candidate = self.candidate("packages/example/new.txt")
+        with self.assertRaisesRegex(BacklogError, "one non-merge commit"):
+            verify(self.repo, "BGOW-001.01", merge_base, candidate)
+
+        backlog = load_backlog(self.repo, ref=merge_base)
+        errors = validate_active_history(self.repo, backlog, merge_base)
+        self.assertTrue(any("one non-merge commit" in error for error in errors))
+
+    def test_attempts_start_at_one_and_advance_exactly_once(self) -> None:
+        git(self.repo, "reset", "--hard", self.base)
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="Rework",
+            modified_files=("packages/example",),
+            plan="Implement and test.",
+            notes=active_notes(attempt=2, branch="worker/BGOW-001.01/attempt-2"),
+        )
+        second_base = commit_all(self.repo, "chore: activate attempt 2")
+        self.active_base = second_base
+        candidate = self.candidate("packages/example/second.txt")
+        self.assertEqual(
+            verify(self.repo, "BGOW-001.01", second_base, candidate)["attempt"],
+            2,
+        )
+
+        git(self.repo, "reset", "--hard", self.base)
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="Rework",
+            modified_files=("packages/example",),
+            plan="Implement and test.",
+            notes=active_notes(attempt=3, branch="worker/BGOW-001.01/attempt-3"),
+        )
+        skipped_base = commit_all(self.repo, "chore: skip attempt 2")
+        self.active_base = skipped_base
+        skipped_candidate = self.candidate("packages/example/skipped.txt")
+        with self.assertRaisesRegex(BacklogError, "attempt must be exactly 2"):
+            verify(self.repo, "BGOW-001.01", skipped_base, skipped_candidate)
+
+        git(self.repo, "reset", "--hard", self.plan_base)
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="In Progress",
+            modified_files=("packages/example",),
+            plan="Implement and test.",
+            notes=active_notes(attempt=2, branch="worker/BGOW-001.01/attempt-2"),
+        )
+        bad_first_base = commit_all(self.repo, "chore: start at attempt 2")
+        self.active_base = bad_first_base
+        bad_first_candidate = self.candidate("packages/example/bad-first.txt")
+        with self.assertRaisesRegex(BacklogError, "attempt must be exactly 1"):
+            verify(self.repo, "BGOW-001.01", bad_first_base, bad_first_candidate)
+
+    def test_rejects_candidate_with_unresolved_declared_decision_at_base(self) -> None:
+        git(self.repo, "reset", "--hard", self.plan_base)
+        register = self.repo / "docs/governance/decision-register.md"
+        register.write_text(
+            register.read_text(encoding="utf-8").replace(
+                "- **Статус:** DECIDED\n"
+                "- **Отговорник:** Test owner\n"
+                "- **Decision record:** DEC-001",
+                "- **Статус:** OPEN\n"
+                "- **Отговорник:** UNASSIGNED\n"
+                "- **Decision record:** —",
+            ),
+            encoding="utf-8",
+        )
+        decision_plan = commit_all(self.repo, "docs: open fixture decision")
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="In Progress",
+            modified_files=("packages/example",),
+            plan="Implement after the decision.",
+            notes=active_notes(),
+        )
+        task_path = self.repo / "backlog/tasks/bgow-001.01 - task.md"
+        task_path.write_text(
+            task_path.read_text(encoding="utf-8").replace(
+                "Blocking decisions: none", "Blocking decisions: Q-01"
+            ),
+            encoding="utf-8",
+        )
+        blocked_base = commit_all(self.repo, "chore: activate blocked task")
+        self.assertNotEqual(decision_plan, blocked_base)
+        self.active_base = blocked_base
+        candidate = self.candidate("packages/example/blocked.txt")
+        with self.assertRaisesRegex(BacklogError, "unresolved declared decisions"):
+            verify(self.repo, "BGOW-001.01", blocked_base, candidate)
 
     def test_rejects_empty_or_non_descendant_candidate(self) -> None:
         with self.assertRaisesRegex(BacklogError, "no changes"):
@@ -257,6 +638,7 @@ class CandidateVerificationTests(unittest.TestCase):
             modified_files=("packages/example",),
             checked=True,
             plan="Implement and test.",
+            notes=active_notes(),
             summary=done_summary(candidate, assigned_base=self.base),
         )
         done_head = commit_all(self.repo, "chore: record reviewed task completion")
@@ -274,6 +656,7 @@ class CandidateVerificationTests(unittest.TestCase):
             modified_files=("packages/example",),
             checked=True,
             plan="Implement and test.",
+            notes=active_notes(),
             summary=done_summary(candidate, assigned_base=self.base),
         )
         (self.repo / "unreviewed.txt").write_text("side change\n", encoding="utf-8")
@@ -281,6 +664,53 @@ class CandidateVerificationTests(unittest.TestCase):
         ledger = load_backlog(self.repo, ref=done_head)
         errors = validate_done_history(self.repo, ledger, done_head)
         self.assertTrue(any("must change only the task file" in error for error in errors))
+
+    def test_done_checkpoint_cannot_rewrite_the_reviewed_planning_contract(self) -> None:
+        candidate = self.candidate("packages/example/new.txt")
+        verify(self.repo, "BGOW-001.01", self.base, candidate)
+        git(self.repo, "merge", "--ff-only", candidate)
+        task_path = write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="Done",
+            modified_files=("packages/example", "services/example"),
+            checked=True,
+            plan="Implement and test.",
+            notes=active_notes(),
+            summary=done_summary(candidate, assigned_base=self.base),
+        )
+        task_path.write_text(
+            task_path.read_text(encoding="utf-8").replace(
+                "#1 Observable result", "#1 Reduced result"
+            ),
+            encoding="utf-8",
+        )
+        done_head = commit_all(self.repo, "chore: rewrite contract while marking Done")
+        ledger = load_backlog(self.repo, ref=done_head)
+        errors = validate_done_history(self.repo, ledger, done_head)
+        self.assertTrue(
+            any("rewrites the reviewed planning contract" in error for error in errors)
+        )
+
+    def test_done_checkpoint_rejects_executable_task_file_mode(self) -> None:
+        candidate = self.candidate("packages/example/new.txt")
+        verify(self.repo, "BGOW-001.01", self.base, candidate)
+        git(self.repo, "merge", "--ff-only", candidate)
+        task_path = write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="Done",
+            modified_files=("packages/example",),
+            checked=True,
+            plan="Implement and test.",
+            notes=active_notes(),
+            summary=done_summary(candidate, assigned_base=self.base),
+        )
+        task_path.chmod(0o755)
+        done_head = commit_all(self.repo, "chore: mark executable task Done")
+        ledger = load_backlog(self.repo, ref=done_head)
+        errors = validate_done_history(self.repo, ledger, done_head)
+        self.assertTrue(any("Git mode 100644" in error for error in errors))
 
 
 if __name__ == "__main__":

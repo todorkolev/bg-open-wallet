@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from git_safe import GitError, git_bytes
+
 
 QUESTION_ID_RE = re.compile(r"^Q-[0-9]{2}$")
 BLOCKING_LINE_RE = re.compile(r"^Blocking decisions:\s*(.+?)\s*$", re.MULTILINE)
@@ -41,11 +43,19 @@ class Decision:
         return self.status == "SUPERSEDED" or bool(self.record and self.record != "—")
 
 
-def load_decisions(repo: Path | str) -> dict[str, Decision]:
-    path = Path(repo).resolve() / "docs/governance/decision-register.md"
+def load_decisions(
+    repo: Path | str, *, ref: str | None = None
+) -> dict[str, Decision]:
+    root = Path(repo).resolve()
+    path = root / "docs/governance/decision-register.md"
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as exc:
+        if ref is None:
+            text = path.read_text(encoding="utf-8")
+        else:
+            text = git_bytes(
+                root, "show", f"{ref}:docs/governance/decision-register.md"
+            ).decode("utf-8")
+    except (GitError, OSError, UnicodeError) as exc:
         raise DecisionError(f"cannot read decision register: {exc}") from exc
     matches = list(re.finditer(r"^##\s+(Q-\d{2})\b", text, re.MULTILINE))
     decisions: dict[str, Decision] = {}
@@ -119,6 +129,9 @@ def runnable_task_ids(backlog: object, decisions: dict[str, Decision]) -> list[s
     """Return To Do tasks whose dependencies and declared decisions are closed."""
 
     tasks = getattr(backlog, "tasks")
+    campaigns = [task for task in tasks.values() if task.is_campaign]
+    if len(campaigns) == 1 and task_blocking_decisions(campaigns[0], decisions):
+        return []
     runnable: list[str] = []
     for task in tasks.values():
         if task.is_campaign or task.status != "To Do":

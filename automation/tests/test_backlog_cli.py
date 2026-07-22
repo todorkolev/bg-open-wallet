@@ -11,7 +11,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "automation"))
 
 from backlog_state import BacklogError, load_backlog  # noqa: E402
-from support import CONFIG, init_repo  # noqa: E402
+from support import CONFIG, active_notes, commit_all, done_summary, init_repo  # noqa: E402
+from validate import validate_done_history  # noqa: E402
+from verify_candidate import validate_active_checkpoint, verify  # noqa: E402
 
 
 class BacklogCliSmokeTests(unittest.TestCase):
@@ -44,20 +46,30 @@ class BacklogCliSmokeTests(unittest.TestCase):
                 repo,
                 "task", "create", "Foundation",
                 "--parent", "BGOW-001", "--milestone", "Full implementation",
-                "--ac", "Foundation works", "--modified-file", "packages/contracts/",
+                "--labels", "foundation",
+                "--description", (
+                    "Work package: WP-00\n"
+                    "Foundation gate: G1\n"
+                    "Blocking decisions: none"
+                ),
+                "--ac", "Foundation works", "--ref", "docs/requirements/wallet.md",
+                "--modified-file", "packages/contracts",
                 "--plain",
             )
             self.run_cli(
                 repo,
                 "task", "create", "Dependent work",
                 "--parent", "BGOW-001", "--milestone", "Full implementation",
-                "--ac", "Dependent work succeeds", "--modified-file", "packages/testkit/",
+                "--description", "Work package: WP-10\nBlocking decisions: none",
+                "--ac", "Dependent work succeeds", "--ref", "docs/requirements/wallet.md",
+                "--modified-file", "packages/testkit",
                 "--plain",
             )
             self.run_cli(
                 repo,
                 "task", "edit", "BGOW-001.02",
-                "--depends-on", "BGOW-001.01", "--plain",
+                "--depends-on", "BGOW-001.01", "--plan", "Implement dependent work",
+                "--plain",
             )
             self.run_cli(
                 repo,
@@ -97,6 +109,132 @@ class BacklogCliSmokeTests(unittest.TestCase):
             self.run_cli(repo, "task", "archive", "BGOW-001.01")
             with self.assertRaisesRegex(BacklogError, "must remain under backlog/tasks"):
                 load_backlog(repo)
+
+    def test_public_cli_preserves_contract_across_active_candidate_and_done(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            init_repo(repo)
+            (repo / "docs/governance").mkdir(parents=True)
+            (repo / "docs/governance/decision-register.md").write_text(
+                "## Q-01 — Fixture\n\n"
+                "- **Приоритет:** P0\n"
+                "- **Статус:** DECIDED\n"
+                "- **Отговорник:** Test owner\n"
+                "- **Decision record:** DEC-001\n",
+                encoding="utf-8",
+            )
+            self.run_cli(repo, "milestone", "add", "Full implementation")
+            self.run_cli(
+                repo,
+                "task",
+                "create",
+                "Campaign",
+                "--labels",
+                "campaign",
+                "--milestone",
+                "Full implementation",
+                "--ac",
+                "Complete all work",
+                "--plain",
+            )
+            self.run_cli(
+                repo,
+                "task",
+                "edit",
+                "BGOW-001",
+                "--plan",
+                "Complete the exact reviewed campaign.",
+                "--plain",
+            )
+            self.run_cli(
+                repo,
+                "task",
+                "create",
+                "CLI transition fixture",
+                "--parent",
+                "BGOW-001",
+                "--milestone",
+                "Full implementation",
+                "--description",
+                "Work package: WP-10\nBlocking decisions: none",
+                "--ac",
+                "Candidate is reviewed",
+                "--ref",
+                "docs/requirements/wallet.md",
+                "--modified-file",
+                "packages/example",
+                "--plain",
+            )
+            self.run_cli(
+                repo,
+                "task",
+                "edit",
+                "BGOW-001.01",
+                "--plan",
+                "Implement and test the exact reviewed scope.",
+                "--plain",
+            )
+            commit_all(repo, "chore: review exact CLI plan")
+
+            notes = active_notes()
+            self.run_cli(
+                repo,
+                "task",
+                "edit",
+                "BGOW-001.01",
+                "--status",
+                "In Progress",
+                "--assignee",
+                "@manager",
+                "--notes",
+                notes,
+                "--plain",
+            )
+            checkpoint = commit_all(repo, "chore: activate CLI task")
+            active = load_backlog(repo, ref=checkpoint).tasks["BGOW-001.01"]
+            validate_active_checkpoint(
+                repo,
+                checkpoint,
+                active.id,
+                active.path,
+                1,
+            )
+
+            target = repo / "packages/example/result.txt"
+            target.parent.mkdir(parents=True)
+            target.write_text("candidate\n", encoding="utf-8")
+            candidate = commit_all(repo, "feat: create CLI candidate")
+            verify(
+                repo,
+                "BGOW-001.01",
+                checkpoint,
+                candidate,
+                require_current_head=False,
+            )
+
+            summary = done_summary(candidate, assigned_base=checkpoint)
+            self.run_cli(
+                repo,
+                "task",
+                "edit",
+                "BGOW-001.01",
+                "--status",
+                "Done",
+                "--check-ac",
+                "1",
+                "--check-dod",
+                "1",
+                "--check-dod",
+                "2",
+                "--check-dod",
+                "3",
+                "--final-summary",
+                summary,
+                "--plain",
+            )
+            done_commit = commit_all(repo, "chore: record CLI task completion")
+            ledger = load_backlog(repo, ref=done_commit)
+            self.assertEqual(validate_done_history(repo, ledger, done_commit), [])
 
     def test_real_cli_config_drift_cannot_create_a_second_ledger(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

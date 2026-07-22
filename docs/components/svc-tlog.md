@@ -26,6 +26,15 @@ PID and QES types are separate disabled-by-default `CAP-050` branches.
   exact artefact hash permits success. A configured schema does not enable an
   identity-adjacent event type.
 
+For every release sequence, `SVC-TLOG` produces two distinct signatures in one
+authorization boundary: ES256 `transparency-log-signer` signs the project
+checkpoint-binding JWS, while distinct P-256
+`transparency-log-c2sp-note-signer` signs the exact C2SP signed-note type
+`0x02`. The latter's key name, four-byte C2SP key ID and exact current version
+come from the accepted trust projection at project-JWS `integrated_at`.
+Applications never access PKCS#11; the typed `OPS-KEYS` broker alone signs both
+artefacts with separate logical keys/private objects.
+
 ```mermaid
 flowchart LR
     Producers["Core release controller / conditional identity producers"] -->|CTR-013| TLOG[SVC-TLOG]
@@ -49,7 +58,7 @@ flowchart LR
 | `ELM-SVC-TLOG-001` | Commitment API | allowlist/schema/privacy/idempotency gate | public or protected write API |
 | `ELM-SVC-TLOG-002` | Append engine | immutable ordered leaves and Merkle state | append-only durable store |
 | `ELM-SVC-TLOG-003` | Finalization reconciler | request-to-exact-artefact state and crash recovery | durable transaction journal |
-| `ELM-SVC-TLOG-004` | Checkpoint/proof API | signed checkpoints, inclusion and consistency proofs | public read boundary |
+| `ELM-SVC-TLOG-004` | Checkpoint/proof API | project JWS, exact C2SP note, inclusion/consistency proofs and manifest-digest bundle input | public immutable read boundary |
 | `ELM-SVC-TLOG-005` | Security conflict handler | mismatch/split/finalization findings and evidence references | protected audit/evidence path |
 
 ## Interfaces and dependencies
@@ -77,9 +86,11 @@ stateDiagram-v2
 
 | Asset/state | Data class | Location | Retention reference | Protection/key owner |
 |---|---|---|---|---|
-| commitment leaf/request handle | D1–D3 minimised | append-only log | transparency policy `OPEN` | producer proof plus log integrity |
-| Merkle/checkpoint state | D1 | append-only store/public cache | permanent candidate `OPEN` | checkpoint key via `OPS-KEYS` |
-| finalization/conflict journal | D2–D3 | protected transaction/audit store | incident/audit policy | service/workload identity |
+| allowlisted release-manifest commitment leaf and public proof | D1 non-identity | append-only log/public cache | безсрочно по `DEC-014`; identity-adjacent event types are disabled and do not inherit this period | producer proof plus log integrity |
+| Merkle/checkpoint state, exact C2SP note and project binding JWS | D0–D1 non-identity | append-only store/public cache | безсрочно за public release-transparency record | distinct `transparency-log-signer` and `transparency-log-c2sp-note-signer` via typed `OPS-KEYS` broker |
+| manifest-sequence transparency bundle and bound trust-capsule digest | D0 non-identity | immutable content-addressed public store | byte-identical indefinitely with manifest/checkpoint/proof/cosignature history | release manifest digest plus exact capsule digest; capsule bytes are separately content-addressed |
+| request/finalization operational journal | D2 minimised, run-scoped | protected transaction journal | 30 дни | service/workload identity |
+| conflict/security journal | D2 minimised, run-scoped | protected security-audit store | 180 дни | service/workload identity |
 
 ## Security, privacy and failure handling
 
@@ -90,6 +101,19 @@ stateDiagram-v2
   or a reusable artefact hash cannot bypass that gate.
 - Prevent equivocation, rollback, duplicate leaf ambiguity, log-key compromise,
   split view and producer retry races.
+- Parse the exact C2SP checkpoint note: first line equals the run-scoped origin,
+  second is the project JWS canonical decimal tree size, decoded third is the
+  project JWS root hash, extension lines remain byte-covered, and exactly one
+  trusted log signature line has the expected key name/type-`0x02`/key ID/P-256
+  signature. Unknown/embedded witness signature lines reject.
+- Require `manifest.issued_at≤integrated_at≤manifest.expires_at`, with
+  `integrated_at` inside the current project and external key intervals and run
+  horizon. The exact note/proof digests, manifest digest and
+  `release_verification_trust_capsule_digest` are bound before any witness vote
+  can count. The bundle capsule digest must equal the field in the exact
+  recovered manifest and the SHA-256 of the separately recovered immutable
+  capsule bytes; missing/mismatched capsule binding blocks finalization and head
+  CAS.
 - Public transparency proves committed event data only; it does not prove
   lawfulness, identity-wide completeness or underlying business correctness.
 
@@ -97,7 +121,7 @@ stateDiagram-v2
 
 | Deployment unit | Exposure | Scale/HA | Health/SLO | Backup/upgrade |
 |---|---|---|---|---|
-| commitment API, append engine, reconciler and proof API | producer write/public proof read | append serialization with multi-zone durable replicas | append/finalization/checkpoint targets `OPEN` | append-only restore, signed checkpoints and key-rotation ceremony |
+| commitment API, append engine, reconciler and proof API | producer write/public proof read | append serialization plus separate project-JWS and external-C2SP log keys and three distinct witness domains | complete durable 2-of-3 bundle with exact manifest/capsule digest equality≤15 minutes after manifest issuance/before expiry; no current-head CAS or bypass before it | D0 manifest/checkpoint/proof/cosignature/bound-capsule history is indefinite; expired 30-day operational and 180-day security journals cannot be resurrected |
 
 ## Verification and traceability
 
@@ -110,9 +134,15 @@ follow `J-22` without changing transparency semantics.
 
 ## Decisions, risks and deviations
 
-- `OPEN`: linkability/DPIA classification, engine/profile, checkpoint cadence,
-  retention, witness quorum and production hosting.
+- `DEC-017` decides the active `CAP-052` profile: configurable M-of-N with exact
+  synthetic 2-of-3 quorum, three distinct key/tenant/process domains,
+  checkpoint cadence ≤15 minutes and no emergency bypass. `DEC-014` decides the
+  exact public/journal retention above.
+- `OPEN` only for promotion: concrete production engine/hosting, real witness
+  organisations, MoU/SLA/keys and demonstrable institutional independence.
+- Linkability/DPIA remains a gate only for the disabled identity-adjacent event
+  families; it does not block the non-identity `release` implementation.
 - The allowlisted event set cannot grow without privacy, contract and threat review.
-- `release` readiness remains gated by `SUP-001`/`ACC-014` and Q-17 evidence;
-  its enabled scope does not close those readiness gates or activate
-  `CAP-050`.
+- `release` readiness remains gated by `SUP-001`/`ACC-014` implementation/test
+  evidence for the already decided Q-17 policy; this is not an unresolved
+  design choice and does not activate `CAP-050`.

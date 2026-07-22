@@ -14,15 +14,17 @@ profile, but neither can redefine vendor hardware guarantees or certification.
 ## Contract boundary
 
 `CTR-043` registers the concrete `APP-AND`/`APP-IOS`↔OS/WSCA/WSCD and
-`APP-VERIFIER`↔reader-OS/secure-keystore boundary, but remains `BLOCKED`. The
-wallet branch waits for Q-04 and iOS-specific Q-23 platform/assurance choices;
-the verifier-reader branch waits for Q-10 RP certificate/key binding and a
-separately approved reader device/key profile. `CTR-001` and
-`CTR-025` carry bounded device evidence through project services but do not
-define or cross this external client-to-device API boundary. Until `CTR-043`
-pins operations, error states, API versions, roots/freshness and assurance
-evidence, production code must not infer permission to call an arbitrary
-platform API.
+`APP-VERIFIER`↔reader-OS/secure-keystore boundary. It is `PLANNED` for
+`SYNTHETIC_E2E_V1`: `DEC-004`/`DEC-023` fix Android 10/API 29+ and iOS 17+
+wallet boundaries, while `DEC-010`/`DEC-015` and the machine profile fix the
+manifest-bound synthetic LOW-risk reader/RP path. Active `CTR-001` carries
+bounded device evidence through `SVC-WP`; `CTR-025` is an immediate no-route and
+may carry such evidence only after a separate WUS promotion. Neither defines or
+crosses this external client-to-device API boundary. G1 must pin exact
+operations, error states, API versions, synthetic roots/freshness and portable
+tests before feature code. Real certified WSCA/WSCD/platform roots and reader
+hardware/key admission remain G5/G6 gates; no code may infer permission to call
+an arbitrary platform API.
 
 ## Onboarding
 

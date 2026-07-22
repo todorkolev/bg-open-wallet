@@ -4,6 +4,11 @@
 
 > **Status:** `DRAFT`
 
+> **Active profile:** `CTR-007` is executable-disabled. Only schema/models and
+> a negative no-route fixture exist; there is no adapter process/image,
+> endpoint, CA identity, credential, egress, cache, queue or state. The active
+> RP flow uses the separate access certificate and registry projection.
+
 ## Authority and ownership
 
 The optional national Provider of registration certificates owns signing keys,

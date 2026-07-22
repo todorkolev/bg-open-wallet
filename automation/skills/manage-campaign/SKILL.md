@@ -23,7 +23,10 @@ approval. Never delegate campaign ownership or create a supervisor service.
    requirements, record/report `BLOCKED`; never invent a value.
 3. Separately measure the intended Codex/Claude invocation, required product
    toolchains, credentials, disk/resources and external test systems. Record an
-   exact `BLOCKED` result when a required fact is unavailable; never turn a
+   unavailable fact as an exact task-local blocker and continue every eligible
+   independent task. Report campaign-level `BLOCKED` only when no meaningful
+   independent work remains. Promotion-only provider/CAB/real-data systems are
+   not required environment facts for `SYNTHETIC_E2E_V1`; never turn a
    repository check or synthetic test into environment qualification.
 4. With `automation/bin/backlog`, create one full-implementation milestone and
    one root task labelled `campaign`. Decompose every current file under
@@ -31,37 +34,73 @@ approval. Never delegate campaign ownership or create a supervisor service.
    unabridged IDs or closed ranges, current-document references, modified paths,
    acceptance criteria and Definition of Done. Include journeys, risks and
    constraints without dedicated IDs. Build/tooling foundation tasks are the
-   first dependency layer, not a separate bootstrap lifecycle.
+   first dependency layer, not a separate bootstrap lifecycle. Create exactly
+   one task labelled `foundation` with each Description marker `Foundation
+   gate: G1`, `Foundation gate: B10` and `Foundation gate: G2`. Make B10 depend
+   transitively on G1 and G2 on both. Label every task implementing
+   `WP-20`–`WP-99` as `feature` and make it depend transitively on G2; never
+   activate or complete a task whose dependency is unfinished. Put exactly one
+   `Work package: WP-##` line in every non-campaign Description. Map G1/G2 to
+   WP-00 and B10 to WP-10; make every additional WP-10 task depend on B10.
+   Add unique `Release gate: RC` (WP-99), `Evidence gate: INDEX` (WP-90) and
+   `Release gate: FINAL` (WP-99) Description markers. Every other non-campaign
+   task precedes RC; INDEX is manager-owned `controlled-change`, covers the
+   exact three unsigned-index/detached-signature/release-binding files and no
+   other path, and follows RC. FINAL follows INDEX, is also manager-owned
+   `controlled-change`, and may modify only
+   `docs/evidence/artifacts/synthetic-e2e-v1/final-review-request.json`. That
+   request binds the RC manifest/index/signature/release-binding digests and
+   exact specialist review scopes, but contains no verdict or future candidate
+   SHA. All implementation/integration/automation source tasks precede RC.
 5. Use only Backlog.md CLI-supported fields and sections. Put the outcome,
    controlled IDs and exact `Blocking decisions: none` or `Blocking decisions:
    Q-..` line in Description; use references, modified files, dependencies,
    acceptance criteria and DoD through their CLI flags. Use Plan for the
    implementation approach, Notes for attempt/branch/verification commands and
-   Final Summary for exact accepted evidence. Never use Backlog task `archive`
-   or `complete`.
-6. On every start or recovery, have a fresh planning reviewer compare the
+   Final Summary for exact accepted evidence. Every task's nonempty Plan is part
+   of reviewed `P`, not added or changed during dispatch. Every non-campaign
+   task has at least one local canonical `docs/`/`baseline/` reference and a
+   nonempty normalized candidate scope. Do not plan a scope forbidden to that
+   task mode: `.gitmodules`, `upstream/` and task-ledger paths are forbidden in
+   every mode; ordinary tasks also cannot scope canonical docs/baseline or
+   automation/agent/control paths; controlled scopes stay inside their exact
+   allowlist. Never use Backlog task `archive` or `complete`.
+6. Commit the complete draft plan and call that exact clean commit `P`. Run
+   `automation/bin/swarm validate` against committed `P`; historical candidate
+   replay and ledger checks require a clean worktree. On any mechanical finding,
+   edit the plan, commit a new `P` and repeat until validation is green.
+7. Against exact clean `P`, have a fresh planning reviewer compare the
    outstanding graph with every current `docs/` and `baseline/` file, including
    requirements, acceptance criteria, contracts, capabilities, components,
-   integrations, journeys, risks, work packages and gates. Add or repair tasks
-   for every residual. The deterministic ID/path coverage report is only a
-   smoke check, not proof of semantic coverage. Run
-   `automation/bin/swarm validate` and
-   `automation/bin/swarm preflight --phase dispatch`.
-7. Commit the complete plan before the first dispatch. Acquire the renewable
-   repository manager claim; renew/check it before every state mutation and
-   external agent effect. This is cooperative exclusion, not a fencing
-   transaction: a successful check does not make the later mutation atomic or
-   protect against a non-cooperating process.
+   integrations, journeys, risks, work packages and gates. The deterministic
+   ID/path coverage report is only a smoke check, not proof of semantic coverage.
+   On any finding, edit the plan, commit a new `P`, run clean validation and
+   repeat with a fresh reviewer. Do not dispatch unless the latest review returns `PASS`
+   explicitly bound to current `P`; do not edit the plan after that `PASS`.
+8. From the same clean reviewed `P`, run
+   `automation/bin/swarm preflight --phase dispatch`; this phase deliberately
+   reads the committed plan at `HEAD` and must be green before the first task is
+   activated. Only then acquire the renewable repository manager claim;
+   renew/check it before every state mutation and external agent effect. This is
+   cooperative exclusion, not a fencing transaction: a successful check does
+   not make the later mutation atomic or protect against a non-cooperating
+   process.
 
 ## Execute
 
 1. Reconcile the committed Backlog.md ledger and Git. This first lean runtime is
    strictly serial: select one unblocked `To Do` task whose dependencies are
    `Done`; never keep a second implementation task or candidate active.
-2. Through `automation/bin/backlog task edit`, record `In Progress`, the Plan,
-   monotonic attempt, worker branch and verification commands in Notes. Commit
-   this active-task checkpoint. Call the resulting commit `A` and only now read
-   its full SHA; `A` cannot self-reference itself inside the checkpoint.
+2. Through `automation/bin/backlog task edit`, record `In Progress`, assignee,
+   attempt `1` for first dispatch or exactly the previous durable attempt plus
+   one for every rework, worker branch and verification commands in Notes. Do
+   not add or edit Plan, Description/decisions, references, dependencies,
+   labels, modified paths or AC/DoD: they are the exact contract already
+   reviewed at `P`. Commit this active-task checkpoint as exactly one non-merge
+   commit that changes only the assigned `100644` task file. Call the resulting
+   commit `A` and only now read its full SHA; `A` cannot self-reference itself
+   inside the checkpoint. Candidate verification rejects a mixed-file, merge,
+   executable-mode or planning-contract-changing checkpoint before reviewing C.
 3. For an ordinary task, dispatch one native worker with `$implement-task` and
    give it the exact task at `A`, base `A` and allowed paths. For a task labelled
    `controlled-change`, the main manager creates `C` in an isolated worktree;
@@ -70,16 +109,29 @@ approval. Never delegate campaign ownership or create a supervisor service.
    Keep the campaign branch and `HEAD`
    exactly at `A`; do not mutate Backlog.md while implementation or review runs.
    A controlled candidate may never change `backlog/tasks/` or
-   `backlog/milestones/`.
+   `backlog/milestones/`. No candidate mode may change `.gitmodules` or anything
+   below `upstream/`.
 4. Run `automation/bin/swarm verify-candidate TASK --base A --candidate C`.
    Reject stale, non-descendant, protected-path or out-of-scope diffs, then
+   for the `Release gate: RC` task generate the external/content-addressed
+   distributables, SBOM, provenance and manifest with `source_commit=C`, capture
+   the post-manifest transparency/witness evidence, and keep all those bytes out
+   of tree `C`. The later INDEX candidate changes exactly its three declared
+   derived evidence files and only aggregates prior accepted results; it cannot
+   manufacture RC or its own missing `ACC-014` evidence. FINAL changes exactly
+   the derived `final-review-request.json`, never product/integration/automation
+   source. After that candidate exists, obtain fresh privacy, security and
+   technical verdicts bound to its exact SHA and the request digest; those
+   verdicts remain external task evidence and must precede FINAL Done. Then
    invoke a fresh `$review-task` context while campaign `HEAD` remains `A`.
    Do not set or commit Backlog status `Review` before integration. Reviewer
    `PASS` is a procedural, unauthenticated assessment bound to `C`, not mutation
    authority by itself.
-5. On `REWORK`, keep `C` unintegrated, preserve the attempt and findings in
-   Notes, move through `Rework`/`In Progress`, and commit a new checkpoint/base
-   for the next monotonic attempt. On `PASS`, rerun applicable checks, verify
+5. On `REWORK`, keep `C` unintegrated, preserve the reviewed contract and
+   replace Notes with the next monotonic attempt/branch/verification dispatch
+   data, then commit a new `Rework` checkpoint/base. A needed Plan/scope/AC
+   change requires a new `To Do` plan commit `P`, validation and fresh semantic
+   plan review before activation. On `PASS`, rerun applicable checks, verify
    campaign `HEAD` is still `A`, and fast-forward exactly `A` to `C`. If `HEAD`
    moved, reject `C` as stale and create/review a new attempt; do not silently
    rebase an already reviewed SHA.
@@ -87,14 +139,32 @@ approval. Never delegate campaign ownership or create a supervisor service.
    and DoD, set `Done`, and write exactly one each of `Attempt: N`, `Assigned
    base: A`, `Candidate commit: C`, `Reviewed candidate: C`, `Review verdict:
    PASS`, `Verification result: PASS` and `Integration commit: C` in Final
-   Summary. Commit that evidence-bearing state change as exactly one non-merge
-   commit directly on `C` which changes only the assigned task file. If a task
+   Summary. Preserve the exact reviewed metadata, Description, references,
+   dependencies, scope, Plan, AC/DoD text and Notes; only status, assignee,
+   benign Backlog timestamps, checkbox marks and Final Summary may change.
+   Commit that evidence-bearing state change as exactly one non-merge commit
+   directly on `C` which changes only the assigned `100644` task file. If a task
    is blocked, record it and continue other eligible work serially. Do not ask
    the user to make normal execution choices.
 
 Before dispatching any outstanding task, ensure its referenced docs still match
 the current campaign branch. If canonical docs changed, stop that dispatch,
-re-read the new files, update the remaining Backlog tasks and rerun coverage.
+re-read the new files and compute the affected tasks plus every transitive
+dependent. Reopen previously `Done` affected tasks in reverse topological order
+(outermost feature leaves first, unique G2/B10/G1 roots last) so no active/Done
+task ever depends on unfinished work. Use the existing unique foundation tasks;
+never create duplicate G1/B10/G2 gates. Move each old Final Summary into a
+clearly labelled immutable superseded-evidence note (old candidate/review/
+integration SHA and snapshot digest). Historical fields use non-active labels
+such as `Superseded attempt`, `Superseded base` and `Superseded candidate`, or a
+fenced archival block; they must not duplicate the parser's active `Attempt`,
+`Base`, `Candidate`, `Review` or `Integration` fields. The reopened task keeps
+exactly one current active value for each required field. Clear its current
+completion assertions and uncheck AC/DoD as appropriate, then return the task
+to `To Do`; historical content-addressed evidence remains immutable but is not
+current acceptance.
+Update the reopened/remaining plan, commit a new `P`, and repeat clean validate,
+fresh exact-`P` semantic review and dispatch preflight before any new task.
 Never retrieve or implement an older snapshot.
 
 ## Recover
@@ -103,8 +173,10 @@ On interruption, ignore prior chat/session/PID/worktree memory. Read the
 campaign branch, committed Backlog.md tasks and actual commits. After an expired
 lease, acquire a new lease; a cooperating old manager's next renew/check is
 rejected after ownership changes, but an earlier check is not a fence around a
-later mutation. Before any outstanding dispatch, repeat
-the full semantic planning review from **Start** step 6. For an `In Progress`
+later mutation. Before any outstanding dispatch, treat current clean `HEAD` as
+`P` and repeat the exact-commit fresh-review loop from **Start** step 7 plus the
+green dispatch preflight; if findings require a plan edit, commit a new `P`, run
+clean validation and review again. For an `In Progress`
 task, derive checkpoint `A` as the last commit at or before current `HEAD` that
 changed that exact task path; do not assume `HEAD == A`. If `HEAD == A`, a
 surviving candidate may still be unintegrated. If `HEAD` is candidate `C`, the
@@ -130,7 +202,8 @@ Only after zero residual tasks, checked AC/DoD, green full verification and an
 exact final-review `PASS` may the manager make one state-only commit that
 completes the campaign task, then run `automation/bin/swarm check-completion`.
 That commit may change only the campaign task; the reviewed implementation
-commit remains its parent. Report `COMPLETE` only when the check passes.
+commit remains its parent, and it must preserve the reviewed campaign planning
+contract just as a task `Done` checkpoint does. Report `COMPLETE` only when the check passes.
 Otherwise continue, or report exact `BLOCKED` when no independent work can
 progress. This is engineering completion, not regulatory approval,
 certification or production promotion.

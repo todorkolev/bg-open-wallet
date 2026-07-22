@@ -13,8 +13,12 @@ an authorised change requester.
 
 ## Contract boundary
 
-Only `SVC-CATALOG` ingests from or submits an approved change request to this
-external integration under `CTR-031`. `APP-AND`, `APP-IOS`, `SVC-PID`,
+Active `SYNTHETIC_E2E_V1` has no connection to this boundary. `CTR-031`
+rejects before call/state; the active unsigned local PID/RP manifest is an
+embedded release input, not a TS11 mirror. There is no catalogue process/image,
+source worker, endpoint, credential, egress, cache or state. Only after separate
+promotion may `SVC-CATALOG` ingest from or submit an approved change request to
+this external integration. Then `APP-AND`, `APP-IOS`, `SVC-PID`,
 `SVC-ATTEST`, `SVC-VERIFIER`, `SVC-RPREG`, `SVC-PREG`, `SVC-TRUST` and
 `SVC-VAL` consume its validated, versioned project projection; they do not call
 `EXT-TS11` directly.

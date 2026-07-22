@@ -1,11 +1,12 @@
 # Документация
 
-> **Статус:** работна GitHub-native wiki за full target architecture; pilot е
-> първият release profile
+> **Статус:** работна GitHub-native wiki за full target architecture;
+> `SYNTHETIC_E2E_V1` е разрешен за техническа имплементация, а official pilot/
+> production остава отделен promotion stage
 >
 > **Каноничен регистър на решенията:** [Решения и отворени въпроси](governance/decision-register.md)
 >
-> **Последно структуриране:** 20.07.2026 г.
+> **Последно структуриране:** 21.07.2026 г.
 
 Всяка страница има един ясно определен предмет. Няма паралелна монолитна
 спецификация: controlled requirement groups и бъдещите им child controls,
@@ -36,7 +37,7 @@ flowchart TD
     Architecture --> ComponentView["System, deployment, data and trust views"]
     Architecture --> CapMap["System and component capability crosswalk"]
     Architecture --> ReleaseProfiles["Target and pilot release profiles"]
-    Architecture --> TechStack["Canonical V1 UEP-only technology stack"]
+    Architecture --> TechStack["Canonical V1 synthetic-signing-only technology stack"]
     ComponentSpecs --> Dossiers["Component capabilities and elements"]
     Integrations --> External["External authority and provider boundaries"]
     Architecture --> Interfaces["Contracts и journeys"]
@@ -86,26 +87,27 @@ flowchart TD
 
 ### За имплементация
 
-1. [Пинован baseline и change control](../baseline/README.md)
-2. [Controlled requirements](requirements/README.md)
-3. [Архитектура](architecture/README.md)
-4. [System capabilities](architecture/capabilities.md)
-5. [System-to-component capability crosswalk](architecture/capability-crosswalk.md)
-6. [Release profiles](architecture/release-profiles.md)
-7. [Implementation technology stack](architecture/implementation-technology-stack.md)
-8. [QTSP target architecture](architecture/qtsp.md)
-9. [Component catalog](components/README.md)
-10. [Integration catalog](integrations/README.md)
-11. [Upstream reuse assessment](upstream/README.md#candidate-component-adoption-map)
-12. [Интерфейси и договори](architecture/interfaces.md)
-13. [Implementation work packages](delivery/work-packages.md)
-14. [Onboarding implementation plan](delivery/onboarding-implementation-plan.md)
-15. [QTSP implementation plan](delivery/qtsp-implementation-plan.md)
-16. [Agent delivery automation](../automation/README.md)
-17. [Acceptance criteria](requirements/acceptance-criteria.md)
-18. [Operations и resilience](delivery/operations.md)
-19. [Compliance и traceability](compliance/README.md)
-20. [Evidence workspace](evidence/README.md)
+1. [Exact synthetic implementation profile](../baseline/test-profiles/onboarding-synthetic-v1.yaml)
+2. [Пинован baseline и change control](../baseline/README.md)
+3. [Controlled requirements](requirements/README.md)
+4. [Архитектура](architecture/README.md)
+5. [System capabilities](architecture/capabilities.md)
+6. [System-to-component capability crosswalk](architecture/capability-crosswalk.md)
+7. [Release profiles](architecture/release-profiles.md)
+8. [Implementation technology stack](architecture/implementation-technology-stack.md)
+9. [QTSP target architecture](architecture/qtsp.md)
+10. [Component catalog](components/README.md)
+11. [Integration catalog](integrations/README.md)
+12. [Upstream reuse assessment](upstream/README.md#candidate-component-adoption-map)
+13. [Интерфейси и договори](architecture/interfaces.md)
+14. [Implementation work packages](delivery/work-packages.md)
+15. [Onboarding implementation plan](delivery/onboarding-implementation-plan.md)
+16. [QTSP implementation plan](delivery/qtsp-implementation-plan.md)
+17. [Agent delivery automation](../automation/README.md)
+18. [Acceptance criteria](requirements/acceptance-criteria.md)
+19. [Operations и resilience](delivery/operations.md)
+20. [Compliance и traceability](compliance/README.md)
+21. [Evidence workspace](evidence/README.md)
 
 ### За governance, legal и assurance review
 
@@ -133,7 +135,7 @@ flowchart TD
 | Protocol и internal service contracts | [Интерфейси и договори](architecture/interfaces.md) |
 | User journeys и lifecycle semantics | [Потоци и жизнени цикли](architecture/journeys.md) |
 | Synthetic onboarding, provider admission и promotion gates | [Onboarding implementation plan](delivery/onboarding-implementation-plan.md) |
-| УЕП/QES signing profile и authorization invariants | [QES и signing architecture](architecture/qes.md) |
+| Active synthetic signing, future device-AdES/QC и QES authorization invariants | [QES и signing architecture](architecture/qes.md) |
 | QTSP ownership, trust-service boundaries и target evolution | [QTSP architecture](architecture/qtsp.md) |
 | Data, privacy, threat model и security controls | [Сигурност и поверителност](architecture/security-and-privacy.md) |
 | Public commitments, log-gating и witnesses | [Transparency](architecture/transparency.md) |

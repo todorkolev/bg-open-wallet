@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import subprocess
 import tempfile
 import unittest
@@ -12,8 +13,27 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "automation"))
 
-from backlog_state import Backlog, BacklogError, Task, load_backlog  # noqa: E402
-from current_spec import coverage, inventory  # noqa: E402
+from backlog_state import (  # noqa: E402
+    FINAL_REVIEW_REQUEST_PATHS,
+    IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
+    Backlog,
+    BacklogError,
+    Task,
+    load_backlog,
+)
+from current_spec import (  # noqa: E402
+    CANONICAL_INPUT_SET_DOMAIN,
+    CANONICAL_INPUT_SET_VERSION,
+    DERIVED_OUTPUT_ROOTS,
+    _canonical_control_ids,
+    _control_refs,
+    _delivery_gate_ids,
+    _jcs_bytes,
+    canonical_snapshot_digest,
+    canonical_snapshot_descriptor,
+    coverage,
+    inventory,
+)
 
 
 class BacklogStateTests(unittest.TestCase):
@@ -141,6 +161,85 @@ class BacklogStateTests(unittest.TestCase):
         with self.assertRaisesRegex(BacklogError, "safe Git branch"):
             load_backlog(self.root)
 
+    def test_reviewed_plan_requires_executable_contract_fields(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        write_task(self.root, "BGOW-001.01", plan="")
+        with self.assertRaisesRegex(BacklogError, "requires an implementation plan"):
+            load_backlog(self.root)
+
+        write_task(self.root, "BGOW-001.01", modified_files=())
+        with self.assertRaisesRegex(BacklogError, "requires modified_files"):
+            load_backlog(self.root)
+
+        task_path = write_task(self.root, "BGOW-001.01")
+        task_path.write_text(
+            task_path.read_text(encoding="utf-8").replace(
+                "references: [docs/requirements/wallet.md]",
+                "references: [https://example.invalid/spec]",
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "local canonical docs/ or baseline"):
+            load_backlog(self.root)
+
+        write_task(self.root, "BGOW-001", campaign=True, plan="")
+        task_path = write_task(self.root, "BGOW-001.01")
+        with self.assertRaisesRegex(BacklogError, "requires an implementation plan"):
+            load_backlog(self.root)
+
+        campaign_path = write_task(self.root, "BGOW-001", campaign=True)
+        campaign_path.write_text(
+            campaign_path.read_text(encoding="utf-8").replace(
+                "Execute the exact reviewed task contract.", ""
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "requires an implementation plan"):
+            load_backlog(self.root)
+
+    def test_plan_rejects_intrinsically_unexecutable_or_unnormalized_scopes(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        cases = (
+            (False, ".gitmodules"),
+            (False, "upstream"),
+            (False, "docs"),
+            (False, "baseline"),
+            (False, "automation"),
+            (False, ".agents"),
+            (False, "backlog/tasks"),
+            (True, ".gitmodules"),
+            (True, "upstream"),
+            (True, "docs"),
+            (True, "baseline"),
+            (True, "backlog/tasks"),
+        )
+        for controlled, scope in cases:
+            with self.subTest(controlled=controlled, scope=scope):
+                write_task(
+                    self.root,
+                    "BGOW-001.01",
+                    controlled_change=controlled,
+                    modified_files=(scope,),
+                )
+                with self.assertRaisesRegex(BacklogError, "intrinsically unexecutable"):
+                    load_backlog(self.root)
+
+        for scope in (
+            ".",
+            "packages//example",
+            "packages/./example",
+            "packages/example/",
+            "packages/example//",
+        ):
+            with self.subTest(scope=scope):
+                write_task(
+                    self.root,
+                    "BGOW-001.01",
+                    modified_files=(scope,),
+                )
+                with self.assertRaisesRegex(BacklogError, "normalized project-relative"):
+                    load_backlog(self.root)
+
     def test_complete_done_evidence_is_accepted(self) -> None:
         write_task(self.root, "BGOW-001", campaign=True)
         candidate = "1" * 40
@@ -153,6 +252,39 @@ class BacklogStateTests(unittest.TestCase):
             summary=done_summary(candidate, assigned_base="0" * 40),
         )
         self.assertEqual(load_backlog(self.root).tasks["BGOW-001.01"].status, "Done")
+
+    def test_done_campaign_requires_every_non_campaign_task_to_be_done(self) -> None:
+        candidate = "1" * 40
+        campaign_summary = (
+            f"Reviewed commit: {candidate}\n"
+            "Specification review: PASS\n"
+            "Repository verification: PASS\n"
+            "Residual tasks: 0"
+        )
+        write_task(
+            self.root,
+            "BGOW-001",
+            campaign=True,
+            status="Done",
+            checked=True,
+            plan="Complete the campaign.",
+            summary=campaign_summary,
+        )
+        write_task(self.root, "BGOW-001.01")
+        with self.assertRaisesRegex(
+            BacklogError, "Done campaign has unfinished non-campaign tasks: BGOW-001.01"
+        ):
+            load_backlog(self.root)
+
+        write_task(
+            self.root,
+            "BGOW-001.01",
+            status="Done",
+            checked=True,
+            plan="Implement and test.",
+            summary=done_summary(candidate),
+        )
+        self.assertEqual(load_backlog(self.root).campaign.status, "Done")
 
     def test_contradictory_duplicate_evidence_is_rejected(self) -> None:
         write_task(self.root, "BGOW-001", campaign=True)
@@ -239,6 +371,386 @@ class BacklogStateTests(unittest.TestCase):
         with self.assertRaisesRegex(BacklogError, "only one active"):
             load_backlog(self.root)
 
+    def test_feature_plan_requires_transitive_g1_b10_g2_barrier(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        write_task(self.root, "BGOW-001.01", foundation_gate="G1")
+        write_task(
+            self.root,
+            "BGOW-001.02",
+            foundation_gate="B10",
+            dependencies=("BGOW-001.01",),
+        )
+        write_task(
+            self.root,
+            "BGOW-001.03",
+            foundation_gate="G2",
+            dependencies=("BGOW-001.02",),
+        )
+        feature = write_task(
+            self.root,
+            "BGOW-001.04",
+            dependencies=("BGOW-001.03",),
+            feature=True,
+        )
+        feature.write_text(
+            feature.read_text(encoding="utf-8").replace(
+                "Implement WAL-001 and ACC-001.",
+                "Implement WP-20, WAL-001 and ACC-001.",
+            ),
+            encoding="utf-8",
+        )
+        self.assertEqual(load_backlog(self.root).tasks["BGOW-001.04"].dependencies, (
+            "BGOW-001.03",
+        ))
+
+    def test_orphaned_g2_or_feature_task_is_rejected(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        write_task(self.root, "BGOW-001.01", foundation_gate="G1")
+        write_task(
+            self.root,
+            "BGOW-001.02",
+            foundation_gate="B10",
+            dependencies=("BGOW-001.01",),
+        )
+        write_task(
+            self.root,
+            "BGOW-001.03",
+            foundation_gate="G2",
+            dependencies=("BGOW-001.01",),
+        )
+        feature = write_task(self.root, "BGOW-001.04", feature=True)
+        feature.write_text(
+            feature.read_text(encoding="utf-8").replace(
+                "Implement WAL-001 and ACC-001.",
+                "Implement WP-40, WAL-001 and ACC-001.",
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "G2 Foundation gate task"):
+            load_backlog(self.root)
+
+        write_task(
+            self.root,
+            "BGOW-001.03",
+            foundation_gate="G2",
+            dependencies=("BGOW-001.02",),
+        )
+        with self.assertRaisesRegex(BacklogError, "feature tasks must depend"):
+            load_backlog(self.root)
+
+    def test_feature_plan_requires_unique_labelled_foundation_markers(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        feature = write_task(self.root, "BGOW-001.01", feature=True)
+        feature.write_text(
+            feature.read_text(encoding="utf-8").replace(
+                "Implement WAL-001 and ACC-001.",
+                "Implement WP-99, WAL-001 and ACC-001.",
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "exactly one G1, B10 and G2"):
+            load_backlog(self.root)
+
+        gate = write_task(self.root, "BGOW-001.02")
+        gate.write_text(
+            gate.read_text(encoding="utf-8").replace(
+                "Blocking decisions: none",
+                "Blocking decisions: none\n\nFoundation gate: G1",
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "foundation label"):
+            load_backlog(self.root)
+
+    def test_feature_work_package_requires_explicit_feature_label(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        task = write_task(self.root, "BGOW-001.01", work_package="WP-50")
+        task.write_text(
+            task.read_text(encoding="utf-8").replace(
+                "Implement WAL-001 and ACC-001.",
+                "Implement WP-50, WAL-001 and ACC-001.",
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "must have the feature label"):
+            load_backlog(self.root)
+
+    def test_work_package_marker_is_required_and_cannot_be_spoofed_by_label(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        task = write_task(self.root, "BGOW-001.01")
+        task.write_text(
+            task.read_text(encoding="utf-8").replace("Work package: WP-10\n", ""),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "exactly one Work package"):
+            load_backlog(self.root)
+
+        write_task(
+            self.root,
+            "BGOW-001.01",
+            feature=True,
+            work_package="WP-10",
+        )
+        with self.assertRaisesRegex(BacklogError, "feature-labelled task"):
+            load_backlog(self.root)
+
+    def test_post_b10_platform_task_requires_b10_dependency_in_feature_plan(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        write_task(self.root, "BGOW-001.01", foundation_gate="G1")
+        write_task(
+            self.root,
+            "BGOW-001.02",
+            foundation_gate="B10",
+            dependencies=("BGOW-001.01",),
+        )
+        write_task(
+            self.root,
+            "BGOW-001.03",
+            foundation_gate="G2",
+            dependencies=("BGOW-001.02",),
+        )
+        write_task(
+            self.root,
+            "BGOW-001.04",
+            feature=True,
+            work_package="WP-20",
+            dependencies=("BGOW-001.03",),
+        )
+        write_task(self.root, "BGOW-001.05", work_package="WP-10")
+        with self.assertRaisesRegex(BacklogError, "post-B10 WP-10 tasks"):
+            load_backlog(self.root)
+
+    def test_release_candidate_evidence_index_and_final_gate_order(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        write_task(self.root, "BGOW-001.01", foundation_gate="G1")
+        write_task(
+            self.root,
+            "BGOW-001.02",
+            foundation_gate="B10",
+            dependencies=("BGOW-001.01",),
+        )
+        write_task(
+            self.root,
+            "BGOW-001.03",
+            foundation_gate="G2",
+            dependencies=("BGOW-001.02",),
+        )
+        write_task(
+            self.root,
+            "BGOW-001.04",
+            feature=True,
+            work_package="WP-20",
+            dependencies=("BGOW-001.03",),
+        )
+        write_task(
+            self.root,
+            "BGOW-001.05",
+            feature=True,
+            work_package="WP-90",
+            dependencies=("BGOW-001.04",),
+        )
+        write_task(
+            self.root,
+            "BGOW-001.06",
+            feature=True,
+            work_package="WP-99",
+            dependencies=("BGOW-001.05",),
+        )
+        write_task(
+            self.root,
+            "BGOW-001.07",
+            feature=True,
+            work_package="WP-99",
+            release_gate="RC",
+            dependencies=("BGOW-001.06",),
+        )
+        write_task(
+            self.root,
+            "BGOW-001.08",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-90",
+            evidence_gate="INDEX",
+            dependencies=("BGOW-001.07",),
+            modified_files=IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
+        )
+        write_task(
+            self.root,
+            "BGOW-001.09",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-99",
+            release_gate="FINAL",
+            dependencies=("BGOW-001.08",),
+            modified_files=FINAL_REVIEW_REQUEST_PATHS,
+        )
+        self.assertEqual(load_backlog(self.root).tasks["BGOW-001.08"].dependencies, (
+            "BGOW-001.07",
+        ))
+
+        write_task(
+            self.root,
+            "BGOW-001.08",
+            feature=True,
+            work_package="WP-90",
+            evidence_gate="INDEX",
+            dependencies=("BGOW-001.07",),
+            modified_files=("docs/evidence/artifacts",),
+        )
+        with self.assertRaisesRegex(BacklogError, "intrinsically unexecutable"):
+            load_backlog(self.root)
+        write_task(
+            self.root,
+            "BGOW-001.08",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-90",
+            evidence_gate="INDEX",
+            dependencies=("BGOW-001.07",),
+            modified_files=("integration/control-plane",),
+        )
+        with self.assertRaisesRegex(BacklogError, "exact implementation evidence index"):
+            load_backlog(self.root)
+        write_task(
+            self.root,
+            "BGOW-001.08",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-90",
+            evidence_gate="INDEX",
+            dependencies=("BGOW-001.07",),
+            modified_files=(
+                "docs/evidence/artifacts/synthetic-e2e-v1/implementation-evidence-index.json",
+            ),
+        )
+        with self.assertRaisesRegex(BacklogError, "index.dsse.json"):
+            load_backlog(self.root)
+        write_task(
+            self.root,
+            "BGOW-001.08",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-90",
+            evidence_gate="INDEX",
+            dependencies=("BGOW-001.07",),
+            modified_files=IMPLEMENTATION_EVIDENCE_INDEX_PATHS + ("automation",),
+        )
+        with self.assertRaisesRegex(BacklogError, "must equal the three exact"):
+            load_backlog(self.root)
+        write_task(
+            self.root,
+            "BGOW-001.08",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-90",
+            evidence_gate="INDEX",
+            dependencies=("BGOW-001.07",),
+            modified_files=IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
+        )
+
+        write_task(
+            self.root,
+            "BGOW-001.09",
+            feature=True,
+            work_package="WP-99",
+            release_gate="FINAL",
+            dependencies=("BGOW-001.08",),
+            modified_files=FINAL_REVIEW_REQUEST_PATHS,
+        )
+        with self.assertRaisesRegex(BacklogError, "intrinsically unexecutable"):
+            load_backlog(self.root)
+        write_task(
+            self.root,
+            "BGOW-001.09",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-99",
+            release_gate="FINAL",
+            dependencies=("BGOW-001.08",),
+            modified_files=FINAL_REVIEW_REQUEST_PATHS + ("integration/release",),
+        )
+        with self.assertRaisesRegex(BacklogError, "exact post-RC final-review request"):
+            load_backlog(self.root)
+        write_task(
+            self.root,
+            "BGOW-001.09",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-99",
+            release_gate="FINAL",
+            dependencies=("BGOW-001.08",),
+            modified_files=FINAL_REVIEW_REQUEST_PATHS,
+        )
+
+        write_task(
+            self.root,
+            "BGOW-001.07",
+            feature=True,
+            work_package="WP-99",
+            release_gate="RC",
+            dependencies=("BGOW-001.04",),
+        )
+        with self.assertRaisesRegex(BacklogError, "every other pre-release"):
+            load_backlog(self.root)
+
+        write_task(
+            self.root,
+            "BGOW-001.07",
+            feature=True,
+            work_package="WP-99",
+            release_gate="RC",
+            dependencies=("BGOW-001.06",),
+        )
+        write_task(
+            self.root,
+            "BGOW-001.08",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-90",
+            evidence_gate="INDEX",
+            dependencies=("BGOW-001.06",),
+            modified_files=IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
+        )
+        with self.assertRaisesRegex(BacklogError, "INDEX must depend"):
+            load_backlog(self.root)
+
+        write_task(
+            self.root,
+            "BGOW-001.08",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-90",
+            evidence_gate="INDEX",
+            dependencies=("BGOW-001.07",),
+            modified_files=IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
+        )
+        write_task(
+            self.root,
+            "BGOW-001.09",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-99",
+            release_gate="FINAL",
+            dependencies=("BGOW-001.07",),
+            modified_files=FINAL_REVIEW_REQUEST_PATHS,
+        )
+        with self.assertRaisesRegex(BacklogError, "FINAL must depend"):
+            load_backlog(self.root)
+
+    def test_active_or_done_task_cannot_bypass_unfinished_dependencies(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        write_task(self.root, "BGOW-001.01")
+        write_task(
+            self.root,
+            "BGOW-001.02",
+            status="In Progress",
+            dependencies=("BGOW-001.01",),
+            plan="Implement only after the dependency.",
+            notes=active_notes(branch="worker/BGOW-001.02/attempt-1"),
+        )
+        with self.assertRaisesRegex(BacklogError, "unfinished dependencies"):
+            load_backlog(self.root)
+
     def test_duplicate_sections_are_rejected(self) -> None:
         path = write_task(self.root, "BGOW-001", campaign=True)
         path.write_text(
@@ -246,6 +758,17 @@ class BacklogStateTests(unittest.TestCase):
             encoding="utf-8",
         )
         with self.assertRaisesRegex(BacklogError, "duplicate section"):
+            load_backlog(self.root)
+
+    def test_task_body_preamble_is_rejected(self) -> None:
+        path = write_task(self.root, "BGOW-001", campaign=True)
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(
+                "---\n\n## Description", "---\n\nforged coverage text\n\n## Description"
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "before the first H2"):
             load_backlog(self.root)
 
     def test_tasks_require_exactly_one_existing_milestone(self) -> None:
@@ -280,6 +803,7 @@ class CurrentSpecTests(unittest.TestCase):
             set(spec.categories),
             {
                 "requirements",
+                "controls",
                 "acceptance",
                 "contracts",
                 "capabilities",
@@ -288,6 +812,7 @@ class CurrentSpecTests(unittest.TestCase):
                 "journeys",
                 "risks",
                 "work_packages",
+                "delivery_gates",
                 "canonical_files",
             },
         )
@@ -297,9 +822,26 @@ class CurrentSpecTests(unittest.TestCase):
             check=True,
             capture_output=True,
         ).stdout
+        tracked_paths = {
+            path.decode("utf-8") for path in tracked.split(b"\0") if path
+        }
+        derived = {
+            path
+            for path in tracked_paths
+            if any(
+                path == root or path.startswith(root + "/")
+                for root in DERIVED_OUTPUT_ROOTS
+            )
+        }
+        self.assertEqual(spec.categories["canonical_files"], frozenset(tracked_paths - derived))
+        self.assertEqual(spec.derived_outputs, frozenset(derived))
+        self.assertEqual(len(spec.categories["controls"]), 146)
         self.assertEqual(
-            spec.categories["canonical_files"],
-            frozenset(path.decode("utf-8") for path in tracked.split(b"\0") if path),
+            spec.categories["delivery_gates"],
+            frozenset(
+                {f"DOR-{number:03d}" for number in range(1, 13)}
+                | {f"DOD-{number:03d}" for number in range(1, 12)}
+            ),
         )
         for category, identifier in (
             ("requirements", "WAL-001"),
@@ -311,6 +853,216 @@ class CurrentSpecTests(unittest.TestCase):
             ("work_packages", "WP-00"),
         ):
             self.assertIn(identifier, spec.categories[category])
+
+    def test_canonical_digest_excludes_derived_outputs_but_detects_input_change(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(
+                ["git", "-C", str(root), "config", "user.name", "Test"], check=True
+            )
+            subprocess.run(
+                ["git", "-C", str(root), "config", "user.email", "test@example.invalid"],
+                check=True,
+            )
+            (root / "docs/requirements").mkdir(parents=True)
+            (root / "baseline").mkdir()
+            (root / "upstream/member-states").mkdir(parents=True)
+            (root / "docs/requirements/spec.md").write_text("one\n", encoding="utf-8")
+            (root / "baseline/versions.lock").write_text("one\n", encoding="utf-8")
+            (root / ".gitmodules").write_text("# synthetic fixture\n", encoding="utf-8")
+            (root / "upstream/README.md").write_text("owned\n", encoding="utf-8")
+            (root / "upstream/member-states/README.md").write_text(
+                "owned\n", encoding="utf-8"
+            )
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            subprocess.run(
+                ["git", "-C", str(root), "commit", "-q", "-m", "initial"], check=True
+            )
+            initial = canonical_snapshot_digest(root)
+
+            derived = root / "docs/evidence/artifacts/synthetic-e2e-v1/index.json"
+            derived.parent.mkdir(parents=True)
+            derived.write_text("{}\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            subprocess.run(
+                ["git", "-C", str(root), "commit", "-q", "-m", "derived"], check=True
+            )
+            self.assertEqual(canonical_snapshot_digest(root), initial)
+
+            (root / "docs/requirements/spec.md").write_text("two\n", encoding="utf-8")
+            self.assertEqual(canonical_snapshot_digest(root), initial)
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            staged = canonical_snapshot_digest(root)
+            self.assertNotEqual(staged, initial)
+            subprocess.run(
+                ["git", "-C", str(root), "commit", "-q", "-m", "canonical"], check=True
+            )
+            self.assertEqual(canonical_snapshot_digest(root), staged)
+
+    def test_canonical_descriptor_binds_gitmodules_modes_and_gitlink_oids(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "Test"], check=True)
+            subprocess.run(
+                ["git", "-C", str(root), "config", "user.email", "test@example.invalid"],
+                check=True,
+            )
+            (root / "docs").mkdir()
+            (root / "baseline").mkdir()
+            (root / "upstream/member-states").mkdir(parents=True)
+            (root / "docs/spec.md").write_text("spec\n", encoding="utf-8")
+            (root / "baseline/profile.md").write_text("profile\n", encoding="utf-8")
+            (root / ".gitmodules").write_text("# fixture\n", encoding="utf-8")
+            (root / "upstream/README.md").write_text("owned\n", encoding="utf-8")
+            (root / "upstream/member-states/README.md").write_text(
+                "owned\n", encoding="utf-8"
+            )
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            subprocess.run(
+                ["git", "-C", str(root), "commit", "-q", "-m", "initial"], check=True
+            )
+            source_commit = subprocess.run(
+                ["git", "-C", str(root), "rev-parse", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            ).stdout.strip()
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(root),
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    "160000",
+                    source_commit,
+                    "upstream/vendor",
+                ],
+                check=True,
+            )
+            descriptor = canonical_snapshot_descriptor(root)
+            self.assertEqual(descriptor["domain"], CANONICAL_INPUT_SET_DOMAIN)
+            records = descriptor["records"]
+            self.assertEqual(
+                [record["path"] for record in records],
+                sorted(record["path"] for record in records),
+            )
+            self.assertIn(
+                {
+                    "git_object_id": source_commit,
+                    "kind": "upstream_gitlink",
+                    "path": "upstream/vendor",
+                },
+                records,
+            )
+            before_mode = canonical_snapshot_digest(root)
+            subprocess.run(
+                ["git", "-C", str(root), "update-index", "--chmod=+x", ".gitmodules"],
+                check=True,
+            )
+            self.assertNotEqual(canonical_snapshot_digest(root), before_mode)
+
+    def test_canonical_descriptor_jcs_golden_vector(self) -> None:
+        descriptor = {
+            "domain": "BGOW_CANONICAL_INPUT_SET_V1",
+            "records": [
+                {
+                    "content_sha256": "00" * 32,
+                    "kind": "canonical_blob",
+                    "mode": "100644",
+                    "path": "docs/пример.md",
+                }
+            ],
+            "schema_version": "bgow-canonical-input-set-v1",
+        }
+        expected = (
+            '{"domain":"BGOW_CANONICAL_INPUT_SET_V1","records":['
+            '{"content_sha256":"0000000000000000000000000000000000000000000000000000000000000000",'
+            '"kind":"canonical_blob","mode":"100644","path":"docs/пример.md"}],'
+            '"schema_version":"bgow-canonical-input-set-v1"}'
+        ).encode("utf-8")
+        self.assertEqual(_jcs_bytes(descriptor), expected)
+        self.assertFalse(expected.startswith(b"\xef\xbb\xbf"))
+        self.assertFalse(expected.endswith(b"\n"))
+        self.assertEqual(
+            hashlib.sha256(expected).hexdigest(),
+            "7634e2d28924870dbe9f147dab78796003dfb18796ce9f5992b1c8fcf50e9470",
+        )
+        with self.assertRaisesRegex(ValueError, "only string, list and object"):
+            _jcs_bytes({"schema_version": 1.0})
+
+    def test_canonical_descriptor_rejects_unexpected_upstream_regular_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            (root / "docs").mkdir()
+            (root / "baseline").mkdir()
+            (root / "upstream/member-states").mkdir(parents=True)
+            (root / "docs/spec.md").write_text("spec\n", encoding="utf-8")
+            (root / "baseline/spec.md").write_text("baseline\n", encoding="utf-8")
+            (root / ".gitmodules").write_text("# fixture\n", encoding="utf-8")
+            (root / "upstream/README.md").write_text("owned\n", encoding="utf-8")
+            (root / "upstream/member-states/README.md").write_text(
+                "owned\n", encoding="utf-8"
+            )
+            (root / "upstream/unexpected.txt").write_text("unexpected\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            with self.assertRaisesRegex(ValueError, "non-gitlink under upstream"):
+                canonical_snapshot_digest(root)
+            with self.assertRaisesRegex(ValueError, "non-gitlink under upstream"):
+                coverage(root, Backlog(config={}, tasks={}))
+
+    def test_atomic_control_ranges_and_dynamic_registries_fail_closed(self) -> None:
+        self.assertEqual(
+            _control_refs(
+                "WAL-005-C01–C03 and SRV-010-C01-SRV-010-C03"
+            ),
+            {
+                "WAL-005-C01",
+                "WAL-005-C02",
+                "WAL-005-C03",
+                "SRV-010-C01",
+                "SRV-010-C02",
+                "SRV-010-C03",
+            },
+        )
+        with self.assertRaisesRegex(ValueError, "crosses parents"):
+            _control_refs("WAL-005-C01–SRV-010-C03")
+        with self.assertRaisesRegex(ValueError, "reversed"):
+            _control_refs("WAL-005-C03–C01")
+
+        trace = "control_id\nWAL-001-C01\nWAL-001-C02\n"
+        self.assertEqual(
+            _canonical_control_ids("WAL-001-C01 WAL-001-C02", trace),
+            frozenset({"WAL-001-C01", "WAL-001-C02"}),
+        )
+        extended_trace = trace + "WAL-001-C03\n"
+        self.assertIn(
+            "WAL-001-C03",
+            _canonical_control_ids(
+                "WAL-001-C01 WAL-001-C02 WAL-001-C03", extended_trace
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "control mismatch"):
+            _canonical_control_ids("WAL-001-C01 WAL-001-C02", trace + "WAL-001-C03\n")
+
+        gates = (
+            '| <a id="dor-001"></a>`DOR-001` | ready |\n'
+            '| <a id="dod-001"></a>`DOD-001` | done |\n'
+        )
+        self.assertEqual(
+            _delivery_gate_ids(gates), frozenset({"DOR-001", "DOD-001"})
+        )
+        self.assertIn(
+            "DOR-002",
+            _delivery_gate_ids(
+                gates + '| <a id="dor-002"></a>`DOR-002` | next |\n'
+            ),
+        )
 
     def test_coverage_requires_every_current_identifier(self) -> None:
         spec = inventory(ROOT)
@@ -330,50 +1082,140 @@ class CurrentSpecTests(unittest.TestCase):
             body="",
             sections={},
         )
-        task = Task(
-            path="backlog/tasks/bgow-002 - work.md",
-            metadata={
-                "id": "BGOW-002",
-                "title": "Work",
-                "status": "To Do",
-                "labels": [],
-                "dependencies": [],
-                "references": references,
-            },
-            body=all_ids,
-            sections={},
-        )
-        report = coverage(ROOT, Backlog(config={}, tasks={campaign.id: campaign, task.id: task}))
-        self.assertTrue(report["complete"])
+        work_packages = sorted(spec.categories["work_packages"])
 
-        fenced_only = Task(task.path, task.metadata, f"```text\n{all_ids}\n```", {})
+        def tasks_with_body(body: str, task_references: list[str]) -> list[Task]:
+            return [
+                Task(
+                    path=f"backlog/tasks/bgow-001.{index:02d} - work.md",
+                    metadata={
+                        "id": f"BGOW-001.{index:02d}",
+                        "title": "Work",
+                        "status": "To Do",
+                        "labels": [],
+                        "dependencies": [],
+                        "references": task_references if index == 1 else [],
+                    },
+                    body=body if index == 1 else "",
+                    sections={"description": f"Work package: {work_package}"},
+                )
+                for index, work_package in enumerate(work_packages, 1)
+            ]
+
+        tasks = tasks_with_body(all_ids, references)
+        ledger = {campaign.id: campaign, **{item.id: item for item in tasks}}
+        report = coverage(ROOT, Backlog(config={}, tasks=ledger))
+        self.assertTrue(report["complete"])
+        descriptor = canonical_snapshot_descriptor(ROOT)
+        self.assertEqual(
+            report["canonical_input_set_version"], CANONICAL_INPUT_SET_VERSION
+        )
+        self.assertEqual(
+            report["canonical_input_set_digest"], canonical_snapshot_digest(ROOT)
+        )
+        self.assertEqual(
+            report["canonical_input_record_count"], len(descriptor["records"])
+        )
+
+        fenced_tasks = tasks_with_body(f"```text\n{all_ids}\n```", references)
         report = coverage(
             ROOT,
-            Backlog(config={}, tasks={campaign.id: campaign, task.id: fenced_only}),
+            Backlog(
+                config={},
+                tasks={campaign.id: campaign, **{item.id: item for item in fenced_tasks}},
+            ),
         )
         self.assertFalse(report["complete"])
         self.assertGreater(report["missing_count"], 200)
 
-        missing_task = Task(task.path, task.metadata, "WAL-001", {})
+        missing_tasks = tasks_with_body("WAL-001", references)
         report = coverage(
             ROOT,
-            Backlog(config={}, tasks={campaign.id: campaign, task.id: missing_task}),
+            Backlog(
+                config={},
+                tasks={campaign.id: campaign, **{item.id: item for item in missing_tasks}},
+            ),
         )
         self.assertFalse(report["complete"])
         self.assertGreater(report["missing_count"], 200)
         self.assertTrue(report["mechanical_smoke_only"])
 
-        missing_reference = Task(
-            task.path,
-            {**task.metadata, "references": references[1:]},
-            all_ids,
-            {},
+        coarse_only = "\n".join(
+            sorted(
+                spec.identifiers
+                - spec.categories["controls"]
+                - spec.categories["delivery_gates"]
+            )
         )
+        coarse_tasks = tasks_with_body(coarse_only, references)
         report = coverage(
             ROOT,
-            Backlog(config={}, tasks={campaign.id: campaign, task.id: missing_reference}),
+            Backlog(
+                config={},
+                tasks={campaign.id: campaign, **{item.id: item for item in coarse_tasks}},
+            ),
+        )
+        self.assertEqual(
+            set(report["missing_by_category"]["controls"]),
+            set(spec.categories["controls"]),
+        )
+        self.assertEqual(
+            set(report["missing_by_category"]["delivery_gates"]),
+            set(spec.categories["delivery_gates"]),
+        )
+
+        ranged_gate_body = (
+            coarse_only
+            + "\n"
+            + "\n".join(sorted(spec.categories["controls"]))
+            + "\nDOR-001–DOR-012\nDOD-001–DOD-011"
+        )
+        ranged_gate_tasks = tasks_with_body(ranged_gate_body, references)
+        report = coverage(
+            ROOT,
+            Backlog(
+                config={},
+                tasks={
+                    campaign.id: campaign,
+                    **{item.id: item for item in ranged_gate_tasks},
+                },
+            ),
+        )
+        self.assertTrue(report["complete"])
+
+        missing_reference_tasks = tasks_with_body(all_ids, references[1:])
+        report = coverage(
+            ROOT,
+            Backlog(
+                config={},
+                tasks={
+                    campaign.id: campaign,
+                    **{item.id: item for item in missing_reference_tasks},
+                },
+            ),
         )
         self.assertIn(references[0].split("#", 1)[0], report["missing_by_category"]["canonical_files"])
+
+        spoofed = tasks_with_body(all_ids, references)
+        spoofed = [
+            Task(
+                item.path,
+                item.metadata,
+                item.body + "\nWP-99" if index == 0 else item.body,
+                {"description": "Work package: WP-10"}
+                if item.section("Description") == "Work package: WP-99"
+                else item.sections,
+            )
+            for index, item in enumerate(spoofed)
+        ]
+        report = coverage(
+            ROOT,
+            Backlog(
+                config={},
+                tasks={campaign.id: campaign, **{item.id: item for item in spoofed}},
+            ),
+        )
+        self.assertIn("WP-99", report["missing_by_category"]["work_packages"])
 
 
 if __name__ == "__main__":

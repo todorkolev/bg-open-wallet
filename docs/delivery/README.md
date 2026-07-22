@@ -11,11 +11,11 @@ flowchart LR
     Shells --> Slice[Integrated PID + presentation slice]
     Lifecycle --> Slice
     Slice --> Trust[RP + trust/status + recovery]
-    Trust --> Validation[Validation + selected QES profile + evidence]
+    Trust --> Validation[Typed validation + device-held signing + evidence]
     Validation --> Hardening[Security, privacy, resilience hardening]
-    Hardening --> RC[Pilot release candidate]
+    Hardening --> RC[Synthetic engineering candidate]
 
-    Decisions[P0 decisions] -. unblock .-> Base
+    Decisions[Accepted implementation decisions] -. unblock .-> Base
     Upstreams[Pinned upstream commits] --> Base
     Compliance[Clause matrix + approved profiles] --> Base
     Tests[Conformance + negative tests] --> Shells
@@ -30,7 +30,7 @@ flowchart LR
 
 ```mermaid
 gantt
-    title Engineering roadmap до pilot handoff
+    title Engineering roadmap до synthetic handoff
     dateFormat  YYYY-MM-DD
     axisFormat  %d.%m
     section Baseline
@@ -44,38 +44,38 @@ gantt
     section Hardening
     M4 Security operations       :milestone, m4, 2026-11-30, 0d
     section Handoff
-    M5 Pilot release candidate   :milestone, m5, 2026-12-18, 0d
+    M5 Synthetic candidate       :milestone, m5, 2026-12-18, 0d
     Institutional deadline       :milestone, ext, 2026-12-24, 0d
 ```
 
 Датите са engineering targets. Сертификацията, нотификацията и official
 provision са извън инженерния контрол. Component scaffolding може да е
 паралелно, но integrated PID issuance не минава acceptance преди валидния
-Wallet Unit lifecycle/WIA/KA gate. TEE/attestation implementation започва след
-стабилен service contract и преди high-assurance evidence, не като скрито
-предположение в ранния simulator slice.
+Wallet Unit lifecycle/WIA/KA gate. TEE adapter се имплементира само когато
+deployment profile има `tee_required=true`; core domain correctness и
+authorization не зависят от TEE по `DEC-009`.
 
 | Milestone | Краен срок | Резултат |
 |---|---:|---|
-| M0 — Baseline readiness gate | 31.07.2026 | accepted Q-01/Q-02 decisions; locally verified and approved immutable source pins; reviewed contracts; repo manifests; synthetic test data |
-| M1 — Contract/simulator slice | 31.08.2026 | Android+iOS build; synthetic onboarding; PID/verifier adapters against reviewed contracts or simulators; CI; no claim of full WIA/KA-conformant issuance |
+| M0 — Synthetic implementation baseline | 31.07.2026 | accepted `SYNTHETIC_E2E_V1` decisions; immutable source snapshot; per-slice lock process; reviewed G1 contracts; repo manifests; deterministic synthetic data |
+| M1 — Contract/simulator slice | 31.08.2026 | Android+iOS build; synthetic onboarding; PID/verifier adapters against reviewed production-shaped contracts; CI; WIA/KA semantics without LoA High, WSCD-certification or conformance claim |
 | M2 — Trust and lifecycle | 30.09.2026 | `SVC-WP`, WIA+KA по TS3 WUA профила, RP registry/certificates, status/revocation, lost-device flow, offline presentation |
 | M3 — Validation and conditional evidence profiles | 31.10.2026 | `SVC-VAL` reports and protocol freeze; core release-manifest transparency/inclusion/checkpoint/witness slice; evaluated QTSP authorization, optional legacy-AER evidence and identity-transaction transparency only when their conditional capabilities are selected, otherwise reviewed simulators plus disabled/gate evidence |
 | M4 — Hardening | 30.11.2026 | mobile/backend hardening, TEE/HSM profile where available, negative interop, resilience, DPIA inputs, runbooks |
-| M5 — Pilot release candidate | 18.12.2026 | all applicable `ACC-001`–`ACC-070`; excluded conditional/future capabilities have green disabled/gate tests, including Q-13/Q-26/Q-27, conditional seal/preservation and identity-adjacent transparency; independent privacy/legal/technical review closure, evidence pack, clean staging deployment, handoff |
+| M5 — Synthetic engineering candidate | 18.12.2026 | all `SYNTHETIC_E2E_V1`-applicable `ACC-001`–`ACC-070`; excluded conditional/future capabilities have green disabled/gate tests, including Q-13/Q-26/Q-27, conditional seal/preservation and identity-adjacent transparency; independent privacy/security/technical review, evidence pack, clean isolated deployment and handoff; no pilot/production claim |
 | Institutional deadline | 24.12.2026 | извън инженерния контрол: certification/notification/official provision |
 
-Ако decision, version или contract gate-ът за M0 не е затворен, наличният
-artefact остава **candidate baseline** и не отключва post-`WP-00` feature
-packages. Календарната дата сама по себе си никога не превръща working
-assumption в approved baseline.
+Ако applicable decision, version или contract gate-ът за конкретната
+task/stage не е затворен, само този slice остава блокиран. Приетите
+`DEC-002`–`DEC-010`, `DEC-014`, `DEC-015`, `DEC-017`, `DEC-021`, `DEC-023`,
+`DEC-028` и `DEC-029` отключват техническата последователност G1→G2→G3. Календарната
+дата сама по себе си никога не заобикаля съответния DoR.
 
-За onboarding M1 има два строго разделени резултата. Докато Q-04–Q-07/Q-29 или
-приложимите contracts са отворени, допустим е само WP-00 headless contract/
-profile/reference-trace slice с data-only synthetic fixtures. Executable oracle
-и simulator-ите се материализират заедно в `PKG-TESTKIT` след WP-10 build
-foundation. Android/iOS, SVC-WP и SVC-PID vertical slice допълнително изисква
-normal DoR gates; дори тогава резултатът е `SYNTHETIC_ONLY`, без LoA High,
+За onboarding M1 има два строго разделени резултата. G1 материализира
+reviewed contracts/profile/reference traces, а G2 добавя portable executable
+oracle и simulator-ите в `PKG-TESTKIT` след WP-10 build foundation.
+Android/iOS, SVC-WP и SVC-PID vertical slice започва в G3 след normal
+task-local DoR gates. Резултатът остава `SYNTHETIC_ONLY`, без LoA High,
 certified WSCD или WIA/KA-conformance claim. Exact sequence е в
 [onboarding implementation plan](onboarding-implementation-plan.md).
 
@@ -143,12 +143,16 @@ graph са в [implementation work packages](work-packages.md).
 
 - Android wallet ↔ наш PID issuer ↔ наш verifier;
 - iOS wallet ↔ наш PID issuer ↔ наш verifier;
-- наш wallet ↔ поне един независим/официален EUDI test issuer или verifier;
+- в G3 наш wallet ↔ portable local simulator по същия contract; независим/
+  official EUDI test issuer или verifier влиза само след accepted G4
+  sandbox/privacy/provider package;
 - mdoc и SD-JWT VC за един и същ canonical PID;
 - online и proximity presentation;
 - issuer-valid/expired/revoked и unknown-status cases, плюс отделни Wallet Solution suspension, Wallet Unit revocation и project-hold cases;
 - registered, suspended, cancelled и overasking RP;
-- ако `CAP-034`/`CAP-035` са избрани: CSC/QES happy path, user cancel,
+- active `synthetic-device-signing-v1`: generated PDF, fresh authorization,
+  PAdES result, typed final validation, invalid/altered/export/fallback cases;
+- ако бъдещият `V1-B` QES branch е избран: CSC/QES happy path, user cancel,
   replay, expired/wrong-bound evaluated authorization, wrong DTBS/R, optional
   legacy-evidence failure и provider outage; иначе — отрицателен
   disabled/gate test без QTSP enrollment, signing или qualified claim;
@@ -173,16 +177,20 @@ flowchart TB
     Deviations[Open deviations + institutional dependencies] --> Pack
 ```
 
-Няма ред `IMPLEMENTED`, `VERIFIED` или `COMPLIANT` без проверим
+Няма canonical ред `IMPLEMENTED`, `VERIFIED` или `COMPLIANT` без проверим
 `implementation_uri`; `COMPLIANT` изисква и test/evidence URI, reviewer и
-одобрени baseline gates. Traceability се пази в машинно четим формат с
-requirement, source clause, component, control, implementation, test, result,
-owner, reviewer, status и deviation.
+одобрени baseline gates. Implementation campaign не мутира тези statuses:
+versioned G1 control plan, derived canonical unsigned result index, външната
+му DSSE signature върху exact index bytes и отделният release-binding DSSE
+пазят техническия join между requirement/control, exact source-row digest,
+component, test, result и immutable evidence. Final review проверява този
+join заедно с canonical traceability, без да влиза като
+self-referential result row и без да представя technical `PASS` като
+compliance verdict.
 
 Evidence pack-ът е **certification-relevant**, но не е сертификат и не определя
-сам certification scope. До одобрена DPIA и изрично institutional permission
-всички identity-bearing fixtures, onboarding и authentic-source responses са
-synthetic; успешният тест не отваря real-data gate.
+сам certification scope. `DEC-014` разрешава само generated synthetic
+application-domain fixtures; успешният тест не отваря real-data gate.
 
 Пакетът включва:
 
@@ -201,7 +209,7 @@ synthetic; успешният тест не отваря real-data gate.
 - independent review reports;
 - reproducible deployment instructions за clean staging environment.
 
-## Pilot implementation guardrails до M5
+## Synthetic implementation guardrails до M5
 
 Извън **implementation scope** до M5 остават sector-specific QEAA domain,
 blockchain anchoring, custom credential formats, threshold/SIM signing, broad

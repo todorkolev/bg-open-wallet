@@ -17,6 +17,7 @@ from decisions import (  # noqa: E402
     task_blocking_decisions,
     unresolved_p0,
 )
+from validate import validate_decision_states  # noqa: E402
 
 
 def task(
@@ -42,11 +43,10 @@ def task(
 
 
 class DecisionTests(unittest.TestCase):
-    def test_current_open_p0_set_is_fail_closed(self) -> None:
+    def test_current_decision_register_has_no_unresolved_p0(self) -> None:
         decisions = load_decisions(ROOT)
         blocked = unresolved_p0(decisions)
-        self.assertTrue(blocked)
-        self.assertIn("Q-01", blocked)
+        self.assertEqual(blocked, [])
         self.assertEqual(
             blocked,
             sorted(
@@ -56,6 +56,7 @@ class DecisionTests(unittest.TestCase):
             ),
         )
 
+    def test_unresolved_p0_is_fail_closed_for_controlled_decisions(self) -> None:
         synthetic = {
             "Q-01": Decision("Q-01", "P0", "OPEN", "UNASSIGNED", "—"),
             "Q-02": Decision("Q-02", "P0", "DECIDED", "Owner", "DEC-002"),
@@ -96,6 +97,33 @@ class DecisionTests(unittest.TestCase):
             },
         )
         self.assertEqual(runnable_task_ids(backlog, decisions), [ready.id])
+
+        global_campaign = task("BGOW-001", campaign=True, blocking="Q-01")
+        globally_blocked = Backlog(
+            config={},
+            tasks={global_campaign.id: global_campaign, ready.id: ready},
+        )
+        self.assertEqual(runnable_task_ids(globally_blocked, decisions), [])
+
+    def test_active_done_and_campaign_states_reject_declared_open_decisions(self) -> None:
+        decisions = {
+            "Q-01": Decision("Q-01", "P1", "OPEN", "UNASSIGNED", "—"),
+        }
+        for status in ("In Progress", "Rework", "Done"):
+            with self.subTest(status=status):
+                campaign = task("BGOW-001", campaign=True)
+                work = task("BGOW-001.01", status, blocking="Q-01")
+                errors = validate_decision_states(
+                    Backlog(config={}, tasks={campaign.id: campaign, work.id: work}),
+                    decisions,
+                )
+                self.assertTrue(any("unresolved declared decisions" in error for error in errors))
+
+        campaign = task("BGOW-001", "Done", campaign=True, blocking="Q-01")
+        errors = validate_decision_states(
+            Backlog(config={}, tasks={campaign.id: campaign}), decisions
+        )
+        self.assertTrue(any("unresolved declared decisions" in error for error in errors))
 
 
 if __name__ == "__main__":

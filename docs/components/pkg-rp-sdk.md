@@ -19,8 +19,8 @@ store wallet credentials by default or bypass RP access-certificate custody.
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-PKG-RP-SDK-001` | RP starts or polls a remote, browser or proximity verifier transaction | typed initialisation, engagement, status and response result is returned without adding per-use wallet/issuer/registry/status calls | `SRV-022`, `WAL-004`, `WAL-029`, `WAL-030`, `DAT-002` | `ACC-006`, `ACC-007`, `ACC-047`, `ACC-048`, `ACC-064` |
-| `CAP-PKG-RP-SDK-002` | approved registered purpose, attribute, pseudonym or payment-SCA request | minimised DCQL/request is constructed without stable cross-RP SDK metadata; TS12 branch carries SCA category/type metadata, disclosure policy, signed/JAR-encrypted request and declared transaction schema and verifies the holder-bound KB-JWT result | `SRV-022`, `SRV-031`, `WAL-007`, `WAL-029`, `WAL-032`, `WAL-033`, `DAT-002` | `ACC-027`, `ACC-047`, `ACC-050`, `ACC-051`, `ACC-063` |
+| `CAP-PKG-RP-SDK-001` | active RP starts/polls a direct native remote or proximity transaction; future browser/combined/intermediary request | active typed initialisation, engagement, status and response result adds no per-use wallet/issuer/registry/status call. Disabled browser/combined/intermediary branches export no runtime entry point/route/state and reject before request/disclosure | `SRV-022`, `WAL-004`, `WAL-029`, `WAL-030`, `DAT-002` | `ACC-006`, `ACC-007`, `ACC-047`, `ACC-048`, `ACC-064` |
+| `CAP-PKG-RP-SDK-002` | active registered purpose/attribute request, or future promoted pseudonym/payment-SCA request | active minimised DCQL/request is constructed without stable cross-RP SDK metadata. TS12 is target-contract documentation only: active synthetic has no SDK entry point, exported runtime branch or state for it and keeps only schema/negative no-route fixtures | `SRV-022`, `SRV-031`, `WAL-007`, `WAL-029`, `WAL-032`, `WAL-033`, `DAT-002` | `ACC-027`, `ACC-047`, `ACC-050` disabled gate, `ACC-051`, `ACC-063` |
 | `CAP-PKG-RP-SDK-003` | callback or response delivery | nonce, state, session and idempotency checks produce an explicit outcome | `SRV-022`, `WAL-029`, `WAL-030` | `ACC-047`, `ACC-048` |
 | `CAP-PKG-RP-SDK-004` | successful verifier validation | validation report and minimum disclosed claims are handed to the RP application | `SRV-022`, `WAL-033` | `ACC-047`, `ACC-051` |
 | `CAP-PKG-RP-SDK-005` | SDK integration/conformance build | synthetic web/mobile examples expose secure headers, typed error UX and exact enabled/disabled profile verdicts | `GOV-004`, `SRV-022` | `ACC-036`, `ACC-047`, `ACC-048`, `ACC-050` |
@@ -29,7 +29,7 @@ store wallet credentials by default or bypass RP access-certificate custody.
 |---|---|---|---|
 | `ELM-PKG-RP-SDK-001` | Verifier client | calls transaction and response endpoints using pinned contracts | RP application process |
 | `ELM-PKG-RP-SDK-002` | Request builder | constructs registered, minimized DCQL/request payloads | RP application process |
-| `ELM-PKG-RP-SDK-003` | Session guard | enforces nonce, state, callback and idempotency checks | caller-supplied session store |
+| `ELM-PKG-RP-SDK-003` | Session guard | enforces nonce, state, callback, expiry and idempotency checks | caller-supplied request guard constrained to 5 minutes/no backup; raw wallet response and decryption key never enter the SDK store |
 | `ELM-PKG-RP-SDK-004` | Result mapper and examples | exposes validated minimal claims and safe integration patterns | language package/examples |
 
 ## Interfaces and dependencies
@@ -39,7 +39,7 @@ store wallet credentials by default or bypass RP access-certificate custody.
 | `CTR-018` | read | `PKG-CONTRACTS` | `001`–`005` | unknown or incompatible contract digest blocks integration |
 | `CTR-019` | read | `PKG-POLICY` | `002`, `004` | unknown policy model or applicability blocks request/result processing |
 | `CTR-027` | bidirectional | remote verifier / RP instance | `001`–`004` | replay, invalid callback state, validation failure or outage returns a typed non-success |
-| `CTR-033` | bidirectional | `SVC-VERIFIER`, `ADP-SCA` and authorised payment RP | `002`, `003`, `004` | invalid category/type/schema/request or KB-JWT binding fails closed; SCA result is not payment acceptance |
+| `CTR-033` | future/disabled | `SVC-VERIFIER`, `ADP-SCA` and authorised payment RP | `002`, `003`, `004` negative gate only | active invocation rejects before a call or state. Future promotion rejects invalid category/type/schema/request or KB-JWT binding; an SCA result is never payment acceptance |
 
 Proximity verifier applications use a separate ISO 18013-5 boundary.
 Certificate signing remains in an RP-controlled `EXT-HSM-KMS` or approved secure
@@ -53,6 +53,15 @@ The SDK processes transaction state and the claims deliberately returned to the
 RP application. It provides no analytics path and persists nothing by default.
 Trust anchors, certificate references and registered policies are configuration
 inputs with exact version/freshness requirements.
+
+For `SYNTHETIC_E2E_V1`, the caller-supplied guard store must expire the request
+after 5 minutes and is excluded from backup. The encrypted raw wallet response
+and one-time decryption key remain solely in `SVC-VERIFIER`, delete after parse
+and within 15 minutes, and never enter SDK or RP-application storage. The SDK
+accepts only the minimised result, deletes its transient delivery copy after
+committed one-time delivery and within 15 minutes, and participates in the exact
+24-hour replay guard without creating a separate cross-session identifier. It
+rejects a caller integration that cannot provide these semantics.
 
 ## Security, privacy and failure handling
 
@@ -83,8 +92,13 @@ Primary coverage: `GOV-004`, `WAL-029`, `WAL-030`, `WAL-032`, `WAL-033`,
   TypeScript/npm package; React is used only by examples and project web apps,
   not as an SDK dependency. Exact Node/npm/TypeScript pins follow the canonical
   technology baseline and native lockfile.
-- `OPEN`: minimum supported consumer versions, RP session-store contract and
-  proximity-integration boundary require release-specific approval.
+- `SELECTED — SYNTHETIC_E2E_V1`: the `CTR-027` session-store contract has the
+  exact 5-minute request, 15-minute raw/result, one-time deletion, 24-hour replay
+  and no-backup rules above. Device-local proximity remains an `APP-VERIFIER`
+  boundary and is not silently persisted by the SDK.
+- `OPEN — PROMOTION ONLY`: minimum supported production consumer versions,
+  additional RP session profiles and any expanded proximity integration require
+  release-specific approval.
 - Risk: examples or generated clients can lag controlled contracts; digest and
   compatibility checks remain mandatory release gates.
 

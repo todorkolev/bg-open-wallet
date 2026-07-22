@@ -4,6 +4,12 @@
 
 > **Status:** `DRAFT`
 
+> **Active allocation:** future-only. `SYNTHETIC_E2E_V1` has no SCA credential
+> configuration, `ADP-SCA` process, payment-RP route/endpoint, provider
+> credential, egress, factor evaluator, queue or state. `CTR-033` and the
+> external SCA-attestation `CTR-039` branch reject before external call or wallet
+> authorization. Everything below is post-promotion target behavior.
+
 ## Authority and ownership
 
 The ASPSP/PSP Attestation Provider owns SCA Attestation issuance and lifecycle;

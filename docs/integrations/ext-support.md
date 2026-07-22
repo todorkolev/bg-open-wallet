@@ -4,6 +4,10 @@
 
 > **Status:** `DRAFT`
 
+> **Active allocation:** `CTR-016` terminates in the `ADP-SUPPORT` synthetic
+> `.test` sink. No external case platform or human receives a request and no
+> provider receipt/action is claimed; the real boundary below is promotion-only.
+
 ## Authority and ownership
 
 The designated support/security operations organisation owns case handling,

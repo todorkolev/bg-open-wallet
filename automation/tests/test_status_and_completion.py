@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -103,7 +104,7 @@ class StatusTests(unittest.TestCase):
         ), patch("status.load_decisions", return_value={}):
             self.assertEqual(summarize(self.repo)["state"], "DIRTY")
 
-    def test_open_p0_precedes_final_review(self) -> None:
+    def test_unrelated_open_p0_is_diagnostic_at_final_review(self) -> None:
         campaign = task("BGOW-001", "Done", campaign=True)
         work = task("BGOW-001.01", "Done")
         ledger = Backlog(config={}, tasks={campaign.id: campaign, work.id: work})
@@ -113,7 +114,23 @@ class StatusTests(unittest.TestCase):
         with patch("status.load_backlog", return_value=ledger), patch(
             "status.coverage", return_value={"complete": True}
         ), patch("status.load_decisions", return_value=open_p0):
-            self.assertEqual(summarize(self.repo)["state"], "BLOCKED")
+            report = summarize(self.repo)
+        self.assertEqual(report["state"], "FINAL_REVIEW")
+        self.assertEqual(report["unresolved_p0_questions"], ["Q-01"])
+
+    def test_campaign_declared_open_decision_blocks_final_review(self) -> None:
+        campaign = task(
+            "BGOW-001", "Done", campaign=True, blocking_decisions="Q-01"
+        )
+        work = task("BGOW-001.01", "Done")
+        ledger = Backlog(config={}, tasks={campaign.id: campaign, work.id: work})
+        decisions = {"Q-01": Decision("Q-01", "P0", "OPEN", "UNASSIGNED", "—")}
+        with patch("status.load_backlog", return_value=ledger), patch(
+            "status.coverage", return_value={"complete": True}
+        ), patch("status.load_decisions", return_value=decisions):
+            report = summarize(self.repo)
+        self.assertEqual(report["state"], "BLOCKED")
+        self.assertEqual(report["task_decision_blockers"], {"BGOW-001": ["Q-01"]})
 
     def test_unrelated_task_decision_does_not_mask_runnable_work(self) -> None:
         campaign = task("BGOW-001", "To Do", campaign=True)
@@ -185,14 +202,16 @@ class CompletionTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.repo = Path(self.temp.name)
         init_repo(self.repo)
+        campaign_path = self.repo / "backlog/tasks/bgow-001 - task.md"
+        campaign_path.parent.mkdir(parents=True, exist_ok=True)
+        campaign_path.write_text("planned campaign state\n", encoding="utf-8")
+        work_path = self.repo / "backlog/tasks/bgow-001.01 - task.md"
+        work_path.write_text("active work state\n", encoding="utf-8")
         self.base = commit_all(self.repo, "chore: initialize test repository")
         (self.repo / "implementation.txt").write_text("complete\n", encoding="utf-8")
         self.candidate = commit_all(self.repo, "feat: complete implementation")
-        work_path = self.repo / "backlog/tasks/bgow-001.01 - task.md"
-        work_path.parent.mkdir(parents=True, exist_ok=True)
         work_path.write_text("done state\n", encoding="utf-8")
         self.reviewed = commit_all(self.repo, "chore: record reviewed task completion")
-        campaign_path = self.repo / "backlog/tasks/bgow-001 - task.md"
         campaign_path.write_text("final state\n", encoding="utf-8")
         self.head = commit_all(self.repo, "chore: record final review")
 
@@ -214,12 +233,41 @@ class CompletionTests(unittest.TestCase):
         work = task("BGOW-001.01", work_status, summary=evidence)
         return Backlog(config={}, tasks={campaign.id: campaign, work.id: work})
 
+    def completion_backlog_loader(self, current: Backlog):
+        campaign = current.campaign
+        assert campaign is not None
+        reviewed_campaign = Task(
+            campaign.path,
+            {**campaign.metadata, "status": "To Do"},
+            campaign.body,
+            {**campaign.sections, "final summary": ""},
+        )
+        reviewed = Backlog(
+            config=current.config,
+            tasks={
+                reviewed_campaign.id: reviewed_campaign,
+                **{
+                    item.id: item
+                    for item in current.tasks.values()
+                    if not item.is_campaign
+                },
+            },
+        )
+
+        def load(_root: Path, *, ref: str | None = None) -> Backlog:
+            return reviewed if ref == self.reviewed else current
+
+        return load
+
     @staticmethod
     def passing_gate() -> dict[str, object]:
         return {"command": ["make", "verify"], "exit_code": 0, "passed": True}
 
     def test_exact_final_review_and_zero_residual_can_close(self) -> None:
-        with patch("completion.load_backlog", return_value=self.ledger(self.reviewed)), patch(
+        ledger = self.ledger(self.reviewed)
+        with patch(
+            "completion.load_backlog", side_effect=self.completion_backlog_loader(ledger)
+        ), patch(
             "completion.coverage", return_value={"complete": True, "missing_count": 0}
         ), patch("completion.load_decisions", return_value={}), patch(
             "completion.verify_candidate", return_value={"valid": True, "attempt": 1}
@@ -228,13 +276,83 @@ class CompletionTests(unittest.TestCase):
         ):
             self.assertTrue(check_completion(self.repo)["complete"])
 
+    def test_final_campaign_state_cannot_rewrite_the_reviewed_contract(self) -> None:
+        reviewed_ledger = self.ledger(self.reviewed)
+        campaign = reviewed_ledger.campaign
+        assert campaign is not None
+        rewritten_campaign = Task(
+            campaign.path,
+            {**campaign.metadata, "references": ["docs/reduced-scope.md"]},
+            campaign.body,
+            campaign.sections,
+        )
+        current = Backlog(
+            config={},
+            tasks={
+                rewritten_campaign.id: rewritten_campaign,
+                **{
+                    item.id: item
+                    for item in reviewed_ledger.tasks.values()
+                    if not item.is_campaign
+                },
+            },
+        )
+        reviewed_loader = self.completion_backlog_loader(reviewed_ledger)
+
+        def load(root: Path, *, ref: str | None = None) -> Backlog:
+            if ref == self.reviewed:
+                return reviewed_loader(root, ref=ref)
+            return current
+
+        with patch("completion.load_backlog", side_effect=load), patch(
+            "completion.coverage", return_value={"complete": True, "missing_count": 0}
+        ), patch("completion.load_decisions", return_value={}), patch(
+            "completion.verify_candidate", return_value={"valid": True, "attempt": 1}
+        ), patch(
+            "completion._repository_gate", return_value=self.passing_gate()
+        ):
+            report = check_completion(self.repo)
+        self.assertFalse(report["complete"])
+        self.assertIn(
+            "FINAL_STATE_REWRITES_PLANNING_CONTRACT", report["blockers"]
+        )
+
+    def test_final_campaign_state_rejects_executable_task_file_mode(self) -> None:
+        subprocess.run(
+            ["git", "-C", str(self.repo), "reset", "--hard", self.reviewed],
+            check=True,
+            capture_output=True,
+        )
+        campaign_path = self.repo / "backlog/tasks/bgow-001 - task.md"
+        campaign_path.write_text("final state\n", encoding="utf-8")
+        campaign_path.chmod(0o755)
+        commit_all(self.repo, "chore: record executable final campaign state")
+        ledger = self.ledger(self.reviewed)
+        with patch(
+            "completion.load_backlog", side_effect=self.completion_backlog_loader(ledger)
+        ), patch(
+            "completion.coverage", return_value={"complete": True, "missing_count": 0}
+        ), patch("completion.load_decisions", return_value={}), patch(
+            "completion.verify_candidate", return_value={"valid": True, "attempt": 1}
+        ), patch(
+            "completion._repository_gate", return_value=self.passing_gate()
+        ):
+            report = check_completion(self.repo)
+        self.assertFalse(report["complete"])
+        self.assertIn(
+            "FINAL_STATE_REWRITES_PLANNING_CONTRACT", report["blockers"]
+        )
+
     def test_final_state_cannot_hide_intermediate_history(self) -> None:
         hidden = self.repo / "hidden.txt"
         hidden.write_text("unreviewed\n", encoding="utf-8")
         commit_all(self.repo, "feat: add unreviewed intermediate content")
         hidden.unlink()
         commit_all(self.repo, "chore: hide unreviewed intermediate content")
-        with patch("completion.load_backlog", return_value=self.ledger(self.reviewed)), patch(
+        ledger = self.ledger(self.reviewed)
+        with patch(
+            "completion.load_backlog", side_effect=self.completion_backlog_loader(ledger)
+        ), patch(
             "completion.coverage", return_value={"complete": True, "missing_count": 0}
         ), patch("completion.load_decisions", return_value={}), patch(
             "completion.verify_candidate", return_value={"valid": True, "attempt": 1}
@@ -246,7 +364,10 @@ class CompletionTests(unittest.TestCase):
         self.assertIn("FINAL_REVIEW_NOT_BOUND_TO_IMPLEMENTATION_COMMIT", report["blockers"])
 
     def test_false_complete_rejects_stale_review_missing_coverage_or_unfinished(self) -> None:
-        with patch("completion.load_backlog", return_value=self.ledger("0" * 40, "Blocked")), patch(
+        ledger = self.ledger("0" * 40, "Blocked")
+        with patch(
+            "completion.load_backlog", side_effect=self.completion_backlog_loader(ledger)
+        ), patch(
             "completion.coverage", return_value={"complete": False, "missing_count": 3}
         ), patch("completion.load_decisions", return_value={}), patch(
             "completion._repository_gate", return_value=self.passing_gate()
@@ -259,7 +380,25 @@ class CompletionTests(unittest.TestCase):
 
     def test_forged_done_candidate_is_rejected_from_history(self) -> None:
         valid = self.ledger(self.reviewed)
-        with patch("validate.verify_candidate", return_value={"valid": True, "attempt": 1}):
+        done_work = valid.tasks["BGOW-001.01"]
+        candidate_work = Task(
+            done_work.path,
+            {**done_work.metadata, "status": "In Progress"},
+            done_work.body,
+            {**done_work.sections, "final summary": ""},
+        )
+        candidate_ledger = Backlog(
+            config={},
+            tasks={valid.campaign.id: valid.campaign, candidate_work.id: candidate_work},
+        )
+        with patch(
+            "validate.verify_candidate", return_value={"valid": True, "attempt": 1}
+        ), patch(
+            "validate.load_backlog",
+            side_effect=lambda _root, *, ref=None: (
+                candidate_ledger if ref == self.candidate else valid
+            ),
+        ):
             self.assertEqual(validate_done_history(self.repo, valid, self.head), [])
         forged_summary = done_summary("f" * 40, assigned_base=self.reviewed)
         forged = task("BGOW-001.01", "Done", summary=forged_summary)
@@ -273,12 +412,15 @@ class CompletionTests(unittest.TestCase):
             errors = validate_done_history(self.repo, ledger, self.head)
         self.assertTrue(any("candidate replay failed" in error for error in errors))
 
-    def test_repository_gate_and_open_decisions_block_completion(self) -> None:
+    def test_repository_gate_blocks_while_unrelated_p0_stays_diagnostic(self) -> None:
         open_p0 = {
             "Q-01": Decision("Q-01", "P0", "OPEN", "UNASSIGNED", "—")
         }
         failed_gate = {"command": ["make", "verify"], "exit_code": 1, "passed": False}
-        with patch("completion.load_backlog", return_value=self.ledger(self.reviewed)), patch(
+        ledger = self.ledger(self.reviewed)
+        with patch(
+            "completion.load_backlog", side_effect=self.completion_backlog_loader(ledger)
+        ), patch(
             "completion.coverage", return_value={"complete": True, "missing_count": 0}
         ), patch("completion.load_decisions", return_value=open_p0), patch(
             "completion.verify_candidate", return_value={"valid": True, "attempt": 1}
@@ -286,8 +428,37 @@ class CompletionTests(unittest.TestCase):
             report = check_completion(self.repo)
         self.assertFalse(report["complete"])
         self.assertIn("REPOSITORY_VERIFICATION_FAILED", report["blockers"])
-        self.assertIn("UNRESOLVED_P0_DECISIONS", report["blockers"])
+        self.assertNotIn("UNRESOLVED_P0_DECISIONS", report["blockers"])
+        self.assertEqual(report["unresolved_p0_questions"], ["Q-01"])
         self.assertFalse(report["reviewer_identity_authenticated"])
+
+    def test_campaign_declared_open_decision_blocks_completion(self) -> None:
+        ledger = self.ledger(self.reviewed)
+        campaign = task(
+            "BGOW-001",
+            "Done",
+            campaign=True,
+            summary=ledger.campaign.section("Final Summary"),
+            blocking_decisions="Q-01",
+        )
+        ledger = Backlog(
+            config={},
+            tasks={campaign.id: campaign, **{
+                item.id: item for item in ledger.tasks.values() if not item.is_campaign
+            }},
+        )
+        decisions = {"Q-01": Decision("Q-01", "P0", "OPEN", "UNASSIGNED", "—")}
+        with patch(
+            "completion.load_backlog", side_effect=self.completion_backlog_loader(ledger)
+        ), patch(
+            "completion.coverage", return_value={"complete": True, "missing_count": 0}
+        ), patch("completion.load_decisions", return_value=decisions), patch(
+            "completion.verify_candidate", return_value={"valid": True, "attempt": 1}
+        ), patch("completion._repository_gate", return_value=self.passing_gate()):
+            report = check_completion(self.repo)
+        self.assertFalse(report["complete"])
+        self.assertIn("UNRESOLVED_TASK_DECISIONS", report["blockers"])
+        self.assertEqual(report["task_decision_blockers"], {"BGOW-001": ["Q-01"]})
 
     def test_repository_mutation_during_gate_blocks_completion(self) -> None:
         def mutating_gate(_root: Path) -> dict[str, object]:
@@ -296,7 +467,10 @@ class CompletionTests(unittest.TestCase):
             )
             return self.passing_gate()
 
-        with patch("completion.load_backlog", return_value=self.ledger(self.reviewed)), patch(
+        ledger = self.ledger(self.reviewed)
+        with patch(
+            "completion.load_backlog", side_effect=self.completion_backlog_loader(ledger)
+        ), patch(
             "completion.coverage", return_value={"complete": True, "missing_count": 0}
         ), patch("completion.load_decisions", return_value={}), patch(
             "completion.verify_candidate", return_value={"valid": True, "attempt": 1}
@@ -307,7 +481,10 @@ class CompletionTests(unittest.TestCase):
         self.assertIn("REPOSITORY_CHANGED_DURING_VERIFICATION", report["blockers"])
 
     def test_final_attempt_must_match_assigned_base_attempt(self) -> None:
-        with patch("completion.load_backlog", return_value=self.ledger(self.reviewed)), patch(
+        ledger = self.ledger(self.reviewed)
+        with patch(
+            "completion.load_backlog", side_effect=self.completion_backlog_loader(ledger)
+        ), patch(
             "completion.coverage", return_value={"complete": True, "missing_count": 0}
         ), patch("completion.load_decisions", return_value={}), patch(
             "completion.verify_candidate", return_value={"valid": True, "attempt": 2}
@@ -334,7 +511,9 @@ class CompletionTests(unittest.TestCase):
         decisions = {
             "Q-13": Decision("Q-13", "P1", "OPEN", "UNASSIGNED", "—")
         }
-        with patch("completion.load_backlog", return_value=ledger), patch(
+        with patch(
+            "completion.load_backlog", side_effect=self.completion_backlog_loader(ledger)
+        ), patch(
             "completion.coverage", return_value={"complete": True, "missing_count": 0}
         ), patch("completion.load_decisions", return_value=decisions), patch(
             "completion.verify_candidate", return_value={"valid": True, "attempt": 1}

@@ -7,14 +7,20 @@
 | Kind / ownership | identity-matching adapter / project-owned |
 | Target path / work package | `adapters/identity-matching/` / `WP-40` |
 | Specification status | `DRAFT` |
-| Primary contract | `CTR-032` |
+| Primary contract | future/disabled `CTR-032` |
 
 ## Purpose and boundary
 
-`ADP-MATCH` isolates the cross-border person-matching profile from PID issuance
+`ADP-MATCH` is the selected future boundary that isolates the cross-border person-matching profile from PID issuance
 and relying-party business logic. It applies the approved Regulation 2025/846
 data set and decision rules but does not invent missing attributes or resolve an
 ambiguous identity without an authorised remediation process.
+
+В `SYNTHETIC_E2E_V1` `CAP-007` е `DISABLED`: няма matching engine,
+remediation process, deployment, external route или durable matching state.
+Допустими са само contract/schema models и negative no-route fixture/stub;
+следващите capability и element таблици описват бъдещия target след promotion,
+а не active implementation scope.
 
 ## Capabilities and internal elements
 
@@ -36,13 +42,13 @@ ambiguous identity without an authorised remediation process.
 
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
-| `CTR-032` | `SVC-PID/SVC-ATTEST ↔ ADP-MATCH ↔ EXT matching source` | `001`–`005` | No-match, ambiguity, unauthorised access, stale provenance or endpoint failure blocks automatic continuation. |
-| `CTR-003` | source result from `ADP-REG` via issuer | `001`–`003` | Source lookup and matching remain separate decisions with separate provenance. |
+| `CTR-032` | future/disabled `SVC-PID/SVC-ATTEST ↔ ADP-MATCH ↔ EXT matching source` | negative gate only; future `001`–`005` | Active invocation rejects before call, egress, remediation or durable state. After promotion, no-match, ambiguity, unauthorised access, stale provenance or endpoint failure blocks continuation. |
+| `CTR-003` | active source result from `ADP-REG` via issuer; no call into this adapter | negative separation gate | Source lookup remains an independent active decision and never implicitly enables matching. |
 | `CTR-018`, `CTR-019` | `PKG-CONTRACTS`, `PKG-POLICY` | all | Unknown result or policy version fails closed. |
 
 ## State, data and trust
 
-Inputs carry attribute identifiers, values only when required, country, source
+For the future promoted profile, inputs carry attribute identifiers, values only when required, country, source
 and freshness provenance. Results contain classification, applied rules/version
 and evidence reference. No reusable EU-wide subject index, derived identity hash
 or population cache is created.
@@ -56,21 +62,24 @@ immutable link to the original automated result.
 
 ## Deployment and operations
 
-Country connectors are independently deployable and disabled unless their legal
-and technical profiles are approved. Rate limits, purpose restriction, egress
-allowlists and retention deletion jobs are mandatory.
+There is no active adapter deployment. Future country connectors are
+independently deployable only after their legal and technical profiles are
+approved; rate limits, purpose restriction, egress allowlists and retention
+deletion jobs are then mandatory.
 
 ## Verification and traceability
 
-Country-pair fixtures cover diacritics/transliteration, multiple names, date and
-place variations, homonyms, missing fields, replay and ambiguous cases. Tests
-prove deterministic output and no match-data leakage to telemetry.
+The active test is a negative no-route fixture proving absence of engine,
+egress, remediation and state. After promotion, country-pair fixtures cover
+diacritics/transliteration, multiple names, date and place variations, homonyms,
+missing fields, replay and ambiguous cases and prove no match-data leakage.
 
-Primary coverage: `SRV-027`, `ACC-054`, `J-19` and `CTR-032`.
+Primary active coverage: `ACC-054` disabled gate and `CTR-032` no-route fixture.
+`SRV-027` and `J-19` describe the future promoted behavior.
 
 ## Decisions, risks and deviations
 
-- `OPEN`: approve country-pair profiles, authorised endpoints, mandatory data,
+- `OPEN — PROMOTION ONLY`: approve country-pair profiles, authorised endpoints, mandatory data,
   remediation authority and retention before enabling a route.
 - No manual override may erase, mutate or be represented as the original
   automated matching result.

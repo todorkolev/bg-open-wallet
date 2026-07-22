@@ -4,7 +4,7 @@
 
 | Field | Value |
 |---|---|
-| Kind / ownership | candidate transparency witness / independent organizational operator and hosting boundary pending Q-17/Q-25 |
+| Kind / ownership | project-owned synthetic witness roles; real independent operators/hosting pending production admission |
 | Target path / work package | `services/witness-service/` / `WP-90` |
 | Specification status | `DRAFT` |
 | Governing decisions | `Q-17`, `Q-25`; `Q-08`/`Q-14` additionally for identity-adjacent event types |
@@ -21,6 +21,13 @@ archives/co-signs accepted checkpoints and exchanges gossip to expose split view
   identity completeness or supervisory decisions.
 - **Invariant:** independence is organizational/key/deployment evidence, not a
   label; a witness controlled by the log operator cannot claim independent assurance.
+
+Each of the `release-operator`, `independent-review` and `audit` domains has
+exactly two distinct logical keys/private objects under one exact domain
+workload policy: an ES256 project-JWS key and an external Ed25519/`CKM_EDDSA`
+C2SP tlog-cosignature v1.0.1 timestamped type-`0x04` key. Workload identity,
+access policy, control/admin domain, broker token and PIN are distinct across
+the three domains; neither key is shared with the log or another domain.
 
 ```mermaid
 flowchart LR
@@ -44,7 +51,7 @@ flowchart LR
 |---|---|---|---|
 | `ELM-SVC-WIT-001` | Checkpoint poller | fetches pinned log checkpoints/proofs | outbound-restricted worker |
 | `ELM-SVC-WIT-002` | Consistency verifier | independent proof/tree validation | isolated deterministic engine |
-| `ELM-SVC-WIT-003` | Witness archive/signer | immutable accepted checkpoints and co-signatures | append-only store plus separate key |
+| `ELM-SVC-WIT-003` | Witness archive/signer | immutable checkpoint archive, project binding JWS and exact full UTF-8 external C2SP signature line | append-only store plus paired distinct project/external keys per domain |
 | `ELM-SVC-WIT-004` | Gossip/finding endpoint | peer exchange and verifiable conflict evidence | public/peer API with rate limits |
 
 ## Interfaces and dependencies
@@ -59,14 +66,31 @@ flowchart LR
 
 | Asset/state | Data class | Location | Retention reference | Protection/key owner |
 |---|---|---|---|---|
-| checkpoints/proofs | D1 | immutable witness archive | long-term/permanent candidate `OPEN` | source log signature and archive integrity |
-| witness signature/key | D1/D4 | public signature / independent HSM key | witness key policy | witness operator, separate from log |
-| split-view finding | D1–D2 | evidence/public finding store | assurance/incident policy | witness signer |
+| non-identity release checkpoints/proofs/co-signatures | D1 | immutable witness archive/public proof store | безсрочно по `DEC-014`; identity-adjacent records are disabled | source log signature and archive integrity |
+| project witness JWS and external timestamped C2SP signature line/keys | D0–D4 | public signatures / isolated domain token | indefinite public release history; one current version through teardown | paired distinct ES256 and Ed25519 keys, separate from log and every other domain |
+| verified manifest/bundle/capsule-digest binding | D0 non-identity | immutable witness archive | byte-identical indefinitely with the release record | exact manifest digest and the same capsule digest in manifest and transparency bundle |
+| polling/gossip operational journal | D1–D2 minimised | protected witness journal | 30 дни | witness workload identity |
+| split-view/security finding | D1–D2 minimised | evidence/security finding store | 180 дни | witness signer |
 
 ## Security, privacy and failure handling
 
 - Prevent log-controlled keys/deployment, checkpoint suppression, rollback,
   gossip poisoning, resource exhaustion and unsigned finding substitution.
+- Verify the exact full UTF-8 external line: U+2014 em dash, space, exact domain
+  key name, space, standard padded base64 of 4-byte key ID + 8-byte big-endian
+  timestamp + 64-byte Ed25519 signature, then one LF and no CR/extra line. The
+  parsed timestamp and C2SP v1 signed note body equal the paired project JWS
+  `witnessed_at` and checkpoint-note digest.
+- Resolve the exact current external key version/name/C2SP ID at `witnessed_at`,
+  keep it distinct from the project key, require
+  `integrated_at≤witnessed_at≤manifest.expires_at` inside key/run intervals, and
+  count only two distinct valid domains before the ≤15-minute durable-bundle
+  deadline.
+- Before a vote counts, verify the transparency bundle's
+  `release_verification_trust_capsule_digest` equals the field in the exact
+  recovered manifest and the SHA-256 of the immutable capsule bytes. Missing or
+  mismatched capsule/manifest/bundle binding blocks the vote and current-head
+  CAS; a witness signature cannot repair or replace that binding.
 - No user identifiers, raw commitment payloads or identity correlation data.
 - Witness unavailability reduces assurance and is surfaced; it never rewrites log state.
 
@@ -74,7 +98,7 @@ flowchart LR
 
 | Deployment unit | Exposure | Scale/HA | Health/SLO | Backup/upgrade |
 |---|---|---|---|---|
-| poller/verifier, archive/signer and gossip endpoint | independent network/account/keys | at least organizationally separate failure domain; quorum `OPEN` | observation lag/quorum targets `OPEN` | immutable archive restore and independent key rotation |
+| poller/verifier, archive/signer and gossip endpoint | three separate domains, each with exact paired project/external keys and no cross-domain identity/policy/token/PIN/admin reuse | active 2-of-3 quorum; real organizational separation pending G6 | durable bundle with exact manifest/capsule binding ready≤15 minutes after manifest issuance/before expiry; missing/wrong key/time/line/quorum/capsule digest or split view blocks current-head publication with no bypass | immutable D0 release archive, including bound capsule history, is indefinite; expired 30-day operational and 180-day security journals are excluded from restore |
 
 ## Verification and traceability
 
@@ -85,6 +109,9 @@ independent keys, audit and evidence; privileged operations follow `J-22`.
 
 ## Decisions, risks and deviations
 
-- `OPEN`: witness operators/quorum, co-signature profile, gossip peers,
-  retention, public finding format and independence evidence under Q-17.
-- A single project-controlled witness is pilot telemetry, not proven independence.
+- `DEC-017` fixes configurable M-of-N with active synthetic 2-of-3, distinct
+  key/tenant/process domains, 15-minute checkpoints and no emergency bypass.
+- `DEC-014` fixes indefinite retention only for the public non-identity release
+  record, 30 days for the operational journal and 180 days for security findings.
+- Real witness organisations, MoU, production keys/retention and demonstrable
+  independence remain G6 evidence; synthetic separation is not that claim.

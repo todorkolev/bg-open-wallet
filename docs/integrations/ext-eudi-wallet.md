@@ -4,6 +4,11 @@
 
 > **Status:** `DRAFT`
 
+> **Active allocation:** `CAP-029` wallet-to-wallet is executable-disabled. No
+> external peer-wallet endpoint, credential, route, queue or state exists;
+> invocation rejects before peer call/disclosure. Active work uses only bounded
+> interoperability fixtures, while the peer boundary below is future-only.
+
 ## Authority and ownership
 
 Other Member-State/commercial Wallet Providers own their wallet solutions,

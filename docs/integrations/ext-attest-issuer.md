@@ -6,6 +6,11 @@
 
 > **Runtime boundary:** [`CTR-039`](../architecture/interfaces.md#ctr-039)
 
+> **Active profile:** `CTR-039` and generic EAA/PuB-EAA/QEAA issuance are
+> executable-disabled; invocation rejects before call/state. The only active
+> non-PID attestation is the internal narrow PoA `CTR-026` batch and it does not
+> contact this boundary or `SVC-CATALOG`.
+
 ## Authority and ownership
 
 The QEAA, PuB-EAA or non-qualified EAA Provider owns issuance, issuer keys,

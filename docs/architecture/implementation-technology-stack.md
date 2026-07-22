@@ -9,23 +9,34 @@
 [ADR-002](adr/ADR-002.md) ·
 [Wiki home](../README.md)
 
-> **Статус:** GOVERNANCE ADOPTED — CANONICAL V1 TECHNOLOGY BASELINE — UEP_ONLY;
+> **Статус:** GOVERNANCE ADOPTED — CANONICAL V1 TECHNOLOGY BASELINE — SYNTHETIC_SIGNING_ONLY;
 > product stack-ът няма отворен технологичен A/B избор; development container
 > configuration-ът е materialized, но exact Codex/Claude client и VPS runtime
-> evidence остават operational qualification decision, а implementation,
-> production и regulatory activation не се разрешават само от този документ
+> evidence остават operational qualification decision. `DEC-003` плюс explicit
+> implementation campaign разрешават `SYNTHETIC_E2E_V1` scaffold/contracts/code
+> след applicable DoR; production и regulatory activation не се разрешават само
+> от този документ
 >
-> **Версия:** 1.1
+> **Версия:** 1.2
 >
-> **Snapshot:** 20.07.2026 г.
+> **Snapshot:** 22.07.2026 г.
 >
 > **Предмет:** един конкретен OSS product stack за всички 38 project-owned
 > компонента, project-side технологията за 20 external boundaries и
 > development/assurance средата с изрично описана non-OSS AI-tool exception
 >
-> **Активен release scope:** първата активна версия е само `V1-A UEP_ONLY`.
+> **Активен release scope:** първата активна версия е само `V1-A SYNTHETIC_SIGNING_ONLY`.
+> Enabled signing boundary е generated PDF → PAdES Baseline B-B mechanics с ECDSA
+> P-256/SHA-256 и signed-manifest exactly-one lane: physical hardware-backed
+> non-exportable key + fresh OS authentication за всяка operation, или
+> synthetic-adapter opaque non-exportable-through-contract test-key handle +
+> deterministic fresh test authorization, `assurance_claim: NONE` и production
+> reject. Runtime lane fallback е забранен. `CTR-044` synthetic non-qualified
+> certificate lifecycle и
+> final typed validation; няма УЕП/AdES/timestamp/QES/QC/qseal/legal-effect/
+> production claim.
 > External QES е `EXTERNAL_QES_DISABLED`: adapters, routes, credentials и claims
-> са executable-disabled; бъдещият `V1-B UEP_EXTERNAL_QTSP` profile не е част от
+> са executable-disabled; бъдещият `V1-B EXTERNAL_QES` profile не е част от
 > активния cut. Бъдеща external-QES activation изисква
 > `MIN_ACCEPTED_EXTERNAL_QES_PROVIDERS=2` и `EXPLICIT_USER_PROVIDER_CHOICE`;
 > `NO_PRIVILEGED_OR_PRESELECTED_PROVIDER` — няма автоматичен, привилегирован,
@@ -52,16 +63,16 @@ activation control plane.
 
 | Област | Избран baseline |
 |---|---|
-| Android wallet | fork на EUDI Android wallet; Kotlin 2.4.0, Jetpack Compose, AGP 9.2.1, Gradle 9.5.0, Temurin JDK 21 build/JVM 17 bytecode, compile/target SDK 37 и candidate build constraint minSdk 29; supported-user/device floor remains blocked by Q-04 and may revise this constraint |
-| iOS wallet | fork на EUDI iOS wallet; Swift 6 language mode, Swift Package tools 6.2, Xcode 26.4 stable, candidate build constraints iOS 17 app и iOS 26.2 ID-provider extension; supported-user/device floor remains blocked by Q-04 and may revise these constraints |
+| Android wallet | fork на EUDI Android wallet; Kotlin 2.4.0, Jetpack Compose, AGP 9.2.1, Gradle 9.5.0, Temurin JDK 21 build/JVM 17 bytecode, compile/target SDK 37 и minSdk 29; active floor е Android 10/API 29+, hardware-backed non-exportable Keystore и StrongBox when available; exact synthetic adapter carries no assurance |
+| iOS wallet | fork на EUDI iOS wallet; Swift 6 language mode, Swift Package tools 6.2, Xcode 26.4 stable и iOS 17+ main app; identity-document-provider extension е executable-disabled, Secure Enclave P-256 пази physical-profile keys, App Attest остава separate evidence, а exact synthetic adapter carries no assurance |
 | Web | React 19, TypeScript 6.0 strict, Node.js 24 LTS build-only, npm 11, Vite 8, React Router 7, TanStack Query 5, React Hook Form, Zod, i18next, Tailwind CSS 4 и Headless UI 2 |
 | Backend | Eclipse Temurin JDK/JRE 25, Kotlin 2.4, Gradle Kotlin DSL, Spring Boot 4.1 WebFlux/Security, Kotlin coroutines и R2DBC |
 | Един backend server exception | Ktor 3.5.1 server остава само във fork-а на EUDI Wallet Provider; pinned Ktor client остава inherited в избраните EU mobile/backend forks, но не е default за нов код |
 | Durable state и async work | PostgreSQL 18, Flyway 12 Community (OSS core), transactional outbox/job tables и `FOR UPDATE SKIP LOCKED`; няма broker, Redis или отделен workflow runtime |
 | Contracts | OpenAPI 3.1, AsyncAPI 3 и JSON Schema 2020-12; HTTPS/JSON, OAuth 2/OIDC и mTLS |
 | Transparency | Go 1.26, [Sigstore Rekor v2](https://github.com/sigstore/rekor-tiles) и [OmniWitness](https://github.com/transparency-dev/witness/tree/main/omniwitness) |
-| Production runtime | Rocky Linux 10 minimal, SELinux enforcing, OCI images, Podman 5.8, Quadlet/systemd, Ansible Core и gVisor за untrusted validation workers; Nginx OSS, ModSecurity 3 и OWASP CRS на edge |
-| IAM, secrets и keys | три изолирани Keycloak 26.6.2 deployments, SPIRE, Apache Guacamole, Kotlin IAM-governance controller, OpenBao 2.6.x + pinned `openbao-plugin-kms-pkcs11` и сертифициран външен backend HSM |
+| Runtime technology | `SYNTHETIC_E2E_V1`: manager-owned embedded Docker Engine 29.6.2 DinD и repository-owned component Docker Compose profiles; candidate workloads нямат Docker socket. Rocky Linux 10 minimal, SELinux, Podman 5.8, rendered Quadlet/systemd, Ansible, gVisor workers и production edge са отделен Q-25 admission target, не active runtime prerequisite |
+| IAM, secrets и keys | три изолирани Keycloak 26.6.2 deployments, SPIRE, Apache Guacamole, Kotlin IAM-governance controller и exact active `synthetic-key-management-v1`: domain-isolated SoftHSM2, typed Kotlin `OPS-KEYS` broker като единствен direct PKCS#11 caller и OpenBao 2.6.x с checksum-pinned plugin само за auto-unseal/wrapping, никога за general application signing; non-export-through-contract, no backup/export/fallback и `assurance_claim: NONE`; external certified HSM/production ceremonies/optional TEE са Q-25 promotion evidence |
 | Observability/detection | Linux Audit/auditd, OpenTelemetry, OTel Collector Contrib за metrics/traces, Fluent Bit за journald/audit sources, Prometheus, Alertmanager, Jaeger v2, OpenSearch Alerting, Kotlin detection router и Grafana OSS |
 | Evidence | Kotlin evidence service, PostgreSQL metadata, HSM/Cosign-signed DSSE batches, independent verification и Ceph RGW Object Lock |
 | Quality и supply chain | language-native gates, Opengrep, Gitleaks, ORT+ScanCode+OSV, Trivy, ZAP, MobSF, zizmor, Cosign и Dependency-Track |
@@ -79,9 +90,10 @@ Node.js 22.22.2 и official `docker-in-docker` Feature създават manager 
 service/sidecar и host `/var/run/docker.sock` не се mount-ва.
 
 Devcontainer-ът е repository/agent foundation, не общ application image.
-Всеки component има собствен inner image и dependency lock; бъдещите local
-orchestration manifests разделят project name, network и mutable volumes.
-Manager/bootstrap управлява DinD lifecycle-а. Native worker/reviewer contexts
+Всеки component има собствен inner image, dependency lock и repository-owned
+Docker Compose profile. Active bootstrap задава отделни Compose project name,
+network и named volumes за exact candidate. Manager/bootstrap управлява DinD и
+Compose lifecycle-а. Native worker/reviewer contexts
 споделят `vscode` user-а, така че забраната candidate code да управлява
 daemon-а е проверима authorization policy, не OS sandbox твърдение. Inner
 application container не получава Docker socket.
@@ -90,8 +102,82 @@ Provider client/model/authentication не се bake-ват в image-а и се �
 campaign preflight. Static contract-ът се проверява в CI, но exact runtime
 остава `PENDING_R0_QUALIFICATION` до frozen-lockfile build, doctor,
 inner-container/bind-mount, restart/rebuild и cache-persistence smoke върху
-целевия VPS. Development Docker topology не променя production
-Rocky Linux/Podman/Quadlet baseline-а.
+целевия VPS. Този Docker/Compose topology е каноничният active synthetic
+application runtime и е достатъчен за synthetic `DOD-011`; той не е production
+evidence. Rocky Linux/Podman/Quadlet/Ansible остава отделен Q-25 promotion
+contract.
+
+Active runtime-ът приема exact synthetic run horizon само от verified
+`TRUST_SYNTHETIC_RUN_BOOTSTRAP`: bootstrap instant е `generated_at`, run start
+е отделното exact `run_start`, planned teardown е exact `expires_at`, всички
+RFC 3339 UTC seconds `Z`, с `generated_at < run_start < expires_at` и immutable
+run duration `>24 часа` и `≤30` дни. Triple-ът се избира преди всички
+keys/certificates/sequence-zero objects. Exact immutable sequence-zero bytes за
+RP registry, PID status snapshot и trusted time се staged-ват преди bootstrap
+signature с effective `issued_at=run_start`; bootstrap-ът bind-ва трите exact
+JWS digests, но current-head visibility/consumer acceptance преди `run_start` е
+забранено. Никой workload не пуска
+traffic, issuance или current publication преди `run_start`, bootstrap/horizon
+verification и initial projection signature. Bootstrap-ът се подписва в exact
+`generated_at` само с initial `CURRENT` set и zero `NEXT`; durable
+bootstrap-signer destruction/terminal retirement и trust-successor generation/
+sole-`NEXT` staging commit-ват строго преди `run_start`. Initial projection се
+подписва и издава в exact `run_start`, за cutover at `run_start+24h`. Missed
+pre-run deadline или missed exact run-start signature reject-ва run-а без
+backdating и изисква new `run_id` и нов triple. Всеки
+profile literal за run start/teardown/+24h ползва точно тези bytes,
+а local config/clock override и in-run extension fail-ват admission. Early
+shutdown изтрива identity/application state и спира issuance веднага, но пази
+само anonymous status/trust plane до original final-tombstone horizon и не
+пренаписва signed horizons; по-късена дата изисква new run и issuance след planned
+teardown е забранено.
+
+Active Compose runtime-ът използва exact
+`synthetic-run-transport-v1`. Digest-locked CoreDNS 1.14.6 обслужва
+само machine-profile 24-name `bg-open-wallet.test` split zone към един
+run edge, TTL30, authoritative NXDOMAIN за unknown names, без wildcard,
+delegation, public fallback или activation-time change. Pinned Nginx +
+OpenSSL3 PKCS#11 provider terminates one TCP443 listener. TLS minimum=maximum
+1.3, suites са само `TLS_AES_128_GCM_SHA256` и
+`TLS_AES_256_GCM_SHA384`, ALPN е `h2,http/1.1`, PoA cover lane е `h2`,
+0-RTT и resumption са disabled и всяка new connection прави fresh
+server `CertificateVerify`. SNI е exact authority/Host и static upstream route
+по SPIFFE mTLS не препраща identity trust.
+
+Separate `TRANSPORT_TLS` domain има един self-signed P-256/SHA-256
+pathLen0 root и един direct exact-SAN serverAuth leaf, valid exact
+run-start→teardown+31d/max61d. `OPS-KEYS` ги издава pre-run и след
+leaf issuance seal-ва root operation. Manager-ът доставя exact
+`transport-root.der` out-of-band sidecar с bootstrap JWS, никога по
+network discovery. Client-ът първо проверява bootstrap-а с
+external signer-SPKI pin и после DER digest/SPKI/validity/logical-key/
+purpose/trust-row преди scoped install. Edge-ът използва само
+opaque non-exportable `transport-tls-edge-signer` в isolated SoftHSM token
+с narrow persistent read/sign ACL и run-scoped `0600` tmpfs PIN secret; няма
+PEM/JKS/PKCS12/env/image/volume/backup/evidence copy или file fallback.
+
+At teardown edge-ът атомарно премахва dynamic routes. До
+teardown+31d остават само GET/HEAD за exact final status/trust/
+time/certification/release/content-addressed history; всичко друго е
+fixed `GONE`. В този final instant listener/resolver scope спират и
+edge private custody се унищожава; no new connection/private operation
+е възможна. Missing/mismatched SAN/SNI/root/provider/token/key/
+upstream identity затваря преди HTTP без bypass.
+
+Post-run D0 history използва отделния
+`synthetic-release-history-archive-v1`, а не live `.test` edge-а. Strictly
+before teardown manager-ът stream-verify-ва и atomically export-ва извън
+Compose complete manifest/transparency/trust-capsule/projection closure, после
+прави second full read. Exact JCS `release-history-index.jcs` е ≤16MiB с
+≤10 000 sorted unique release rows и ≤1 000 000 sorted unique SHA-256 object
+digests на release; original bytes са само regular content-addressed files под
+`sha256/{first_two_hex}/{remaining_62_hex}`. Caller-held external record bind-ва
+profile/release/manifest/bootstrap-SPKI/capsule digests; archive/transport-ът е
+untrusted. Mutable alias/delete/overwrite, links/devices, rewrite, oversize,
+unreferenced или partial closure reject-ват. Immutable retention е indefinite
+и fresh-copy verification трябва да мине след унищожаване на run DNS/TLS и
+всички private keys; иначе completion е blocked. Final 31-day tombstone plane
+остава отделен, освен за manifest-referenced object.
 
 ```mermaid
 flowchart LR
@@ -168,8 +254,9 @@ scaffold-а. Security patch update в същата линия не е ново �
 за вече проверен immutable artifact. Статус `PINNED` е допустим едва когато
 `baseline/versions.lock` и съответният native lock съдържат проверими
 version/commit/digest/checksum и evidence references. До тогава
-`exact_pin_status` остава `PENDING` и implementation/release употребата е
-fail-closed по Q-02.
+`exact_pin_status` остава `PENDING_IMPLEMENTATION_LOCKS`. Това е
+per-slice DoR/release gate: не блокира contracts, testkit и scaffold,
+а executable slice получава собствените си locks преди първия build.
 
 | Статус в този документ | Значение |
 |---|---|
@@ -179,9 +266,12 @@ fail-closed по Q-02.
 | `REFERENCE ONLY` | Четем code/tests/flows, но не го включваме в production runtime. |
 | `EXTERNAL CONTRACT` | Технологията от наша страна е избрана; външната институция/provider остава извън project ownership. |
 
-`Q-02` остава gate за exact EU commit, licence graph, security и production
-hardening. Той не означава, че поддържаме резервна собствена реализация на
-същата функция.
+`Q-02` е решен чрез
+[`DEC-002`](../governance/decisions/DEC-002.md): observed exact EU commits са
+implementation source baseline-ът, а licence graph, security, native locks и
+hardening се затварят за всеки използван slice. Това не означава,
+че поддържаме резервна собствена реализация на същата функция или
+че source snapshot-ът е production approval.
 
 ## 3. EU reuse ядро
 
@@ -197,13 +287,57 @@ hardening. Той не означава, че поддържаме резерв�
 | Web verifier shell | [`av-web-verifier-ui`](../../upstream/eu-digital-identity-wallet/av-web-verifier-ui) | `SELECTED EU FORK`; миграция от локалния Vite 6/Node 21 build към избрания Vite 8/Node 24 build |
 | Android proximity verifier | [`eudi-app-multiplatform-verifier-ui`](../../upstream/eu-digital-identity-wallet/eudi-app-multiplatform-verifier-ui), [`eudi-lib-android-verifier-core`](../../upstream/eu-digital-identity-wallet/eudi-lib-android-verifier-core) | Android path `SELECTED EU FORK/DEPENDENCY`; incomplete iOS path `REFERENCE ONLY` |
 | Wallet Provider | [`eudi-srv-wallet-provider`](../../upstream/eu-digital-identity-wallet/eudi-srv-wallet-provider) | `SELECTED EU FORK`; Ktor server exception; inherited Warden Supreme 0.15.0 + Makoto 1.0.1 validates Android Keystore and Apple App Attest evidence; mock defaults се заменят с fail-closed production controls |
-| PID и generic attestation issuer | [`eudi-srv-pid-issuer`](../../upstream/eu-digital-identity-wallet/eudi-srv-pid-issuer) | Един `SELECTED EU FORK` с PID и attestation modules, не два forks |
+| PID and attestation issuer codebase | [`eudi-srv-pid-issuer`](../../upstream/eu-digital-identity-wallet/eudi-srv-pid-issuer) | Един `SELECTED EU FORK`, не два forks. Active modules са PID plus exact narrow PoA `CTR-026`; generic EAA/PuB-EAA/QEAA modules/routes are excluded and retain only schemas/no-route fixtures |
 | Verifier endpoint | [`eudi-srv-verifier-endpoint`](../../upstream/eu-digital-identity-wallet/eudi-srv-verifier-endpoint) | `SELECTED EU FORK` |
-| Trust validator core | [`eudi-srv-trust-validator`](../../upstream/eu-digital-identity-wallet/eudi-srv-trust-validator), [`eudi-lib-kmp-etsi-1196x2`](../../upstream/eu-digital-identity-wallet/eudi-lib-kmp-etsi-1196x2) | validator module `SELECTED EU FORK/DEPENDENCY`; project-owned `SVC-TRUST` добавя fetch, immutable archive, quarantine, signed publication и липсващата LoTE signature verification |
+| Trust validator core | [`eudi-srv-trust-validator`](../../upstream/eu-digital-identity-wallet/eudi-srv-trust-validator), [`eudi-lib-kmp-etsi-1196x2`](../../upstream/eu-digital-identity-wallet/eudi-lib-kmp-etsi-1196x2) | validator module `SELECTED EU FORK/DEPENDENCY`; active project-owned `SVC-TRUST` добавя generated-root validation, immutable archive and signed publication. External fetch/quarantine/LoTE verification belongs only to a separately promoted source worker and is absent from the active process/image/credential/egress set |
 | Credential/status validation | [`eudi-lib-jvm-trust-manager-kt`](../../upstream/eu-digital-identity-wallet/eudi-lib-jvm-trust-manager-kt), [`eudi-lib-kmp-statium`](../../upstream/eu-digital-identity-wallet/eudi-lib-kmp-statium) | `SELECTED EU DEPENDENCY` в `SVC-VAL` |
 | Issuer ABCA | [`keycloak-client-attestation-auth-ext`](../../upstream/eu-digital-identity-wallet/keycloak-client-attestation-auth-ext) | `SELECTED EU FORK` в issuer authorization-server boundary на `SVC-PID/SVC-ATTEST`; experimental fail-open behavior се премахва |
 | EU interoperability tests | [`eudi-itb`](../../upstream/eu-digital-identity-wallet/eudi-itb) | isolated test-only dependency за приложимия EU conformance profile |
 | EU test scenarios | [`eudi-doc-testing-application`](../../upstream/eu-digital-identity-wallet/eudi-doc-testing-application) | `REFERENCE ONLY`: reuse на feature scenarios/fixtures, без Serenity/Cucumber/Selenium/Appium/BrowserStack runtime или workflow |
+
+Narrow PoA reuse-ът е wrapped от exact project authorization saga, не от
+generic issuer refresh semantics. Initial PID authorization създава отделен
+protected P-256 DPoP family key и връща rotating refresh token, inactive до PID
+pair activation, expiring at teardown and scoped only to PoA. Всеки epoch е
+strict ATTEST standard unprotected empty Nonce Endpoint/fresh five-minute
+`c_nonce` → fresh WIA plus 30-key-bound KA whose required `nonce` equals that
+`c_nonce` → atomic refresh/access-token rotation → PID grant → one standard
+ATTEST Credential Endpoint request returning 30 credentials in KA order; daily
+добавя STATUS retirement след 120s.
+Active request-ът има exactly one `proofs.jwt` entry, signed by
+`attested_keys[0]`; protected JOSE header-ът съдържа точно
+`alg,typ,jwk,key_attestation`, с `jwk=attested_keys[0]` като exact same
+four-member public object само с `crv,kty,x,y` и без `alg,use,key_ops,kid`, и
+`key_attestation=<exact KA>`, а body-то съдържа точно `aud,iat,nonce` със същия
+`c_nonce` като KA. Missing/different nonce, extra protected/body member или
+top-level/separate non-standard KA reject-ва. Non-active attestation-proof lane
+следва същото nonce-bound-KA правило. Exact padded body pairs в order са
+16KiB/16KiB, 64KiB/64KiB, 64KiB/32KiB, 16KiB/16KiB, 64KiB/1MiB и
+32KiB/32KiB. Admitted-true initial normal traffic е five dedicated
+one-stream connections, daily е six; false/unknown завършва след grant leg 4 с
+four и е извън pool-consumption oracle-а. Nonce/WIA/token/grant ambiguity retry-ва
+само на UTC minute boundaries, а retirement — на UTC five-minute boundaries.
+Token Endpoint не приема expired WIA/KA; committed result replay-ва само до
+earliest first-request+24h, teardown, pre-rotation refresh absolute expiry,
+`WIA.exp` и `KA.exp`. Committed Credential body може да replay-не само в first
+next UTC-minute slot, докато access token, KA, `c_nonce` и proof (`iat+60s`)
+са valid и nonce state е unused или committed само към identical digest, със
+fresh mandatory DPoP header. Initial-unsent
+connectivity само arm-ва next UTC-five-minute slot; daily няма reconnect
+catch-up. Initial per-leg gates са 150/120/90/60/30s преди nonce/WIA/token/
+grant/credential; daily са 300/270/240/210/180s и retirement има допълнителен
+30s gate. Един authenticated `invalid_nonce` before credential/status/grant
+commit позволява точно един full five-leg restart след durable server cleanup и
+wallet destruction на old nonce/WIA/KA/access/grant/proof/30 keys; пазят се само
+current successor refresh token и dedicated DPoP key. Recovery connections са
+извън normal 5/6; second nonce error, друг protocol error, old-material reuse
+или липса на 150s initial/300s daily restart window terminates fail-closed.
+Start cutoff-ите са strictly teardown−150s/−300s. Credential Endpoint никога
+не приема expired access token/KA/nonce/proof; след единствения slot или expiry/
+different binding fixed terminal outcome fail-ва run-а, delete-ва raw response
+и invalidate-ва committed-unclaimed credentials. Няма recovery endpoint или
+24h credential replay; token idempotency не съживява expired WIA/KA. След
+teardown няма request/commit/replay и late access е terminal `GONE`.
 
 Задължителни корекции на погрешни reuse предположения:
 
@@ -244,11 +378,16 @@ hardening. Той не означава, че поддържаме резерв�
   MOCK mode и unauthenticated JWK/JWK-set issuance routes се премахват от
   production graph-а; unknown/invalid Android Keystore chain или Apple App
   Attest evidence fail-ва issuance.
+- Това не премахва отделния `SYNTHETIC_TEST` device adapter от exact
+  `SYNTHETIC_E2E_V1` manifest. Той следва същия `CTR-043` state/failure contract,
+  carries `assurance_claim: NONE`, не се избира динамично и всяко негово
+  присъствие в production artefact/configuration fail-ва admission.
 - Wallet Provider production startup policy отхвърля unlocked/unverified boot,
   ignored certificate/leaf validity, disabled hardware attestation, software-only downgrade,
   Apple sandbox, missing freshness/replay/counter policy и всяка permissive Makoto
   toggle. Signed supported-device profile определя minimum hardware-backed
-  Keystore/StrongBox/Apple production tier; unsupported/weak evidence не може да
+  Android Keystore with StrongBox when available или iOS Secure Enclave P-256
+  with separate App Attest tier; unsupported/weak evidence не може да
   получи issuance. Static config и physical-device negative tests са release gates.
 - Wallet Provider challenge persistence заменя upstream insert-as-update path-а с
   atomic PostgreSQL `UPDATE ... SET unused=false WHERE value_hash=? AND unused=true AND
@@ -261,12 +400,14 @@ hardening. Той не означава, че поддържаме резерв�
   достъпът минава само през isolated typed adapter identity.
 - PID не чете Keycloak user attributes като authoritative PID/attestation
   data. Upstream `GetPidDataFromKeyCloak` се заменя с typed, transaction-bound
-  project `GetAttestationAttributes` port, който приема само approved
-  `ADP-REG`/`ADP-IDPROOF`/`ADP-MATCH` result с provenance. Keycloak дава само
+  project `GetAttestationAttributes` port, който в active profile приема само
+  approved `ADP-REG`/`ADP-IDPROOF` result с provenance. `ADP-MATCH` може да
+  стане отделен допустим source едва след future promotion; Keycloak дава само
   authenticated subject/scopes; admin user-attribute read и full `UserInfo` logging са absent.
 - Random mDL и learning-credential factories/modules/routes/signing keys и default-on config са
   физически изключени от PID production graph/image. Startup fail-ва, ако enabled
-  credential configuration няма approved rulebook, authentic-source/matching port,
+  credential configuration няма approved rulebook и authentic-source port
+  (а matching port — само за отделно promoted profile),
   signing purpose и lifecycle/status contract. Endpoint/config/SBOM scan и negative startup
   test доказват липсата на demo issuance.
 - PID issuer и Wallet Provider fork-овете премахват static `X-API-Key`
@@ -286,21 +427,28 @@ hardening. Той не означава, че поддържаме резерв�
   атомарно с issuance/idempotency transition и unique constraints; scope-only
   authorization, reusable `c_nonce` и repeated issuance с new DPoP JTI се reject-ват.
   Cross-node, concurrent, restart, batch-limit и proof-key mismatch tests са release gates.
+- Ordinary PID използва exactly one still-valid one-process WIA за двете ordered
+  formats. Всеки format има отделен fixed subflow: standard PID Nonce Endpoint
+  → fresh nonce-bound single-target-key KA за same unissued key → standard
+  Credential Endpoint с един exact JWT proof. Protected header-ът е точно
+  `alg,typ,jwk,key_attestation`; `jwk=attested_keys[0]` е exact same public object
+  само с `crv,kty,x,y` и без `alg,use,key_ops,kid`; body е точно
+  `aud,iat,nonce`, и KA/proof nonce са equal. Един `invalid_nonce` рестартира
+  само засегнатия three-leg subflow с new nonce/replacement KA/proof, без PAR,
+  authorization, token или другия format. Second nonce error, expired WIA/
+  access token или failure terminates и прилага partial compensation.
 - PID issuance е idempotent PostgreSQL saga по request/grant/idempotency key. Status-slot
-  reservation, per-batch-key state, signing, encrypted short-TTL result в `issuer-transient`,
+  reservation, per-request target-key state, signing, encrypted short-TTL result в `issuer-transient`,
   durable payload hash/status reference/outbox и terminal grant count имат изрични
   reconciled states. Retry връща същия persisted result или safe terminal outcome,
   никога нов credential/status slot. Crash tests покриват всяка boundary
-  между reserve/sign/persist/outbox/consume и partial-batch reconciliation.
-- PID deferred issuance заменя `InMemoryDeferredCredentialRepository` с
-  tenant/subject-bounded state в отделен disposable `issuer-transient` PostgreSQL
-  cluster с application envelope encryption през `OPS-KEYS`, unique transaction/
-  idempotency constraint, exact TTL и one-time consume. Cluster-ът няма pgBackRest,
-  WAL archive или provider snapshots; loss прекратява transaction-а и изисква
-  safe retry/reissuance. Consume/expiry изтрива logical row-а, а bounded
-  clean-cluster rotation копира само live ciphertext и унищожава стария LUKS
-  key в рамките на approved physical-retention limit. Durable journal-ът пази
-  само identifier/outcome metadata. Cross-node, cluster-loss, restart, duplicate, expiry,
+  между reserve/sign/persist/outbox/consume и partial-pair compensation.
+- PID deferred issuance е executable-disabled: metadata не рекламира endpoint,
+  route/process/state/credential/queue липсват и invocation reject-ва преди
+  durable state. `InMemoryDeferredCredentialRepository` и server-side deferred
+  substitute не влизат в active graph. `issuer-transient` остава само за
+  изрично разрешените bounded synchronous payloads; cross-node, cluster-loss,
+  restart, duplicate, expiry,
   rotation и canary non-persistence tests са release gates.
 - Избраните JVM fork-ове премахват Foojay/Gradle toolchain auto-download.
   Backend application build-ът приема само JDK 25 от pinned Temurin image;
@@ -322,8 +470,11 @@ hardening. Той не означава, че поддържаме резерв�
   pinned issuer/status profile и signed `SVC-TRUST` bundle. `Ignore`, no-op и
   caller-omitted signature verification не съществуват в production graph-а;
   missing, invalid или stale issuer key/signature fail-ват startup и validation.
-- `status-fetch-worker` е отделна minimized Kotlin image с restricted egress. Той
-  приема само issuer/status sources, разрешени от signed catalogue/trust
+- Само бъдещ promoted status-mirroring profile може да добави отделен minimized
+  `status-fetch-worker` с restricted egress. Active profile няма такъв
+  image/process, source credential, external egress или external-source state.
+  Бъдещият worker приема само issuer/status sources, разрешени от exact
+  promoted catalogue/trust
   policy **и** exact approved producer/mirroring contract; прилага HTTPS source
   allowlist, DNS/IP/redirect/size/timeout/content-type, signature, freshness и
   quarantine controls. Snapshot-ът запазва original external owner, bytes,
@@ -358,10 +509,11 @@ hardening. Той не означава, че поддържаме резерв�
   suspend-ва до успешно reconciliation, а finding-ът влиза в incident path.
 - EUDI JVM trust-manager-ът не извиква built-in network CRL loader-а и не
   отваря certificate CRL Distribution Point URL. `SVC-VAL` inject-ва project
-  offline trust/revocation adapter, който чете само signature- и
-  freshness-validated `SVC-TRUST`/`SVC-STATUS` bundles, предварително
-  изтеглени от restricted-egress workers. CRL disable-without-replacement,
-  SSRF URL, missing или stale revocation material fail-ват validation closed.
+  offline trust/revocation adapter, който в active profile чете само generated
+  signature- и freshness-validated `SVC-TRUST`/`SVC-STATUS` bundles. Няма active
+  restricted-egress fetch worker; external-source prefetch е допустим само след
+  отделна promotion. CRL disable-without-replacement, SSRF URL, missing или
+  stale revocation material fail-ват validation closed.
 - PID, Wallet Provider, Verifier, Trust и останалите HTTP fork-ове изключват
   `enableLoggingRequestDetails(true)`. Structured logging използва field
   allowlist/redaction и automated leakage tests, които отхвърлят token, claim,
@@ -381,10 +533,12 @@ hardening. Той не означава, че поддържаме резерв�
   запазва отделния ephemeral local verifier-core path по offline profile.
 - `SVC-VERIFIER` няма generic/direct Internet egress. Credential-provided
   status-list URI и type-metadata URI не се fetch-ват от verifier/parser process;
-  resolution и validation са само върху freshness-checked signed projections от
-  `SVC-STATUS`/`SVC-CATALOG`/`SVC-TRUST`. Техните restricted-egress workers
-  прилагат exact HTTPS source allowlist, DNS/IP/redirect, size, timeout, content-type,
-  signature и quarantine controls. Missing/stale projection, untrusted URI/issuer/key/algorithm
+  resolution и validation в active profile са само върху release-bound local
+  PID/RP manifests и freshness-checked signed projections от `SVC-STATUS` и
+  `SVC-TRUST`. Няма `SVC-CATALOG` runtime или source worker. Само след отделна
+  promotion restricted-egress workers могат да прилагат exact HTTPS source
+  allowlist, DNS/IP/redirect, size, timeout, content-type, signature и quarantine
+  controls. Missing/stale projection, untrusted URI/issuer/key/algorithm
   и invalid JWT/CWT signature fail-ват presentation validation; upstream success/no-op
   signature callback се премахва.
 - Raw wallet response съществува в `SVC-VERIFIER` само в encrypted,
@@ -417,20 +571,22 @@ hardening. Той не означава, че поддържаме резерв�
   OpenID4VP и BLE/QR paths премахват URL body/header, access-token, credential,
   transcript/nonce и QR payload prints и в release, и в debug build; същият gate
   важи за Android. Production app-ът няма unconditional iOS log file, Android
-  `DebugTree`/file logger или директно shareable raw diagnostic log. Support
-  export се генерира отделно след explicit user authorization, съдържа само allowlisted
-  health/config/version metadata и има short retention. Canary token,
+  `DebugTree`/file logger или директно shareable raw diagnostic log. Active
+  `SYNTHETIC_E2E_V1` няма support export; такъв може да бъде добавен само от
+  бъдещ reviewed non-synthetic profile. Canary token,
   authorization-code, nonce, credential, presentation, QR и PII tests
   инспектират device logs/files, crash reports, support export и telemetry и
   fail-ват при payload leakage.
-- Mobile health/crash telemetry използва само Android `ApplicationExitInfo` +
-  WorkManager и iOS MetricKit + BGTaskScheduler, с project generated HTTPS/OpenAPI client
-  към `operations-service` `mobile-telemetry-ingest` profile. Client queue-тът е encrypted,
-  explicit-user-action/policy-bound и с maximum 24-hour TTL; payload allowlist-ът съдържа само
-  app/config/OS/device-class version, typed exit/health code и pseudonymous installation-
-  rotating correlation, никога credential/claim/request/URL/token/raw crash message.
-  Server-ът прави OTel/Prometheus projection. Няма Firebase Crashlytics, Sentry
-  или third-party mobile telemetry SDK.
+- Active mobile diagnostics са `synthetic-local-diagnostics-v1`: Android
+  `ApplicationExitInfo` и iOS MetricKit могат да бъдат прочетени само локално за
+  ephemeral test verdict без raw crash message/payload и се изтриват до 24 часа
+  или края на test-а. Няма WorkManager/BGTaskScheduler upload, HTTPS/OpenAPI
+  telemetry client, queue, ingest route, manual upload, remote support/export,
+  analytics/crash SDK или stable installation correlation; active manifest,
+  dependency/SBOM и packet/DNS tests доказват нула mobile diagnostic endpoints.
+  Synthetic backend services продължават да изпращат отделни allowlisted
+  operational signals в изолирания `OPS-OBS`. Бъдещ mobile ingest изисква нов
+  Q-14 privacy/admission profile и не е скрит inactive runtime branch.
 - Android/iOS wallet-core transaction-log persistence се заменя с project
   TS10-derived minimal projection: RP metadata/purpose, requested и presented
   claim **identifiers**, timestamp и typed outcome — никога claim values, raw
@@ -439,26 +595,33 @@ hardening. Той не означава, че поддържаме резерв�
   reprojects безопасните metadata и irreversibly deletes legacy raw columns/
   rows. Migration, retention, deletion и canary-value non-persistence tests са
   release gates.
-- Android OpenID4VCI fork-ът имплементира encrypted deferred credential
-  response key generation, hardware-backed key lifecycle, decryption и zeroization според
-  pinned issuer profile, с cross-platform Android/iOS conformance fixtures. Докато този
-  path не е qualified, profile/issuer, който изисква encrypted response, е
-  disabled fail-closed; няма plaintext downgrade.
+- Android OpenID4VCI fork-ът запазва encrypted deferred-credential target
+  design-а за бъдещ profile. В `SYNTHETIC_E2E_V1` route-ът и capability
+  implementation-ът са executable-disabled и извън campaign feature scope;
+  допустими са само contract/schema model и negative no-route fixture/stub.
+  Бъдещо enablement трябва да пинне hardware-backed response-key lifecycle,
+  decryption, zeroization и cross-platform fixtures; дотогава issuer/profile,
+  който изисква deferred response, се отказва без plaintext downgrade.
 - Android/iOS production forks забраняват `IgnoreSigned` issuer metadata.
-  Issuer, authorization server, endpoints, algorithms, credential type/docType и keys трябва
-  да съвпадат със signed/fresh `SVC-CATALOG`/`SVC-TRUST` production projection;
+  В active synthetic profile issuer, authorization server, endpoints,
+  algorithms, credential type/docType и keys трябва да съвпадат с exact
+  release-bound local manifest и signed/fresh `SVC-TRUST` projection; бъдещ
+  `SVC-CATALOG` runtime може да замени local manifest само след promotion;
   unsigned, invalid, stale или mismatched live metadata блокира flow-а, без
   direct metadata fallback. Static/runtime downgrade tests са release gates.
 - iOS премахва arbitrary-issuer `autoRegisterVciConfiguration` и fallback-config
-  cloning. Normalized issuer URL/profile трябва да има exact signed/fresh
-  catalogue/trust entry преди registration. Issued SD-JWT `iss` трябва да съвпада
+  cloning. В active profile normalized issuer URL/profile трябва да съвпада с
+  exact release-bound unsigned local-profile manifest и signed/fresh
+  `SVC-TRUST` projection преди registration; signed/fresh `SVC-CATALOG` entry е
+  допустима само след future promotion. Issued SD-JWT `iss` трябва да съвпада
   exactly с approved transaction issuer, а `x5c`/`kid`/`alg`/docType — с същия
   issuance profile; mismatch се reject-ва, никога warning. Malicious offer,
   redirect/normalization, wrong-issuer и valid-cert-wrong-issuer tests са release gates.
-- Mobile status resolution първо мапва issuer + status namespace към
-  signed/fresh `SVC-CATALOG`/`SVC-TRUST` policy. Project-owned и contract-approved
-  mirrored namespaces четат `SVC-STATUS` projection/cache. External issuer-owned
-  namespace без mirroring contract се fetch-ва директно от wallet-а само по
+- Mobile status resolution първо мапва issuer + status namespace към active
+  release-bound local manifest и signed/fresh `SVC-TRUST` policy; бъдещ promoted
+  profile може да използва signed/fresh `SVC-CATALOG` projection. Project-owned и contract-approved
+  mirrored namespaces четат `SVC-STATUS` projection/cache. Само future promoted
+  external-issuer profile може да разреши direct wallet fetch за namespace без mirroring contract, и то по
   exact pinned HTTPS source/trust/privacy profile, с ephemeral no-cookie client, без
   redirects, ambient credentials и fallback; arbitrary scheme/host/path, DNS rebinding,
   local-network и tracking source се reject-ват. Unknown namespace/profile е
@@ -468,17 +631,48 @@ hardening. Той не означава, че поддържаме резерв�
   `.enforce`, никога `.warning`.
   Invalid/missing/stale/mismatched status trust дава explicit unknown/non-success,
   никога valid. Replacement-token, local-network и source-mismatch tests са gates.
-- Production document/presentation/signing key use изисква OS-mediated fresh user
-  presence според Q-04 profile: Android BiometricPrompt/Keystore authentication и iOS
+- Physical-profile document/presentation/signing key use изисква OS-mediated fresh user
+  presence според `DEC-004`/`DEC-023`: Android BiometricPrompt/Keystore authentication и iOS
   LocalAuthentication/Secure Enclave access control. `userAuthenticationRequired=false`, empty
   access-control flags и silent fallback не съществуват в production; unsupported
   device/capability блокира protected flow. Physical-device cancellation, timeout,
   lockout, background и key-invalidation tests са release gates.
-- Mobile secure-area production policy изисква hardware-backed Android
-  Keystore/StrongBox и Apple Secure Enclave с non-exportable keys според signed
-  supported-device profile. Android software-only attestation и iOS
+- Mobile secure-area physical policy изисква hardware-backed Android Keystore,
+  StrongBox когато е наличен, или Apple Secure Enclave P-256 с non-exportable
+  keys според signed supported-device profile. Android software-only attestation и iOS
   `SoftwareSecureArea`/empty Secure Enclave access control не са fallback; unsupported
   hardware блокира protected issuance/presentation/signing capability.
+- Active synthetic device signing използва generated PDF → PAdES Baseline B-B
+  with ECDSA P-256/SHA-256 и отделен key от Wallet Unit/PID keys. Signed manifest
+  избира точно една lane: physical-device hardware-backed non-exportable key с
+  fresh OS authentication за всяка operation и само test-evidence assurance,
+  или synthetic-adapter opaque non-exportable-through-contract test-key handle
+  с deterministic fresh test authorization, `assurance_claim: NONE` и
+  production reject. Runtime lane fallback е забранен. `CTR-044` управлява
+  fresh-key CSR/PoP чрез one-time 256-bit challenge с TTL 5 минути и exact
+  `bgow-project-wire-v1` target-key compact JWS binding към domain,
+  `profile_id`, raw-DER `csr_sha256`, `request_id`, `run_id` и
+  `certificate_challenge`; replay state е 24 часа, same binding
+  връща same result, а conflicting binding се reject-ва. То управлява и
+  identity-free ≤30-day leaf, fresh-key renewal, revocation and signed CRL. Synthetic
+  certificate/root е non-qualified и final
+  `SVC-VAL` result не може да бъде relabel-нат като timestamp, QES/QC, qseal,
+  legal-effect или production claim.
+  Rotation drill-ът stages fresh key/CSR/verified certificate as non-selectable,
+  blocks new operations и waits maximum 120 s for all predecessor work to
+  become terminal. Timeout destroys the staged key and sends an idempotent orphan
+  revocation command when a certificate was issued, without partial cutover. One
+  wallet-local atomic commit leaves exactly one successor handle plus a
+  predecessor-certificate revocation-command outbox, then destroys/verifies
+  absence of the old private handle. `PKG-TESTKIT` consumes predecessor/orphan
+  commands idempotently, commits durable revocation plus its own CRL outbox, and
+  completion evidence waits for a verified fresh CRL containing the predecessor
+  serial. Selectable-handle/private-operation overlap is zero, but certificate-
+  status convergence is bounded to 15 minutes: a prior unexpired cache may
+  temporarily validate the predecessor until the fresh CRL. Because B-B has no
+  trusted timestamp, validation after that CRL is `INVALID_REVOKED`, never an
+  inferred pre-revocation signing-time success. Retry/crash recovery replays key
+  deletion, revocation command and CA CRL work.
 - Android Ktor/Coil и iOS URLSession/SDWebImage paths използват една shared
   hardened protocol-network policy: HTTPS only извън isolated fixtures, ephemeral
   no-cookie/no-ambient-credential client, transport-level connect-time DNS/actual-peer-IP
@@ -486,11 +680,16 @@ hardening. Той не означава, че поддържаме резерв�
   link-local/metadata addresses, redirect revalidation, 5-second
   timeout и exact content-type/byte limits. OpenID4VP `request_uri` е до 256 KiB и се
   приема само след JAR/client/RP trust binding; не се central-proxy-ва.
-  Issuer, RP/verifier logo и всеки remote display asset са само HTTPS origin +
-  SHA-256 digest от signed `SVC-CATALOG`/`SVC-RPREG` projection,
-  PNG/JPEG/WebP до 1 MiB/4 megapixels с decode-bomb guard; пазят се само
-  validated local bytes, а failure показва bundled placeholder и никога remote URL.
-  QR/deep-link, LAN/metadata, redirect, oversize, MIME, decompression и tracking tests са gates.
+  Active synthetic profile не render-ва issuer-metadata image и не fetch-ва
+  issuer/RP/verifier logo/display asset: Coil/SDWebImage metadata-image route е
+  absent, а UI показва само bundled placeholder branding, чийто
+  digest/reference идва от signed catalogue. Packet test-ът изисква zero image fetch for
+  `https:`, `data:` и embedded metadata values. Бъдещо image rendering изисква
+  отделен reviewed HAIP profile, който покрива целия разрешен SVG+PNG и
+  `data:`+`https:` surface с origin/digest, SVG active-content/external-reference,
+  MIME/size/dimension/decompression/redirect/DNS/IP и tracking controls; частичен
+  PNG/JPEG/WebP-only path не се активира. QR/deep-link, LAN/metadata и redirect
+  negative tests остават gates за останалите разрешени protocol fetches.
 - iOS fork-ът запазва SwiftData, без нов database engine, но production store-ът
   и всички migration/temp files използват `NSFileProtectionComplete`, safe
   app-group attributes и backup exclusion. Credential secrets остават само в
@@ -504,8 +703,9 @@ hardening. Той не означава, че поддържаме резерв�
   tests. Sensitive Android screens използват `FLAG_SECURE`; iOS използва
   scene-snapshot privacy overlay и screen-capture detection/response. Screenshot,
   app-switcher, recording и migration negative tests са mobile release gates.
-- Android/iOS release build-ът получава signed, versioned production
-  configuration/trust bundle от `SVC-CATALOG`/`SVC-TRUST` и го проверява с pinned
+- Android/iOS active build-ът получава exact release-bound local PID/RP
+  configuration manifest и signed, versioned trust bundle от `SVC-TRUST` и ги
+  проверява с pinned
   `OPS-KEYS` public key. Demo/dev flavors, `eudiw.dev`, `r45_staging`, test roots,
   mock issuer/WP/QTSP/TSA и embedded demo rQES configuration са изключени
   от production artefact-а. Static release scan доказва липсата им; missing,
@@ -514,6 +714,195 @@ hardening. Той не означава, че поддържаме резерв�
 ## 4. Един application и data baseline
 
 ### 4.1 Mobile build и distribution
+
+Активният `SYNTHETIC_E2E_V1` distribution profile е
+`synthetic-release-manifest-v1` и не зависи от mobile store:
+
+- Android pipeline-ът произвежда exact APK и го подписва чрез digest-bound
+  one-shot `apksigner` operation с run-scoped P-256
+  `android-synthetic-apk-signer` key от `synthetic-key-provider-v1`. Harness-ът проверява
+  digest, application ID, `versionCode` и signer continuity, след което прави
+  clean install и in-place upgrade с `adb`. Compatible rollback се изпълнява
+  само за exact manifest-listed non-blocked version със същия signer.
+- iOS pipeline-ът на qualified macOS/Xcode runner произвежда exact deterministic
+  uncompressed POSIX ustar `.app.tar` bytes. Harness-ът проверява artifact
+  digest, normalized ustar headers/order/modes, safe paths/symlinks, extracted
+  tree, bundle/version/build/architecture/entitlements и чак след safe extraction
+  в new empty directory подава verified app root към `simctl`. Отделната
+  physical-device lane използва exact Xcode-exported `.ipa` bytes,
+  development/ad-hoc signed с exact Apple-issued certificate/provisioning
+  profile в ephemeral non-synchronizing runner Keychain, и проверява one
+  `Payload/*.app`, safe paths, nested code, device scope и entitlements преди
+  install. Simulator ustar path encoding допуска name≤100 UTF-8 bytes и
+  prefix≤155, избира unique longest valid prefix преди slash (иначе rejects) и
+  завършва с точно два 512-octet zero blocks без trailing bytes. Нито една lane
+  няма App Store/TestFlight семантика.
+- Run-specific `run_suffix` е всички 32 lowercase-hex nybbles на decoded
+  16-octet `run_id`; application-ID segment-ът го prefix-ва с `r`. Android IDs са
+  `bg.openwallet.synthetic.r{run_suffix}.wallet` и `.verifier`, а iOS bundle ID е
+  `.wallet`. Version е strict numeric `major.minor.patch` (components 0–999,
+  canonical no-leading-zero grammar), build ID е canonical decimal
+  1–2,100,000,000. Cross-run in-place upgrade/rollback е забранен.
+- Claimed HTTPS OAuth callbacks са exact
+  `https://wallet.bg-open-wallet.test/oauth2/android/callback` и
+  `/oauth2/ios/callback`, със release-digest-bound `assetlinks.json`/AASA.
+  Android manifest-ът има exact exported `autoVerify=true` filter. Преди OAuth
+  manager-ът инсталира verified synthetic transport root в OS trust store на
+  dedicated emulator/managed test device, конфигурира run split DNS, рестартира
+  domain-verification service, изпълнява
+  `adb shell pm verify-app-links --re-verify <exact-run-package>` и допуска flow
+  само ако `adb shell pm get-app-links <exact-run-package>` е `verified` за exact
+  host. Generated app Network Security Config не е trust за OS domain verifier.
+  iOS entitlement-ът е exact
+  `applinks:wallet.bg-open-wallet.test?mode=developer`; app-ът е development-
+  signed, Developer Mode е enabled и AASA се fetch-ва direct от origin без Apple
+  CDN. Manager-ът provision-ва същия root в simulator/managed-device system
+  trust store и run split DNS и изисква successful OS associated-domain fetch и
+  open към exact app преди OAuth. App-level `SecTrust` custom anchor не е trust
+  за OS AASA fetch. Association response-ите са unauthenticated GET 200/no-
+  redirect exact bytes, а teardown премахва OS CA, split DNS, domain-verification
+  state, developer-mode test profile и app (или унищожава ephemeral device).
+- signed `.test` manifest-ът bind-ва `source_commit` и един
+  `artifact_set_digest`, monotonic sequence, minimum/blocked versions и exact
+  compatible rollback set. Unsigned RFC 8785 JCS artifact set-ът има exact 21
+  UTF-8-ordered rows за 20 active families; всеки row bind-ва exact stored
+  artifact, CycloneDX SBOM, DSSE provenance и signature-evidence bytes. Всеки OCI
+  row bind-ва точно един top-level single-platform
+  `application/vnd.oci.image.manifest.v1+json` descriptor и complete digest-only
+  closure от точно един config и всички негови layers. Image index и nested
+  child manifest са забранени; manifest-ът е schema 2 без `artifactType`/`subject`.
+  Config descriptor-ът е exact `application/vnd.oci.image.config.v1+json` и
+  duplicate JSON member се reject-ва. Config-ът pin-ва linux/amd64 без variant,
+  user `65532:65532`, exactly-one entrypoint `/opt/bgow/bin/entrypoint`, empty
+  `Cmd`, working directory `/opt/bgow`, empty `Env`/history, no other runtime
+  member и exact four labels for source revision, version, artifact ID и active
+  local-profile digest. `rootfs.diff_ids` има exactly one ordered SHA-256 на
+  exact uncompressed tar stream за всеки manifest layer. Stream
+  decompression-ът прилага per-layer/closure bounds и проверява safe
+  ordered OCI changeset: only relative UTF-8 paths/standard in-root whiteouts,
+  no escape, conflicting duplicate/type, special file, setuid/setgid или
+  world-writable entry. Entrypoint-ът е root-owned regular 0555 non-symlink,
+  а byte-identical unsigned RFC 8785 JCS active local profile manifest-ът е
+  root-owned regular 0444 non-symlink в
+  `/opt/bgow/profile/active-local-profile-manifest.json`. Manifest-ът,
+  config-ът и всеки layer се проверяват по `sha256`, declared size, allowed media
+  type и exact response bytes, а tag, foreign/non-digest URL и missing/extra/
+  unlisted blob се reject-ват.
+  Wallet-ът валидира и прилага policy-то, но harness/OS извършва installation;
+  endpoint/manifest-ът не е store, package transport или self-update mechanism.
+  Unsigned/stale/chain-broken manifest, digest/signer/profile mismatch,
+  below-minimum/blocked version и unlisted rollback fail-ват closed.
+  Всеки от петте current signed chain heads (RP registry, trust, release,
+  PID status snapshot и trusted time) има exact 24-hour signed validity и
+  current compact-JWS response limit 262,144 bytes. Unchanged release policy
+  still publishes a normal chained successor ≤720 min
+  with the same version/build/artifact set, but only after a new Rekor checkpoint
+  binding and new 2-of-3 witness bindings. Missed heartbeat never reuses or
+  extends old bytes; clients reject at expiry and recover through the exact
+  expired head. RP registry/trust/PID snapshot/trusted-time use the same contract
+  with ≤15-minute heartbeat and immediate authorized-content-change successor.
+
+  Преди подписването на всеки manifest sequence publisher-ът създава една
+  immutable content-addressed RFC 8785 JCS
+  `release_verification_trust_capsule` (≤1 MiB). Тя съдържа само exact
+  bootstrap JWS, неговия SPKI digest, exact initial trust projection, exact
+  required-head sequence/digest/compact JWS, следните девет
+  UTF-8-ordered exact
+  release key IDs — `release-manifest-signer`,
+  `transparency-log-c2sp-note-signer`, `transparency-log-signer`,
+  `witness-audit`, `witness-audit-c2sp`, `witness-independent-review`,
+  `witness-independent-review-c2sp`, `witness-release-operator` и
+  `witness-release-operator-c2sp` — и
+  `created_at=manifest.issued_at`. Всеки intervening trust projection е отделен
+  immutable content-addressed compact-JWS object≤262 144 bytes, изтеглян
+  назад по `previous_digest` и проверяван напред от sequence zero до
+  required head; никога не се embed-ва целият chain в capsule-а. Manifest-ът и
+  transparency bundle-ът bind-ват
+  SHA-256 на exact capsule octets. Verifier-ът приема trust anchor само като
+  independently durable expected bootstrap-signer SPKI digest от caller-а —
+  capsule content или unauthenticated discovery никога не е self-authenticating.
+  Expired bootstrap/projection material в capsule-а служи само за historical
+  signature/namespace/sequence/digest/signed-time key-interval verification и
+  никога за current install/update/policy/runtime decision.
+
+  Status root/четирите WIA/KA/PID/PoA leaves и trust/time public key
+  history са exact-valid `run_start`→planned teardown+31d, maximum61d.
+  Status JWT е `exp=iat+2678400` с `ttl=900`; TTL е refresh authority, а
+  LOW/ELEVATED 24h/1h presentation freshness е отделна. В exact
+  teardown second SVC-STATUS/SVC-TRUST freeze-ват allocation/issuance/
+  reactivation, build/sign/persist/expose-ват all-invalid final lists с
+  unchanged decoys, one PID snapshot и one trusted-time anchor, след което
+  един final trust-projection successor bind-ва всеки digest. Всички
+  final `iat`/`issued_at` са exact teardown и всички `exp`/`expires_at`
+  са teardown+31d. One CAS from exact predecessor е единственият
+  public atomic commit и се допуска само след като всички references са
+  durable/fetchable. Consumer-ът commit-ва complete projection-bound set
+  или пази prior complete unexpired state. След commit няма successor,
+  status mutation, signing, allocation, issuance, reactivation или nonidentical
+  republication; exact stored bytes replay-ват под policy-sealed custody, която
+  се унищожава at expiry. Identity mappings се изтриват до 24h. Early
+  shutdown пази само anonymous prepare/sign/publish plane до original
+  horizon; partial/missed exact-second CAS fail-ва closed без backdating.
+
+  Всеки recovered release-manifest sequence, including unchanged heartbeat и
+  compatible rollback target, има един immutable exact RFC 8785 JCS
+  transparency bundle at
+  `/synthetic-e2e-v1/{run_id}/transparency/by-manifest-sha256/{sha256-of-exact-compact-manifest}.json`.
+  Bundle-ът е ≤4 MiB, digest-bind-ва exact recovered compact JWS и съдържа
+  exact project checkpoint JWS, external Rekor C2SP note/inclusion proof и 2 или
+  3 UTF-8-ordered unique witness rows от allowlisted domains. Всеки row
+  bind-ва project witness JWS и external OmniWitness cosignature; поне 2
+  distinct valid domains са mandatory. External note използва отделния
+  `transparency-log-c2sp-note-signer`, C2SP type `0x02` ECDSA P-256/SHA-256 и
+  exact run-scoped checkpoint key name; трите external witness keys са
+  `witness-{domain}-c2sp`, C2SP type `0x04` timestamped Ed25519, с exact
+  run/domain key names. Те са различни logical keys/private objects от project
+  checkpoint/witness JWS signers и се resolve-ват от exact trust-projection key
+  version, valid respectively at signed `integrated_at`/`witnessed_at`; exact
+  signed-note/checkpoint/cosignature revisions and hashes са pinned в machine
+  profile-а.
+
+  Verifier-ът parse-ва exact note origin, canonical tree size и root hash и ги
+  сравнява с project checkpoint JWS; всяка cosignature е върху същите exact note
+  bytes и нейният uint64 timestamp е равен на project `witnessed_at`. Прилага се
+  `manifest.issued_at ≤ integrated_at ≤ every counted witnessed_at ≤
+  manifest.expires_at`; всяко external/project signed time е вътре в exact
+  inclusive/exclusive key-version signing interval и в run horizon-а. Complete
+  two-domain quorum и immutable bundle трябва да са durably stored не по-късно
+  от `manifest.issued_at+15m` и винаги преди expiry; publisher CAS-advance-ва
+  current release head само след това. Missing intermediate bundle, wrong path/
+  manifest/external-byte/key-name/key-ID/time digest or binding, duplicate domain
+  или quorum failure rejects цялата recovered chain без accepted-history/head
+  advance.
+  Successor tuple semantics са XOR: policy-only successor пази exact prior
+  `(version,build_id,artifact_set_digest)`, а artifact-changing successor променя
+  digest-а и задължително increment-ва strictly и version, и build ID;
+  version/build-only и partial change reject. Compatible rollback resolve-ва
+  tuple-а към най-ранната accepted origin sequence — sequence zero или exact
+  artifact-changing successor — и нейния original verified transparency bundle;
+  по-късен policy-only/heartbeat със същия tuple е само chain/policy evidence и
+  никога не става втори artifact origin или bundle selector. Valid signature/chain/time/profile/run/
+  transparency/schema приема policy head-а отделно от artifact
+  admissibility. Затова valid policy-only head може изрично да block-не
+  current version или да зададе future minimum; client-ът приема head-а,
+  но влиза в explicit `KILLED` state и блокира install/update/run,
+  докато later valid policy-only restore или admissible artifact successor не
+  възстанови policy-то. Kill/restore никога не е unsigned/local override.
+
+  Complete content-addressed closure — artifact set, всеки transitive artifact,
+  SBOM, provenance, signature evidence, OCI config и layer — остава
+  byte-identical и retrievable докато unexpired accepted manifest сочи head или
+  compatible rollback tuple. Delete може да започне само след по-късния от
+  planned teardown+31d и maximum expiry на всички accepted referencing
+  manifests, и след като нито current head, нито rollback policy сочи tuple-а.
+  Cache-Control не е retention authority; partial/early garbage collection е
+  забранен, а public manifest/checkpoint/proof/cosignature и bound
+  release-verification trust-capsule D0 history се пази byte-identical и
+  retrievable безсрочно.
+
+Тези lanes дават само synthetic engineering evidence и не твърдят Google Play,
+Play App Signing, App Store, TestFlight или production distribution. Следващият
+production design остава promotion-only и не блокира feature implementation:
 
 Android build-ът използва exact upstream-compatible Kotlin 2.4.0, AGP 9.2.1,
 Gradle Wrapper 9.5.0 и Temurin JDK 21, като Java/Kotlin bytecode target-ът е 17.
@@ -534,8 +923,10 @@ reconciliation и tested account/upload-key compromise recovery.
 iOS build target-ът е Swift 6 language mode, Swift Package tools 6.2 и Xcode
 26.4 stable. Exact Xcode build identifier и package graph остават `PENDING`,
 докато бъдат проверени и записани в `baseline/versions.lock` и
-`Package.resolved`; main app deployment target-ът е iOS 17, а ID-provider
-extension target-ът е iOS 26.2. Credential-free self-hosted
+`Package.resolved`; main app deployment target-ът е iOS 17. Upstream
+identity-document-provider extension code може да остане source reference, но
+target/entitlement/entry point са executable-disabled и отсъстват от active
+archive по `DEC-023`. Credential-free self-hosted
 macOS 26.4 builder изпълнява tests и `xcodebuild archive CODE_SIGNING_ALLOWED=NO`
 от exact source и публикува digest-bound unsigned `.xcarchive`; той няма
 production Keychain, PKCS#12, App Store credential или upload право.
@@ -546,14 +937,18 @@ verified archive, pinned provisioning profiles и immutable export manifest —
 никога repository, build scripts, DerivedData или package cache — и изпълнява
 `xcodebuild -exportArchive`/`codesign` с manual pinned provisioning.
 
-Apple Distribution signing е изрично ограничено platform exception:
-RSA-2048 certificate/private-key identity се пази като password-encrypted
+Apple Distribution signing е изрично ограничено platform exception. Exact
+Apple-issued certificate public-key algorithm/parameters и certificate
+signature algorithm се pin-ват от issued certificate at the applicable gate;
+project-assumed P-256, RSA или друг substituted algorithm е забранен.
+Certificate/private-key identity се пази като password-encrypted
 PKCS#12 secret в HSM-sealed OpenBao, получава се само с four-eyes one-shot
 release credential и се импортира в нов non-synchronizing ephemeral Keychain
 с `codesign`-only ACL. След export signer-ът унищожава Keychain, PKCS#12 bytes и
 password и доказва cleanup преди да върне signed IPA digest/evidence. Gate-ът
 проверява certificate chain, Team ID, validity, pinned SHA-256 fingerprint,
-RSA-2048 algorithm, provisioning-profile binding, final entitlements и
+exact pinned issued public-key/signature algorithms, provisioning-profile
+binding, final entitlements и
 `codesign --verify --strict` върху archive и exported IPA. Това exception не
 се използва за wallet credential keys, които остават в Secure Enclave.
 
@@ -564,7 +959,8 @@ API, изтегля pinned profiles преди signing и upload-ва само e
 digest; нито builder-ът, нито signer-ът получава `.p8` или upload право.
 Recovery е revoke/reissue с отделна certificate ceremony, не копие на active
 identity. Four-eyes phased release, build-receipt reconciliation,
-certificate/account compromise recovery и physical-device tests са mandatory.
+certificate/account compromise recovery и physical-device tests са mandatory
+само за production promotion.
 `notarytool` не се
 използва за iOS artefacts. Cosign/`CTR-013` доказват project provenance;
 те не заместват Android/iOS platform signature.
@@ -709,7 +1105,9 @@ Production recommendation-ът е фиксиран host fleet, управляв�
   обслужва. SPIRE, а не ACME, издава internal workload SVID-и;
 - chrony използва поне три одобрени NTS/NTP източника; max-skew readiness,
   source-loss и step/jump събитията се наблюдават през Prometheus. Host time не
-  е qualified timestamp — такъв се получава само през `ADP-QTSP`;
+  е qualified timestamp. Active profile не издава такъв и връща
+  `UNSUPPORTED`; qualified timestamp може да се получава само през отделно
+  promoted `ADP-QTSP`/QTSA profile;
 - PostgreSQL използва native synchronous/streaming replication и `pgBackRest`.
   Promotion е забранена, докато старият primary не е независимо power/network/
   storage-fenced, WAL позицията не е проверена и approval/evidence не са
@@ -740,7 +1138,7 @@ writer recovery или automatic promotion без доказан fence. Exact ou
 fencing adapter остава provider contract по `Q-25`, но липсата му блокира HA
 activation, не избира по-слаба технология.
 
-Release signing също е Cosign key-based: predeclared one-shot Cosign job в
+Production release signing също е Cosign key-based: predeclared one-shot Cosign job в
 `OPS-KEYS` зоната получава short-lived purpose/quorum authorization от key broker-а,
 отваря exact PKCS#11 key само за approved manifest digest и издава
 in-toto/DSSE bundle. `SVC-TLOG` finalizes subject digest и signature reference преди promotion.
@@ -768,13 +1166,24 @@ runtime product-а неопределен.
 | Workload identity/mTLS | SPIRE + `java-spiffe`, `go-spiffe` и SPIFFE Helper | short-lived SVIDs; Kotlin/Reactor и Go clients hot-reload-ват bundles, а Nginx/third-party daemons получават file SVID + atomic reload; няма static service passwords |
 | PAM session proxy/recording | Apache Guacamole | controlled SSH/RDP session broker; no direct administrator network path |
 | SoD, four-eyes, entitlement certification and break-glass | project-owned Kotlin `iam-governance-controller` + PostgreSQL | explicit approval state machine, expiring grants, periodic reviews and immutable references |
-| Application secrets | OpenBao 2.6.x integrated Raft + pinned `openbao-plugin-kms-pkcs11` | dynamic/short-lived credentials; external-plugin PKCS#11 auto-unseal |
+| Application secrets | OpenBao 2.6.x integrated Raft + pinned `openbao-plugin-kms-pkcs11` | dynamic/short-lived credentials; plugin-ът е само за PKCS#11 auto-unseal/wrapping и няма general sign/CA/MAC/derive/encrypt/decrypt route |
+| Active synthetic key operations | `synthetic-key-management-v1` selects `synthetic-key-provider-v1`: domain-isolated SoftHSM2 plus typed Kotlin `OPS-KEYS` broker; OpenBao 2.6.x/pinned plugin остава само seal/wrapping control | `OPS-KEYS` broker е единственият process, който load-ва PKCS#11 module и директно извиква exact domain token. Applications, wrappers и one-shot jobs имат само SPIFFE-mTLS typed opaque operations, без module/slot/token/PIN/private handle. P-256, Ed25519/`CKM_EDDSA`, ECDH и AES-GCM са purpose-bound; `CKA_EXTRACTABLE=false`, backup/export/snapshot/fallback prohibited, `assurance_claim: NONE` |
 | Production key operations | project-owned Kotlin `OPS-KEYS` broker + isolated PKCS#11 profiles | application-ите използват typed mTLS API/opaque key ID; predeclared one-shot jobs в key zone получават direct short-lived PKCS#11 access; edge Nginx TLS и SPIRE CA KeyManager са двете narrow persistent exceptions с отделни HSM roles/partitions; backend ключът остава в external certified HSM partition; QTSP rQSCD/QSCD е само зад `ADP-QTSP`/`EXT-QTSP` чрез CSC/SCAL/SAD |
 | Keycloak continuous signing | project KeyProvider/SignatureProvider SPI → typed `OPS-KEYS` API | all three derived Keycloak images use non-exportable P-256/ES256 realm keys by opaque ID; no DB/JKS/file private key |
-| SPIRE continuous CA signing | project Go KeyManager plugin → direct PKCS#11 CA-only HSM partition | independent bootstrap avoids SVID dependency cycle; offline root + online HSM intermediate, HA leader/failover and bundle overlap; no disk/memory CA key |
-| Transparency continuous signing | project Go `crypto.Signer` adapter → typed `OPS-KEYS` API | Rekor/Tessera and OmniWitness wrappers use separate broker/HSM/admin/recovery domains |
-| Development HSM contract | SoftHSM2 | synthetic keys only; няма production assurance claim |
+| SPIRE continuous CA signing | project Go KeyManager plugin → exact profile-selected `OPS-KEYS` CA bootstrap boundary | active uses only `spire-upstream-ca` in the `workload-identity` SoftHSM token with run-scoped bootstrap; production/Q-25 replaces that provider with direct CA-only certified-HSM partition, offline root, HA/failover and bundle overlap; no disk/memory CA key |
+| Transparency continuous signing | project Go `crypto.Signer` adapter → typed `OPS-KEYS` API | Project checkpoint/witness JWS keys are P-256; external C2SP note key is distinct P-256 type `0x02`, and three distinct external witness keys are Ed25519/`CKM_EDDSA` type `0x04`. Rekor/Tessera and each OmniWitness domain use separate exact broker/HSM/policy/admin boundaries |
 | Application authorization | Spring Security + typed Kotlin rules | няма втори policy language/runtime |
+
+Active `SYNTHETIC_E2E_V1` key behavior е напълно материализирано в
+[`OPS-KEYS`](../components/ops-keys.md): P-256/ES256 CA/signing/time/projection/
+release/transparency/witness/evidence keys, P-256 ECDH transaction keys и
+AES-256-GCM domain/record encryption keys имат exact owner, token, lifetime,
+rotation overlap, revocation, destruction и recovery behavior. Crypto keys се
+генерират само от OS CSPRNG; deterministic scenario seed никога не влиза в key,
+nonce или salt generation. Загубен private/symmetric synthetic key не се
+restore-ва: key/domain се заменя или run-ът се rebuild-ва. Certified HSM,
+production roots/partitions, private-key backup/continuity и formal ceremony са
+само Q-25 admission и не блокират synthetic engineering.
 
 `OPS-KEYS` е единствената application-facing key boundary. Kotlin/JVM
 consumers получават само opaque key ID, public key/certificate и typed
@@ -791,11 +1200,14 @@ Ephemeral-key lifecycle API-то има `generateEphemeralKey`, digest-bound ide
 first bind е atomic, different digest е terminal conflict, а всяка operation е в key audit.
 Crash преди/след decrypt и final-result CAS е част от restart qualification.
 
-Cosign и CSR-generation OpenSSL operations, които изискват direct PKCS#11,
-работят само като digest-pinned predeclared one-shot jobs в `OPS-KEYS`
-зоната. Broker-ът
-валидира type, purpose, digest, approval/quorum и budget, издава short-lived
-capability за exact key/operation и записва result evidence. Job-ът няма general
+В active synthetic profile Cosign, Android APK, transparency wrappers и CSR
+operations са digest-pinned predeclared one-shot calls през същия typed
+`OPS-KEYS` broker и не могат да load-ват SoftHSM module, enumerate-ват
+slot/token или да получат PIN/private handle. OpenBao plugin-ът няма general
+sign/CA/MAC/derive/encrypt/decrypt API. Direct PKCS#11 one-shot job е допустим
+само в отделния production/Q-25 profile. Broker-ът валидира type, purpose,
+digest, approval/quorum и budget, изпълнява exact operation и записва result
+evidence. Job-ът няма general
 ingress/egress, не изнася key material и се унищожава след една operation.
 
 Keycloak използва project-maintained KeyProvider/SignatureProvider SPI във всички
@@ -807,21 +1219,26 @@ old/new JWKS overlap за maximum token TTL + clock skew. Latency, HA, outage, o
 no-export и rollback tests са release gates. Realm-level JWE decryption не е enabled в
 baseline-а; protocol components използват typed broker decrypt API с exact profile.
 
-SPIRE server-ът използва project Go KeyManager plugin като narrow persistent
-direct-PKCS#11 exception към dedicated CA-only HSM partition/role. Така bootstrap-ът
-не зависи от още неиздаден SVID. Root-ът е offline, online intermediate-ът е
-HSM-backed; плъгинът няма general key operations или export. HSM client
-identity/PIN е host-bound encrypted systemd credential, издадено с offline ceremony,
-кратка rotation и explicit revocation; няма perpetual shared bootstrap secret.
+В active synthetic profile SPIRE server-ът използва project Go KeyManager
+plugin към dedicated `workload-identity`/`spire-upstream-ca` bootstrap endpoint/token; manager-issued
+run-scoped bootstrap credential е bound само към CA operations и се унищожава
+след първия SVID. Synthetic root/intermediate са SoftHSM objects по exact
+`OPS-KEYS` lifecycle и нямат assurance/offline-ceremony claim. Само production
+Q-25 profile превключва същия narrow plugin към direct-PKCS#11 CA-only certified
+HSM partition, offline root и host-bound encrypted systemd credential, издаден
+с formal ceremony. И двата profiles нямат perpetual shared bootstrap secret.
 Cold start, total trust-domain restore, missing/expired/revoked bootstrap credential, HA
 leader/failover, intermediate rotation, federation-bundle overlap, HSM outage, no-export и
 clean restore са задължителни tests. След SPIRE startup всички останали
 workloads, включително broker-ите, преминават към normal SPIFFE SVID.
 
 Rekor/Tessera wrapper-ът и OmniWitness wrapper-ът използват project Go
-`crypto.Signer` adapter към същия typed API. Witness signing е в отделен
-`key-broker` deployment, HSM partition, administrators/quorum и recovery domain от log
-signing; няма shared signing authority. Outage спира нов checkpoint/cosignature,
+`crypto.Signer` adapter към същия typed API. Log domain-ът има различни private
+objects за project checkpoint JWS и external C2SP note; всеки witness domain
+има различни project P-256 JWS и external Ed25519 C2SP keys, без reuse между
+двата artefact-а или между domains. Witness signing е в отделен `key-broker`
+deployment, HSM partition, exact workload policy, administrators/quorum и
+recovery domain от log signing; няма shared signing authority. Outage спира нов checkpoint/cosignature,
 без unsigned fallback, а public verification остава достъпна. Latency, rotation,
 leader failover, broker/HSM outage и independence tests са release gates.
 
@@ -917,8 +1334,17 @@ configuration. Hourly read-only hash/RPM verification и daily Ansible check-mod
 
 Audit journal-ът се затваря на максимум 5 минути или 1000 records в
 deterministic in-toto Statement/DSSE batch. Predeclared one-shot Cosign job в
-`OPS-KEYS` зоната използва **key-based**, purpose-bound PKCS#11 key; public key bundle-ът е
-pinned, root ceremony е offline, а online key се rotation-ва. Няма Fulcio,
+`OPS-KEYS` зоната използва **key-based**, purpose-bound key. Active synthetic
+операцията е с `audit-dsse-signer` през typed `OPS-KEYS` broker, който единствен
+извиква domain SoftHSM PKCS#11; OpenBao остава извън signing route-а: една `CURRENT`
+version през run-а, без scheduled in-run replacement; compromise/expiry
+invalidates/reseeds run-а. Bundle-ът е pinned. Единственият scheduled
+online-signer rotation drill е за `trust-projection-signer`: sequence-zero
+prepublish-ва единствения `NEXT` в exact `run_start`, а atomic zero-overlap
+cutover е exact `run_start+24h` с nonzero successor interval преди teardown;
+injected clock може да ускори test execution, но не компресира и не променя
+authenticated signed timestamps. Offline root ceremony се изисква
+само от production Q-25 profile. Няма Fulcio,
 keyless OIDC или public Sigstore service dependency. Closed audit manifest-ът и
 protected sequence се verify-ват независимо и се подават като `CTR-038`
 към `OPS-EVIDENCE`. OpenSearch пази само минимизирана rebuildable operational
@@ -940,13 +1366,36 @@ journal-ът също се затваря в independently verified DSSE batches
 Release profile може да остави capability disabled, но не избира втора
 технология.
 
-38 logical dossiers не стават 38 microservices. Baseline-ът произвежда 20
-application artefact families: три native mobile apps, петнадесет Kotlin OCI images
+38 logical dossiers не стават 38 microservices. Пълният future target inventory
+съдържа 20 application artefact families: три native mobile apps, петнадесет Kotlin OCI images
 (`selfcare`, `verifier`, `wallet-provider`, `issuer`, `registry`, `assurance`,
 `operations`, `adapter-worker`, `iam-controller`, `key-broker`,
 `evidence-service`, `catalog-source-worker`, `trust-fetch-worker`,
 `status-fetch-worker`, `validation-worker`) и два Go images (`transparency-log`,
-`transparency-witness`). Security-zone images са отделни, но всички Kotlin
+`transparency-witness`). Това не е active build list.
+
+Active `SYNTHETIC_E2E_V1` set е точно 17 families: същите три native apps,
+дванадесет Kotlin OCI images (`selfcare`, `verifier`, `wallet-provider`,
+`issuer`, `registry`, `assurance`, `operations`, `adapter-worker`,
+`iam-controller`, `key-broker`, `evidence-service`, `validation-worker`) и
+двата Go images. `catalog-source-worker`, `trust-fetch-worker` и
+`status-fetch-worker` са изключени. Shared `registry`/`assurance`/
+`adapter-worker` images включват само profiles от active редовете по-долу;
+disabled `SVC-PREG`, `SVC-CATALOG` runtime, `ADP-RP-REGCERT-CA`, `ADP-QTSP`,
+`ADP-PROVIDER-NOTIF` и real `ADP-NOTIF` не добавят process profile, route,
+credential, egress или state. Build/admission tooling derivира set-а чрез
+deduplication на execution-unit имената само от active rows и fail-ва, ако
+future/no-active-deployment row materialise-не image или process profile.
+
+Release artifact set-ът има различна byte-level cardinality: exact 20 active
+release families са тези 17 application families плюс трите platform-extension
+families (ABCA JAR, Keycloak `OPS-KEYS` provider JAR и SPIRE KeyManager plugin).
+Те дават exact 21 ordered rows, защото единствено `ios-wallet` има два
+channel-specific stored artifacts — simulator `.app.tar` и physical `.ipa`;
+всички останали families имат по един row. Това не активира трите future
+source-worker application families.
+
+Security-zone images са отделни, но всички Kotlin
 application images идват от един Gradle workspace и една JDK 25/Kotlin 2.4
 toolchain линия. Три security-critical platform-extension artefacts са
 отделно inventory-вани: hardened ABCA JAR, `OPS-KEYS` Keycloak provider JAR и
@@ -960,10 +1409,11 @@ codebases.
 
 ```mermaid
 flowchart TB
-    C["38 logical components"] --> M["3 native mobile artefacts"]
-    C --> K["15 Kotlin OCI images"]
-    C --> G["2 Go OCI images"]
-    K --> A["adapter-worker image\nseparate credential profiles"]
+    C["38 logical components"] --> M["Active: 3 native mobile families\n4 distribution artifact rows"]
+    C --> K["Active: 12 Kotlin OCI images"]
+    C --> G["Active: 2 Go OCI images"]
+    C -. future target only .-> F["3 external-source workers\ncatalog / trust / status"]
+    K --> A["active adapter-worker image\nactive profiles only"]
     C --> X["3 platform extensions\nABCA + Keycloak signer + SPIRE KeyManager"]
 ```
 
@@ -971,23 +1421,23 @@ flowchart TB
 
 | Component | Конкретна имплементация | Execution unit |
 |---|---|---|
-| [APP-AND](../components/app-and.md) | fork на EUDI Android UI + EUDI Android wallet/rQES dependencies; Kotlin 2.4.0/Compose, AGP 9.2.1, Gradle 9.5, JDK21/JVM17, SDK37/min29; Room/DataStore/WorkManager и hardware-backed Keystore/StrongBox/BiometricPrompt; signed issuer/status/config and shared hardened mobile-network policy; explicit migrations/SQLCipher recovery, no destructive/software fallback, `FLAG_SECURE`; TS10 minimal history; demo/test release exclusion | native Android app |
-| [APP-IOS](../components/app-ios.md) | fork на EUDI iOS UI + pinned wallet/OpenID/ISO/rQES Swift packages; Swift 6/SPM tools 6.2/Xcode 26.4, iOS17 + ID-provider26.2; SwiftUI, Keychain/Secure Enclave/CryptoKit with user presence/no software fallback; signed issuer/status/config and shared hardened mobile-network policy; SwiftData migration/file protection/backup exclusion/recovery; capture protection and TS10 minimal history; demo/test release exclusion | native iOS app |
-| [APP-SELFCARE](../components/app-selfcare.md) | React SPA + Kotlin/Spring WebFlux BFF, server-side PostgreSQL session и holder/recovery Keycloak в `SVC-WP` boundary | `selfcare-service` image with bundled SPA |
+| [APP-AND](../components/app-and.md) | fork на EUDI Android UI + EUDI Android wallet/rQES dependencies; Kotlin 2.4.0/Compose, AGP 9.2.1, Gradle 9.5, JDK21/JVM17, SDK37/min29/Android10+; Room/DataStore/WorkManager and physical-lane hardware-backed non-exportable Keystore/StrongBox-when-available + fresh BiometricPrompt authorization; active generated-PDF PAdES Baseline B-B mechanics use signed-manifest exactly one lane, while the synthetic adapter exposes only an opaque non-exportable-through-contract handle with deterministic fresh test authorization, `NONE` assurance and production reject; `CTR-044` test-certificate lifecycle; no runtime fallback; active CAP-001 is exact synthetic-signed APK verified/installed/upgraded by `adb` with `.test` manifest policy and no Play/store/self-update claim; exact release-bound unsigned local PID/RP profile plus signed issuer/trust/status artefacts and hardened network policy; explicit migrations/SQLCipher recovery, no destructive/software fallback, `FLAG_SECURE` | native Android app |
+| [APP-IOS](../components/app-ios.md) | fork на EUDI iOS UI + pinned wallet/OpenID/ISO/rQES Swift packages; Swift 6/SPM tools 6.2/Xcode 26.4 and iOS17+ main app; identity-document-provider extension disabled; SwiftUI, Keychain/Secure Enclave P-256 with separate App Attest and fresh LocalAuthentication in the physical lane; active generated-PDF PAdES Baseline B-B mechanics use signed-manifest exactly one lane, while the synthetic adapter exposes only an opaque non-exportable-through-contract handle with deterministic fresh test authorization, `NONE` assurance and production reject; `CTR-044` test-certificate lifecycle; no runtime fallback; active CAP-001 is exact deterministic simulator `.app.tar` safely verified/extracted before `simctl` plus exact qualified-runner development/ad-hoc `.ipa` bytes, with `.test` artifact-set policy and no App Store/TestFlight/self-update claim; exact release-bound unsigned local PID/RP profile plus signed issuer/trust/status artefacts and hardened network policy; SwiftData migration/file protection/backup exclusion/recovery | native iOS app |
+| [APP-SELFCARE](../components/app-selfcare.md) | React SPA + Kotlin/Spring WebFlux BFF, server-side PostgreSQL session and WebAuthn holder/recovery boundary in `SVC-WP`; RP ID/origin/user-verification/one-use/short-expiry, anti-enumeration and rate limits; one-for-one successor only after terminal revocation | `selfcare-service` image with bundled SPA |
 | [APP-VERIFIER](../components/app-verifier.md) | hardened fork на `av-web-verifier-ui`, който вижда само minimal server result и никога raw VP/credential; Android proximity fork с EUDI verifier core остава отделен ephemeral local path | SPA in `verifier-service`; separate native Android verifier app |
-| [SVC-WP](../components/svc-wp.md) | fork на EUDI Wallet Provider; Kotlin/Ktor/Exposed-R2DBC/PostgreSQL; pinned Warden Supreme 0.15.0 + Makoto 1.0.1 validates Android Keystore chains and Apple App Attest; Noop/MOCK/JWK-only paths are absent; WIA/signing uses typed mTLS `OPS-KEYS` API with opaque key ID, never file JKS or application PKCS#11 handle; status allocation uses SPIFFE mTLS/typed authorization and static `X-API-Key` fails startup | `wallet-provider` |
-| [SVC-WUS](../components/svc-wus.md) | отделен logical Kotlin module в Wallet Provider codebase със собствен database/role, delegated journal, `CTR-025` commands, activation worker и reconciler; state authority остава в `SVC-WP` | при enabled capability: отделен `wallet-unit-services` process profile от същата `wallet-provider` image; това е избраното technology resolution, а canonical boundary adoption остава Q-04/Q-07 gate |
-| [SVC-PID](../components/svc-pid.md) | fork на EUDI PID issuer, Spring WebFlux/R2DBC/PostgreSQL; dedicated issuer Keycloak with hardened ABCA extension; issuance/metadata/nonce/introspection signing uses typed mTLS `OPS-KEYS` API/opaque key ID and exported JKS/JWK/static Basic/application PKCS#11 configuration fails startup; durable DPoP JTI/nonce replay uses PostgreSQL atomic TTL/unique-constraint state, while full deferred response uses a separate envelope-encrypted disposable `issuer-transient` PostgreSQL cluster with no backup/archive/snapshot and explicit loss/retry semantics; status calls use SPIFFE mTLS/typed authorization and static `X-API-Key` fails startup | `issuer-service` PID profile |
-| [SVC-ATTEST](../components/svc-attest.md) | generic attestation module в същия issuer fork; typed rulebooks/qualification policy and same issuer authorization boundary | `issuer-service` attestation profile |
-| [SVC-VERIFIER](../components/svc-verifier.md) | fork на EUDI verifier endpoint; owns raw remote response ingestion and server-side validation, returning only typed minimal result/finding refs; raw response is envelope-encrypted in a tenant-scoped, short-TTL one-time disposable `verifier-transient` PostgreSQL cluster with no backup/archive/snapshot, explicit loss/retry and bounded clean-cluster/LUKS-key rotation, while raw event/debug APIs are absent; redirect URI/template must exactly match the canonical signed `SVC-RPREG` tenant projection; no generic egress or credential-URI fetch — status/type metadata resolve only from signed `SVC-CATALOG`/`SVC-TRUST` and contract-approved `SVC-STATUS` projections with original authority/signature plus mandatory verification; unsupported namespace is `STATUS_UNKNOWN`; hardened auth/tenancy; request signing/decryption uses typed mTLS `OPS-KEYS` API/opaque key ID and application PKCS#11 handles are absent; missing/stale projection fails closed and trust-all/self-signed profiles are test-only | `verifier-service` |
-| [SVC-RPREG](../components/svc-rpreg.md) | project Kotlin/Spring module; Python EU service е reference only | `registry-service` |
-| [SVC-PREG](../components/svc-preg.md) | project Kotlin/Spring provider-registry module | `registry-service` |
-| [SVC-CATALOG](../components/svc-catalog.md) | project Kotlin/Spring signed catalogue module; immutable store/admin/read API have no external egress, while exact source signature/freshness validation runs under a separate restricted-egress identity | `registry-service` plus separately minimized `catalog-source-worker` image from the same Gradle workspace, separate credentials/network policy |
-| [SVC-TRUST](../components/svc-trust.md) | project-owned Spring service with isolated fetcher, immutable archive, quarantine and signed read API; forked EUDI validator core + ETSI 1196x2 + LoTE signature/freshness hardening | `assurance-service` trust profile plus separately minimized restricted-egress `trust-fetch-worker` image from the same Gradle workspace |
-| [SVC-STATUS](../components/svc-status.md) | project Kotlin/Spring publisher/registry module + Statium with mandatory JWT/CWT signature verifier; `Ignore`/no-op is absent; guarded worker handles project-owned sources and external sources only under exact producer/mirroring contract, preserving original authority/bytes/signature/freshness while project signature attests cache provenance only | `registry-service` status profile + separately minimized `status-fetch-worker` image from the same Gradle workspace |
-| [SVC-VAL](../components/svc-val.md) | Kotlin validation API + EUDI mdoc trust manager, Statium with mandatory signature verifier, ETSI library and EU DSS; project offline trust/revocation adapter consumes only signed/fresh `SVC-TRUST`/`SVC-STATUS` bundles and never invokes the EUDI network CRL loader; parser engines run in predeclared Quadlet-managed Podman/`runsc` pools with fixed image/command, read-only root, no egress, seccomp, dropped capabilities, cgroup limits, hard timeout and bounded recycling; API has no runtime socket | `assurance-service` API + separately minimized isolated `validation-worker` image/profiles from the same Gradle workspace |
-| [SVC-TLOG](../components/svc-tlog.md) | Go service around Rekor v2 `rekor-tiles` POSIX/Tessera backend; POSIX store is a dedicated separate multi-failure-domain CephFS cluster, never local disk; project admission/finalization journal is PostgreSQL | `transparency-log` active writer/read replicas with mandatory pre-promotion fencing |
-| [SVC-WIT](../components/svc-wit.md) | pinned OmniWitness commit provides C2SP consistency/cosigning and embedded SQLite current state; project Go wrapper adds immutable checkpoint/cosignature archive to a dedicated independently administered Ceph RGW cluster, peer-gossip/finding API, signed `SVC-INCIDENT` handoff and restore tests | `transparency-witness`; operator/quorum independence stays under `Q-17` |
+| [SVC-WP](../components/svc-wp.md) | fork на EUDI Wallet Provider; Kotlin/Ktor/Exposed-R2DBC/PostgreSQL; random opaque 128-bit account + WebAuthn bootstrap; activation verifies keystore/user-control and authorizes future attestation capability without issuing WIA/KA; exact TS3 1.5.2 ES256 15-minute one-process WIA and nonce-bound one-use KA are issued only inside later target-issuer-nonce-bound issuance; physical path uses pinned Warden Supreme 0.15.0 + Makoto 1.0.1 for Android Keystore/Apple App Attest; upstream Noop/MOCK/JWK-only runtime paths are absent, while a dedicated manifest-selected `SYNTHETIC_TEST` adapter implements the same contract with no assurance and is rejected outside synthetic profile; signing uses typed mTLS `OPS-KEYS`, never file JKS/application PKCS#11 | `wallet-provider` |
+| [SVC-WUS](../components/svc-wus.md) | future delegated Wallet Unit Service target; active synthetic retains only contract schema/models and negative `CTR-025` no-route fixture | no active module/process profile, image endpoint, database/role, credential, queue/journal or state; future isolated profile only after separate promotion |
+| [SVC-PID](../components/svc-pid.md) | fork на EUDI PID issuer, Spring WebFlux/R2DBC/PostgreSQL; owns `CTR-002` request-/credential-/wallet-key-bound activation and sends no account confirmation to `SVC-WP`; mdoc MSO signed/validFrom pins the one run-scoped DS-version activation timestamp with no in-run replacement; active source/proofing adapters are `synthetic-registry-v1`/`synthetic-proofing-v1` with `SYNTHETIC_ONLY` and no LoA claim; dedicated issuer Keycloak/ABCA; typed mTLS `OPS-KEYS`; durable DPoP replay state plus ≤15m encrypted/no-backup transient store; exported JKS/JWK/static Basic/application PKCS#11 and static `X-API-Key` fail startup | `issuer-service` PID profile |
+| [SVC-ATTEST](../components/svc-attest.md) | active executable scope is only exact `synthetic-proof-of-age-mdoc-v1` `CTR-026` in the issuer image. It issues a fresh five-minute `c_nonce` before the wallet obtains fresh WIA and 30-key KA whose required nonce equals it. The one standard Credential Endpoint request has exactly one `proofs.jwt` signed by `attested_keys[0]`; protected JOSE header exact `alg,typ,jwk,key_attestation` binds `jwk=attested_keys[0]` as the exact same four-member `crv,kty,x,y` public object with no `alg,use,key_ops,kid`, and the exact KA, body exact `aud,iat,nonce` binds the same nonce, and no top-level/separate KA is accepted. Exact profile/run/grant/ordered-30-key binding persists prepared credential/status/padded-response bytes, waits durable status association, then atomically commits the 30-credential set+grant consumption; same committed body replays byte-identically only in the first next UTC-minute slot while access token, KA, `c_nonce` and proof (`iat+60s`) remain valid and nonce state is unused or identical-digest committed. A later slot, expiry or conflict returns the fixed terminal outcome, fails the run, invalidates committed-unclaimed credentials and deletes raw response; there is no recovery endpoint or 24-hour credential replay. One authenticated precommit `invalid_nonce` permits at most one all-fresh five-leg restart after old request/grant/WIA/KA terminalization; second/other error fails closed. False/unknown stops after grant without a Credential Endpoint request. Every generic EAA/PuB-EAA/QEAA route retains only schema/models and negative no-route fixtures | active narrow PoA `issuer-service` profile with durable crash-recovery journal; no generic offer/deferred/reissuance/catalogue/source process, endpoint, credential, egress or state |
+| [SVC-VERIFIER](../components/svc-verifier.md) | fork на EUDI verifier endpoint; online SD-JWT VC path is `RP-SYN-EGOV-LOGIN`, while proximity mdoc `RP-SYN-AGE-CHECK` accepts only `age_over_18=true`; owns raw remote response ingestion and returns typed minimal results; raw response is one-time/envelope-encrypted/≤15m/no-backup; signed RP projection is mandatory and no generic egress/credential URL fetch exists; offline LOW accepts signed cached material ≤24h with trusted time ±5m, hard-rejects stale/unknown and performs zero network/telemetry calls; request signing/decryption uses typed mTLS `OPS-KEYS`; trust-all/self-signed profiles are test-only | `verifier-service` |
+| [SVC-RPREG](../components/svc-rpreg.md) | project Kotlin/Spring module; owns signed/versioned/cacheable two-RP projection with exact purpose/attribute-or-predicate policy and `NOT_APPLICABLE_SYNTHETIC`; separate access CA, registration certificate disabled; Python EU service is reference only | `registry-service` |
+| [SVC-PREG](../components/svc-preg.md) | future provider-registry target; active synthetic contains only schema/models and negative no-route fixture, without registrar workflow or lifecycle implementation | no active process, image, endpoint, credential, egress or state; future `registry-service` profile only after promotion |
+| [SVC-CATALOG](../components/svc-catalog.md) | future signed catalogue runtime; active G1 uses only an unsigned exact RFC 8785 JCS local PID/RP manifest builder/checker outside any service runtime, whose digest is bound by the signed release manifest, plus schema/models and negative `CTR-031` no-route fixture | no active service/source-worker process, image, endpoint, signer/key, `CTR-036`, credential, egress, cache or catalogue state; future `registry-service` and isolated `catalog-source-worker` only after promotion |
+| [SVC-TRUST](../components/svc-trust.md) | active project-owned synthetic trust/time publisher, validator, archive and signed read projection; immediate content-change/≤15m heartbeat, durable single-writer due/chain recovery and exact one-use bootstrap signer terminal lifecycle; forked EUDI validator core + ETSI 1196x2; real Commission/national ingestion is promotion-only | active `assurance-service` trust profile; no active external-fetch process, image, credential or egress; isolated `trust-fetch-worker` exists only after promotion |
+| [SVC-STATUS](../components/svc-status.md) | active project Kotlin/Spring synthetic owner-publish/read service + mandatory JWT/CWT verifier; each 16,384-entry list reserves exact 4,096 fixed decoys, allocates only among 12,288 UNUSED via random CAS and rolls over exactly at 9,216 assignments. PID publisher immediately or at ≤15m heartbeat exposes both complete new-epoch format-list sets then CAS-advances exact signed `STATUS_PID_PAIR_SNAPSHOT`; exact URI/JWS digests bind membership and consumers atomically commit only a complete equal-epoch snapshot/list/trust/CRL candidate. PoA retirement durably binds profile/run/generation/ordered 30 refs and atomically commits 30 invalidations+outbox+exact response; binding/bytes may remain internally through confirmation+24h, but HTTP replay is allowed only strictly before teardown and at/after teardown returns fixed padded terminal-gone without mutation. Presentation/later generations remain blocked until confirmation. Producer key is `CURRENT`; verifier also permits time-valid/fresh `RETIRED_VALIDATION_ONLY`; external mirroring is promotion-only | active `registry-service` status profile with durable retirement journal; no active external-fetch process, image, credential or egress; isolated `status-fetch-worker` exists only after promotion |
+| [SVC-VAL](../components/svc-val.md) | Kotlin validation API + EUDI mdoc trust manager, Statium mandatory verifier, ETSI library and EU DSS; exact unsigned compiled/embedded validation policy is digest-bound by the signed release manifest; returns transient authenticated/request-bound `VALID`/`INVALID`/`INDETERMINATE`/`UNSUPPORTED` `CTR-011` reports for PID mdoc/SD-JWT VC, WIA, KA, trust/status, release evidence and active synthetic-signing PAdES Baseline B-B mechanics/`CTR-044` chain+CRL; no signed validation projection, report cache or policy signer; QES/qseal/timestamp/preservation unsupported; no caller URL fetch/default report storage; ≤15m encrypted/no-backup large-job input | `assurance-service` API + separately minimized isolated `validation-worker` image/profiles from the same Gradle workspace |
+| [SVC-TLOG](../components/svc-tlog.md) | Go service around Rekor v2 `rekor-tiles` POSIX/Tessera backend; active schema accepts only exact binary `release` manifest commitments. Every identity-adjacent type/call/queue/precomputation is absent by `DEC-008`; POSIX store is dedicated CephFS and admission/finalization journal is PostgreSQL | `transparency-log` active writer/read replicas with mandatory pre-promotion fencing |
+| [SVC-WIT](../components/svc-wit.md) | pinned OmniWitness commit provides C2SP consistency/cosigning and embedded SQLite current state; wrapper enforces 2-of-3 distinct key/tenant/process domains, checkpoint ≤15m, duplicate-domain rejection and hard block on missing quorum/stale key/inconsistency/split view without emergency bypass; archive/gossip/finding and incident handoff remain independently testable | `transparency-witness`; synthetic domains prove mechanism, real organisations remain promotion evidence |
 | [SVC-INCIDENT](../components/svc-incident.md) | Kotlin/Spring persisted state machine, rules, case/evidence references and outbox jobs | `operations-service` |
 
 ### 6.2 Adapters, packages и operations
@@ -995,24 +1445,24 @@ flowchart TB
 | Component | Конкретна имплементация | Execution unit |
 |---|---|---|
 | [ADP-REG](../components/adp-reg.md) | Kotlin/Spring HTTPS/XML/JSON connector, schema/signature validation and PostgreSQL job state | isolated `adapter-worker` profile |
-| [ADP-IDPROOF](../components/adp-idproof.md) | Kotlin/Spring OAuth/OIDC/SAML connector with JAR/JARM/mTLS where contract requires | isolated `adapter-worker` profile |
-| [ADP-MATCH](../components/adp-match.md) | Kotlin deterministic matching module with explicit review state; no ML runtime | `issuer-service` module |
+| [ADP-IDPROOF](../components/adp-idproof.md) | production-shaped Kotlin/Spring contract with active deterministic `synthetic-proofing-v1` adapter and `SYNTHETIC_ONLY` result; future real OAuth/OIDC/JAR/JARM/mTLS/SAML provider plug-ins remain G4/G5 admission | isolated `adapter-worker` profile |
+| [ADP-MATCH](../components/adp-match.md) | future selected target family for deterministic matching; active synthetic contains only contract/schema and negative no-route fixture/stub, without matching engine, remediation process or external route | no active deployment; future `issuer-service` module only after `CAP-007` promotion |
 | [ADP-RP-ACCESS-CA](../components/adp-rp-access-ca.md) | Kotlin EST/CMP/ACME/REST adapter, Bouncy Castle/EU DSS X.509 handling | isolated `adapter-worker` profile |
-| [ADP-RP-REGCERT-CA](../components/adp-rp-regcert-ca.md) | same code family, but separate CA identity, credentials and process profile | isolated `adapter-worker` profile |
-| [ADP-QTSP](../components/adp-qtsp.md) | project Kotlin CSC/SCAL/SAD and preservation adapter; EU mobile CSC code is reference/test input only | isolated `adapter-worker` profile |
-| [ADP-NOTIF](../components/adp-notif.md) | Kotlin SMTP/SMPP/provider-REST plugins with receipt reconciliation | isolated `adapter-worker` profile |
+| [ADP-RP-REGCERT-CA](../components/adp-rp-regcert-ca.md) | future optional registration-certificate adapter; active synthetic retains only contract schema/models and negative `CTR-007` no-route fixture | no active process, image, endpoint, CA identity, credential, egress, cache or state; future isolated adapter only after promotion |
+| [ADP-QTSP](../components/adp-qtsp.md) | future CSC/SCAL/SAD and preservation adapter target; active synthetic retains only contract schema/models and negative `CTR-012`/`CTR-041` no-route fixtures; EU mobile CSC code is reference/test input only | no active process, image, endpoint, provider credential, egress, queue or state; future isolated adapter only after `V1-B` promotion |
+| [ADP-NOTIF](../components/adp-notif.md) | active contract is implemented only by the `PKG-TESTKIT` isolated `.test` synthetic mailbox; real SMTP/SMPP/e-mail/SMS/push/provider-REST plug-ins are future | no active `ADP-NOTIF` process/image/endpoint/provider credential or external queue; active queue/state belongs only to the bounded `PKG-TESTKIT` fixture |
 | [ADP-INCIDENT-NOTIF](../components/adp-incident-notif.md) | Kotlin signed authority-notification adapter; no assumed unofficial transport | isolated `adapter-worker` profile |
-| [ADP-PROVIDER-NOTIF](../components/adp-provider-notif.md) | Kotlin TS2/provider notification client with idempotency and reconciliation | isolated `adapter-worker` profile |
+| [ADP-PROVIDER-NOTIF](../components/adp-provider-notif.md) | future TS2/provider notification client; active synthetic retains only contract schema/models and negative `CTR-030` no-route fixture | no active process, image, endpoint, TS2 credential, egress, queue or state; future isolated adapter only after promotion |
 | [ADP-SUPPORT](../components/adp-support.md) | Kotlin REST adapter; ClamAV scans attachments in a separate scanner process | isolated `adapter-worker` profile |
-| [ADP-SCA](../components/adp-sca.md) | Kotlin TS12/OpenID4VP transaction-binding adapter; disabled release profile still uses this implementation | isolated `adapter-worker` profile |
+| [ADP-SCA](../components/adp-sca.md) | future selected Kotlin TS12/OpenID4VP target family; active synthetic contains only contract/schema and negative no-route fixture/stub, without capability implementation, process or endpoint | no active deployment; future isolated `adapter-worker` only after `CAP-033` promotion |
 | [PKG-CONTRACTS](../components/pkg-contracts.md) | OpenAPI 3.1, AsyncAPI 3, JSON Schema 2020-12 and OpenAPI Generator 7 outputs for Kotlin/Swift/TypeScript/Go | versioned source/package with generator/config digest |
 | [PKG-TESTKIT](../components/pkg-testkit.md) | JUnit 5, Spring Test, WireMock, Playwright/MSW and manifest-declared test fixtures with fixed endpoints, started by approved bootstrap/provider tooling; Testcontainers is forbidden in autonomous candidate code by manager-only DinD authorization policy; EUDI ITB runs only in digest-pinned network-isolated `itb-conformance` Compose profile with its foreign MySQL/Redis dependencies and is destroyed after evidence export; EUDI testing application contributes scenarios/fixtures only | versioned test package/images; ITB foreign stack is test-only and excluded from production artefact count/SBOM |
-| [PKG-POLICY](../components/pkg-policy.md) | typed Kotlin rules, JSON Schema and signed versioned policy bundles | versioned Kotlin package/bundle |
+| [PKG-POLICY](../components/pkg-policy.md) | typed Kotlin rules and exact unsigned RFC 8785 JCS/JSON Schema policy-profile bytes; their digests are bound by the signed release manifest, without an independent policy signer/JWS | versioned Kotlin package/bundle with exact digest pin |
 | [PKG-RP-SDK](../components/pkg-rp-sdk.md) | generated framework-neutral TypeScript/npm SDK and React example | versioned npm package |
-| [OPS-PLATFORM](../components/ops-platform.md) | Rocky Linux 10/SELinux/LUKS2/chrony, Podman/Quadlet/systemd, production gVisor validation profile, Ansible, Nginx edge/internal/egress tiers, nftables, `lego` ACME, SPIRE integration, PostgreSQL/pgBackRest, separated Ceph/cephadm clusters and BuildKit/buildx CI; external fencing, DNS and volumetric-DDoS contracts under `Q-25` | fixed Rocky Linux host fleet plus isolated CI builder |
+| [OPS-PLATFORM](../components/ops-platform.md) | active manager-owned embedded Docker Engine 29.6.2 DinD with repository-owned, isolated component Docker Compose profiles and no workload Docker socket; production-target Rocky Linux/SELinux/LUKS2/chrony, Podman 5.8, rendered Quadlet/Ansible, gVisor, Nginx tiers, SPIRE, PostgreSQL, Ceph and HA/DR remain separate Q-25 promotion | active synthetic Compose projects inside the canonical devcontainer; fixed production fleet only after admission |
 | [OPS-IAM](../components/ops-iam.md) | workforce Keycloak, SPIRE, Apache Guacamole session proxy/recording and Kotlin IAM-governance controller for SoD/four-eyes/certification/break-glass; no holder or issuer identity ownership | third-party services plus isolated `iam-controller` image |
-| [OPS-KEYS](../components/ops-keys.md) | OpenBao 2.6.x + checksum-pinned `openbao-plugin-kms-pkcs11` + Kotlin typed key broker; app-facing opaque-ID sign/decrypt/wrap/MAC/ephemeral-key API, Keycloak SPI and Go `crypto.Signer` adapters; SPIRE uses a separately inventoried CA-only direct-PKCS#11 KeyManager to break bootstrap cycle; SoftHSM2 dev, external certified backend HSM production; no QTSP/rQSCD custody | same isolated `key-broker` image deployed in separately governed application/identity, transparency-log and witness custody domains; Nginx TLS and SPIRE CA-only partitions plus one-shot PKCS#11 jobs are explicit platform profiles |
-| [OPS-OBS](../components/ops-obs.md) | Linux Audit/auditd, SELinux/host drift manifest, native Keycloak/SPIRE/OpenBao/Guacamole/PostgreSQL-pgaudit/Ceph admin sources, OTel Collector, Fluent Bit, Prometheus, Alertmanager, Jaeger v2, OpenSearch Alerting and Grafana OSS; Kotlin detection-router, `mobile-telemetry-ingest`, `audit-ingest` and `obs-lifecycle` profiles own allowlisted mobile health projection and the protected PostgreSQL audit journal/DSSE closure into `OPS-EVIDENCE` | host/native bounded audit adapters, third-party services and isolated `operations-service` profiles with separate identities/permissions |
+| [OPS-KEYS](../components/ops-keys.md) | exact `synthetic-key-management-v1` selects `synthetic-key-provider-v1`: domain-isolated SoftHSM2 and Kotlin typed key broker as sole direct PKCS#11 caller; OpenBao 2.6.x + pinned plugin is auto-unseal/wrapping-only. Complete active P-256/ES256, Ed25519/`CKM_EDDSA` C2SP witness, P-256 ECDH and AES-256-GCM catalogue, opaque-ID API, no private backup/export/fallback and `NONE` assurance. Applications/wrappers/one-shot jobs never load PKCS#11 or receive token/PIN/private handle; external/project transparency keys and all witness domains are distinct. External certified HSM, production roots/ceremonies and optional TEE are Q-25 admission only; no QTSP/rQSCD custody | active isolated broker/SoftHSM token profiles in distinct application/identity, projection, release, transparency-log, three witness and evidence domains; OpenBao control is separate from operation route; no synthetic-to-production or TEE fallback |
+| [OPS-OBS](../components/ops-obs.md) | Linux Audit/auditd, SELinux/host drift manifest, native Keycloak/SPIRE/OpenBao/Guacamole/PostgreSQL-pgaudit/Ceph admin sources, OTel Collector, Fluent Bit, Prometheus, Alertmanager, Jaeger v2, OpenSearch Alerting and Grafana OSS; Kotlin `detection-router`, `audit-ingest` and `obs-lifecycle` profiles own allowlisted backend operational signals and the protected PostgreSQL audit journal/DSSE closure into `OPS-EVIDENCE`; `mobile-telemetry-ingest` is absent from `SYNTHETIC_E2E_V1` | host/native bounded audit adapters, third-party services and isolated `operations-service` profiles with separate identities/permissions |
 | [OPS-EVIDENCE](../components/ops-evidence.md) | Kotlin protected ingestion/metadata/lifecycle/export service, PostgreSQL evidence index, HSM/Cosign DSSE batches, independent verification and dedicated Ceph RGW Object Lock; no generic SVC-TLOG submission outside the approved release-manifest `CTR-013` contract | isolated `evidence-service` image, database, storage cluster and admin roles |
 
 ## 7. Project-side технологии за 20 external boundaries
@@ -1022,26 +1472,26 @@ flowchart TB
 
 | External boundary | Project-side technology |
 |---|---|
-| [EXT-DEVICE](../integrations/ext-device.md) | Android Keystore/StrongBox/BiometricPrompt/NFC/BLE/QR and Android key-attestation chain; Apple Keychain/Secure Enclave/LocalAuthentication/CoreNFC and App Attest; EUDI secure-area abstractions plus server-side Warden Supreme 0.15.0 + Makoto 1.0.1 validation |
-| [EXT-DISTRIBUTION](../integrations/ext-distribution.md) | Android AGP AAB + JCA PKCS#11 `jarsigner`, `bundletool`, `apksigner verify`, Google Play Developer API and Play App Signing; iOS credential-free `xcodebuild archive`, independent archive verification, separate no-source/egress-denied `xcodebuild -exportArchive`/`codesign` signer and distinct App Store Connect API publisher; JIT API authorization, native key custody, four-eyes staged promotion and receipt recovery; Cosign/CTR-013 remain project provenance, not platform signature; no fastlane/Ruby toolchain |
-| [EXT-IDPROOF](../integrations/ext-idproof.md) | Kotlin OIDC/OAuth/JAR/JARM client; SAML 2 only in provider adapter; mTLS |
-| [EXT-AUTH-SOURCE](../integrations/ext-auth-source.md) | Kotlin REST/SOAP/OOTS/TS11 connector, XML/JSON Schema and XMLDSig/JWS validation |
-| [EXT-RP](../integrations/ext-rp.md) | OpenID4VP with pinned HAIP/JAR/DCQL profile; ISO 18013-5/7 and QR/NFC/BLE where applicable |
+| [EXT-DEVICE](../integrations/ext-device.md) | Android API29+ hardware-backed Keystore, StrongBox when available, BiometricPrompt/NFC/BLE/QR and key-attestation chain; iOS17+ Keychain/Secure Enclave P-256/LocalAuthentication/CoreNFC with separate App Attest; identity-document-provider extension disabled; exact `SYNTHETIC_TEST` adapter follows `CTR-043`, carries no assurance and is never runtime fallback |
+| [EXT-DISTRIBUTION](../integrations/ext-distribution.md) | active Android exact synthetic-signed APK verified/installed/upgraded by `adb`; active iOS uses exact deterministic simulator `.app.tar` bytes safely verified/extracted before `simctl` plus exact development/ad-hoc `.ipa` bytes on the qualified physical-device runner. `synthetic-release-manifest-v1` at `.test` binds the exact 21-row/20-family artifact set and enforces minimum/blocked/compatible rollback, but is not a store/transport/self-update mechanism. Play/App Store/TestFlight tooling, accounts, signing and receipts remain production-promotion-only; Cosign/CTR-013 are project provenance, not platform signatures |
+| [EXT-IDPROOF](../integrations/ext-idproof.md) | active `synthetic-proofing-v1` deterministic adapter; future real provider technology is Kotlin OIDC/OAuth/JAR/JARM/mTLS with SAML only in provider-specific profile |
+| [EXT-AUTH-SOURCE](../integrations/ext-auth-source.md) | active `synthetic-registry-v1`; replaceable production Kotlin REST/SOAP/OOTS/TS11 connector with XML/JSON Schema and XMLDSig/JWS validation |
+| [EXT-RP](../integrations/ext-rp.md) | `RP-SYN-EGOV-LOGIN` uses online OpenID4VP/SD-JWT VC; `RP-SYN-AGE-CHECK` uses proximity ISO 18013-5 mdoc and only `age_over_18=true`; signed projection and separate synthetic access CA, no registration certificate |
 | [EXT-RP-ACCESS-CA](../integrations/ext-rp-access-ca.md) | Kotlin REST/EST/CMP/ACME adapter, X.509/OCSP/CRL via Bouncy Castle/EU DSS |
-| [EXT-RP-REGCERT-CA](../integrations/ext-rp-regcert-ca.md) | same protocol library, separate trust/credential/process profile |
-| [EXT-ATTEST-ISSUER](../integrations/ext-attest-issuer.md) | OpenID4VCI and pinned rulebook/schema/status/trust profile |
-| [EXT-QTSP](../integrations/ext-qtsp.md) | Kotlin CSC API/SCAL/SAD/preservation adapter; mobile apps use selected EUDI rQES clients |
-| [EXT-PAYMENT](../integrations/ext-payment.md) | Kotlin TS12/OpenID4VP/HAIP/JAR adapter; no payment execution or settlement |
-| [EXT-NOTIFY](../integrations/ext-notify.md) | Kotlin SMTP, SMPP and provider-REST plugins; APNs/FCM at mobile distribution boundary |
+| [EXT-RP-REGCERT-CA](../integrations/ext-rp-regcert-ca.md) | future-only: same protocol library, separate trust/credential/process profile; active profile has no adapter/client/credential/route |
+| [EXT-ATTEST-ISSUER](../integrations/ext-attest-issuer.md) | future-only: OpenID4VCI and pinned rulebook/schema/status/trust profile; active narrow PoA has no external issuer/catalogue route |
+| [EXT-QTSP](../integrations/ext-qtsp.md) | future-only: Kotlin CSC API/SCAL/SAD/preservation adapter and selected EUDI rQES clients; active profile has no adapter/client/provider credential/route/state |
+| [EXT-PAYMENT](../integrations/ext-payment.md) | future-only: Kotlin TS12/OpenID4VP/HAIP/JAR adapter; active profile has no adapter/client/credential/route/state and no payment execution or settlement |
+| [EXT-NOTIFY](../integrations/ext-notify.md) | future-only real-provider technology: Kotlin SMTP/SMPP/provider-REST and APNs/FCM plugins. Active lifecycle notice terminates only at the isolated `PKG-TESTKIT` `.test` mailbox and has no notification adapter process/plugin/provider credential/external queue |
 | [EXT-SUPPORT](../integrations/ext-support.md) | Kotlin REST connector and ClamAV attachment scan; case-system implementation remains external |
 | [EXT-CIRAS-SPOC](../integrations/ext-ciras-spoc.md) | Kotlin signed report/export adapter; AS4 uses Apache Domibus only when official route requires AS4 |
-| [EXT-DPA](../integrations/ext-dpa.md) | local TS8 report generation and user-controlled hand-off; no invented DPA automation |
-| [EXT-EU-TRUST](../integrations/ext-eu-trust.md) | ETSI TS 119 612, XMLDSig/XAdES, EUDI ETSI library and EU DSS |
-| [EXT-TS2](../integrations/ext-ts2.md) | generated Kotlin JSON Schema/OpenAPI client, mTLS/OAuth, ETag/idempotency/reconciliation |
-| [EXT-TS11](../integrations/ext-ts11.md) | generated Kotlin JSON/XML client with signature validation |
+| [EXT-DPA](../integrations/ext-dpa.md) | local TS8 report generation and user-controlled hand-off to a versioned synthetic recipient/contact adapter; real competent-authority publication remains promotion evidence and no real delivery/action is claimed |
+| [EXT-EU-TRUST](../integrations/ext-eu-trust.md) | future external-source worker technology: ETSI TS 119 612, XMLDSig/XAdES, EUDI ETSI library and EU DSS; active `SVC-TRUST` uses generated roots and has no fetch worker/credential/egress |
+| [EXT-TS2](../integrations/ext-ts2.md) | future-only generated Kotlin JSON Schema/OpenAPI client with mTLS/OAuth, ETag/idempotency/reconciliation; no active adapter/client/credential/egress/queue/state |
+| [EXT-TS11](../integrations/ext-ts11.md) | future-only generated Kotlin JSON/XML client with signature validation; active profile uses only the release-bound local manifest and has no catalogue/source worker/client/cache |
 | [EXT-CAB-SUPERVISOR](../integrations/ext-cab-supervisor.md) | signed manifest/hashes and PDF/A/ASiC evidence export |
 | [EXT-EUDI-WALLET](../integrations/ext-eudi-wallet.md) | pinned EUDI conformance fixtures, EUDI ITB and project testkit |
-| [EXT-HSM-KMS](../integrations/ext-hsm-kms.md) | application consumers use typed SPIFFE-mTLS `OPS-KEYS` API with opaque key IDs; direct PKCS#11 exists only in isolated one-shot jobs plus the explicit Nginx TLS-only and SPIRE CA-only persistent platform profiles; KMIP/vendor API stays inside provider-specific adapter |
+| [EXT-HSM-KMS](../integrations/ext-hsm-kms.md) | application consumers, wrappers and one-shot jobs use typed SPIFFE-mTLS `OPS-KEYS` operations with opaque key IDs. In active synthetic only the domain broker directly invokes SoftHSM2 PKCS#11; OpenBao's pinned plugin is auto-unseal/wrapping-only and cannot be a general signing route. No other process receives module/slot/token/PIN/private handle. Direct PKCS#11 exceptions, Nginx TLS-only/SPIRE CA-only persistent profiles and KMIP/vendor API exist only inside the separately admitted production provider adapter |
 
 Slash-separated protocol names в adapter rows са bounded external contract
 families, не runtime options. За deployment се генерира и компилира само
@@ -1051,12 +1501,23 @@ drivers, credentials и routes отсъстват от image/config/SBOM. Ако
 всички варианти превантивно.
 
 Тази 38+20 матрица е canonical implementation technology baseline, но първият
-активен cut е само `V1-A UEP_ONLY`. Той не активира QES или own-QTSP
-routes/credentials/claims; AdES/QC/QCP-n sub-profile има отделен exact external
-issuer/status dependency, а без него остава non-qualified/test AdES.
+активен cut е само `V1-A SYNTHETIC_SIGNING_ONLY`. Той не активира QES или own-QTSP
+routes/credentials/claims. Active `SYNTHETIC_E2E_V1` signing subprofile е
+generated PDF, PAdES Baseline B-B и ECDSA P-256/SHA-256. Signed manifest избира
+exactly one lane без runtime fallback: physical hardware-backed non-exportable
+key + fresh OS authentication за всяка operation, или synthetic-adapter opaque
+non-exportable-through-contract test-key handle + deterministic fresh test
+authorization, `assurance_claim: NONE` и production reject. `CTR-044` прилага
+256-bit/5-minute exact `bgow-project-wire-v1` target-key compact JWS challenge,
+`domain+profile_id+csr_sha256+request_id+run_id+certificate_challenge` binding,
+24-hour replay state,
+same-binding/same-result и conflicting-binding/reject semantics. Certificate/root
+са synthetic non-qualified и final typed validation е mandatory. Няма timestamp, QC/QCP-n, qseal,
+УЕП/AdES, legal-effect, qualified-service или production claim. Certificate
+lifecycle е `CTR-044`, не external QTSP/production CA.
 
 `ADP-QTSP`/`EXT-QTSP` и mobile rQES dependencies са запазени като избраната
-project-side технология за бъдещия `V1-B UEP_EXTERNAL_QTSP` profile, но в
+project-side технология за бъдещия `V1-B EXTERNAL_QES` profile, но в
 първата активна версия са `EXTERNAL_QES_DISABLED`. Бъдеща activation е отделна
 атомична release промяна и се допуска само при
 `MIN_ACCEPTED_EXTERNAL_QES_PROVIDERS=2`, независимо приети exact
@@ -1106,6 +1567,7 @@ flowchart LR
 | GitHub workflow security | zizmor | Actions permissions and injection risk |
 | Signing/provenance | Cosign built-in in-toto attestations | artefact identity, SBOM and provenance; no separate in-toto CLI |
 | Continuous component monitoring | OWASP Dependency-Track | post-build SBOM re-analysis; not the merge gate |
+| Active synthetic runtime | embedded Docker Engine 29.6.2 DinD + repository-owned component Docker Compose profile върху exact OCI digest | manager ownership, isolated project/network/volumes, health/failure/restart/mTLS behavior, no workload Docker socket and deterministic teardown |
 | Production runtime parity | Rocky Linux 10 + Podman 5.8 + rendered Quadlet contract test върху exact OCI digest | production health/failure/volume/mTLS/network/restart behavior |
 
 Текущият root `make verify` проверява документацията и agent automation
@@ -1208,13 +1670,13 @@ portfolio monitoring без платен feature dependency.
 
 | Decision | Какво още трябва да се фиксира |
 |---|---|
-| EU adoption (`Q-02`) | exact commits, transitive licences, security fixes, fork/update ownership and compatibility evidence |
+| EU slice materialisation (`Q-02`/`DEC-002`) | source snapshot is accepted; each executable slice still records transitive licences, native locks, applicable security fixes, fork/update ownership and compatibility evidence before first build |
 | Regulatory profiles | exact EUDI/ARF/TS/ETSI/ISO versions, national roles, release applicability and conformance tests |
 | Hosting (`Q-25`) | provider, sites/zones, sovereignty, capacity, support/admin access, RTO/RPO and exit contract |
 | External institutions | official CA/QTSP/TS2/TS11/CIRAS/DPA/support/notification/payment transports and test tenants |
-| Certified custody | exact HSM/QSCD model, certification, partitions, ceremonies, backup and continuity |
+| Certified custody | active SoftHSM catalogue/typed-broker operation path and separate OpenBao auto-unseal/wrapping control are fixed and carry no assurance; exact production HSM/QSCD model, certification, partitions, ceremonies, backup and continuity remain Q-25 only |
 | Operations | numeric SLOs, retention, PII telemetry allowlists, escalation and restore cadence |
-| Mobile distribution | supported device/OS matrix, store accounts, physical-device labs and signing ceremonies |
+| Mobile distribution | active engineering is fixed at APK/`adb`, exact deterministic simulator `.app.tar` verification/safe extraction/`simctl`, exact qualified-runner development/ad-hoc physical `.ipa`, and a signed `.test` policy manifest binding the exact 21-row/20-family artifact set; store accounts, Play/App Store/TestFlight, broader production device matrix and production signing ceremonies remain promotion evidence |
 
 Ако approved RTO, scale или institutional contract докаже, че избраният stack
 не може да изпълни requirement, промяната се прави чрез ADR с benchmark,
@@ -1238,17 +1700,20 @@ review package със:
    acceptance and traceability.
 
 Technology selection-ът в този документ е завършен за 38+20 catalog-а, но
-активният release scope е само `V1-A UEP_ONLY`. External QES остава
+активният release scope е само `V1-A SYNTHETIC_SIGNING_ONLY`. External QES остава
 `EXTERNAL_QES_DISABLED`, а бъдещият own-QTSP `V2`/`V3` stack не е избран. Този
-canonical документ сам по себе си не разрешава AI agent да scaffold-ва
-production code или да прави compliance/qualified-service твърдение.
+canonical документ сам по себе си не разрешава production или
+compliance/qualified-service твърдение. Accepted `DEC-002`/`DEC-003`, explicit
+implementation campaign и applicable task DoR разрешават scaffold, contracts,
+testkit и production-shaped source code в `SYNTHETIC_E2E_V1`; per-slice locks са
+build gate, не основание за ново product decision.
 
 ### 12.1 Контролиран change flow
 
 1. Product-family или parallel-runtime промяна следва `DEC-028` и получава нов
    technology ADR с причина, scope, rejected alternatives, migration/rollback
-   и owner. Exact implementation/release artefacts остават по Q-02 и бъдещия
-   `DEC-002`.
+   и owner. Exact implementation/release artefacts следват приетия
+   `Q-02`/`DEC-002` source snapshot и per-slice lock process.
 2. Exact versions, source commits, digests и dependency graphs получават
    independently verified записи в `baseline/versions.lock` и native lockfiles.
 3. Component-specific hardening и deployment controls се обновяват атомично в

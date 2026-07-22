@@ -7,7 +7,7 @@ from pathlib import Path
 CONFIG = '''project_name: "Test"
 default_status: "To Do"
 statuses: ["To Do", "In Progress", "Rework", "Blocked", "Done"]
-labels: ["campaign", "controlled-change", "foundation", "implementation", "integration", "security"]
+labels: ["campaign", "controlled-change", "foundation", "feature", "implementation", "integration", "security"]
 remote_operations: false
 auto_commit: false
 filesystem_only: false
@@ -74,11 +74,16 @@ def task_markdown(
     status: str = "To Do",
     campaign: bool = False,
     controlled_change: bool = False,
+    foundation_gate: str | None = None,
+    release_gate: str | None = None,
+    evidence_gate: str | None = None,
+    feature: bool = False,
+    work_package: str | None = None,
     dependencies: tuple[str, ...] = (),
-    modified_files: tuple[str, ...] = (),
+    modified_files: tuple[str, ...] | None = None,
     parent: str | None = None,
     checked: bool = False,
-    plan: str = "",
+    plan: str = "Execute the exact reviewed task contract.",
     notes: str = "",
     summary: str = "",
 ) -> str:
@@ -87,9 +92,18 @@ def task_markdown(
         task_labels.append("campaign")
     if controlled_change:
         task_labels.append("controlled-change")
+    if foundation_gate is not None:
+        task_labels.append("foundation")
+    if feature:
+        task_labels.append("feature")
     labels = "[" + ", ".join(task_labels) + "]"
     deps = "[" + ", ".join(dependencies) + "]"
-    modified = "[" + ", ".join(modified_files) + "]"
+    selected_modified_files = (
+        modified_files
+        if modified_files is not None
+        else (() if campaign else ("packages/example",))
+    )
+    modified = "[" + ", ".join(selected_modified_files) + "]"
     if parent is None and "." in task_id:
         parent = task_id.rsplit(".", 1)[0]
     optional_parent = f"parent_task_id: {parent}\n" if parent else ""
@@ -115,6 +129,22 @@ def task_markdown(
         if notes
         else ""
     )
+    optional_foundation_gate = (
+        f"\nFoundation gate: {foundation_gate}\n" if foundation_gate is not None else ""
+    )
+    optional_release_gate = (
+        f"\nRelease gate: {release_gate}\n" if release_gate is not None else ""
+    )
+    optional_evidence_gate = (
+        f"\nEvidence gate: {evidence_gate}\n" if evidence_gate is not None else ""
+    )
+    selected_work_package = work_package
+    if selected_work_package is None:
+        selected_work_package = {
+            "G1": "WP-00",
+            "B10": "WP-10",
+            "G2": "WP-00",
+        }.get(foundation_gate, "WP-20" if feature else "WP-10")
     return f'''---
 id: {task_id}
 title: {title}
@@ -133,6 +163,8 @@ modified_files: {modified}
 Implement WAL-001 and ACC-001.
 
 Blocking decisions: none
+Work package: {selected_work_package}
+{optional_foundation_gate}{optional_release_gate}{optional_evidence_gate}
 
 ## Acceptance Criteria
 

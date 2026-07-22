@@ -47,11 +47,14 @@ schemas. Each accountable controller remains the runtime endpoint and decision
 maker; the package never receives subject data, routes a request or combines
 outcomes across controllers.
 
-`CTR-031` is **not** a `PKG-POLICY` runtime or package interface. It terminates
-at the consuming services on the controlled `SVC-CATALOG` path. Those services
-may supply an approved projection/material reference to the policy model, but
-the package must not join, call or bypass `CTR-031`. Governing decisions and
-source clauses remain linked metadata, never copied free-form interpretations.
+`CTR-031` is **not** a `PKG-POLICY` runtime or package interface. Active
+`SYNTHETIC_E2E_V1` has no `SVC-CATALOG` runtime/path at all: consumers use only
+release-bound local PID/RP manifests through their owning contracts, while the
+package consumes the resulting reviewed policy model through `CTR-019`. A
+future promoted `CTR-031` terminates at its explicitly approved consuming
+services; even then the package must not join, call or bypass it. Governing
+decisions and source clauses remain linked metadata, never copied free-form
+interpretations.
 
 ## State, data and trust
 
@@ -73,8 +76,10 @@ necessity and linkability assessment.
 
 ## Deployment and operations
 
-Released through the controlled artefact registry with immutable history.
-Emergency policy changes still require review, signed release and explicit
+Released as exact digest-pinned unsigned policy/profile bytes through the
+controlled artefact registry with immutable history; the digest is bound by the
+signed release manifest and there is no independent policy signer/JWS.
+Emergency policy changes still require review, a new signed release manifest and explicit
 consumer rollout/rollback; editing runtime database rows is not a substitute.
 
 ## Verification and traceability
@@ -86,16 +91,29 @@ global identifiers, incomplete processor or backup disposition, consent/basis
 conflation and a false `COMPLETED` deletion result.
 
 Primary coverage: `GOV-003`, `SRV-015`, `SRV-025`, `ACC-041`, `ACC-053`,
-`J-27`, `CTR-019` and `CTR-042`. Catalogue provenance is related to
-`SRV-025`/`ACC-053`, while
-runtime snapshot resolution remains with consuming services on `CTR-031`.
+`J-27`, `CTR-019` and `CTR-042`. Active `SRV-025`/`ACC-053` coverage is the
+no-route/no-catalogue-state negative gate; future catalogue provenance and
+snapshot resolution belong to future approved `CTR-031` consumers, not this
+package.
 
 ## Decisions, risks and deviations
 
-- `OPEN`: approval authority, applicability states and migration/deprecation
-  windows for each policy vocabulary require baseline approval.
-- Deviation guard: `PKG-POLICY` has no catalogue client and must not become an
-  alternate publication or resolution route around `SVC-CATALOG`/`CTR-031`.
+- `DECIDED` for `SYNTHETIC_E2E_V1`: the package is generated only from the
+  reviewed baseline/profile and is admitted by the same exact-digest,
+  provenance, portable-test and signed-release-manifest gate as
+  `PKG-CONTRACTS`; it cannot approve policy or legal applicability itself.
+  Runtime values are exactly `ACTIVE`, `INACTIVE`,
+  `NOT_APPLICABLE_SYNTHETIC` and `PENDING_PROMOTION_APPROVAL`; unknown or
+  pending values cannot authorise behavior. Consumers accept only the
+  manifest-bound model digest, with no mixed-version or implicit migration
+  window. Additive vocabulary changes require a new minor and explicit mapping;
+  removal, meaning/default/applicability changes require a new major and a
+  reviewed migration. Real actor, lawful-basis and national applicability
+  approval remains a G4–G6 promotion gate, not a blocker for the synthetic
+  package schema.
+- Deviation guard: `PKG-POLICY` has no catalogue client. In the active profile
+  no `SVC-CATALOG`/`CTR-031` runtime exists; after a future promotion the package
+  still cannot become an alternate publication or resolution route around it.
 
 ## Upstream references
 

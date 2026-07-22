@@ -64,6 +64,14 @@ There is no universal trace across edge, application, data, adapter and evidence
 planes. Security investigations use separately approved, time-bounded joins with
 case authority and audit; a convenient dashboard is not authority for a join.
 
+In the active synthetic profile allowlisted backend operational logs/traces/
+metrics expire after 30 days and minimised security audit after 180 days.
+Application-domain account/unit/PID/projection state remains outside this
+component, has no backup and is purged within 24 hours of the environment
+teardown (which occurs no later than day 30). No payload, raw validation report
+or notification destination may be copied into observability to extend those
+periods.
+
 ## Security, privacy and failure handling
 
 Collector/SIEM outage must not turn sensitive business checks fail-open. Local
@@ -73,12 +81,20 @@ Status, registry and mobile refresh health is aggregate only: telemetry must not
 show which wallet/credential/RP fetched an artefact or when a presentation
 occurred. `CAP-050` disabled identity events cannot appear as log labels,
 metrics, traces, audit substitutes or inferred business outcomes.
+`synthetic-local-diagnostics-v1` creates no mobile ingest at all: diagnostic and
+OS crash state is local-only, payload-free and deleted within 24 hours or at
+test completion; network endpoint count, automatic/manual upload, user export,
+remote support, analytics/crash SDK, third-party SDK and stable installation
+correlation are all zero/prohibited. This does not disable allowlisted
+synthetic backend service signals emitted directly to isolated `OPS-OBS`.
 
 ## Deployment and operations
 
-Telemetry tenants, access roles, encryption and retention are separated from
-application administration. Detection content and redaction rules are versioned,
-tested and four-eyes reviewed.
+Telemetry tenants, access roles and encryption are separated from application
+administration. The active lifecycle jobs enforce 30-day operational and
+180-day security-audit expiry across buffers, indexes and SIEM copies and do not
+back up application-domain records. Detection content and redaction rules are
+versioned, tested and four-eyes reviewed.
 
 ## Verification and traceability
 
@@ -96,9 +112,12 @@ Primary coverage: `DAT-001`, `SRV-012`, `SRV-013`, `SRV-028`, `SRV-030`,
 
 ## Decisions, risks and deviations
 
-- `OPEN`: signal allowlists, SLO/error budgets, retention/hold rules, SIEM
-  content ownership, metadata coarsening, security-join authority and bounded
-  buffer limits require baseline approval.
+- `DECIDED` for `SYNTHETIC_E2E_V1`: mobile diagnostics are local-only with zero
+  endpoints/uploads/export and ≤24-hour/end-of-test deletion; backend
+  operational logs are retained 30 days and minimised security audit 180 days.
+- `OPEN` only for promotion: production signal allowlists/SLOs, real-data
+  retention/hold, SIEM ownership, metadata coarsening, security-join authority
+  and bounded buffer limits.
 - Risk: high-cardinality identifiers can recreate person/RP graphs even without
   payloads; field inventory and privacy tests remain deployment gates.
 
