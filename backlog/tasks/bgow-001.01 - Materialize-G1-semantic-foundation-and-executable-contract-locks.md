@@ -1,0 +1,202 @@
+---
+id: BGOW-001.01
+title: Materialize G1 semantic foundation and executable contract locks
+status: To Do
+assignee: []
+created_date: '2026-07-22 08:57'
+updated_date: '2026-07-22 08:57'
+labels:
+  - foundation
+  - implementation
+  - security
+milestone: m-0
+dependencies: []
+references:
+  - baseline/README.md
+  - baseline/change-watch.md
+  - baseline/conformance-profile.md
+  - baseline/eu-digital-identity-wallet-repositories.json
+  - baseline/exceptions.md
+  - baseline/legal-sources.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - baseline/versions.lock
+  - docs/README.md
+  - docs/architecture/README.md
+  - docs/architecture/adr/ADR-001.md
+  - docs/architecture/adr/ADR-002.md
+  - docs/architecture/adr/README.md
+  - docs/architecture/capabilities.md
+  - docs/architecture/capability-crosswalk.md
+  - docs/architecture/data-and-events.md
+  - docs/architecture/deployment.md
+  - docs/architecture/implementation-technology-stack.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
+  - docs/architecture/qes.md
+  - docs/architecture/qtsp.md
+  - docs/architecture/release-profiles.md
+  - docs/architecture/security-and-privacy.md
+  - docs/architecture/transparency.md
+  - docs/audits/README.md
+  - docs/audits/repository-audit-2026-07-20.md
+  - docs/audits/upstream-source-audit-2026-07-20.md
+  - docs/compliance/README.md
+  - docs/compliance/gap-assessment.md
+  - docs/components/README.md
+  - docs/components/adp-idproof.md
+  - docs/components/adp-incident-notif.md
+  - docs/components/adp-match.md
+  - docs/components/adp-notif.md
+  - docs/components/adp-provider-notif.md
+  - docs/components/adp-qtsp.md
+  - docs/components/adp-reg.md
+  - docs/components/adp-rp-access-ca.md
+  - docs/components/adp-rp-regcert-ca.md
+  - docs/components/adp-sca.md
+  - docs/components/adp-support.md
+  - docs/components/app-and.md
+  - docs/components/app-ios.md
+  - docs/components/app-selfcare.md
+  - docs/components/app-verifier.md
+  - docs/components/ops-evidence.md
+  - docs/components/ops-iam.md
+  - docs/components/ops-keys.md
+  - docs/components/ops-obs.md
+  - docs/components/ops-platform.md
+  - docs/components/pkg-contracts.md
+  - docs/components/pkg-policy.md
+  - docs/components/pkg-rp-sdk.md
+  - docs/components/pkg-testkit.md
+  - docs/components/svc-attest.md
+  - docs/components/svc-catalog.md
+  - docs/components/svc-incident.md
+  - docs/components/svc-pid.md
+  - docs/components/svc-preg.md
+  - docs/components/svc-rpreg.md
+  - docs/components/svc-status.md
+  - docs/components/svc-tlog.md
+  - docs/components/svc-trust.md
+  - docs/components/svc-val.md
+  - docs/components/svc-verifier.md
+  - docs/components/svc-wit.md
+  - docs/components/svc-wp.md
+  - docs/components/svc-wus.md
+  - docs/delivery/README.md
+  - docs/delivery/onboarding-implementation-plan.md
+  - docs/delivery/operations.md
+  - docs/delivery/qtsp-implementation-plan.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/drafts/README.md
+  - docs/drafts/agent-implementation-and-automation-plan.md
+  - docs/drafts/backend-tee-attestation.md
+  - docs/drafts/development-environment-and-agent-isolation.md
+  - docs/drafts/signing-architecture-and-certification.md
+  - docs/drafts/web3-smart-account-recovery.md
+  - docs/drafts/zkp-presentation-architecture.md
+  - docs/evidence/README.md
+  - docs/evidence/traceability.csv
+  - docs/foundation/README.md
+  - docs/foundation/baseline.md
+  - docs/foundation/glossary.md
+  - docs/governance/README.md
+  - docs/governance/decision-register.md
+  - docs/governance/decisions/DEC-002.md
+  - docs/governance/decisions/DEC-003.md
+  - docs/governance/decisions/DEC-004.md
+  - docs/governance/decisions/DEC-005.md
+  - docs/governance/decisions/DEC-006.md
+  - docs/governance/decisions/DEC-007.md
+  - docs/governance/decisions/DEC-008.md
+  - docs/governance/decisions/DEC-009.md
+  - docs/governance/decisions/DEC-010.md
+  - docs/governance/decisions/DEC-014.md
+  - docs/governance/decisions/DEC-015.md
+  - docs/governance/decisions/DEC-017.md
+  - docs/governance/decisions/DEC-021.md
+  - docs/governance/decisions/DEC-023.md
+  - docs/governance/decisions/DEC-028.md
+  - docs/governance/decisions/DEC-029.md
+  - docs/governance/risks.md
+  - docs/integrations/README.md
+  - docs/integrations/ext-attest-issuer.md
+  - docs/integrations/ext-auth-source.md
+  - docs/integrations/ext-cab-supervisor.md
+  - docs/integrations/ext-ciras-spoc.md
+  - docs/integrations/ext-device.md
+  - docs/integrations/ext-distribution.md
+  - docs/integrations/ext-dpa.md
+  - docs/integrations/ext-eu-trust.md
+  - docs/integrations/ext-eudi-wallet.md
+  - docs/integrations/ext-hsm-kms.md
+  - docs/integrations/ext-idproof.md
+  - docs/integrations/ext-notify.md
+  - docs/integrations/ext-payment.md
+  - docs/integrations/ext-qtsp.md
+  - docs/integrations/ext-rp-access-ca.md
+  - docs/integrations/ext-rp-regcert-ca.md
+  - docs/integrations/ext-rp.md
+  - docs/integrations/ext-support.md
+  - docs/integrations/ext-ts11.md
+  - docs/integrations/ext-ts2.md
+  - docs/requirements/README.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/incidents.md
+  - docs/requirements/services.md
+  - docs/requirements/wallet.md
+  - docs/upstream/README.md
+modified_files:
+  - packages/contracts
+  - packages/policy-model
+  - packages/testkit/control-plans
+  - packages/testkit/onboarding/manifests
+  - packages/testkit/onboarding/reference-traces
+  - scripts/contracts
+parent_task_id: BGOW-001
+type: task
+ordinal: 2000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-00
+Foundation gate: G1
+Blocking decisions: none
+
+Outcome: derive versioned executable schemas, policy models, source/profile locks, contract-readiness rows, control-plan entries and deterministic reference traces from the immutable current canonical snapshot.
+requirement_ids: WAL-001–WAL-036; SRV-001–SRV-033; INC-001–INC-007; GOV-001–GOV-004; DAT-001–DAT-003; SEC-001; SUP-001; OPS-001
+control_ids: DAT-001-C01–C08; DAT-002-C01–C05; DAT-003-C01–C05; OPS-001-C01–C02; SEC-001-C01–C02; SRV-001-C01; SRV-010-C01–C06; SRV-012-C01–C04; SRV-021-C01–C08; SRV-022-C01–C07; SRV-023-C01–C02; SRV-024-C01–C04; SRV-025-C01–C03; SRV-026-C01–C04; SRV-027-C01–C03; SRV-028-C01–C03; SRV-029-C01–C05; SRV-030-C01–C05; SRV-031-C01–C05; SRV-032-C01–C04; SRV-033-C01–C05; WAL-001-C01; WAL-005-C01–C03; WAL-006-C01–C03; WAL-007-C01–C02; WAL-009-C01–C03; WAL-013-C01–C03; WAL-017-C01–C02; WAL-024-C01–C02; WAL-028-C01–C04; WAL-029-C01–C03; WAL-030-C01–C04; WAL-031-C01–C03; WAL-032-C01–C06; WAL-033-C01–C03; WAL-034-C01–C04; WAL-035-C01–C04; WAL-036-C01–C05
+acceptance_ids: ACC-001–ACC-070
+contract_ids: CTR-001–CTR-044
+capability_ids: CAP-001–CAP-057
+component_ids: ADP-IDPROOF, ADP-INCIDENT-NOTIF, ADP-MATCH, ADP-NOTIF, ADP-PROVIDER-NOTIF, ADP-QTSP, ADP-REG, ADP-RP-ACCESS-CA, ADP-RP-REGCERT-CA, ADP-SCA, ADP-SUPPORT, APP-AND, APP-IOS, APP-SELFCARE, APP-VERIFIER, OPS-EVIDENCE, OPS-IAM, OPS-KEYS, OPS-OBS, OPS-PLATFORM, PKG-CONTRACTS, PKG-POLICY, PKG-RP-SDK, PKG-TESTKIT, SVC-ATTEST, SVC-CATALOG, SVC-INCIDENT, SVC-PID, SVC-PREG, SVC-RPREG, SVC-STATUS, SVC-TLOG, SVC-TRUST, SVC-VAL, SVC-VERIFIER, SVC-WIT, SVC-WP, SVC-WUS
+integration_ids: EXT-ATTEST-ISSUER, EXT-AUTH-SOURCE, EXT-CAB-SUPERVISOR, EXT-CIRAS-SPOC, EXT-DEVICE, EXT-DISTRIBUTION, EXT-DPA, EXT-EU-TRUST, EXT-EUDI-WALLET, EXT-HSM-KMS, EXT-IDPROOF, EXT-NOTIFY, EXT-PAYMENT, EXT-QTSP, EXT-RP, EXT-RP-ACCESS-CA, EXT-RP-REGCERT-CA, EXT-SUPPORT, EXT-TS11, EXT-TS2
+journey_ids: J-01–J-27
+risk_ids: R-01–R-29
+delivery_gate_ids: DOR-001–DOR-012; DOD-001–DOD-011
+
+All active contracts receive exact READY candidates and every disabled or promotion-only contract receives a machine-enforced DISABLED_GATE or PROMOTION_BLOCKED disposition; no candidate edits canonical inputs or claims external conformity.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 All 146 canonical atomic controls appear exactly once with exact row digest, canonical snapshot digest, concrete accountable component, acceptance mapping, executable oracle, expected evidence and stage disposition
+- [ ] #2 All CTR-001–CTR-044 entries have versioned artifacts, immutable profile digests, owners, compatibility results and honest READY, DISABLED_GATE or PROMOTION_BLOCKED state with no invoked unresolved contract
+- [ ] #3 The exact adopted machine profile, versions lock, upstream gitlinks and canonical files are reproducibly locked without modifying docs, baseline, .gitmodules or upstream
+- [ ] #4 Schemas and validators reject duplicate, missing, stale, cross-profile, cross-run, placeholder or production-overclaim input and all foundation tests pass
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Build the canonical snapshot descriptor and resolved implementation locks first; then implement JSON Schema/OpenAPI/AsyncAPI and typed policy artifacts, generate the 146-row control plan and 44-row readiness manifest, add deterministic reference vectors and negative validation suites, and verify byte-for-byte regeneration from the immutable inputs.
+<!-- SECTION:PLAN:END -->

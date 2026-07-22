@@ -1,0 +1,69 @@
+---
+id: BGOW-001.34
+title: Integrate same-device online presentation end to end
+status: To Do
+assignee: []
+created_date: '2026-07-22 09:11'
+updated_date: '2026-07-22 09:12'
+labels:
+  - feature
+  - implementation
+  - integration
+milestone: m-0
+dependencies:
+  - BGOW-001.21
+  - BGOW-001.27
+  - BGOW-001.30
+  - BGOW-001.33
+references:
+  - baseline/conformance-profile.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/delivery/work-packages.md
+  - docs/delivery/quality-gates.md
+  - docs/architecture/journeys.md
+  - docs/architecture/interfaces.md
+  - docs/components/svc-verifier.md
+  - docs/components/app-verifier.md
+  - docs/components/app-and.md
+  - docs/components/app-ios.md
+modified_files:
+  - integration/presentation/online
+parent_task_id: BGOW-001
+type: task
+ordinal: 34000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-60
+Blocking decisions: none
+
+Outcome: integrate both wallet clients, verifier/RP, PID, generated trust/status/time and typed validation contracts for the exact same-device government-login journey.
+requirement_ids: WAL-004–WAL-006; WAL-008; WAL-016–WAL-017; SRV-021; SRV-022; DAT-002
+contract_ids: CTR-002; CTR-005; CTR-006; CTR-008–CTR-011; CTR-027; CTR-028
+acceptance_ids: ACC-003–ACC-007; ACC-016; ACC-020; ACC-030; ACC-032; ACC-036; ACC-047; ACC-063; ACC-064; ACC-067
+journey_ids: J-05
+risk_ids: R-03; R-04; R-14; R-17; R-19; R-24
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Android and iOS complete exact RP-SYN-EGOV-LOGIN same-device flow only after atomic PID-pair activation with explicit purpose, attribute minimisation and disclosure choice
+- [ ] #2 Only registered policy and fresh complete local trust/status/time caches authorize disclosure; stale, revoked, wrong-purpose, replay, downgrade and partial/mixed state fail closed
+- [ ] #3 Encrypted wallet response and RP result are delivered exactly once within their bounds and packet evidence proves no per-use WP, issuer, registry, status or telemetry callback
+- [ ] #4 Browser, combined, intermediary, ZKP and representation branches remain absent/no-route and every negative path emits payload-free typed evidence
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Build the deterministic online E2E driver, start the real synthetic services and both wallet protocol cores, execute the exact RP fixture and collect packet/evidence assertions. Add replay, expiry, cancellation, wrong-policy, mixed-cache and disabled-channel matrices.
+<!-- SECTION:PLAN:END -->

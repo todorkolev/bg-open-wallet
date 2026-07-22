@@ -1,0 +1,70 @@
+---
+id: BGOW-001.38
+title: Integrate synthetic device-held PAdES signing
+status: To Do
+assignee: []
+created_date: '2026-07-22 09:11'
+updated_date: '2026-07-22 09:12'
+labels:
+  - feature
+  - implementation
+  - integration
+  - security
+milestone: m-0
+dependencies:
+  - BGOW-001.22
+  - BGOW-001.30
+  - BGOW-001.33
+  - BGOW-001.37
+references:
+  - baseline/conformance-profile.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/delivery/work-packages.md
+  - docs/delivery/quality-gates.md
+  - docs/architecture/qes.md
+  - docs/architecture/journeys.md
+  - docs/architecture/interfaces.md
+  - docs/components/app-and.md
+  - docs/components/app-ios.md
+  - docs/components/svc-val.md
+modified_files:
+  - integration/qes/device-signing
+parent_task_id: BGOW-001
+type: task
+ordinal: 38000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-70
+Blocking decisions: none
+
+Outcome: integrate generated-PDF PAdES Baseline B-B signing for both wallets with exactly one manifest lane, fresh authorization, typed final validation and bounded key/certificate rotation.
+requirement_ids: WAL-012; WAL-019
+contract_ids: CTR-011; CTR-043; CTR-044
+acceptance_ids: ACC-018; ACC-028; ACC-032; ACC-037; ACC-038
+journey_ids: J-14
+risk_ids: R-01; R-03; R-08; R-15; R-18
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Generate the test PDF, show explicit synthetic WYSIWYS and use exactly one manifest-selected physical or synthetic opaque lane with a separate non-exportable key and fresh authorization
+- [ ] #2 Issue only identity-free non-qualified P-256 leaves after exact challenge, CSR and proof-of-possession; produce PAdES Baseline B-B ECDSA P-256/SHA-256 with no timestamp or qualification claim
+- [ ] #3 Require final typed VALID before success and preserve truthful local history for cancellation, tamper, stale/unknown status, wrong profile/lane/key and validation non-success
+- [ ] #4 Exercise one rotation with at most 120-second drain, atomic single active handle, predecessor destruction, idempotent revocation and a fresh CRL before completion; then the old untimestamped signature is INVALID_REVOKED
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Implement the cross-platform signing orchestration, synthetic signing-CA test boundary, PDF/PAdES fixtures and rotation journal. Run both wallet cores through success, cancel, tamper, stale, lane mismatch, crash and post-revocation validation matrices.
+<!-- SECTION:PLAN:END -->

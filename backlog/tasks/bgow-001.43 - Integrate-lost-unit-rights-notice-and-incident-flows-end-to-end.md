@@ -1,0 +1,75 @@
+---
+id: BGOW-001.43
+title: 'Integrate lost-unit, rights, notice and incident flows end to end'
+status: To Do
+assignee: []
+created_date: '2026-07-22 09:11'
+updated_date: '2026-07-22 09:12'
+labels:
+  - feature
+  - implementation
+  - integration
+  - security
+milestone: m-0
+dependencies:
+  - BGOW-001.11
+  - BGOW-001.18
+  - BGOW-001.20
+  - BGOW-001.25
+  - BGOW-001.30
+  - BGOW-001.33
+  - BGOW-001.40
+  - BGOW-001.41
+  - BGOW-001.42
+references:
+  - baseline/conformance-profile.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/delivery/work-packages.md
+  - docs/delivery/quality-gates.md
+  - docs/architecture/journeys.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/security-and-privacy.md
+  - docs/components/app-selfcare.md
+  - docs/components/svc-wp.md
+  - docs/components/svc-status.md
+modified_files:
+  - integration/recovery-migration-incidents
+parent_task_id: BGOW-001
+type: task
+ordinal: 43000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-80
+Blocking decisions: none
+
+Outcome: integrate independent lost-unit recovery through hold, terminal cascade and fresh successor, plus separated notice, support, rights, DPA and incident handoffs.
+requirement_ids: WAL-010; WAL-020; WAL-023–WAL-024; WAL-028; WAL-036; SRV-005; SRV-017; SRV-020; SRV-029; SRV-033
+contract_ids: CTR-010; CTR-015–CTR-017; CTR-022–CTR-024; CTR-034; CTR-042
+acceptance_ids: ACC-008; ACC-019; ACC-022; ACC-023; ACC-044; ACC-045; ACC-055; ACC-057; ACC-066; ACC-068; ACC-069
+journey_ids: J-06; J-08; J-20–J-22; J-27
+risk_ids: R-01; R-06; R-09; R-11; R-14; R-16; R-18; R-21–R-23; R-27; R-29
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Execute independent authentication, hold, terminal predecessor, complete WIA/KA/PoA status cascade and fresh successor/reissuance without restoring or transferring any private key
+- [ ] #2 Notification retries and synthetic handoff ambiguity never roll back or fabricate lifecycle results; payload and metadata follow exact 24-hour/30-day/no-backup bounds
+- [ ] #3 Keep TS7 RP, DPA, support, controller-rights and incident recipients, purposes, handles and dispositions separate, including partial, retained and processor-pending outcomes
+- [ ] #4 Prove migration, simultaneous multi-unit behavior, real notification/provider routes, central rights/history stores and authority claims remain absent/no-route under success and failure matrices
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Build the recovery/rights/incident E2E harness over real synthetic services and both wallet cores. Inject process/network/database/time faults across hold, cascade, reissuance and handoffs; assert exact receipts, retention, separation and disabled routes.
+<!-- SECTION:PLAN:END -->

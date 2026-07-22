@@ -1,0 +1,71 @@
+---
+id: BGOW-001.35
+title: Integrate QR/BLE proximity presentation end to end
+status: To Do
+assignee: []
+created_date: '2026-07-22 09:11'
+updated_date: '2026-07-22 09:12'
+labels:
+  - feature
+  - implementation
+  - integration
+  - security
+milestone: m-0
+dependencies:
+  - BGOW-001.24
+  - BGOW-001.27
+  - BGOW-001.30
+  - BGOW-001.33
+  - BGOW-001.34
+references:
+  - baseline/conformance-profile.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/delivery/work-packages.md
+  - docs/delivery/quality-gates.md
+  - docs/architecture/journeys.md
+  - docs/architecture/interfaces.md
+  - docs/components/app-verifier.md
+  - docs/components/app-and.md
+  - docs/components/app-ios.md
+  - docs/components/svc-status.md
+modified_files:
+  - integration/presentation/proximity
+parent_task_id: BGOW-001
+type: task
+ordinal: 35000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-60
+Blocking decisions: none
+
+Outcome: integrate exact ISO-project QR-forward/BLE proximity transport, mandatory RP ReaderAuth, single-use Proof-of-Age consumption and strict offline privacy for both wallets.
+requirement_ids: WAL-004–WAL-006; WAL-008; WAL-016; WAL-018; SRV-022; DAT-002
+contract_ids: CTR-005; CTR-006; CTR-008–CTR-010; CTR-028; CTR-043
+acceptance_ids: ACC-003–ACC-007; ACC-013; ACC-017; ACC-018; ACC-024; ACC-028; ACC-030; ACC-032; ACC-036; ACC-039; ACC-047; ACC-063; ACC-064
+journey_ids: J-09
+risk_ids: R-03; R-04; R-14; R-17; R-19; R-24
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Execute QR-forward/BLE-GATT wallet-peripheral flow with cipher suite 1, four distinct session keys and valid RP-bound ReaderAuth on Android and iOS
+- [ ] #2 Disclose only age_over_18=true with intentToRetain=false, DeviceSignature, outer status 20 and inner status 0; consume the PoA before the first response byte
+- [ ] #3 Packet/process evidence proves zero network and telemetry during presentation and deterministic termination under success, cancellation, timeout and malformed transport
+- [ ] #4 Raw date of birth/age, DeviceMAC, extra element, missing/unset ReaderAuth, downgrade, reverse/server retrieval, replay and wallet-to-wallet all reject or remain no-route
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Implement the exact QR/BLE transport harness and ReaderAuth adapters, run both wallet domain cores and the verifier fixture, and capture byte/packet/process evidence. Exercise success plus disclosure, consumption, transport, replay and no-phone-home negatives.
+<!-- SECTION:PLAN:END -->

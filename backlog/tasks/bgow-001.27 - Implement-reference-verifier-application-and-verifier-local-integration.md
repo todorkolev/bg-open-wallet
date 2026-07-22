@@ -1,0 +1,69 @@
+---
+id: BGOW-001.27
+title: Implement reference verifier application and verifier-local integration
+status: To Do
+assignee: []
+created_date: '2026-07-22 09:11'
+updated_date: '2026-07-22 09:12'
+labels:
+  - feature
+  - implementation
+  - integration
+milestone: m-0
+dependencies:
+  - BGOW-001.24
+  - BGOW-001.25
+  - BGOW-001.26
+references:
+  - baseline/conformance-profile.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/delivery/work-packages.md
+  - docs/delivery/quality-gates.md
+  - docs/components/app-verifier.md
+  - docs/components/svc-verifier.md
+  - docs/components/pkg-rp-sdk.md
+  - docs/architecture/journeys.md
+  - docs/architecture/interfaces.md
+modified_files:
+  - apps/verifier
+  - integration/verifier
+parent_task_id: BGOW-001
+type: task
+ordinal: 27000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-50
+Blocking decisions: none
+
+Outcome: implement APP-VERIFIER and verifier-local integration for both registered use cases, mandatory ReaderAuth and an accessible assisted-web alternative.
+requirement_ids: WAL-004–WAL-006; WAL-008; WAL-014; WAL-016; WAL-026; SRV-022
+contract_ids: CTR-008; CTR-027; CTR-028; CTR-042; CTR-043
+acceptance_ids: ACC-003–ACC-007; ACC-024; ACC-025; ACC-029; ACC-036; ACC-047; ACC-063; ACC-064; ACC-067
+component_ids: APP-VERIFIER
+journey_ids: J-05; J-09; J-13; J-19
+risk_ids: R-03; R-04; R-14; R-17; R-19
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Render registered request, disclosure purpose and typed result states accessibly for both exact RP fixtures without persisting raw response/result or a stable cross-session identifier
+- [ ] #2 The Android verifier fork always supplies a non-exportable ES256 ReaderAuth signer instead of null/unset and the iOS adapter accepts only validated ReaderAuth
+- [ ] #3 synthetic-assisted-web-v1 provides an accessible decline-capable route for both fixtures with equivalent purpose and disclosure information
+- [ ] #4 All disabled channels reject before request/state and local Docker browser/API integration tests cover expiry, cancellation, replay, malformed input and privacy leakage
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Build the TypeScript verifier UI/BFF integration, exact two RP journeys, accessible assisted-web flow and platform ReaderAuth adapters. Add unit, browser accessibility, API contract and disabled-route tests using only generated synthetic fixtures.
+<!-- SECTION:PLAN:END -->

@@ -1,0 +1,70 @@
+---
+id: BGOW-001.40
+title: Implement independent WebAuthn self-care portal
+status: To Do
+assignee: []
+created_date: '2026-07-22 09:11'
+updated_date: '2026-07-22 09:13'
+labels:
+  - feature
+  - implementation
+  - security
+milestone: m-0
+dependencies:
+  - BGOW-001.09
+  - BGOW-001.11
+  - BGOW-001.27
+  - BGOW-001.30
+  - BGOW-001.33
+references:
+  - baseline/conformance-profile.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/delivery/work-packages.md
+  - docs/delivery/quality-gates.md
+  - docs/components/app-selfcare.md
+  - docs/architecture/journeys.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/security-and-privacy.md
+  - docs/governance/decisions/DEC-029.md
+modified_files:
+  - apps/selfcare-portal
+parent_task_id: BGOW-001
+type: task
+ordinal: 40000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-80
+Blocking decisions: none
+
+Outcome: implement APP-SELFCARE for independent recovery authentication, opaque unit lifecycle, notices/support navigation and controller-scoped rights receipts without becoming a wallet-content hub.
+requirement_ids: WAL-001; WAL-010; WAL-023; WAL-024; SRV-005; SRV-017; SRV-029; SRV-033
+contract_ids: CTR-015; CTR-016; CTR-024; CTR-035; CTR-042
+acceptance_ids: ACC-001; ACC-008; ACC-013; ACC-022; ACC-023; ACC-038; ACC-040; ACC-043; ACC-044; ACC-055; ACC-062; ACC-068; ACC-069
+component_ids: APP-SELFCARE
+journey_ids: J-21; J-27
+risk_ids: R-01; R-06; R-09; R-11; R-16; R-18; R-29
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Enforce exact WebAuthn RP ID/origin, ES256, required user verification, attestation none, single-use 256-bit five-minute challenge, fifteen-minute session and fixed account/source rate limits
+- [ ] #2 Authenticate independently of a lost unit and expose only opaque unit status/action receipts without credentials, history, reusable keys, factor secrets or anti-enumeration leakage
+- [ ] #3 Route notice, support and controller-specific rights receipts without a cross-controller identity/activity graph, returned-data cache, broad aggregation or hidden analytics/referrer state
+- [ ] #4 Migration and simultaneous multi-unit routes remain absent; accessible bilingual browser and API tests cover CSRF, phishing/replay, lockout, expiry, cancellation and payload leakage
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Build the accessible TypeScript portal and short-lived BFF/session boundary, exact WebAuthn ceremonies, lifecycle/receipt views and controller-scoped routing. Add browser/API security, accessibility, privacy, rate-limit and disabled-route tests in Docker.
+<!-- SECTION:PLAN:END -->

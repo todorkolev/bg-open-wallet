@@ -1,0 +1,69 @@
+---
+id: BGOW-001.20
+title: Implement privacy-preserving status publication and lifecycle cascade
+status: To Do
+assignee: []
+created_date: '2026-07-22 09:01'
+updated_date: '2026-07-22 09:07'
+labels:
+  - feature
+  - implementation
+  - security
+milestone: m-0
+dependencies:
+  - BGOW-001.11
+  - BGOW-001.16
+  - BGOW-001.19
+  - BGOW-001.22
+references:
+  - docs/components/svc-status.md
+  - docs/requirements/services.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
+  - docs/architecture/security-and-privacy.md
+  - docs/governance/decisions/DEC-015.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+modified_files:
+  - services/status-service
+parent_task_id: BGOW-001
+type: task
+ordinal: 21000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-60
+Blocking decisions: none
+
+Outcome: implement SVC-STATUS type-separated privacy lists, PID pair snapshots, lifecycle associations, WIA/KA/PoA cascade, heartbeats/rollover and exact final teardown tombstones.
+requirement_ids: DAT-002; INC-002; INC-005; SRV-006; SRV-010; SRV-016–SRV-017; SRV-020–SRV-022; SRV-028; WAL-034
+control_ids: DAT-002-C04; SRV-010-C01–C06
+acceptance_ids: ACC-001; ACC-003; ACC-005–ACC-008; ACC-015–ACC-016; ACC-019; ACC-030; ACC-032; ACC-039; ACC-041; ACC-044; ACC-046–ACC-048; ACC-052; ACC-057; ACC-064; ACC-068
+contract_ids: CTR-009–CTR-010; CTR-028
+capability_ids: CAP-042
+component_ids: SVC-STATUS
+journey_ids: J-04; J-07; J-21
+risk_ids: R-04; R-17; R-19; R-21; R-24–R-26; R-29
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Each 16,384-entry type-separated list reserves exactly 4,096 decoys, allocates only 12,288 UNUSED slots with CSPRNG CAS and seals/rolls over at assignment 9,216
+- [ ] #2 PID publishes both complete list sets before one equal-epoch pair-snapshot CAS; consumers never accept mixed, missing or unpublished epochs
+- [ ] #3 Identity-free associations drive exact WIA/KA plus ordered 30 PoA cascade and retirement; omission/conflict/partial state blocks terminal completion or new generation
+- [ ] #4 Exact teardown freezes allocation, invalidates every assigned index, preserves decoys and publishes immutable final status/PID snapshot through teardown+31d with mapping deletion
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Implement the PostgreSQL allocation/outbox/association models and signed list/snapshot publication with typed key operations, monotonic heartbeat and final tombstone transaction. Add concurrency, rollover, mixed-epoch, cascade, omission, retry, teardown and privacy/no-phone-home tests.
+<!-- SECTION:PLAN:END -->

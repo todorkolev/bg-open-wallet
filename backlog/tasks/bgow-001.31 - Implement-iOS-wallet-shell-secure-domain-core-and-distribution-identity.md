@@ -1,0 +1,73 @@
+---
+id: BGOW-001.31
+title: 'Implement iOS wallet shell, secure domain core and distribution identity'
+status: To Do
+assignee: []
+created_date: '2026-07-22 09:11'
+updated_date: '2026-07-22 09:12'
+labels:
+  - feature
+  - implementation
+  - security
+milestone: m-0
+dependencies:
+  - BGOW-001.03
+  - BGOW-001.04
+  - BGOW-001.05
+  - BGOW-001.06
+  - BGOW-001.22
+references:
+  - baseline/conformance-profile.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/delivery/work-packages.md
+  - docs/delivery/quality-gates.md
+  - docs/components/app-ios.md
+  - docs/requirements/wallet.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/release-profiles.md
+  - docs/architecture/security-and-privacy.md
+  - docs/integrations/ext-device.md
+  - docs/integrations/ext-distribution.md
+modified_files:
+  - apps/ios-wallet
+parent_task_id: BGOW-001
+type: task
+ordinal: 31000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-21
+Blocking decisions: none
+
+Outcome: implement APP-IOS foundation with isolated run-derived bundle identity, Keychain/Secure Enclave abstractions, local history/export and verified simulator/physical packaging policy.
+requirement_ids: WAL-001; WAL-009; WAL-013–WAL-014; WAL-016; WAL-019–WAL-020; WAL-028; WAL-036; DAT-001; OPS-001; SEC-001
+contract_ids: CTR-021; CTR-043
+acceptance_ids: ACC-013; ACC-014; ACC-018; ACC-028–ACC-030; ACC-038; ACC-042–ACC-043; ACC-066
+component_ids: APP-IOS
+integration_ids: EXT-DEVICE; EXT-DISTRIBUTION
+journey_ids: J-01; J-14; J-18; J-24
+risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Build a bilingual accessible SwiftUI shell with encrypted local stores, backup/snapshot/screen/clipboard controls, payload-free telemetry and explicit synthetic profile labelling
+- [ ] #2 Provide Secure Enclave physical and manifest-selected synthetic opaque key lanes with fresh authorization, non-exportability through contract, NONE assurance and no runtime fallback
+- [ ] #3 Implement byte-compatible synthetic-history-export-v1 JWE/KDF/bounds plus streamed no-temp import/export and zero Files/share/cache/database residue for all outcomes
+- [ ] #4 Produce the exact run-derived bundle ID, deterministic safely extractable simulator app tar and qualified-runner development/ad-hoc IPA policy; cross-run, wrong digest/team/profile and store/TestFlight/self-update reject
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Create the Swift/iOS project, secure domain/storage abstractions, exact shared history export fixtures, release manifest consumer and device-contract adapters. Run cross-platform Swift logic tests in Docker and Xcode simulator/qualified physical lanes for Apple-only build and packaging evidence.
+<!-- SECTION:PLAN:END -->

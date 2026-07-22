@@ -1,0 +1,66 @@
+---
+id: BGOW-001.21
+title: 'Integrate active synthetic trust, status and time for issuance lifecycle'
+status: To Do
+assignee: []
+created_date: '2026-07-22 09:01'
+updated_date: '2026-07-22 09:13'
+labels:
+  - feature
+  - implementation
+  - security
+milestone: m-0
+dependencies:
+  - BGOW-001.18
+  - BGOW-001.19
+  - BGOW-001.20
+references:
+  - docs/architecture/journeys.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/security-and-privacy.md
+  - docs/components/svc-trust.md
+  - docs/components/svc-status.md
+  - docs/requirements/acceptance-criteria.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+modified_files:
+  - integration/presentation/trust-status
+parent_task_id: BGOW-001
+type: task
+ordinal: 22000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-60
+Blocking decisions: none
+
+Outcome: replace G2 trust/status doubles with the implemented generated synthetic services across PID and Proof-of-Age issuance, cache recovery, lost-unit cascade, offline policy and final teardown.
+requirement_ids: WAL-016; SRV-006; SRV-009–SRV-010; SRV-016; SRV-020–SRV-023
+control_ids: SRV-010-C01–C06; SRV-021-C08; SRV-023-C01
+acceptance_ids: ACC-003; ACC-005–ACC-008; ACC-030; ACC-032; ACC-039; ACC-043; ACC-047–ACC-048; ACC-056; ACC-064
+contract_ids: CTR-009–CTR-010; CTR-025; CTR-028
+journey_ids: J-04; J-07; J-21
+risk_ids: R-03–R-04; R-14; R-17; R-19; R-24–R-25; R-29
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Clients atomically cache exact trust, trusted-time, PID pair snapshot and complete type-separated list sets and reject every partial/mixed/cross-run state
+- [ ] #2 LOW at most 24h and ELEVATED at most 1h accept only within plus/minus 5m trusted-time skew; HIGH, reboot-loss, stale, unknown, rollback or fork fail with zero presentation-time network
+- [ ] #3 Terminal unit invalidation cascades every WIA/KA/PoA reference and one omitted row blocks successor; restart/rotation/rollback preserves durable invariants
+- [ ] #4 Early shutdown and exact teardown delete identity state while retaining only immutable anonymous final status/trust/time/static material to the original signed horizon
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Create integration drivers for publication, cache acquisition/recovery and lifecycle invalidation. Replace simulators with the implemented synthetic endpoints, inject clock/network/process/database failures, assert atomic cache/head behavior and verify exact final teardown plus no-phone-home packet traces.
+<!-- SECTION:PLAN:END -->

@@ -1,0 +1,73 @@
+---
+id: BGOW-001.28
+title: 'Implement Android wallet shell, secure domain core and distribution identity'
+status: To Do
+assignee: []
+created_date: '2026-07-22 09:11'
+updated_date: '2026-07-22 09:12'
+labels:
+  - feature
+  - implementation
+  - security
+milestone: m-0
+dependencies:
+  - BGOW-001.03
+  - BGOW-001.04
+  - BGOW-001.05
+  - BGOW-001.06
+  - BGOW-001.22
+references:
+  - baseline/conformance-profile.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/delivery/work-packages.md
+  - docs/delivery/quality-gates.md
+  - docs/components/app-and.md
+  - docs/requirements/wallet.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/release-profiles.md
+  - docs/architecture/security-and-privacy.md
+  - docs/integrations/ext-device.md
+  - docs/integrations/ext-distribution.md
+modified_files:
+  - apps/android-wallet
+parent_task_id: BGOW-001
+type: task
+ordinal: 28000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-20
+Blocking decisions: none
+
+Outcome: implement APP-AND foundation with isolated synthetic application identity, secure key/storage facades, local history/export and release-policy enforcement.
+requirement_ids: WAL-001; WAL-009; WAL-013–WAL-014; WAL-016; WAL-019–WAL-020; WAL-028; WAL-036; DAT-001; OPS-001; SEC-001
+contract_ids: CTR-021; CTR-043
+acceptance_ids: ACC-013; ACC-014; ACC-018; ACC-028–ACC-030; ACC-038; ACC-042–ACC-043; ACC-066
+component_ids: APP-AND
+integration_ids: EXT-DEVICE; EXT-DISTRIBUTION
+journey_ids: J-01; J-14; J-18; J-24
+risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Build a bilingual accessible Android shell with encrypted device-local stores, no-backup/screenshot/clipboard controls, payload-free telemetry and explicit synthetic profile labelling
+- [ ] #2 Provide physical hardware-backed and manifest-selected synthetic opaque key lanes with fresh authorization, non-exportability through contract, NONE assurance and no runtime fallback
+- [ ] #3 Implement exact synthetic-history-export-v1 JWE, KDF fixture, bounded streaming import/export and zero temp/share/cache/WAL residue for success, cancellation and every failure
+- [ ] #4 Produce the exact run-derived application ID and signed APK policy consumer; cross-run upgrade, wrong signer/digest/template, stale/blocked/below-minimum and store/self-update paths reject
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Create the Kotlin/Compose Android project, secure domain/storage abstractions, exact history export codec, release manifest consumer and device-contract adapters. Run JVM/Robolectric/static tests in Docker and repository Android emulator or qualified adb lane where required.
+<!-- SECTION:PLAN:END -->
