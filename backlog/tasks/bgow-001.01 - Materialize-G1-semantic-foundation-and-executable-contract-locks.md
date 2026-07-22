@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@codex-g1-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-22 10:40'
+updated_date: '2026-07-22 11:30'
 labels:
   - foundation
   - implementation
@@ -205,12 +205,12 @@ Build the canonical snapshot descriptor and resolved implementation locks first;
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-01-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-01-attempt-3
 Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
-Superseded attempt: 1
-Superseded base: c8dfc7e75676ebc7c4e717d3b4840b7497b58c2f
-Superseded candidate: a73ff81d9f49b76f944bc525bda22ddca384eabb
+Superseded attempt: 2
+Superseded base: fc1ec48ea06e2fc965a761c9ad163934dc876292
+Superseded candidate: 8755ad926576aca99a03237f4d15e51687964749
 Superseded review verdict: REWORK
-Rework focus: derive exact per-row synthetic dispositions; enforce closed nested schemas and semantic input validation; reject inconsistent reports/vectors, placeholder and zero digests, version/profile/run drift and overclaims; execute concrete positive, negative and failure contract cases before emitting candidate results.
+Rework focus: materialize contract-specific versioned wire/state/error schemas and models for every CTR, contract-specific success/malformed/replay/authorization/privacy/outage/crash/downgrade fixtures with executed results, derived compatibility and generator evidence, the complete PKG-POLICY lifecycle/privacy/rights/migration model and helpers, strict duplicate-member and exact canonical-byte validation for every public JSON input, and an explicit exhaustive control-to-primary-task map with the 14 confirmed ownership corrections. Preserve the canonical 88 IMPLEMENT / 15 DISABLED_GATE / 43 PROMOTION_BLOCKED disposition audit and all attempt-1 regression protections.
 <!-- SECTION:NOTES:END -->
