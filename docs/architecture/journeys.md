@@ -62,6 +62,7 @@ stateDiagram-v2
         state "REVOKED" as UNIT_REVOKED
         [*] --> UNIT_INSTALLED
         UNIT_INSTALLED --> UNIT_OPERATIONAL: activation + recovery + attestation capability authorization
+        UNIT_INSTALLED --> UNIT_REVOKED: unit revocation
         UNIT_OPERATIONAL --> UNIT_VALID: first valid PID
         UNIT_VALID --> UNIT_OPERATIONAL: no valid PID remains
         UNIT_OPERATIONAL --> UNIT_REVOKED: unit revocation

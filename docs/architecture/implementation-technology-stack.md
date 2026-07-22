@@ -680,10 +680,14 @@ teardown няма request/commit/replay и late access е terminal `GONE`.
   link-local/metadata addresses, redirect revalidation, 5-second
   timeout и exact content-type/byte limits. OpenID4VP `request_uri` е до 256 KiB и се
   приема само след JAR/client/RP trust binding; не се central-proxy-ва.
-  Active synthetic profile не render-ва issuer-metadata image и не fetch-ва
-  issuer/RP/verifier logo/display asset: Coil/SDWebImage metadata-image route е
-  absent, а UI показва само bundled placeholder branding, чийто
-  digest/reference идва от signed catalogue. Packet test-ът изисква zero image fetch for
+  Active synthetic profile не визуализира изображения от issuer metadata и не
+  извлича issuer/RP/verifier logo/display ресурс: route-ът за metadata images
+  чрез Coil/SDWebImage отсъства, а UI показва само вградения неутрален графичен
+  заместител. Точният SHA-256 хеш на ресурса е посочен в точния неподписан
+  локален PID/RP манифест, сериализиран по RFC 8785 JCS в UTF-8 без BOM, а
+  SHA-256 хешът на точните байтове на самия вграден манифест е обвързан в
+  подписания манифест на изданието. Няма активна каталогова услуга, подписващ
+  каталогов компонент или каталогов ключ. Packet test-ът изисква zero image fetch for
   `https:`, `data:` и embedded metadata values. Бъдещо image rendering изисква
   отделен reviewed HAIP profile, който покрива целия разрешен SVG+PNG и
   `data:`+`https:` surface с origin/digest, SVG active-content/external-reference,
