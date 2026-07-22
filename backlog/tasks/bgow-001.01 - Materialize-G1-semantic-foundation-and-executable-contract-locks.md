@@ -1,10 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex-g1-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-22 08:57'
+updated_date: '2026-07-22 09:44'
 labels:
   - foundation
   - implementation
@@ -200,3 +201,11 @@ All active contracts receive exact READY candidates and every disabled or promot
 <!-- SECTION:PLAN:BEGIN -->
 Build the canonical snapshot descriptor and resolved implementation locks first; then implement JSON Schema/OpenAPI/AsyncAPI and typed policy artifacts, generate the 146-row control plan and 44-row readiness manifest, add deterministic reference vectors and negative validation suites, and verify byte-for-byte regeneration from the immutable inputs.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-01-attempt-1
+Verification commands: make verify && git diff --check
+<!-- SECTION:NOTES:END -->
