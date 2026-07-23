@@ -1602,12 +1602,33 @@ evidence. Required security gate fail-ва closed, ако snapshot-ът е на�
 
 Trivy се изпълнява само в no-secret sandbox. За потвърдения supply-chain
 incident [GHSA-69fq-xp46-6x23](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23)
-`baseline/versions.lock` denylist-ва засегнатите versions, digests и времеви
-интервал; upstream tag, official release, signature или Rekor record сами по
-себе си не възстановяват trust, защото са били част от компрометирания publish
-path. Избраният known-safe source commit се rebuild-ва в clean independent
-builder, source/diff/output се review-ват, artefact-ът се подписва с project
-Cosign key и само exact internal-mirror digest влиза в allowlist. Не използваме
+`baseline/versions.lock` избира Trivy tool family с
+`exact_pin_status = "PENDING"`, а този canonical раздел фиксира incident
+policy; нито един от тях не измисля future implementation digest. Exact
+denylist на засегнатите versions, digests и времеви интервали, known-safe
+source commit, clean-build recipe, review evidence, project signature и
+internal-mirror allowlist се материализират по `DOR-009` във versioned
+repository-owned `scripts/release/supply-chain/trivy-trust-lock.json`, преди
+Trivy да стане release gate. Upstream tag, official release, signature или
+Rekor record сами по себе си не възстановяват release trust, защото са били
+част от компрометирания publish path. Избраният known-safe source commit се
+rebuild-ва в clean independent builder, source/diff/output се review-ват,
+artefact-ът се подписва с project Cosign key и само exact internal-mirror
+digest влиза в release allowlist.
+
+Преди този release-grade lock да е готов, `WP-10 build-foundation READY` може
+да използва само отделен `FOUNDATION_DIAGNOSTIC` върху exact official
+`v0.69.3` при source commit
+`6fb20c8edd70745d6b34bff0387b53b03c8a760a`; advisory-то определя версията
+като unaffected, а official immutable release я свързва с този exact commit.
+Foundation lock-ът записва exact platform-image digest, advisory digest, DB
+source/fetched-at/digest и scanner configuration. Manager fetch-ва
+scanner/feed без source или secret mount, а самият scan е offline, без
+secrets, network, capabilities или Docker socket.
+Този bounded signal може да fail-не B10 при unresolved Critical/High, но не
+възстановява project release trust, не се reuse-ва като release verdict и
+трябва да бъде заменен от independently rebuilt/project-signed internal image
+преди завършване на release/SBOM tooling slice-а. Не използваме
 `trivy-action`, `setup-trivy`, floating tags или auto-downloaded binary.
 
 ### 8.2 Защо няма SonarQube
