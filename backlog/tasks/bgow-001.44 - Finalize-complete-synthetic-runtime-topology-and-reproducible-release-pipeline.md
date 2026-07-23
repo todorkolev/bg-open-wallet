@@ -4,7 +4,7 @@ title: Finalize complete synthetic runtime topology and reproducible release pip
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:26'
+updated_date: '2026-07-23 13:22'
 labels:
   - implementation
   - integration
@@ -31,6 +31,7 @@ references:
   - docs/architecture/release-profiles.md
   - docs/delivery/operations.md
   - docs/delivery/README.md
+  - docs/components/ops-keys.md
   - baseline/versions.lock
 modified_files:
   - Makefile
@@ -64,9 +65,9 @@ risk_ids: R-01–R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Build every active service, adapter, package, web app and mobile artifact reproducibly from pinned inputs and verify the exact 21-row/20-family source-bound artifact set, SBOM, provenance, signatures and digest closure
+- [ ] #1 Build every active service, adapter, package, web app and mobile artifact reproducibly from pinned inputs; after a fresh clean independent Trivy rebuild/review, use two-distinct-role OPS-KEYS approval to sign RELEASE_SUPPLY_CHAIN_TOOL_IMAGE with supply-chain-tool-signer, activate only its exact internal digest with a feed no older than 24 hours, reject every fixture and FOUNDATION_DIAGNOSTIC release use, and verify the exact 21-row/20-family source-bound artifact set, SBOM, provenance, signatures and digest closure
 - [ ] #2 Start the isolated run with verified one-use bootstrap, exact signed horizons, no workload Docker socket, unique networks/volumes/projects and admission rejection for wrong profile/run/material
-- [ ] #3 Run contract, smoke, integration, security, privacy, retention, teardown, upgrade/rollback and disabled-route suites through repository-owned Docker Engine 29.6.2 Compose profiles; Apple-only evidence remains bound to exact qualified runner outputs
+- [ ] #3 Run contract, smoke, integration, security, privacy, retention, teardown, upgrade/rollback, pinned ZAP web/API DAST and disabled-route suites through repository-owned Docker Engine 29.6.2 Compose profiles; Apple-only evidence remains bound to exact qualified runner outputs
 - [ ] #4 Prove no future/disabled component, production provider, real data, credential, external egress, backup or runtime mock fallback enters the topology or artifact set, and make verify plus diff checks pass cleanly
 <!-- AC:END -->
 
@@ -80,5 +81,5 @@ risk_ids: R-01–R-29
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Finalize root targets, Compose topology, release-controller scripts and CI workflow around the already implemented components. Build/test all Docker-capable targets, consume exact Android and qualified iOS outputs, run full synthetic integration and negative gates, and emit external content-addressed candidate inputs without committing source-bound release bytes.
+Finalize root targets, Compose topology, release-controller scripts and CI workflow around the already implemented components. Before any release-grade scan, repeat the exact clean Trivy source rebuild/review, obtain the brokered two-distinct-role RELEASE_SUPPLY_CHAIN_TOOL_IMAGE signature from supply-chain-tool-signer, finalize the trust lock for only that internal digest and a fresh offline feed, and prove fixture/B10 diagnostic material is rejected. Build/test all Docker-capable targets, run pinned ZAP against the active web/API surface, consume exact Android and qualified iOS outputs, run full synthetic integration and negative gates, and emit external content-addressed candidate inputs without committing source-bound release bytes.
 <!-- SECTION:PLAN:END -->

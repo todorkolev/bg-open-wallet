@@ -4,7 +4,7 @@ title: 'Implement release artifacts, SBOM, provenance and manifest tooling'
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-23 12:54'
+updated_date: '2026-07-23 13:22'
 labels:
   - implementation
   - security
@@ -13,6 +13,7 @@ dependencies:
   - BGOW-001.02
 references:
   - docs/components/ops-platform.md
+  - docs/components/ops-keys.md
   - docs/architecture/implementation-technology-stack.md
   - docs/architecture/interfaces.md
   - docs/architecture/release-profiles.md
@@ -50,7 +51,7 @@ delivery_gate_ids: DOR-009; DOD-004–DOD-006; DOD-010
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Tooling enforces the exact 21-row/20-family artifact set, platform identity/version rules, one supported OCI manifest shape and Android/iOS byte-level safety constraints
-- [ ] #2 ORT with local ScanCode and OSV produces complete direct/transitive dependency, licence, NOTICE and CycloneDX 1.6 evidence; scripts/release/supply-chain/trivy-trust-lock.json denylist/allowlist, independent clean source rebuild, review, project signature, exact internal image digest and fresh offline feed bundles replace the B10 FOUNDATION_DIAGNOSTIC and reject every unresolved Critical/High without an approved exception
+- [ ] #2 ORT with local ScanCode and OSV produces complete direct/transitive dependency, licence, NOTICE and CycloneDX 1.6 evidence; Dependency-Track ingests the exact SBOM and controlled fresh feed only for post-build monitoring, never as the merge verdict; the Trivy denylist, clean independent source rebuild, review evidence, internal digest, trust-lock schema and signature verifier are executable with generated non-release fixtures, but the lock remains PENDING_PROJECT_SIGNATURE and no fixture key, signature or digest can enter the operational allowlist or claim release trust; every unresolved Critical/High without an approved exception rejects
 - [ ] #3 DSSE/in-toto provenance and signatures bind every exact stored artifact; manifest policy enforces complete digest closure, monotonic chain, immediate change publication, bounded heartbeat, Rekor plus 2-of-3 witnesses, kill/restore and compatible rollback without downgrade
 - [ ] #4 Producer can generate source-commit-bound external content-addressed release bytes after candidate C without adding self-referential bytes to Git tree C
 <!-- AC:END -->
@@ -65,5 +66,5 @@ delivery_gate_ids: DOR-009; DOD-004–DOD-006; DOD-010
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Implement bounded canonical serializers and validators, artifact/SBOM/provenance builders, OCI/mobile inspectors, manifest/trust-capsule/transparency bundle chain logic and offline closure replay. Materialize the incident-aware Trivy trust lock, deny every affected release/image/time window, rebuild the exact known-safe source in an independent clean builder, review and project-sign the result, allow only its internal digest, mirror fresh digest-bound offline feeds, and remove all release reliance on the B10 FOUNDATION_DIAGNOSTIC. Pin ORT, ScanCode, OSV, Trivy, Cosign and every dependency; add golden, adversarial, vulnerability, licence and stale-feed vectors before wiring the later integrated RC.
+Implement bounded canonical serializers and validators, artifact/SBOM/provenance builders, OCI/mobile inspectors, manifest/trust-capsule/transparency bundle chain logic, Dependency-Track monitoring/feed ingestion and offline closure replay. Materialize the incident-aware Trivy denylist, exact known-safe clean independent rebuild, review evidence, internal-image digest, trust-lock schema and signature verifier. Test the complete preactivation path with generated non-release fixture keys, require PENDING_PROJECT_SIGNATURE, and prove fixture material cannot activate an allowlist or produce a release-trust claim. Pin ORT, ScanCode, OSV, Dependency-Track, Trivy, Cosign and every dependency; add golden, adversarial, vulnerability, licence and stale-feed vectors before the later OPS-KEYS-backed activation and integrated RC.
 <!-- SECTION:PLAN:END -->

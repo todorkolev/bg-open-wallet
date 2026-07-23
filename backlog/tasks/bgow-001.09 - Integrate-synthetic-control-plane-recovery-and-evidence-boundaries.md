@@ -4,7 +4,7 @@ title: 'Integrate synthetic control plane, recovery and evidence boundaries'
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-07-22 09:07'
+updated_date: '2026-07-23 13:20'
 labels:
   - feature
   - integration
@@ -26,6 +26,12 @@ references:
   - docs/delivery/quality-gates.md
   - docs/evidence/README.md
   - docs/components/ops-platform.md
+  - docs/components/ops-iam.md
+  - docs/components/ops-keys.md
+  - docs/components/ops-obs.md
+  - docs/components/ops-evidence.md
+  - docs/components/svc-tlog.md
+  - docs/components/svc-wit.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
 modified_files:
   - integration/control-plane

@@ -4,7 +4,7 @@ title: 'Qualify iOS builds, archives, signing and platform boundaries'
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:26'
-updated_date: '2026-07-22 09:35'
+updated_date: '2026-07-23 13:23'
 labels:
   - feature
   - implementation
@@ -57,7 +57,7 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 - [ ] #1 Build and test the exact source with Swift 6 language mode, Swift Package tools 6.2, Xcode 26.4 and iOS 17+; verify resolved packages, disabled extension, bundle identity, executable, versions and entitlements
 - [ ] #2 Produce and safely verify the deterministic exact simulator app tar before simctl install, including normalized ustar order/modes/paths/symlinks and exact two-block termination
 - [ ] #3 From the independently verified unsigned archive, produce and verify the exact development/ad-hoc physical IPA, nested codesign, certificate, provisioning, device scope and ephemeral keychain cleanup before managed-device install
-- [ ] #4 Verify associated domains, reversible system trust/split DNS, Secure Enclave fresh authorization/non-exportability, privacy/migration/teardown and no fallback; unavailable qualified runner, signer or device is only this task-local environment blocker and no App Store/TestFlight/production claim is made
+- [ ] #4 Run the pinned MobSF assessment against the exact IPA; verify associated domains, reversible system trust/split DNS, Secure Enclave fresh authorization/non-exportability, privacy/migration/teardown and no fallback; unavailable qualified runner, signer or device is only this task-local environment blocker and no App Store/TestFlight/production claim is made
 <!-- AC:END -->
 
 ## Definition of Done
@@ -70,5 +70,5 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Add the bounded qualified macOS/Xcode build, independent archive verifier, egress-denied signing and device/simulator harness workflows. Run exact source through simulator and managed physical lanes, repair only iOS platform defects in scope, and capture immutable archive, signing, install, Secure Enclave, privacy and teardown evidence.
+Add the bounded qualified macOS/Xcode build, independent archive verifier, egress-denied signing and device/simulator harness workflows. Run exact source through simulator and managed physical lanes, execute pinned MobSF against the exact IPA, repair only iOS platform defects in scope, and capture immutable archive, signing, static assessment, install, Secure Enclave, privacy and teardown evidence.
 <!-- SECTION:PLAN:END -->

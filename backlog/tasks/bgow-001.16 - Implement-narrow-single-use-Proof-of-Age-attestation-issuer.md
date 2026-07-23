@@ -4,7 +4,7 @@ title: Implement narrow single-use Proof-of-Age attestation issuer
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-07-22 09:07'
+updated_date: '2026-07-23 13:20'
 labels:
   - feature
   - implementation
@@ -24,6 +24,8 @@ references:
   - docs/architecture/release-profiles.md
   - docs/governance/decisions/DEC-003.md
   - docs/governance/decisions/DEC-006.md
+  - docs/integrations/ext-attest-issuer.md
+  - docs/integrations/ext-ts11.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
 modified_files:
   - services/attestation-provider

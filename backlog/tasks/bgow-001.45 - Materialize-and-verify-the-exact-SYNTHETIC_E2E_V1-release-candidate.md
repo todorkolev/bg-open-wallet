@@ -4,7 +4,7 @@ title: Materialize and verify the exact SYNTHETIC_E2E_V1 release candidate
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:26'
+updated_date: '2026-07-23 13:20'
 labels:
   - feature
   - implementation
@@ -61,6 +61,8 @@ dependencies:
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - baseline/change-watch.md
+  - baseline/legal-sources.md
   - docs/delivery/work-packages.md
   - docs/delivery/quality-gates.md
   - docs/architecture/release-profiles.md
@@ -91,10 +93,10 @@ risk_ids: R-01–R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Candidate C contains the complete source and integration harness, passes every repository/component/profile gate and has no post-candidate source mutation
+- [ ] #1 Immediately before candidate C, run and record the mandatory official-source currentness and change-watch preflight; any detected C1/C2 change affecting active synthetic inputs blocks RC until its impact/disposition and resulting canonical changes are integrated, while unresolved production-only applicability remains explicit and cannot become a compliance claim; then C contains the complete source and integration harness, passes every repository/component/profile gate and has no post-candidate source mutation
 - [ ] #2 After C exists, reproducibly generate external content-addressed distributables, SBOM, licence/provenance and exact release manifest with source_commit=C; none of those source-bound bytes enters tree C
 - [ ] #3 Exercise the accepted transparency and witness services for exact Rekor-v2/project/external proof binding and durable two-of-three witness quorum within 15 minutes, capturing immutable ACC-014 evidence
-- [ ] #4 Fresh exact-C review, release-manifest verification, artifact closure, all acceptance/control outcomes and task Done evidence agree on the same profile, run, source and digests without certification or production claims
+- [ ] #4 Fresh exact-C review, active signed supply-chain-tool trust-lock verification, release-manifest verification, artifact closure, all acceptance/control outcomes and task Done evidence agree on the same profile, run, source and digests without certification or production claims
 <!-- AC:END -->
 
 ## Definition of Done
@@ -107,5 +109,5 @@ risk_ids: R-01–R-29
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Create the final pre-index integration/release harness commit C and run the complete clean build/test/security/profile suite. Only after C exists, generate and retain external source-bound artifacts, manifest, transparency and witness evidence; verify every digest and bind the fresh review/Done record to exact C.
+Run the mandatory pre-RC official-source/change-watch currentness check and record exact source identifiers, checked-at time, detected diffs, active-profile impact and disposition; stop for any unintegrated release-affecting change. Then create the final pre-index integration/release harness commit C and run the complete clean build/test/security/profile suite, including verification of the active OPS-KEYS-signed supply-chain-tool trust lock. Only after C exists, generate and retain external source-bound artifacts, manifest, transparency and witness evidence; verify every digest and bind the fresh review/Done record to exact C.
 <!-- SECTION:PLAN:END -->

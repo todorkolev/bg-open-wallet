@@ -4,7 +4,7 @@ title: Implement synthetic incident orchestration and notification adapter
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:13'
+updated_date: '2026-07-23 13:20'
 labels:
   - feature
   - implementation
@@ -27,6 +27,7 @@ references:
   - docs/requirements/incidents.md
   - docs/architecture/journeys.md
   - docs/architecture/security-and-privacy.md
+  - docs/integrations/ext-ciras-spoc.md
 modified_files:
   - services/incident-orchestration
   - adapters/incident-notifications

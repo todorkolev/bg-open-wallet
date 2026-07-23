@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@codex-b10-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-23 12:55'
+updated_date: '2026-07-23 13:22'
 labels:
   - foundation
   - implementation
@@ -57,7 +57,7 @@ delivery_gate_ids: DOR-009; DOR-011; DOD-001; DOD-002; DOD-004–DOD-006
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Pinned JDK/Gradle/npm/Node/Go toolchains build and test from a clean checkout through repository-owned Docker entry points
-- [ ] #2 Root make targets cover bootstrap, format, lint, unit, contract, integration, security, SBOM, provenance and verify; the exact-digest offline FOUNDATION_DIAGNOSTIC and full foundation OCI/dependency evidence are included, and a missing required component target fails closed
+- [ ] #2 Root make targets cover bootstrap, format, lint, unit, contract, integration, security, SBOM, provenance and verify; pinned Opengrep, Gitleaks and zizmor runners are included, the exact-digest offline FOUNDATION_DIAGNOSTIC and full foundation OCI/dependency evidence are included, and a missing required component target fails closed
 - [ ] #3 GitHub Actions verifies or provisions its locked manager runtime, executes the same locked root commands, and keeps the existing Backlog, automation and generated-agent drift checks green
 - [ ] #4 Candidate workloads receive no Docker socket; exact direct/transitive dependency and image checksums, licences, SBOM and provenance are recorded; every unresolved Critical/High finding fails the foundation gate without a release-trust claim
 <!-- AC:END -->
@@ -72,7 +72,7 @@ delivery_gate_ids: DOR-009; DOR-011; DOD-001; DOD-002; DOD-004–DOD-006
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Create the minimal polyglot workspaces and shared build logic, consume regenerated G1 locks, wire deterministic Make targets and fail-closed component discovery, and pin the devcontainer, CI and build inputs. Add the bounded exact Trivy v0.69.3 FOUNDATION_DIAGNOSTIC with manager-fetched digest-bound feed and an offline no-secret/no-network/no-capability/no-socket scan; produce complete foundation-image/dependency SBOM, licence and provenance evidence; prove clean bootstrap/build/cache/rebuild and CI replay. This task makes no release-grade supply-chain claim: BGOW-001.04 must replace the diagnostic with the independently rebuilt, reviewed, project-signed internal Trivy image and controlled feed bundles.
+Create the minimal polyglot workspaces and shared build logic, consume regenerated G1 locks, wire deterministic Make targets and fail-closed component discovery, and pin the devcontainer, CI, build inputs, Opengrep rules/runner, Gitleaks and zizmor. Add the bounded exact Trivy v0.69.3 FOUNDATION_DIAGNOSTIC with manager-fetched digest-bound feed and an offline no-secret/no-network/no-capability/no-socket scan; produce complete foundation-image/dependency SBOM, licence and provenance evidence; prove clean bootstrap/build/cache/rebuild and CI replay. This task makes no release-grade supply-chain claim: BGOW-001.04 builds and tests the PENDING_PROJECT_SIGNATURE trust-lock/rebuild/verifier path with non-release fixtures, BGOW-001.22 supplies the dedicated signer, and BGOW-001.44 alone activates the reviewed project-signed internal image before RC.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
