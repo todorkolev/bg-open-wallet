@@ -1,0 +1,3259 @@
+{
+  "$id": "urn:bgow:policy:rights:shared:processor-confirmation:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "ADP-IDPROOF:RF-ISSUANCE-RAW-SESSION:CACHE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "ADP-IDPROOF"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "ADP-INCIDENT-NOTIF:RF-NOTIFICATION-PAYLOAD:ACTIVE_STORE",
+              "ADP-INCIDENT-NOTIF:RF-NOTIFICATION-PAYLOAD:DLQ",
+              "ADP-INCIDENT-NOTIF:RF-NOTIFICATION-PAYLOAD:QUEUE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "ADP-INCIDENT-NOTIF"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "ADP-REG:RF-ISSUANCE-RAW-SESSION:CACHE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "ADP-REG"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "ADP-RP-ACCESS-CA:RF-SYNTHETIC-CA-STATE:ACTIVE_STORE",
+              "ADP-RP-ACCESS-CA:RF-SYNTHETIC-CA-STATE:CACHE",
+              "ADP-RP-ACCESS-CA:RF-SYNTHETIC-CA-STATE:DLQ",
+              "ADP-RP-ACCESS-CA:RF-SYNTHETIC-CA-STATE:QUEUE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "ADP-RP-ACCESS-CA"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "ADP-SUPPORT:RF-HANDOFF-PAYLOAD:ACTIVE_STORE",
+              "ADP-SUPPORT:RF-HANDOFF-PAYLOAD:DLQ",
+              "ADP-SUPPORT:RF-HANDOFF-PAYLOAD:QUEUE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "ADP-SUPPORT"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "APP-AND:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "APP-AND:RF-ACCOUNT-UNIT:CACHE",
+              "APP-AND:RF-ACCOUNT-UNIT:DLQ",
+              "APP-AND:RF-ACCOUNT-UNIT:EXPORT",
+              "APP-AND:RF-ACCOUNT-UNIT:INDEX",
+              "APP-AND:RF-ACCOUNT-UNIT:PROJECTION",
+              "APP-AND:RF-ACCOUNT-UNIT:QUEUE",
+              "APP-AND:RF-DEVICE-LOCAL-HISTORY:ACTIVE_STORE",
+              "APP-AND:RF-DEVICE-LOCAL-HISTORY:CACHE",
+              "APP-AND:RF-DEVICE-LOCAL-HISTORY:EXPORT",
+              "APP-AND:RF-DEVICE-LOCAL-HISTORY:INDEX",
+              "APP-AND:RF-DEVICE-PRIVATE-KEY-CUSTODY:ACTIVE_STORE",
+              "APP-AND:RF-DEVICE-PRIVATE-KEY-CUSTODY:CACHE",
+              "APP-AND:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "APP-AND:RF-HANDOFF-METADATA:DLQ",
+              "APP-AND:RF-HANDOFF-METADATA:QUEUE",
+              "APP-AND:RF-MOBILE-DIAGNOSTICS:ACTIVE_STORE",
+              "APP-AND:RF-MOBILE-DIAGNOSTICS:CACHE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "APP-AND"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "APP-IOS:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "APP-IOS:RF-ACCOUNT-UNIT:CACHE",
+              "APP-IOS:RF-ACCOUNT-UNIT:DLQ",
+              "APP-IOS:RF-ACCOUNT-UNIT:EXPORT",
+              "APP-IOS:RF-ACCOUNT-UNIT:INDEX",
+              "APP-IOS:RF-ACCOUNT-UNIT:PROJECTION",
+              "APP-IOS:RF-ACCOUNT-UNIT:QUEUE",
+              "APP-IOS:RF-DEVICE-LOCAL-HISTORY:ACTIVE_STORE",
+              "APP-IOS:RF-DEVICE-LOCAL-HISTORY:CACHE",
+              "APP-IOS:RF-DEVICE-LOCAL-HISTORY:EXPORT",
+              "APP-IOS:RF-DEVICE-LOCAL-HISTORY:INDEX",
+              "APP-IOS:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "APP-IOS:RF-HANDOFF-METADATA:DLQ",
+              "APP-IOS:RF-HANDOFF-METADATA:QUEUE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "APP-IOS"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "APP-VERIFIER:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "APP-VERIFIER:RF-ACCOUNT-UNIT:CACHE",
+              "APP-VERIFIER:RF-ACCOUNT-UNIT:DLQ",
+              "APP-VERIFIER:RF-ACCOUNT-UNIT:EXPORT",
+              "APP-VERIFIER:RF-ACCOUNT-UNIT:INDEX",
+              "APP-VERIFIER:RF-ACCOUNT-UNIT:PROJECTION",
+              "APP-VERIFIER:RF-ACCOUNT-UNIT:QUEUE",
+              "APP-VERIFIER:RF-DEVICE-LOCAL-HISTORY:ACTIVE_STORE",
+              "APP-VERIFIER:RF-DEVICE-LOCAL-HISTORY:CACHE",
+              "APP-VERIFIER:RF-DEVICE-LOCAL-HISTORY:EXPORT",
+              "APP-VERIFIER:RF-DEVICE-LOCAL-HISTORY:INDEX",
+              "APP-VERIFIER:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "APP-VERIFIER:RF-HANDOFF-METADATA:DLQ",
+              "APP-VERIFIER:RF-HANDOFF-METADATA:QUEUE",
+              "APP-VERIFIER:RF-VERIFIER-RESULT:ACTIVE_STORE",
+              "APP-VERIFIER:RF-VERIFIER-RESULT:CACHE",
+              "APP-VERIFIER:RF-VERIFIER-RESULT:DLQ",
+              "APP-VERIFIER:RF-VERIFIER-RESULT:QUEUE",
+              "APP-VERIFIER:RF-VERIFIER-SESSION:ACTIVE_STORE",
+              "APP-VERIFIER:RF-VERIFIER-SESSION:CACHE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "APP-VERIFIER"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "OPS-EVIDENCE:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "OPS-EVIDENCE:RF-ACCOUNT-UNIT:CACHE",
+              "OPS-EVIDENCE:RF-ACCOUNT-UNIT:DLQ",
+              "OPS-EVIDENCE:RF-ACCOUNT-UNIT:EXPORT",
+              "OPS-EVIDENCE:RF-ACCOUNT-UNIT:INDEX",
+              "OPS-EVIDENCE:RF-ACCOUNT-UNIT:PROJECTION",
+              "OPS-EVIDENCE:RF-ACCOUNT-UNIT:QUEUE",
+              "OPS-EVIDENCE:RF-BOUNDED-EVIDENCE:ACTIVE_STORE",
+              "OPS-EVIDENCE:RF-BOUNDED-EVIDENCE:BACKUP",
+              "OPS-EVIDENCE:RF-BOUNDED-EVIDENCE:EXPORT",
+              "OPS-EVIDENCE:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "OPS-EVIDENCE:RF-HANDOFF-METADATA:DLQ",
+              "OPS-EVIDENCE:RF-HANDOFF-METADATA:QUEUE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "OPS-EVIDENCE"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "OPS-IAM:RF-SECURITY-AUDIT:ACTIVE_STORE",
+              "OPS-IAM:RF-SECURITY-AUDIT:BACKUP"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "OPS-IAM"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "OPS-KEYS:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "OPS-KEYS:RF-ACCOUNT-UNIT:CACHE",
+              "OPS-KEYS:RF-ACCOUNT-UNIT:DLQ",
+              "OPS-KEYS:RF-ACCOUNT-UNIT:EXPORT",
+              "OPS-KEYS:RF-ACCOUNT-UNIT:INDEX",
+              "OPS-KEYS:RF-ACCOUNT-UNIT:PROJECTION",
+              "OPS-KEYS:RF-ACCOUNT-UNIT:QUEUE",
+              "OPS-KEYS:RF-FINAL-RESTRICTED-KEY-CUSTODY:ACTIVE_STORE",
+              "OPS-KEYS:RF-FINAL-RESTRICTED-KEY-CUSTODY:CACHE",
+              "OPS-KEYS:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "OPS-KEYS:RF-HANDOFF-METADATA:DLQ",
+              "OPS-KEYS:RF-HANDOFF-METADATA:QUEUE",
+              "OPS-KEYS:RF-KEY-CUSTODY:ACTIVE_STORE",
+              "OPS-KEYS:RF-KEY-CUSTODY:CACHE",
+              "OPS-KEYS:RF-KEY-CUSTODY:PROJECTION"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "OPS-KEYS"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "OPS-OBS:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "OPS-OBS:RF-ACCOUNT-UNIT:CACHE",
+              "OPS-OBS:RF-ACCOUNT-UNIT:DLQ",
+              "OPS-OBS:RF-ACCOUNT-UNIT:EXPORT",
+              "OPS-OBS:RF-ACCOUNT-UNIT:INDEX",
+              "OPS-OBS:RF-ACCOUNT-UNIT:PROJECTION",
+              "OPS-OBS:RF-ACCOUNT-UNIT:QUEUE",
+              "OPS-OBS:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "OPS-OBS:RF-HANDOFF-METADATA:DLQ",
+              "OPS-OBS:RF-HANDOFF-METADATA:QUEUE",
+              "OPS-OBS:RF-OPERATIONAL-TELEMETRY:ACTIVE_STORE",
+              "OPS-OBS:RF-OPERATIONAL-TELEMETRY:BACKUP",
+              "OPS-OBS:RF-OPERATIONAL-TELEMETRY:CACHE",
+              "OPS-OBS:RF-SECURITY-AUDIT:ACTIVE_STORE",
+              "OPS-OBS:RF-SECURITY-AUDIT:BACKUP"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "OPS-OBS"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "PKG-TESTKIT:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "PKG-TESTKIT:RF-HANDOFF-METADATA:DLQ",
+              "PKG-TESTKIT:RF-HANDOFF-METADATA:QUEUE",
+              "PKG-TESTKIT:RF-NOTIFICATION-METADATA:ACTIVE_STORE",
+              "PKG-TESTKIT:RF-NOTIFICATION-METADATA:DLQ",
+              "PKG-TESTKIT:RF-NOTIFICATION-METADATA:QUEUE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "PKG-TESTKIT"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "SVC-ATTEST:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "SVC-ATTEST:RF-ACCOUNT-UNIT:CACHE",
+              "SVC-ATTEST:RF-ACCOUNT-UNIT:DLQ",
+              "SVC-ATTEST:RF-ACCOUNT-UNIT:EXPORT",
+              "SVC-ATTEST:RF-ACCOUNT-UNIT:INDEX",
+              "SVC-ATTEST:RF-ACCOUNT-UNIT:PROJECTION",
+              "SVC-ATTEST:RF-ACCOUNT-UNIT:QUEUE",
+              "SVC-ATTEST:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "SVC-ATTEST:RF-HANDOFF-METADATA:DLQ",
+              "SVC-ATTEST:RF-HANDOFF-METADATA:QUEUE",
+              "SVC-ATTEST:RF-ISSUANCE-RAW-SESSION:CACHE",
+              "SVC-ATTEST:RF-POA-LIFECYCLE:ACTIVE_STORE",
+              "SVC-ATTEST:RF-POA-LIFECYCLE:CACHE",
+              "SVC-ATTEST:RF-POA-LIFECYCLE:DLQ",
+              "SVC-ATTEST:RF-POA-LIFECYCLE:INDEX",
+              "SVC-ATTEST:RF-POA-LIFECYCLE:PROJECTION",
+              "SVC-ATTEST:RF-POA-LIFECYCLE:QUEUE",
+              "SVC-ATTEST:RF-POA-STATUS-ASSOCIATION:ACTIVE_STORE",
+              "SVC-ATTEST:RF-POA-STATUS-ASSOCIATION:CACHE",
+              "SVC-ATTEST:RF-POA-STATUS-ASSOCIATION:DLQ",
+              "SVC-ATTEST:RF-POA-STATUS-ASSOCIATION:INDEX",
+              "SVC-ATTEST:RF-POA-STATUS-ASSOCIATION:QUEUE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-ATTEST"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "SVC-INCIDENT:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "SVC-INCIDENT:RF-ACCOUNT-UNIT:CACHE",
+              "SVC-INCIDENT:RF-ACCOUNT-UNIT:DLQ",
+              "SVC-INCIDENT:RF-ACCOUNT-UNIT:EXPORT",
+              "SVC-INCIDENT:RF-ACCOUNT-UNIT:INDEX",
+              "SVC-INCIDENT:RF-ACCOUNT-UNIT:PROJECTION",
+              "SVC-INCIDENT:RF-ACCOUNT-UNIT:QUEUE",
+              "SVC-INCIDENT:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "SVC-INCIDENT:RF-HANDOFF-METADATA:DLQ",
+              "SVC-INCIDENT:RF-HANDOFF-METADATA:QUEUE",
+              "SVC-INCIDENT:RF-INCIDENT-CASE:ACTIVE_STORE",
+              "SVC-INCIDENT:RF-INCIDENT-CASE:CACHE",
+              "SVC-INCIDENT:RF-INCIDENT-CASE:DLQ",
+              "SVC-INCIDENT:RF-INCIDENT-CASE:INDEX",
+              "SVC-INCIDENT:RF-INCIDENT-CASE:QUEUE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-INCIDENT"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "SVC-PID:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "SVC-PID:RF-ACCOUNT-UNIT:CACHE",
+              "SVC-PID:RF-ACCOUNT-UNIT:DLQ",
+              "SVC-PID:RF-ACCOUNT-UNIT:EXPORT",
+              "SVC-PID:RF-ACCOUNT-UNIT:INDEX",
+              "SVC-PID:RF-ACCOUNT-UNIT:PROJECTION",
+              "SVC-PID:RF-ACCOUNT-UNIT:QUEUE",
+              "SVC-PID:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "SVC-PID:RF-HANDOFF-METADATA:DLQ",
+              "SVC-PID:RF-HANDOFF-METADATA:QUEUE",
+              "SVC-PID:RF-ISSUANCE-RAW-SESSION:CACHE",
+              "SVC-PID:RF-PID-LIFECYCLE:ACTIVE_STORE",
+              "SVC-PID:RF-PID-LIFECYCLE:CACHE",
+              "SVC-PID:RF-PID-LIFECYCLE:DLQ",
+              "SVC-PID:RF-PID-LIFECYCLE:EXPORT",
+              "SVC-PID:RF-PID-LIFECYCLE:INDEX",
+              "SVC-PID:RF-PID-LIFECYCLE:PROJECTION",
+              "SVC-PID:RF-PID-LIFECYCLE:QUEUE",
+              "SVC-PID:RF-WIA-KA-ASSOCIATION:ACTIVE_STORE",
+              "SVC-PID:RF-WIA-KA-ASSOCIATION:CACHE",
+              "SVC-PID:RF-WIA-KA-ASSOCIATION:DLQ",
+              "SVC-PID:RF-WIA-KA-ASSOCIATION:INDEX",
+              "SVC-PID:RF-WIA-KA-ASSOCIATION:PROJECTION",
+              "SVC-PID:RF-WIA-KA-ASSOCIATION:QUEUE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-PID"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "SVC-RPREG:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "SVC-RPREG:RF-ACCOUNT-UNIT:CACHE",
+              "SVC-RPREG:RF-ACCOUNT-UNIT:DLQ",
+              "SVC-RPREG:RF-ACCOUNT-UNIT:EXPORT",
+              "SVC-RPREG:RF-ACCOUNT-UNIT:INDEX",
+              "SVC-RPREG:RF-ACCOUNT-UNIT:PROJECTION",
+              "SVC-RPREG:RF-ACCOUNT-UNIT:QUEUE",
+              "SVC-RPREG:RF-ACTIVE-PROJECTIONS:ACTIVE_STORE",
+              "SVC-RPREG:RF-ACTIVE-PROJECTIONS:CACHE",
+              "SVC-RPREG:RF-ACTIVE-PROJECTIONS:PROJECTION",
+              "SVC-RPREG:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "SVC-RPREG:RF-HANDOFF-METADATA:DLQ",
+              "SVC-RPREG:RF-HANDOFF-METADATA:QUEUE",
+              "SVC-RPREG:RF-RP-WORKFLOW:ACTIVE_STORE",
+              "SVC-RPREG:RF-RP-WORKFLOW:CACHE",
+              "SVC-RPREG:RF-RP-WORKFLOW:DLQ",
+              "SVC-RPREG:RF-RP-WORKFLOW:INDEX",
+              "SVC-RPREG:RF-RP-WORKFLOW:QUEUE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-RPREG"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "SVC-STATUS:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "SVC-STATUS:RF-ACCOUNT-UNIT:CACHE",
+              "SVC-STATUS:RF-ACCOUNT-UNIT:DLQ",
+              "SVC-STATUS:RF-ACCOUNT-UNIT:EXPORT",
+              "SVC-STATUS:RF-ACCOUNT-UNIT:INDEX",
+              "SVC-STATUS:RF-ACCOUNT-UNIT:PROJECTION",
+              "SVC-STATUS:RF-ACCOUNT-UNIT:QUEUE",
+              "SVC-STATUS:RF-ACTIVE-PROJECTIONS:ACTIVE_STORE",
+              "SVC-STATUS:RF-ACTIVE-PROJECTIONS:CACHE",
+              "SVC-STATUS:RF-ACTIVE-PROJECTIONS:PROJECTION",
+              "SVC-STATUS:RF-FINAL-IDENTITY-MAPPING:ACTIVE_STORE",
+              "SVC-STATUS:RF-FINAL-IDENTITY-MAPPING:CACHE",
+              "SVC-STATUS:RF-FINAL-IDENTITY-MAPPING:DLQ",
+              "SVC-STATUS:RF-FINAL-IDENTITY-MAPPING:INDEX",
+              "SVC-STATUS:RF-FINAL-IDENTITY-MAPPING:QUEUE",
+              "SVC-STATUS:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "SVC-STATUS:RF-HANDOFF-METADATA:DLQ",
+              "SVC-STATUS:RF-HANDOFF-METADATA:QUEUE",
+              "SVC-STATUS:RF-POA-STATUS-ASSOCIATION:ACTIVE_STORE",
+              "SVC-STATUS:RF-POA-STATUS-ASSOCIATION:CACHE",
+              "SVC-STATUS:RF-POA-STATUS-ASSOCIATION:DLQ",
+              "SVC-STATUS:RF-POA-STATUS-ASSOCIATION:INDEX",
+              "SVC-STATUS:RF-POA-STATUS-ASSOCIATION:QUEUE",
+              "SVC-STATUS:RF-SUBJECT-INDEX-MAPPING:ACTIVE_STORE",
+              "SVC-STATUS:RF-SUBJECT-INDEX-MAPPING:CACHE",
+              "SVC-STATUS:RF-SUBJECT-INDEX-MAPPING:DLQ",
+              "SVC-STATUS:RF-SUBJECT-INDEX-MAPPING:INDEX",
+              "SVC-STATUS:RF-SUBJECT-INDEX-MAPPING:QUEUE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-STATUS"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "SVC-TLOG:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "SVC-TLOG:RF-ACCOUNT-UNIT:CACHE",
+              "SVC-TLOG:RF-ACCOUNT-UNIT:DLQ",
+              "SVC-TLOG:RF-ACCOUNT-UNIT:EXPORT",
+              "SVC-TLOG:RF-ACCOUNT-UNIT:INDEX",
+              "SVC-TLOG:RF-ACCOUNT-UNIT:PROJECTION",
+              "SVC-TLOG:RF-ACCOUNT-UNIT:QUEUE",
+              "SVC-TLOG:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "SVC-TLOG:RF-HANDOFF-METADATA:DLQ",
+              "SVC-TLOG:RF-HANDOFF-METADATA:QUEUE",
+              "SVC-TLOG:RF-TRANSPARENCY-ORDINARY:ACTIVE_STORE",
+              "SVC-TLOG:RF-TRANSPARENCY-ORDINARY:BACKUP",
+              "SVC-TLOG:RF-TRANSPARENCY-SECURITY:ACTIVE_STORE",
+              "SVC-TLOG:RF-TRANSPARENCY-SECURITY:BACKUP"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-TLOG"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "SVC-TRUST:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "SVC-TRUST:RF-ACCOUNT-UNIT:CACHE",
+              "SVC-TRUST:RF-ACCOUNT-UNIT:DLQ",
+              "SVC-TRUST:RF-ACCOUNT-UNIT:EXPORT",
+              "SVC-TRUST:RF-ACCOUNT-UNIT:INDEX",
+              "SVC-TRUST:RF-ACCOUNT-UNIT:PROJECTION",
+              "SVC-TRUST:RF-ACCOUNT-UNIT:QUEUE",
+              "SVC-TRUST:RF-ACTIVE-PROJECTIONS:ACTIVE_STORE",
+              "SVC-TRUST:RF-ACTIVE-PROJECTIONS:CACHE",
+              "SVC-TRUST:RF-ACTIVE-PROJECTIONS:PROJECTION",
+              "SVC-TRUST:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "SVC-TRUST:RF-HANDOFF-METADATA:DLQ",
+              "SVC-TRUST:RF-HANDOFF-METADATA:QUEUE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-TRUST"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "SVC-VERIFIER:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "SVC-VERIFIER:RF-ACCOUNT-UNIT:CACHE",
+              "SVC-VERIFIER:RF-ACCOUNT-UNIT:DLQ",
+              "SVC-VERIFIER:RF-ACCOUNT-UNIT:EXPORT",
+              "SVC-VERIFIER:RF-ACCOUNT-UNIT:INDEX",
+              "SVC-VERIFIER:RF-ACCOUNT-UNIT:PROJECTION",
+              "SVC-VERIFIER:RF-ACCOUNT-UNIT:QUEUE",
+              "SVC-VERIFIER:RF-ACTIVE-PROJECTIONS:ACTIVE_STORE",
+              "SVC-VERIFIER:RF-ACTIVE-PROJECTIONS:CACHE",
+              "SVC-VERIFIER:RF-ACTIVE-PROJECTIONS:PROJECTION",
+              "SVC-VERIFIER:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "SVC-VERIFIER:RF-HANDOFF-METADATA:DLQ",
+              "SVC-VERIFIER:RF-HANDOFF-METADATA:QUEUE",
+              "SVC-VERIFIER:RF-VERIFIER-RAW:CACHE",
+              "SVC-VERIFIER:RF-VERIFIER-RESULT:ACTIVE_STORE",
+              "SVC-VERIFIER:RF-VERIFIER-RESULT:CACHE",
+              "SVC-VERIFIER:RF-VERIFIER-RESULT:DLQ",
+              "SVC-VERIFIER:RF-VERIFIER-RESULT:QUEUE",
+              "SVC-VERIFIER:RF-VERIFIER-SESSION:ACTIVE_STORE",
+              "SVC-VERIFIER:RF-VERIFIER-SESSION:CACHE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-VERIFIER"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ACCESS",
+            "ACCOUNT_CLOSE",
+            "DELETE",
+            "EXPORT",
+            "OBJECT",
+            "OPTIONAL_CONTACT_REMOVE",
+            "PORTABILITY_EXPORT",
+            "RECTIFY",
+            "RESTRICT"
+          ]
+        },
+        "affected_inventory_item_ids": {
+          "items": {
+            "enum": [
+              "SVC-WP:RF-ACCOUNT-UNIT:ACTIVE_STORE",
+              "SVC-WP:RF-ACCOUNT-UNIT:CACHE",
+              "SVC-WP:RF-ACCOUNT-UNIT:DLQ",
+              "SVC-WP:RF-ACCOUNT-UNIT:EXPORT",
+              "SVC-WP:RF-ACCOUNT-UNIT:INDEX",
+              "SVC-WP:RF-ACCOUNT-UNIT:PROJECTION",
+              "SVC-WP:RF-ACCOUNT-UNIT:QUEUE",
+              "SVC-WP:RF-HANDOFF-METADATA:ACTIVE_STORE",
+              "SVC-WP:RF-HANDOFF-METADATA:DLQ",
+              "SVC-WP:RF-HANDOFF-METADATA:QUEUE",
+              "SVC-WP:RF-OPTIONAL-CONTACT:ACTIVE_STORE",
+              "SVC-WP:RF-OPTIONAL-CONTACT:CACHE",
+              "SVC-WP:RF-OPTIONAL-CONTACT:DLQ",
+              "SVC-WP:RF-OPTIONAL-CONTACT:INDEX",
+              "SVC-WP:RF-OPTIONAL-CONTACT:QUEUE",
+              "SVC-WP:RF-WIA-KA-ASSOCIATION:ACTIVE_STORE",
+              "SVC-WP:RF-WIA-KA-ASSOCIATION:CACHE",
+              "SVC-WP:RF-WIA-KA-ASSOCIATION:DLQ",
+              "SVC-WP:RF-WIA-KA-ASSOCIATION:INDEX",
+              "SVC-WP:RF-WIA-KA-ASSOCIATION:PROJECTION",
+              "SVC-WP:RF-WIA-KA-ASSOCIATION:QUEUE"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "confirmation": {
+          "const": "CONFIRMED"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-WP"
+        },
+        "legal_processor_role": {
+          "const": "NOT_DETERMINED_SYNTHETIC"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ACCESS_PROVIDED",
+            "ACCOUNT_CLOSED",
+            "DELETED",
+            "EXPORTED",
+            "OBJECTION_APPLIED",
+            "OPTIONAL_CONTACT_REMOVED",
+            "PORTABILITY_EXPORTED",
+            "RECTIFIED",
+            "RESTRICTED",
+            "RETAINED_WITH_BASIS_AND_EXPIRY"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "technical_processor_id": {
+          "const": "NO_TECHNICAL_COPY_HOLDER"
+        }
+      },
+      "required": [
+        "action",
+        "affected_inventory_item_ids",
+        "binding",
+        "confirmation",
+        "confirmed_at",
+        "controller_id",
+        "legal_processor_role",
+        "production_or_legal_approval_claim",
+        "receipt_digest",
+        "request_digest",
+        "requested_action",
+        "result",
+        "schema_version",
+        "technical_processor_id"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "action": {},
+    "affected_inventory_item_ids": {},
+    "binding": {},
+    "confirmation": {},
+    "confirmed_at": {},
+    "controller_id": {},
+    "legal_processor_role": {},
+    "production_or_legal_approval_claim": {},
+    "receipt_digest": {},
+    "request_digest": {},
+    "requested_action": {},
+    "result": {},
+    "schema_version": {},
+    "technical_processor_id": {}
+  },
+  "required": [
+    "action",
+    "affected_inventory_item_ids",
+    "binding",
+    "confirmation",
+    "confirmed_at",
+    "controller_id",
+    "legal_processor_role",
+    "production_or_legal_approval_claim",
+    "receipt_digest",
+    "request_digest",
+    "requested_action",
+    "result",
+    "schema_version",
+    "technical_processor_id"
+  ],
+  "title": "BGOW shared controller-dispatched processor-confirmation",
+  "type": "object",
+  "x-bgow-controller-dispatch": [
+    "ADP-IDPROOF",
+    "ADP-INCIDENT-NOTIF",
+    "ADP-REG",
+    "ADP-RP-ACCESS-CA",
+    "ADP-SUPPORT",
+    "APP-AND",
+    "APP-IOS",
+    "APP-VERIFIER",
+    "OPS-EVIDENCE",
+    "OPS-IAM",
+    "OPS-KEYS",
+    "OPS-OBS",
+    "PKG-TESTKIT",
+    "SVC-ATTEST",
+    "SVC-INCIDENT",
+    "SVC-PID",
+    "SVC-RPREG",
+    "SVC-STATUS",
+    "SVC-TLOG",
+    "SVC-TRUST",
+    "SVC-VERIFIER",
+    "SVC-WP"
+  ]
+}

@@ -1,0 +1,591 @@
+{
+  "$id": "urn:bgow:contract:ctr-020:wire:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Executable project domain boundary; incorporated protocol encodings remain governed by their pinned specifications.",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "b4a1de91c3ec5ce7cf6b88601c79bc8e9a2223104742d91870d1d76ea0a0955e"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-020"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "semantic_fixture"
+        },
+        "operation": {
+          "const": "DECLARE_SEMANTIC_FIXTURE"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_result_code": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "expected_trace_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "fixture_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "initial_state_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "injected_failure": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "input_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "expected_result_code",
+            "expected_trace_digest",
+            "fixture_id",
+            "initial_state_digest",
+            "injected_failure",
+            "input_digest"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D2"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "testkit-control-plan-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "b4a1de91c3ec5ce7cf6b88601c79bc8e9a2223104742d91870d1d76ea0a0955e"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-020"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "simulator_definition"
+        },
+        "operation": {
+          "const": "DECLARE_PROTOCOL_SIMULATOR"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "input_schema_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "output_schema_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "protocol_profile": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "simulator_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "state_machine_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "input_schema_digest",
+            "output_schema_digest",
+            "protocol_profile",
+            "simulator_id",
+            "state_machine_digest"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D2"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "testkit-control-plan-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "b4a1de91c3ec5ce7cf6b88601c79bc8e9a2223104742d91870d1d76ea0a0955e"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-020"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "control_plan"
+        },
+        "operation": {
+          "const": "DECLARE_IMPLEMENTATION_CONTROL_PLAN"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "acceptance_ids": {
+              "items": {
+                "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "control_ids": {
+              "items": {
+                "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "control_plan_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "evidence_schema_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "requirement_ids": {
+              "items": {
+                "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "acceptance_ids",
+            "control_ids",
+            "control_plan_digest",
+            "evidence_schema_digest",
+            "requirement_ids"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D2"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "testkit-control-plan-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "b4a1de91c3ec5ce7cf6b88601c79bc8e9a2223104742d91870d1d76ea0a0955e"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-020"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "immutable_test_result"
+        },
+        "operation": {
+          "const": "RETURN_IMMUTABLE_TEST_RESULT"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "actual_result_code": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "actual_trace_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "evidence_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "fixture_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "result_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "signature_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "actual_result_code",
+            "actual_trace_digest",
+            "evidence_digest",
+            "fixture_id",
+            "result_id",
+            "signature_digest"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D2"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "testkit-control-plan-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "binding": {},
+    "contract_id": {},
+    "message_id": {},
+    "message_type": {},
+    "operation": {},
+    "payload": {},
+    "privacy_context": {},
+    "production_claim": {},
+    "protocol_version": {},
+    "schema_version": {}
+  },
+  "required": [],
+  "title": "CTR-020 testkit_fixture_simulator_control_and_result wire contract",
+  "type": "object",
+  "x-bgow-accountable-component": "PKG-TESTKIT",
+  "x-bgow-canonical-source": "docs/architecture/interfaces.md:169",
+  "x-bgow-execution-disposition": "READY"
+}

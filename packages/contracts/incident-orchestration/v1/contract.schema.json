@@ -1,0 +1,742 @@
+{
+  "$id": "urn:bgow:contract:ctr-034:wire:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Executable project domain boundary; incorporated protocol encodings remain governed by their pinned specifications.",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "850002aee5e385c724b5fc77c4f9f6fe8c690e67444f66c9334d7e9b926a476a"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-034"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "incident_finding"
+        },
+        "operation": {
+          "const": "RECORD_INCIDENT_FINDING"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "actor_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "deadline_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "finding_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "found_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "incident_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "scope_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "actor_id",
+            "deadline_at",
+            "finding_digest",
+            "found_at",
+            "incident_id",
+            "scope_digest"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D2"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "incident-orchestration-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "850002aee5e385c724b5fc77c4f9f6fe8c690e67444f66c9334d7e9b926a476a"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-034"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "incident_assessment"
+        },
+        "operation": {
+          "const": "RECORD_INCIDENT_ASSESSMENT"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "assessed_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "assessment_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "assessor_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "incident_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "monitoring_plan_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "assessed_at",
+            "assessment_digest",
+            "assessor_id",
+            "incident_id",
+            "monitoring_plan_digest"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D2"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "incident-orchestration-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "850002aee5e385c724b5fc77c4f9f6fe8c690e67444f66c9334d7e9b926a476a"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-034"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "authority_decision"
+        },
+        "operation": {
+          "const": "RECORD_AUTHORITY_DECISION"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "authority_reference": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "decision": {
+              "enum": [
+                "PENDING",
+                "RECEIVED",
+                "NOT_APPLICABLE_SYNTHETIC"
+              ]
+            },
+            "decision_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "incident_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "received_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "authority_reference",
+            "decision",
+            "decision_digest",
+            "incident_id",
+            "received_at"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D2"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "incident-orchestration-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "850002aee5e385c724b5fc77c4f9f6fe8c690e67444f66c9334d7e9b926a476a"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-034"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "synthetic_action"
+        },
+        "operation": {
+          "const": "EXECUTE_SYNTHETIC_INCIDENT_ACTION"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "action_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "action_scope_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "authorization_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "incident_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "outcome": {
+              "enum": [
+                "APPLIED",
+                "FAILED"
+              ]
+            },
+            "receipt_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action_id",
+            "action_scope_digest",
+            "authorization_digest",
+            "incident_id",
+            "outcome",
+            "receipt_digest"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D2"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "incident-orchestration-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "850002aee5e385c724b5fc77c4f9f6fe8c690e67444f66c9334d7e9b926a476a"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-034"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "timeline_event"
+        },
+        "operation": {
+          "const": "APPEND_IMMUTABLE_INCIDENT_TIMELINE"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "actor_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "event_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "incident_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "occurred_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "previous_event_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "sequence": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "actor_id",
+            "event_digest",
+            "incident_id",
+            "occurred_at",
+            "previous_event_digest",
+            "sequence"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D2"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "incident-orchestration-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "binding": {},
+    "contract_id": {},
+    "message_id": {},
+    "message_type": {},
+    "operation": {},
+    "payload": {},
+    "privacy_context": {},
+    "production_claim": {},
+    "protocol_version": {},
+    "schema_version": {}
+  },
+  "required": [],
+  "title": "CTR-034 incident_finding_decision_and_action wire contract",
+  "type": "object",
+  "x-bgow-accountable-component": "SVC-INCIDENT",
+  "x-bgow-canonical-source": "docs/architecture/interfaces.md:183",
+  "x-bgow-execution-disposition": "READY"
+}

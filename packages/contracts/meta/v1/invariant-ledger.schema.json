@@ -1,0 +1,435 @@
+{
+  "$id": "urn:bgow:contract:invariant-ledger:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_input_set_digest": {
+      "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "invariant_count": {
+      "const": 154
+    },
+    "invariant_source_set_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "proof_kind_counts": {
+      "additionalProperties": false,
+      "properties": {
+        "ABSENCE_SURFACE": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ARTIFACT_ORACLE": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "RELATIONSHIP_ORACLE": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "SCHEMA_POINTER": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "SEMANTIC_RULE": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "SOURCE_IDENTITY": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "STATE_MACHINE": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ABSENCE_SURFACE",
+        "ARTIFACT_ORACLE",
+        "RELATIONSHIP_ORACLE",
+        "SCHEMA_POINTER",
+        "SEMANTIC_RULE",
+        "SOURCE_IDENTITY",
+        "STATE_MACHINE"
+      ],
+      "type": "object"
+    },
+    "rows": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "behavioral_claim": {
+            "enum": [
+              "DIRECT_POSITIVE_AND_NEGATIVE",
+              "DECLARED_ONLY_NO_BEHAVIORAL_PASS",
+              "EXHAUSTIVE_DECLARED_AND_UNDECLARED_TRANSITIONS"
+            ]
+          },
+          "canonical_contract_row_context": {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "pattern": "^ctr-[0-9]{3}$",
+                "type": "string"
+              },
+              "line": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "path": {
+                "const": "docs/architecture/interfaces.md"
+              },
+              "raw_row_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "anchor",
+              "line",
+              "path",
+              "raw_row_sha256"
+            ],
+            "type": "object"
+          },
+          "canonical_provenance_state": {
+            "const": "CONTRACT_ROW_CONTEXT_ONLY_NOT_INVARIANT_TEXT_PROVENANCE"
+          },
+          "contract_id": {
+            "pattern": "^CTR-[0-9]{3}$",
+            "type": "string"
+          },
+          "contract_model_binding": {
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "pattern": "^packages/(contracts|policy-model)/.+\\.json$",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "counterexample_case_ids": {
+            "items": {
+              "pattern": "^ctr-[0-9]{3}-[a-z0-9-]+$",
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "coverage_evidence_state": {
+            "enum": [
+              "DECLARED_FUTURE_TASK",
+              "DECLARED_SELECTOR_ONLY",
+              "EXECUTED_CASE_PAIR_PARTIAL",
+              "EXECUTED_STATE_GRAPH_PARTIAL",
+              "EXECUTED_G1_EXACT",
+              "POSITIVE_FIXTURE_ONLY"
+            ]
+          },
+          "enforcement_selectors": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "expected_rejections": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "case_id": {
+                  "pattern": "^ctr-[0-9]{3}-[a-z0-9-]+$",
+                  "type": "string"
+                },
+                "error_code": {
+                  "pattern": "^[A-Z][A-Z0-9_]+$",
+                  "type": "string"
+                },
+                "rejection_detail": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "rejection_layer": {
+                  "enum": [
+                    "SCHEMA",
+                    "SEMANTIC",
+                    "STATEFUL",
+                    "STATE_GRAPH"
+                  ]
+                }
+              },
+              "required": [
+                "case_id",
+                "error_code",
+                "rejection_detail",
+                "rejection_layer"
+              ],
+              "type": "object"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "fixture_bundle_binding": {
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "pattern": "^packages/(contracts|policy-model)/.+\\.json$",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "honesty_disposition": {
+            "enum": [
+              "DECLARED_FUTURE_TASK",
+              "EXECUTED_G1"
+            ]
+          },
+          "implementation_predicate_binding": {
+            "additionalProperties": false,
+            "properties": {
+              "locator": {
+                "pattern": "^CONTRACT_SPECS\\.CTR-[0-9]{3}\\.invariants\\[[0-9]+\\]$",
+                "type": "string"
+              },
+              "path": {
+                "const": "scripts/contracts/domain_specs.py"
+              },
+              "predicate_text_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "locator",
+              "path",
+              "predicate_text_sha256"
+            ],
+            "type": "object"
+          },
+          "invariant_id": {
+            "pattern": "^CTR-[0-9]{3}-INV-[0-9]{2}$",
+            "type": "string"
+          },
+          "ordinal": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "positive_case_ids": {
+            "items": {
+              "pattern": "^ctr-[0-9]{3}-[a-z0-9-]+$",
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "predicate_binding_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "proof_case_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "proof_case_set_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "proof_categories": {
+            "items": {
+              "enum": [
+                "AUTHORIZATION",
+                "CONTROL_ORACLE_PAIR",
+                "CRASH",
+                "CROSS_PROFILE",
+                "CROSS_RUN",
+                "DOWNGRADE",
+                "ENABLE_DISABLED_SURFACE",
+                "ENABLE_DURABLE_STATE",
+                "ENABLE_EXTERNAL_CALL",
+                "ENABLE_QUEUE_OR_RETRY",
+                "ENABLE_ROUTE",
+                "ERROR_RELATION",
+                "FAILURE",
+                "IDENTIFIER_COLLISION",
+                "IDENTIFIER_NONCANONICAL",
+                "INVARIANT",
+                "MALFORMED",
+                "MESSAGE_SUCCESS",
+                "OUTAGE",
+                "PRIVACY",
+                "PRODUCTION_OVERCLAIM",
+                "REPLAY",
+                "SCHEMA_VERSION_DRIFT",
+                "SEMANTIC_NEGATIVE",
+                "SEMANTIC_POSITIVE",
+                "STALE_CANONICAL_BINDING",
+                "STATE_GRAPH_NEGATIVE",
+                "STATE_RELATION",
+                "STATE_TRANSITION",
+                "SUCCESS",
+                "UNEXPECTED_CLAIM"
+              ]
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "proof_id": {
+            "pattern": "^PRF-CTR-[0-9]{3}-INV-[0-9]{2}$",
+            "type": "string"
+          },
+          "proof_kind": {
+            "enum": [
+              "ABSENCE_SURFACE",
+              "ARTIFACT_ORACLE",
+              "RELATIONSHIP_ORACLE",
+              "SCHEMA_POINTER",
+              "SEMANTIC_RULE",
+              "SOURCE_IDENTITY",
+              "STATE_MACHINE"
+            ]
+          },
+          "selector_resolutions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "detail": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "selector": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "DECLARED_ABSENCE_CHECK_RESOLVED",
+                    "DECLARED_UNRESOLVED_EXTERNAL_SELECTOR",
+                    "EXECUTED_CASE_PAIR_RESOLVED",
+                    "EXECUTED_STATE_GRAPH_RESOLVED",
+                    "TARGET_RESOLVED_POSITIVE_FIXTURE_ONLY",
+                    "TARGET_RESOLVED_RELATION_PREDICATE_UNEXECUTED"
+                  ]
+                }
+              },
+              "required": [
+                "detail",
+                "selector",
+                "status"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "semantic_rule_ids": {
+            "items": {
+              "pattern": "^[A-Z0-9][A-Z0-9_.-]+$",
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "source_text": {
+            "pattern": "^[A-Z0-9_]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "behavioral_claim",
+          "canonical_contract_row_context",
+          "canonical_provenance_state",
+          "contract_id",
+          "contract_model_binding",
+          "counterexample_case_ids",
+          "coverage_evidence_state",
+          "enforcement_selectors",
+          "expected_rejections",
+          "fixture_bundle_binding",
+          "honesty_disposition",
+          "implementation_predicate_binding",
+          "invariant_id",
+          "ordinal",
+          "positive_case_ids",
+          "predicate_binding_sha256",
+          "proof_case_count",
+          "proof_case_set_sha256",
+          "proof_categories",
+          "proof_id",
+          "proof_kind",
+          "selector_resolutions",
+          "semantic_rule_ids",
+          "source_text"
+        ],
+        "type": "object"
+      },
+      "maxItems": 154,
+      "minItems": 154,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_base_commit": {
+      "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+    },
+    "source_identity_algorithm": {
+      "const": "CANONICAL_CONTRACT_ROW_CONTEXT_PLUS_IMPLEMENTATION_PREDICATE_BINDING_V1"
+    },
+    "source_module_path": {
+      "const": "scripts/contracts/domain_specs.py"
+    },
+    "source_module_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "canonical_input_set_digest",
+    "execution_overlay",
+    "invariant_count",
+    "invariant_source_set_sha256",
+    "profile_id",
+    "profile_sha256",
+    "proof_kind_counts",
+    "rows",
+    "schema_version",
+    "source_base_commit",
+    "source_identity_algorithm",
+    "source_module_path",
+    "source_module_sha256"
+  ],
+  "type": "object"
+}

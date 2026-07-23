@@ -1,0 +1,540 @@
+{
+  "$id": "urn:bgow:active-local-profile-reference-resource-set:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "binding_state": {
+      "const": "NOT_RELEASE_BOUND"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "fixture_scope": {
+      "const": "G1_REFERENCE_ONLY"
+    },
+    "production_admission": {
+      "const": "REJECT"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "resources": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "ACTIVE_CONTRACT_SCHEMA_SET"
+              },
+              "byte_role": {
+                "const": "GENERATED_G1_CANDIDATE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.contract-schema-set.v1+jcs"
+              },
+              "release_action": {
+                "const": "REGENERATE_AT_FINAL_SOURCE_COMMIT_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/testkit/onboarding/manifests/contract-schema-set-v1.json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "ANDROID_DIGITAL_ASSET_LINKS"
+              },
+              "byte_role": {
+                "const": "G1_REFERENCE_RELEASE_INPUT_FIXTURE"
+              },
+              "media_type": {
+                "const": "application/json"
+              },
+              "release_action": {
+                "const": "REPLACE_WITH_PROFILE_VALID_RELEASE_BYTES_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/testkit/onboarding/manifests/active-local-profile-reference-resources-v1/android-digital-asset-links.reference.json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "BUNDLED_BRANDING_ASSET"
+              },
+              "byte_role": {
+                "const": "STATIC_G1_CANDIDATE"
+              },
+              "media_type": {
+                "const": "image/svg+xml"
+              },
+              "release_action": {
+                "const": "REVERIFY_EXACT_BYTES_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/testkit/onboarding/manifests/bundled-branding-neutral-v1.svg"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "IOS_APPLE_APP_SITE_ASSOCIATION"
+              },
+              "byte_role": {
+                "const": "G1_REFERENCE_RELEASE_INPUT_FIXTURE"
+              },
+              "media_type": {
+                "const": "application/json"
+              },
+              "release_action": {
+                "const": "REPLACE_WITH_PROFILE_VALID_RELEASE_BYTES_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/testkit/onboarding/manifests/active-local-profile-reference-resources-v1/ios-apple-app-site-association.reference.json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "KEY_ATTESTATION_CERTIFICATION_INFORMATION"
+              },
+              "byte_role": {
+                "const": "G1_REFERENCE_RELEASE_INPUT_FIXTURE"
+              },
+              "media_type": {
+                "const": "application/json"
+              },
+              "release_action": {
+                "const": "REPLACE_WITH_PROFILE_VALID_RELEASE_BYTES_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/testkit/onboarding/manifests/active-local-profile-reference-resources-v1/key-attestation-certification-information.reference.json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "OAUTH_AUTHORIZATION_SERVER_METADATA"
+              },
+              "byte_role": {
+                "const": "G1_REFERENCE_RELEASE_INPUT_FIXTURE"
+              },
+              "media_type": {
+                "const": "application/json"
+              },
+              "release_action": {
+                "const": "REPLACE_WITH_PROFILE_VALID_RELEASE_BYTES_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/testkit/onboarding/manifests/active-local-profile-reference-resources-v1/oauth-authorization-server-metadata.reference.json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "OPENID4VCI_PID_CREDENTIAL_ISSUER_METADATA"
+              },
+              "byte_role": {
+                "const": "G1_REFERENCE_RELEASE_INPUT_FIXTURE"
+              },
+              "media_type": {
+                "const": "application/json"
+              },
+              "release_action": {
+                "const": "REPLACE_WITH_PROFILE_VALID_RELEASE_BYTES_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/testkit/onboarding/manifests/active-local-profile-reference-resources-v1/openid4vci-pid-credential-issuer-metadata.reference.json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "OPENID4VCI_PROOF_OF_AGE_CREDENTIAL_ISSUER_METADATA"
+              },
+              "byte_role": {
+                "const": "G1_REFERENCE_RELEASE_INPUT_FIXTURE"
+              },
+              "media_type": {
+                "const": "application/json"
+              },
+              "release_action": {
+                "const": "REPLACE_WITH_PROFILE_VALID_RELEASE_BYTES_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/testkit/onboarding/manifests/active-local-profile-reference-resources-v1/openid4vci-proof-of-age-credential-issuer-metadata.reference.json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "PID_CANONICAL_CLAIM_MAPPING"
+              },
+              "byte_role": {
+                "const": "GENERATED_G1_CANDIDATE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.pid-claim-mapping.v1+jcs"
+              },
+              "release_action": {
+                "const": "REGENERATE_AT_FINAL_SOURCE_COMMIT_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/pid-canonical-claim-mapping.json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "PID_CREDENTIAL_CONFIGURATION_PROFILE"
+              },
+              "byte_role": {
+                "const": "GENERATED_G1_CANDIDATE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.pid-configuration-profile.v1+jcs"
+              },
+              "release_action": {
+                "const": "REGENERATE_AT_FINAL_SOURCE_COMMIT_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/pid-credential-configuration-profile.json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "RP_DISCLOSURE_POLICY"
+              },
+              "byte_role": {
+                "const": "GENERATED_G1_CANDIDATE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.rp-disclosure-policy.v1+jcs"
+              },
+              "release_action": {
+                "const": "REGENERATE_AT_FINAL_SOURCE_COMMIT_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/rp-disclosure-policy.json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "STATUS_NAMESPACE_PROFILE"
+              },
+              "byte_role": {
+                "const": "GENERATED_G1_CANDIDATE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.status-namespace-profile.v1+jcs"
+              },
+              "release_action": {
+                "const": "REGENERATE_AT_FINAL_SOURCE_COMMIT_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/status-namespace-profile.json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "VALIDATION_POLICY"
+              },
+              "byte_role": {
+                "const": "GENERATED_G1_CANDIDATE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.validation-policy.v1+jcs"
+              },
+              "release_action": {
+                "const": "REGENERATE_AT_FINAL_SOURCE_COMMIT_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/validation-policy.json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "VERSIONED_POLICY_BUNDLE"
+              },
+              "byte_role": {
+                "const": "GENERATED_G1_CANDIDATE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-bundle.v1+jcs"
+              },
+              "release_action": {
+                "const": "REGENERATE_AT_FINAL_SOURCE_COMMIT_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/policy-model/onboarding/v1/policy.json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "WALLET_SOLUTION_CERTIFICATION_INFORMATION"
+              },
+              "byte_role": {
+                "const": "G1_REFERENCE_RELEASE_INPUT_FIXTURE"
+              },
+              "media_type": {
+                "const": "application/json"
+              },
+              "release_action": {
+                "const": "REPLACE_WITH_PROFILE_VALID_RELEASE_BYTES_AND_BIND"
+              },
+              "resource_path": {
+                "const": "packages/testkit/onboarding/manifests/active-local-profile-reference-resources-v1/wallet-solution-certification-information.reference.json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "byte_role",
+              "media_type",
+              "release_action",
+              "resource_path",
+              "sha256"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "maxItems": 15,
+      "minItems": 15,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    }
+  },
+  "required": [
+    "binding_state",
+    "execution_overlay",
+    "fixture_scope",
+    "production_admission",
+    "profile_id",
+    "resources",
+    "schema_version"
+  ],
+  "type": "object"
+}

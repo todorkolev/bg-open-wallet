@@ -1,0 +1,336 @@
+{
+  "$id": "urn:bgow:contract:ctr-004:wire:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Executable project domain boundary; incorporated protocol encodings remain governed by their pinned specifications.",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "6835662101c1c4e15bf2390b3861731a348ad764b8f199def525efe92d00588a"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-004"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "proofing_request"
+        },
+        "operation": {
+          "const": "REQUEST_IDENTITY_PROOFING"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "assurance_claim": {
+              "enum": [
+                "SYNTHETIC_ONLY"
+              ]
+            },
+            "audience": {
+              "enum": [
+                "SVC-PID"
+              ]
+            },
+            "expires_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "issuer_transaction_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "oauth_state": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "opaque_subject_reference": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "enum": [
+                "synthetic-proofing-v1"
+              ]
+            },
+            "proofing_transaction_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "purpose": {
+              "enum": [
+                "PID_ISSUANCE"
+              ]
+            }
+          },
+          "required": [
+            "assurance_claim",
+            "audience",
+            "expires_at",
+            "issuer_transaction_id",
+            "oauth_state",
+            "opaque_subject_reference",
+            "profile_id",
+            "proofing_transaction_id",
+            "purpose"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "synthetic-proofing-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "6835662101c1c4e15bf2390b3861731a348ad764b8f199def525efe92d00588a"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-004"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "proofing_outcome"
+        },
+        "operation": {
+          "const": "RETURN_IDENTITY_PROOFING_OUTCOME"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "binding_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "evidence_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "outcome": {
+              "enum": [
+                "VERIFIED",
+                "CANCELLED",
+                "FAILED",
+                "AMBIGUOUS",
+                "DOWNGRADED",
+                "EXPIRED"
+              ]
+            },
+            "proofing_transaction_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "reason_code": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "binding_digest",
+            "evidence_digest",
+            "outcome",
+            "proofing_transaction_id",
+            "reason_code"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "synthetic-proofing-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "binding": {},
+    "contract_id": {},
+    "message_id": {},
+    "message_type": {},
+    "operation": {},
+    "payload": {},
+    "privacy_context": {},
+    "production_claim": {},
+    "protocol_version": {},
+    "schema_version": {}
+  },
+  "required": [],
+  "title": "CTR-004 identity_proofing_outcome wire contract",
+  "type": "object",
+  "x-bgow-accountable-component": "ADP-IDPROOF",
+  "x-bgow-canonical-source": "docs/architecture/interfaces.md:153",
+  "x-bgow-execution-disposition": "READY"
+}

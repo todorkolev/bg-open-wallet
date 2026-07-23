@@ -1,0 +1,777 @@
+{
+  "$id": "urn:bgow:contract:ctr-008:state:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "ecd9350dc3b68c0dc62373e542827175692bdc96904b02a107cf52e61b58171e"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-008"
+        },
+        "current_state": {
+          "const": "RESPONSE_CONSUMING"
+        },
+        "machine_name": {
+          "const": "online_session"
+        },
+        "previous_state": {
+          "const": "REQUEST_READY"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "REQUEST_READY->RESPONSE_CONSUMING"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "current_state",
+        "machine_name",
+        "previous_state",
+        "production_claim",
+        "schema_version",
+        "state_record_id",
+        "transition"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "ecd9350dc3b68c0dc62373e542827175692bdc96904b02a107cf52e61b58171e"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-008"
+        },
+        "current_state": {
+          "const": "CONSUMED"
+        },
+        "machine_name": {
+          "const": "online_session"
+        },
+        "previous_state": {
+          "const": "RESPONSE_CONSUMING"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "RESPONSE_CONSUMING->CONSUMED"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "current_state",
+        "machine_name",
+        "previous_state",
+        "production_claim",
+        "schema_version",
+        "state_record_id",
+        "transition"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "ecd9350dc3b68c0dc62373e542827175692bdc96904b02a107cf52e61b58171e"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-008"
+        },
+        "current_state": {
+          "const": "EXPIRED"
+        },
+        "machine_name": {
+          "const": "online_session"
+        },
+        "previous_state": {
+          "const": "REQUEST_READY"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "REQUEST_READY->EXPIRED"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "current_state",
+        "machine_name",
+        "previous_state",
+        "production_claim",
+        "schema_version",
+        "state_record_id",
+        "transition"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "ecd9350dc3b68c0dc62373e542827175692bdc96904b02a107cf52e61b58171e"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-008"
+        },
+        "current_state": {
+          "const": "BLE_CONNECTED"
+        },
+        "machine_name": {
+          "const": "proximity_session"
+        },
+        "previous_state": {
+          "const": "QR_READY"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "QR_READY->BLE_CONNECTED"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "current_state",
+        "machine_name",
+        "previous_state",
+        "production_claim",
+        "schema_version",
+        "state_record_id",
+        "transition"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "ecd9350dc3b68c0dc62373e542827175692bdc96904b02a107cf52e61b58171e"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-008"
+        },
+        "current_state": {
+          "const": "REQUEST_SENT"
+        },
+        "machine_name": {
+          "const": "proximity_session"
+        },
+        "previous_state": {
+          "const": "BLE_CONNECTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "BLE_CONNECTED->REQUEST_SENT"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "current_state",
+        "machine_name",
+        "previous_state",
+        "production_claim",
+        "schema_version",
+        "state_record_id",
+        "transition"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "ecd9350dc3b68c0dc62373e542827175692bdc96904b02a107cf52e61b58171e"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-008"
+        },
+        "current_state": {
+          "const": "RESPONSE_CONSUMING"
+        },
+        "machine_name": {
+          "const": "proximity_session"
+        },
+        "previous_state": {
+          "const": "REQUEST_SENT"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "REQUEST_SENT->RESPONSE_CONSUMING"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "current_state",
+        "machine_name",
+        "previous_state",
+        "production_claim",
+        "schema_version",
+        "state_record_id",
+        "transition"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "ecd9350dc3b68c0dc62373e542827175692bdc96904b02a107cf52e61b58171e"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-008"
+        },
+        "current_state": {
+          "const": "CONSUMED"
+        },
+        "machine_name": {
+          "const": "proximity_session"
+        },
+        "previous_state": {
+          "const": "RESPONSE_CONSUMING"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "RESPONSE_CONSUMING->CONSUMED"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "current_state",
+        "machine_name",
+        "previous_state",
+        "production_claim",
+        "schema_version",
+        "state_record_id",
+        "transition"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "ecd9350dc3b68c0dc62373e542827175692bdc96904b02a107cf52e61b58171e"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-008"
+        },
+        "current_state": {
+          "const": "EXPIRED"
+        },
+        "machine_name": {
+          "const": "proximity_session"
+        },
+        "previous_state": {
+          "const": "QR_READY"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "QR_READY->EXPIRED"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "current_state",
+        "machine_name",
+        "previous_state",
+        "production_claim",
+        "schema_version",
+        "state_record_id",
+        "transition"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "ecd9350dc3b68c0dc62373e542827175692bdc96904b02a107cf52e61b58171e"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-008"
+        },
+        "current_state": {
+          "const": "EXPIRED"
+        },
+        "machine_name": {
+          "const": "proximity_session"
+        },
+        "previous_state": {
+          "const": "BLE_CONNECTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "BLE_CONNECTED->EXPIRED"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "current_state",
+        "machine_name",
+        "previous_state",
+        "production_claim",
+        "schema_version",
+        "state_record_id",
+        "transition"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "binding": {},
+    "contract_id": {},
+    "current_state": {},
+    "machine_name": {},
+    "previous_state": {},
+    "production_claim": {},
+    "schema_version": {},
+    "state_record_id": {},
+    "transition": {}
+  },
+  "required": [],
+  "title": "CTR-008 lifecycle state",
+  "type": "object"
+}

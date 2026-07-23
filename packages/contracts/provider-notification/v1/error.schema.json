@@ -1,0 +1,312 @@
+{
+  "$id": "urn:bgow:contract:ctr-030:error:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "8069fc1c91d1e69d442c0cda68f9bfce844e5e1fe79fcd6ab269f6eaf597df9f"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "code": {
+          "const": "PROVIDER_NOTIFICATION_DISABLED"
+        },
+        "contract_id": {
+          "const": "CTR-030"
+        },
+        "detail_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "recovery_mode": {
+          "const": "NONE"
+        },
+        "retry_limit": {
+          "const": 0
+        },
+        "retry_schedule_seconds": {
+          "const": []
+        },
+        "retry_scope": {
+          "const": "NONE"
+        },
+        "retryable": {
+          "const": false
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "terminal": {
+          "const": true
+        }
+      },
+      "required": [
+        "binding",
+        "code",
+        "contract_id",
+        "detail_digest",
+        "production_claim",
+        "recovery_mode",
+        "retry_limit",
+        "retry_schedule_seconds",
+        "retry_scope",
+        "retryable",
+        "schema_version",
+        "terminal"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "8069fc1c91d1e69d442c0cda68f9bfce844e5e1fe79fcd6ab269f6eaf597df9f"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "code": {
+          "const": "PROVIDER_NOTIFICATION_INVOCATION_REJECTED"
+        },
+        "contract_id": {
+          "const": "CTR-030"
+        },
+        "detail_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "recovery_mode": {
+          "const": "NONE"
+        },
+        "retry_limit": {
+          "const": 0
+        },
+        "retry_schedule_seconds": {
+          "const": []
+        },
+        "retry_scope": {
+          "const": "NONE"
+        },
+        "retryable": {
+          "const": false
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "terminal": {
+          "const": true
+        }
+      },
+      "required": [
+        "binding",
+        "code",
+        "contract_id",
+        "detail_digest",
+        "production_claim",
+        "recovery_mode",
+        "retry_limit",
+        "retry_schedule_seconds",
+        "retry_scope",
+        "retryable",
+        "schema_version",
+        "terminal"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "8069fc1c91d1e69d442c0cda68f9bfce844e5e1fe79fcd6ab269f6eaf597df9f"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "code": {
+          "const": "PROVIDER_NOTIFICATION_NO_ROUTE"
+        },
+        "contract_id": {
+          "const": "CTR-030"
+        },
+        "detail_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "recovery_mode": {
+          "const": "NONE"
+        },
+        "retry_limit": {
+          "const": 0
+        },
+        "retry_schedule_seconds": {
+          "const": []
+        },
+        "retry_scope": {
+          "const": "NONE"
+        },
+        "retryable": {
+          "const": false
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "terminal": {
+          "const": true
+        }
+      },
+      "required": [
+        "binding",
+        "code",
+        "contract_id",
+        "detail_digest",
+        "production_claim",
+        "recovery_mode",
+        "retry_limit",
+        "retry_schedule_seconds",
+        "retry_scope",
+        "retryable",
+        "schema_version",
+        "terminal"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "binding": {},
+    "code": {},
+    "contract_id": {},
+    "detail_digest": {},
+    "production_claim": {},
+    "recovery_mode": {},
+    "retry_limit": {},
+    "retry_schedule_seconds": {},
+    "retry_scope": {},
+    "retryable": {},
+    "schema_version": {},
+    "terminal": {}
+  },
+  "required": [],
+  "title": "CTR-030 typed error",
+  "type": "object"
+}

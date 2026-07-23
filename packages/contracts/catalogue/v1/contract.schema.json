@@ -1,0 +1,212 @@
+{
+  "$id": "urn:bgow:contract:ctr-031:wire:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Executable project domain boundary; incorporated protocol encodings remain governed by their pinned specifications.",
+  "properties": {
+    "binding": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_contract_row_sha256": {
+          "const": "f8123533af29ff406458d074c76b37de3514bd2169c26f08422326eac6e7a641"
+        },
+        "canonical_input_set_digest": {
+          "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_E2E_V1"
+        },
+        "profile_id": {
+          "const": "onboarding-synthetic-v1"
+        },
+        "profile_sha256": {
+          "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+        },
+        "request_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "run_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "source_base_commit": {
+          "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+        }
+      },
+      "required": [
+        "canonical_contract_row_sha256",
+        "canonical_input_set_digest",
+        "execution_overlay",
+        "profile_id",
+        "profile_sha256",
+        "request_id",
+        "run_id",
+        "source_base_commit"
+      ],
+      "type": "object"
+    },
+    "contract_id": {
+      "const": "CTR-031"
+    },
+    "disabled_gate": {
+      "additionalProperties": false,
+      "properties": {
+        "cache": {
+          "const": "ABSENT"
+        },
+        "catalogue_signing_key": {
+          "const": "ABSENT"
+        },
+        "catalogue_state": {
+          "const": "ABSENT"
+        },
+        "credential": {
+          "const": "ABSENT"
+        },
+        "database": {
+          "const": "ABSENT"
+        },
+        "disposition": {
+          "const": "ABSENT"
+        },
+        "durable_state": {
+          "const": "ABSENT"
+        },
+        "egress": {
+          "const": "ABSENT"
+        },
+        "endpoint": {
+          "const": "ABSENT"
+        },
+        "external_fetch": {
+          "const": "ABSENT"
+        },
+        "image": {
+          "const": "ABSENT"
+        },
+        "import_export": {
+          "const": "ABSENT"
+        },
+        "importer": {
+          "const": "ABSENT"
+        },
+        "process": {
+          "const": "ABSENT"
+        },
+        "queue": {
+          "const": "ABSENT"
+        },
+        "reissuance": {
+          "const": "ABSENT"
+        },
+        "runtime_resolver": {
+          "const": "ABSENT"
+        },
+        "selected_capability": {
+          "const": "ABSENT"
+        },
+        "service_deployment": {
+          "const": "ABSENT"
+        },
+        "signed_catalogue": {
+          "const": "ABSENT"
+        },
+        "user_interface": {
+          "const": "ABSENT"
+        },
+        "worker": {
+          "const": "ABSENT"
+        }
+      },
+      "required": [
+        "cache",
+        "catalogue_signing_key",
+        "catalogue_state",
+        "credential",
+        "database",
+        "disposition",
+        "durable_state",
+        "egress",
+        "endpoint",
+        "external_fetch",
+        "image",
+        "import_export",
+        "importer",
+        "process",
+        "queue",
+        "reissuance",
+        "runtime_resolver",
+        "selected_capability",
+        "service_deployment",
+        "signed_catalogue",
+        "user_interface",
+        "worker"
+      ],
+      "type": "object"
+    },
+    "message_id": {
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "type": "string"
+    },
+    "message_type": {
+      "const": "disabled_invocation"
+    },
+    "operation": {
+      "const": "VERIFY_NO_ROUTE"
+    },
+    "payload": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "privacy_context": {
+      "additionalProperties": false,
+      "properties": {
+        "classification": {
+          "const": "NONE"
+        },
+        "identifier_scope": {
+          "const": "RUN_LOCAL"
+        },
+        "telemetry": {
+          "const": "PROHIBITED"
+        }
+      },
+      "required": [
+        "classification",
+        "identifier_scope",
+        "telemetry"
+      ],
+      "type": "object"
+    },
+    "production_claim": {
+      "const": false
+    },
+    "protocol_version": {
+      "const": "synthetic-disabled-gate-v1"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    }
+  },
+  "required": [
+    "binding",
+    "contract_id",
+    "disabled_gate",
+    "message_id",
+    "message_type",
+    "operation",
+    "payload",
+    "privacy_context",
+    "production_claim",
+    "protocol_version",
+    "schema_version"
+  ],
+  "title": "CTR-031 catalogue_runtime_disabled wire contract",
+  "type": "object",
+  "x-bgow-accountable-component": "SVC-CATALOG",
+  "x-bgow-canonical-source": "docs/architecture/interfaces.md:180",
+  "x-bgow-execution-disposition": "DISABLED_GATE"
+}

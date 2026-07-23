@@ -1,0 +1,153 @@
+{
+  "$id": "urn:bgow:policy:compiled:rp-disclosure-policy:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "artifact_id": {
+      "const": "RP_DISCLOSURE_POLICY"
+    },
+    "authorization_semantics": {
+      "const": "SEPARATE_RUNTIME_USER_DECISION_NOT_LEGAL_CONSENT"
+    },
+    "canonical_input_set_digest": {
+      "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+    },
+    "compilation_state": {
+      "const": "DETERMINISTIC_G1_COMPILED"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "media_type": {
+      "const": "application/vnd.bg-open-wallet.rp-disclosure-policy.v1+jcs"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "relying_party_use_cases": {
+      "const": [
+        {
+          "access_certificate_binding": "EXACT_RP_SERVICE_INSTANCE_PURPOSE_AND_ATTRIBUTES",
+          "access_certificate_profile": "SYNTHETIC_WRP_ACCESS_P256",
+          "actor_id": "urn:bgow:synthetic:actor:egov-login",
+          "allowed_attributes": [
+            "family_name",
+            "given_name",
+            "personal_administrative_number"
+          ],
+          "alternative_access_uri": "https://assisted.egov-login.rp.bg-open-wallet.test",
+          "audience": "https://egov-login.rp.bg-open-wallet.test",
+          "channel": "ONLINE_OPENID4VP",
+          "controller_id": "urn:bgow:synthetic:controller:egov-login",
+          "controller_name_bg": "Синтетичен администратор на услугата за вход — тест",
+          "controller_name_en": "Synthetic controller for the login service — test",
+          "credential_format": "SD_JWT_VC",
+          "dpa_report_uri": "https://report.egov-login.rp.bg-open-wallet.test",
+          "endpoint": "https://egov-login.rp.bg-open-wallet.test/oid4vp/direct-post",
+          "identity_required": true,
+          "intended_use": "SYNTHETIC_EGOV_ACCOUNT_LOGIN",
+          "lawful_basis": "NOT_APPLICABLE_SYNTHETIC",
+          "lawful_basis_source": "SYNTHETIC_TEST_DECLARATION_NOT_LEGAL_APPROVAL",
+          "legal_name_bg": "Синтетична електронна услуга за вход — тест",
+          "legal_name_en": "Synthetic e-government login service — test",
+          "policy_version": "rp-syn-egov-login-policy-v1",
+          "purpose_bg": "Вход в изолирана синтетична електронна услуга",
+          "purpose_en": "Sign in to an isolated synthetic e-government service",
+          "raw_input_retention": "DELETE_AFTER_ONE_PARSE_MAX_15_MINUTES_NO_BACKUP",
+          "recipients": [
+            {
+              "id": "urn:bgow:synthetic:recipient:egov-login-service",
+              "name_bg": "Синтетична услуга за вход — тест",
+              "name_en": "Synthetic login service — test"
+            }
+          ],
+          "result_retention": "ONE_TIME_DELIVERY_DELETE_MAX_15_MINUTES_NO_BACKUP",
+          "rights_uri": "https://rights.egov-login.rp.bg-open-wallet.test",
+          "rp_id": "rp-syn-egov-login",
+          "service_id": "urn:bgow:synthetic:service:egov-login",
+          "service_instance_id": "rp-syn-egov-login-v1",
+          "status": "REGISTERED",
+          "support_uri": "https://support.egov-login.rp.bg-open-wallet.test",
+          "use_case_id": "RP-SYN-EGOV-LOGIN",
+          "validity": "RUN_START_TO_EARLIER_OF_30_DAYS_OR_ENVIRONMENT_TEARDOWN"
+        },
+        {
+          "access_certificate_binding": "EXACT_RP_SERVICE_INSTANCE_PURPOSE_AND_AGE_OVER_18",
+          "access_certificate_profile": "SYNTHETIC_WRP_ACCESS_P256",
+          "actor_id": "urn:bgow:synthetic:actor:age-check",
+          "age_at_least_years": 18,
+          "allowed_attributes": [
+            "age_over_18"
+          ],
+          "alternative_access_uri": "https://assisted.age-check.rp.bg-open-wallet.test",
+          "audience": "SYNTHETIC_READER_ACCESS_CERTIFICATE_RP_INSTANCE_BINDING",
+          "channel": "PROXIMITY_ISO_18013_5",
+          "controller_id": "urn:bgow:synthetic:controller:age-check",
+          "controller_name_bg": "Синтетичен администратор на проверката за възраст — тест",
+          "controller_name_en": "Synthetic controller for the proof-of-age check — test",
+          "credential_format": "SYNTHETIC_PROOF_OF_AGE_MDOC",
+          "derived_claim_only": true,
+          "dpa_report_uri": "https://report.age-check.rp.bg-open-wallet.test",
+          "endpoint": "NONE_PROXIMITY_ZERO_NETWORK",
+          "identity_required": false,
+          "intended_use": "SYNTHETIC_AGE_OVER_18_CHECK",
+          "lawful_basis": "NOT_APPLICABLE_SYNTHETIC",
+          "lawful_basis_source": "SYNTHETIC_TEST_DECLARATION_NOT_LEGAL_APPROVAL",
+          "legal_name_bg": "Синтетичен проверител на възраст — тест",
+          "legal_name_en": "Synthetic proof-of-age verifier — test",
+          "policy_version": "rp-syn-age-check-policy-v1",
+          "purpose_bg": "Проверка само дали лицето е навършило 18 години",
+          "purpose_en": "Verify only whether the person is at least 18 years old",
+          "raw_input_retention": "DELETE_AT_SESSION_END_MAX_15_MINUTES_NO_BACKUP",
+          "recipients": [
+            {
+              "id": "urn:bgow:synthetic:recipient:age-check-terminal",
+              "name_bg": "Синтетичен терминал за проверка на възраст — тест",
+              "name_en": "Synthetic proof-of-age terminal — test"
+            }
+          ],
+          "result_retention": "LOCAL_TYPED_BOOLEAN_DELETE_MAX_15_MINUTES_NO_BACKUP",
+          "rights_uri": "https://rights.age-check.rp.bg-open-wallet.test",
+          "risk_class": "LOW",
+          "rp_id": "rp-syn-age-check",
+          "service_id": "urn:bgow:synthetic:service:age-check",
+          "service_instance_id": "rp-syn-age-check-v1",
+          "status": "REGISTERED",
+          "support_uri": "https://support.age-check.rp.bg-open-wallet.test",
+          "use_case_id": "RP-SYN-AGE-CHECK",
+          "validity": "RUN_START_TO_EARLIER_OF_30_DAYS_OR_ENVIRONMENT_TEARDOWN"
+        }
+      ]
+    },
+    "runtime_resolution": {
+      "const": "PROHIBITED"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "use_case_order": {
+      "const": [
+        "RP-SYN-EGOV-LOGIN",
+        "RP-SYN-AGE-CHECK"
+      ]
+    }
+  },
+  "required": [
+    "artifact_id",
+    "authorization_semantics",
+    "canonical_input_set_digest",
+    "compilation_state",
+    "execution_overlay",
+    "media_type",
+    "profile_id",
+    "profile_sha256",
+    "relying_party_use_cases",
+    "runtime_resolution",
+    "schema_version",
+    "use_case_order"
+  ],
+  "type": "object"
+}

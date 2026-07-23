@@ -1,0 +1,341 @@
+{
+  "$id": "urn:bgow:policy:onboarding:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "accountable_component": {
+      "const": "PKG-POLICY"
+    },
+    "admission": {
+      "additionalProperties": false,
+      "properties": {
+        "compliance_claim": {
+          "const": "PROHIBITED"
+        },
+        "loa_high_claim": {
+          "const": "PROHIBITED"
+        },
+        "production_use": {
+          "const": "PROHIBITED"
+        },
+        "qualified_service_claim": {
+          "const": "PROHIBITED"
+        },
+        "real_data": {
+          "const": "PROHIBITED"
+        },
+        "runtime_simulator_fallback": {
+          "const": "PROHIBITED"
+        }
+      },
+      "required": [
+        "compliance_claim",
+        "loa_high_claim",
+        "production_use",
+        "qualified_service_claim",
+        "real_data",
+        "runtime_simulator_fallback"
+      ],
+      "type": "object"
+    },
+    "applicability_state": {
+      "enum": [
+        "ACTIVE",
+        "INACTIVE",
+        "NOT_APPLICABLE_SYNTHETIC",
+        "PENDING_PROMOTION_APPROVAL"
+      ]
+    },
+    "approval_state": {
+      "const": "APPROVED_PROJECT_PROFILE"
+    },
+    "bundle_media_type": {
+      "const": "application/vnd.bg-open-wallet.policy-bundle.v1+jcs"
+    },
+    "canonical_input_set_digest": {
+      "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+    },
+    "catalogue_resolution": {
+      "const": "LOCAL_RELEASE_MANIFEST_ONLY_NO_FETCH"
+    },
+    "credential_configuration_profiles": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "configuration_profile_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "format": {
+            "enum": [
+              "ISO_18013_5_MDOC",
+              "SD_JWT_VC"
+            ]
+          },
+          "status_namespace": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "trust_domain_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type_identifier": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "wire_credential_configuration_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "configuration_profile_id",
+          "format",
+          "status_namespace",
+          "trust_domain_id",
+          "type_identifier",
+          "wire_credential_configuration_id"
+        ],
+        "type": "object"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "model_manifest": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "applicability_state": {
+            "enum": [
+              "ACTIVE",
+              "INACTIVE",
+              "NOT_APPLICABLE_SYNTHETIC",
+              "PENDING_PROMOTION_APPROVAL"
+            ]
+          },
+          "media_type": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "model_id": {
+            "pattern": "^[A-Z][A-Z0-9_]+$",
+            "type": "string"
+          },
+          "path": {
+            "pattern": "^packages/policy-model/(?:.+\\.json|runtime/policy_compatibility\\.py)$",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "applicability_state",
+          "media_type",
+          "model_id",
+          "path",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "minItems": 14,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "model_manifest_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "offline_policy": {
+      "additionalProperties": false,
+      "properties": {
+        "elevated_max_age_hours": {
+          "const": 1
+        },
+        "high_risk_offline": {
+          "const": "PROHIBITED"
+        },
+        "low_max_age_hours": {
+          "const": 24
+        },
+        "network_calls_during_presentation": {
+          "const": 0
+        },
+        "stale_or_unknown": {
+          "const": "REJECT"
+        },
+        "time_source": {
+          "const": "SYNTHETIC_SIGNED_TIME_ANCHOR"
+        },
+        "trusted_time_max_skew_minutes": {
+          "const": 5
+        }
+      },
+      "required": [
+        "elevated_max_age_hours",
+        "high_risk_offline",
+        "low_max_age_hours",
+        "network_calls_during_presentation",
+        "stale_or_unknown",
+        "time_source",
+        "trusted_time_max_skew_minutes"
+      ],
+      "type": "object"
+    },
+    "policy_release_version": {
+      "const": "1.0.0"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "relying_party_policies": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "age_at_least_years": {
+            "const": 18
+          },
+          "allowed_attributes": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "channel": {
+            "enum": [
+              "ONLINE_OPENID4VP",
+              "PROXIMITY_ISO_18013_5"
+            ]
+          },
+          "credential_format": {
+            "enum": [
+              "SD_JWT_VC",
+              "SYNTHETIC_PROOF_OF_AGE_MDOC"
+            ]
+          },
+          "derived_claim_only": {
+            "const": true
+          },
+          "identity_required": {
+            "type": "boolean"
+          },
+          "intended_use": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "lawful_basis": {
+            "const": "NOT_APPLICABLE_SYNTHETIC"
+          },
+          "policy_version": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "raw_input_retention": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "result_retention": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "use_case_id": {
+            "enum": [
+              "RP-SYN-EGOV-LOGIN",
+              "RP-SYN-AGE-CHECK"
+            ]
+          }
+        },
+        "required": [
+          "allowed_attributes",
+          "channel",
+          "credential_format",
+          "identity_required",
+          "intended_use",
+          "lawful_basis",
+          "policy_version",
+          "raw_input_retention",
+          "result_retention",
+          "use_case_id"
+        ],
+        "type": "object"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "validation_policy": {
+      "additionalProperties": false,
+      "properties": {
+        "caller_controlled_url_fetch": {
+          "const": "PROHIBITED"
+        },
+        "qualified_profiles": {
+          "const": "UNSUPPORTED"
+        },
+        "results": {
+          "const": [
+            "VALID",
+            "INVALID",
+            "INDETERMINATE",
+            "UNSUPPORTED"
+          ]
+        },
+        "supported": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "caller_controlled_url_fetch",
+        "qualified_profiles",
+        "results",
+        "supported"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "accountable_component",
+    "admission",
+    "applicability_state",
+    "approval_state",
+    "bundle_media_type",
+    "canonical_input_set_digest",
+    "catalogue_resolution",
+    "credential_configuration_profiles",
+    "execution_overlay",
+    "model_manifest",
+    "model_manifest_digest",
+    "offline_policy",
+    "policy_release_version",
+    "profile_id",
+    "profile_sha256",
+    "relying_party_policies",
+    "schema_version",
+    "validation_policy"
+  ],
+  "type": "object"
+}

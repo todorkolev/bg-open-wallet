@@ -1,0 +1,478 @@
+{
+  "$id": "urn:bgow:readiness:contract-readiness:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_input_set_digest": {
+      "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+    },
+    "canonical_input_set_version": {
+      "const": "bgow-canonical-input-set-v1"
+    },
+    "contracts": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "type": "boolean"
+              },
+              "artifact_media_type": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "artifact_schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "artifact_schema_uri": {
+                "pattern": "^repo:",
+                "type": "string"
+              },
+              "artifact_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "artifact_uri": {
+                "pattern": "^repo:",
+                "type": "string"
+              },
+              "canonical_contract_row_digest_algorithm": {
+                "const": "SHA256_UTF8_EXACT_MARKDOWN_TABLE_ROW_WITHOUT_LINE_TERMINATOR"
+              },
+              "canonical_contract_row_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "canonical_input_set_digest": {
+                "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+              },
+              "compatibility_baseline": {
+                "const": "NONE_INITIAL_VERSION"
+              },
+              "compatibility_evidence_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "compatibility_evidence_uri": {
+                "pattern": "^repo:packages/(contracts|policy-model)/.+/compatibility\\.json$",
+                "type": "string"
+              },
+              "compatibility_result": {
+                "const": "PASS_INITIAL_MAJOR"
+              },
+              "contract_id": {
+                "enum": [
+                  "CTR-001",
+                  "CTR-002",
+                  "CTR-003",
+                  "CTR-004",
+                  "CTR-005",
+                  "CTR-006",
+                  "CTR-007",
+                  "CTR-008",
+                  "CTR-009",
+                  "CTR-010",
+                  "CTR-011",
+                  "CTR-012",
+                  "CTR-013",
+                  "CTR-014",
+                  "CTR-015",
+                  "CTR-016",
+                  "CTR-017",
+                  "CTR-018",
+                  "CTR-019",
+                  "CTR-021",
+                  "CTR-022",
+                  "CTR-023",
+                  "CTR-024",
+                  "CTR-025",
+                  "CTR-026",
+                  "CTR-027",
+                  "CTR-028",
+                  "CTR-029",
+                  "CTR-030",
+                  "CTR-031",
+                  "CTR-032",
+                  "CTR-033",
+                  "CTR-034",
+                  "CTR-035",
+                  "CTR-036",
+                  "CTR-037",
+                  "CTR-038",
+                  "CTR-039",
+                  "CTR-040",
+                  "CTR-041",
+                  "CTR-042",
+                  "CTR-043",
+                  "CTR-044"
+                ]
+              },
+              "execution_disposition": {
+                "enum": [
+                  "DISABLED_GATE",
+                  "READY"
+                ]
+              },
+              "execution_profile": {
+                "const": "onboarding-synthetic-v1"
+              },
+              "execution_profile_sha256": {
+                "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+              },
+              "owning_component": {
+                "pattern": "^(APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$",
+                "type": "string"
+              },
+              "portable_test_evidence": {
+                "additionalProperties": false,
+                "properties": {
+                  "candidate_outcome": {
+                    "const": "PASS"
+                  },
+                  "immutable_fixture_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "immutable_report_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "immutable_result_row_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "immutable_vector_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "media_type": {
+                    "const": "application/vnd.bg-open-wallet.contract-test-result.v1+jcs"
+                  },
+                  "selector": {
+                    "pattern": "^contract/CTR-[0-9]{3}/",
+                    "type": "string"
+                  },
+                  "uri": {
+                    "pattern": "^repo:packages/testkit/onboarding/reference-traces/contract-readiness-candidate-results-v1.json#CTR-[0-9]{3}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "candidate_outcome",
+                  "immutable_fixture_sha256",
+                  "immutable_report_sha256",
+                  "immutable_result_row_sha256",
+                  "immutable_vector_sha256",
+                  "media_type",
+                  "selector",
+                  "uri"
+                ],
+                "type": "object"
+              },
+              "required_reviewer_role": {
+                "const": "INDEPENDENT_TECHNICAL_REVIEWER"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "artifact_media_type",
+              "artifact_schema_sha256",
+              "artifact_schema_uri",
+              "artifact_sha256",
+              "artifact_uri",
+              "canonical_contract_row_digest_algorithm",
+              "canonical_contract_row_sha256",
+              "canonical_input_set_digest",
+              "compatibility_baseline",
+              "compatibility_evidence_sha256",
+              "compatibility_evidence_uri",
+              "compatibility_result",
+              "contract_id",
+              "execution_disposition",
+              "execution_profile",
+              "execution_profile_sha256",
+              "owning_component",
+              "portable_test_evidence",
+              "required_reviewer_role",
+              "schema_version"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "artifact_media_type": {
+                "const": "application/vnd.bg-open-wallet.implementation-control-plan.v1+jcs"
+              },
+              "artifact_schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "artifact_schema_uri": {
+                "const": "repo:packages/contracts/evidence/implementation-control-plan/v1/schema.json"
+              },
+              "artifact_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "artifact_uri": {
+                "const": "repo:packages/testkit/control-plans/synthetic-e2e-v1.json"
+              },
+              "canonical_contract_row_digest_algorithm": {
+                "const": "SHA256_UTF8_EXACT_MARKDOWN_TABLE_ROW_WITHOUT_LINE_TERMINATOR"
+              },
+              "canonical_contract_row_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "canonical_input_set_digest": {
+                "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+              },
+              "compatibility_baseline": {
+                "const": "NONE_INITIAL_VERSION"
+              },
+              "compatibility_evidence_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "compatibility_evidence_uri": {
+                "pattern": "^repo:packages/(contracts|policy-model)/.+/compatibility\\.json$",
+                "type": "string"
+              },
+              "compatibility_result": {
+                "const": "PASS_INITIAL_MAJOR"
+              },
+              "contract_id": {
+                "const": "CTR-020"
+              },
+              "execution_disposition": {
+                "const": "READY"
+              },
+              "execution_profile": {
+                "const": "onboarding-synthetic-v1"
+              },
+              "execution_profile_sha256": {
+                "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+              },
+              "owning_component": {
+                "pattern": "^(APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$",
+                "type": "string"
+              },
+              "portable_test_evidence": {
+                "additionalProperties": false,
+                "properties": {
+                  "definition_self_test_evidence_class": {
+                    "const": "ORACLE_DEFINITION_SELF_TEST"
+                  },
+                  "immutable_fixture_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "immutable_report_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "immutable_result_row_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "immutable_vector_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "implementation_evidence_count": {
+                    "const": 0
+                  },
+                  "implementation_execution_count": {
+                    "const": 0
+                  },
+                  "implementation_state": {
+                    "const": "NOT_EXECUTED_G1"
+                  },
+                  "media_type": {
+                    "const": "application/vnd.bg-open-wallet.control-plan-readiness-result.v1+jcs"
+                  },
+                  "outcome_scope": {
+                    "const": "CTR020_PLAN_AND_EXECUTOR_READINESS"
+                  },
+                  "selector": {
+                    "const": "contract/CTR-020/validated-control-plan-definitions"
+                  },
+                  "uri": {
+                    "const": "repo:packages/testkit/onboarding/reference-traces/contract-readiness-candidate-results-v1.json#CTR-020"
+                  },
+                  "validated_plan_row_count": {
+                    "const": 146
+                  }
+                },
+                "required": [
+                  "definition_self_test_evidence_class",
+                  "implementation_evidence_count",
+                  "implementation_execution_count",
+                  "implementation_state",
+                  "immutable_fixture_sha256",
+                  "immutable_report_sha256",
+                  "immutable_result_row_sha256",
+                  "immutable_vector_sha256",
+                  "media_type",
+                  "outcome_scope",
+                  "selector",
+                  "uri",
+                  "validated_plan_row_count"
+                ],
+                "type": "object"
+              },
+              "required_reviewer_role": {
+                "const": "INDEPENDENT_TECHNICAL_REVIEWER"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "artifact_media_type",
+              "artifact_schema_sha256",
+              "artifact_schema_uri",
+              "artifact_sha256",
+              "artifact_uri",
+              "canonical_contract_row_digest_algorithm",
+              "canonical_contract_row_sha256",
+              "canonical_input_set_digest",
+              "compatibility_baseline",
+              "compatibility_evidence_sha256",
+              "compatibility_evidence_uri",
+              "compatibility_result",
+              "contract_id",
+              "execution_disposition",
+              "execution_profile",
+              "execution_profile_sha256",
+              "owning_component",
+              "portable_test_evidence",
+              "required_reviewer_role",
+              "schema_version"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "maxItems": 44,
+      "minItems": 44,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "external_standard_dispositions": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_checksum": {
+            "pattern": "^(PENDING|sha256:[0-9a-f]{64})$",
+            "type": "string"
+          },
+          "controlled_artifact_status": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "designation": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "impacted_contract_ids": {
+            "items": {
+              "pattern": "^CTR-[0-9]{3}$",
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "implementation_disposition": {
+            "enum": [
+              "LOCKED_PROJECT_PROFILE",
+              "SPEC_FROZEN",
+              "DISABLED_GATE"
+            ]
+          },
+          "profile_sha256": {
+            "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+          },
+          "promotion_disposition": {
+            "enum": [
+              "READY",
+              "PROMOTION_BLOCKED",
+              "NOT_APPLICABLE"
+            ]
+          },
+          "reason": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "required_evidence": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "required_reviewer_role": {
+            "const": "INDEPENDENT_TECHNICAL_REVIEWER"
+          },
+          "standard_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_checksum",
+          "controlled_artifact_status",
+          "designation",
+          "impacted_contract_ids",
+          "implementation_disposition",
+          "profile_sha256",
+          "promotion_disposition",
+          "reason",
+          "required_evidence",
+          "required_reviewer_role",
+          "standard_id"
+        ],
+        "type": "object"
+      },
+      "maxItems": 16,
+      "minItems": 16,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_base_commit": {
+      "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+    }
+  },
+  "required": [
+    "canonical_input_set_digest",
+    "canonical_input_set_version",
+    "contracts",
+    "execution_overlay",
+    "external_standard_dispositions",
+    "profile_id",
+    "profile_sha256",
+    "schema_version",
+    "source_base_commit"
+  ],
+  "type": "object"
+}

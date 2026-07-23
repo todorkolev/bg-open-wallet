@@ -1,0 +1,66 @@
+{
+  "asyncapi": "3.0.0",
+  "channels": {},
+  "components": {
+    "messages": {
+      "PrivacyMinimisedEvent": {
+        "contentType": "application/json",
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "artifact_hash": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "classification": {
+              "enum": [
+                "D0",
+                "D1",
+                "D2"
+              ]
+            },
+            "event_id": {
+              "minLength": 16,
+              "type": "string"
+            },
+            "event_type": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "occurred_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "producer": {
+              "pattern": "^(APP|SVC|ADP|PKG|OPS)-",
+              "type": "string"
+            },
+            "retention_class": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "schema_version": {
+              "const": "1.0.0"
+            }
+          },
+          "required": [
+            "artifact_hash",
+            "classification",
+            "event_id",
+            "event_type",
+            "occurred_at",
+            "producer",
+            "retention_class",
+            "schema_version"
+          ],
+          "type": "object"
+        }
+      }
+    }
+  },
+  "info": {
+    "description": "Reusable AsyncAPI message component only; identity-adjacent event channels are absent.",
+    "title": "BGOW privacy-minimised event components",
+    "version": "1.0.0"
+  }
+}

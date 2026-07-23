@@ -1,0 +1,116 @@
+{
+  "$id": "urn:bgow:active-local-profile-reference-regression:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "cases": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "case_id": {
+            "pattern": "^ALPM-NEG-[0-9]{3}$",
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "ARTIFACTS",
+              "BRANDING",
+              "CANONICAL_JSON",
+              "CATALOGUE_BINDING",
+              "CATALOGUE_KEY_AUTHORIZATION",
+              "CATALOGUE_RUNTIME",
+              "COMPILED_RESOURCE",
+              "CREDENTIALS",
+              "DEPENDENCY_CYCLE",
+              "RAW_DIGEST",
+              "REFERENCE_FIXTURE",
+              "RELEASE_ADMISSION",
+              "RELYING_PARTIES",
+              "RESOURCE_PATHS",
+              "STRUCTURE",
+              "SVG_SAFETY"
+            ]
+          },
+          "expected_error": {
+            "pattern": "^[A-Z0-9_]+$",
+            "type": "string"
+          },
+          "mutation": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "observed_error": {
+            "pattern": "^[A-Z0-9_]+$",
+            "type": "string"
+          },
+          "result": {
+            "const": "PASS"
+          },
+          "validator": {
+            "enum": [
+              "CATALOGUE_KEY_OPERATION",
+              "CATALOGUE_PROVENANCE",
+              "DEPENDENCY_GRAPH",
+              "MANIFEST",
+              "RESOURCE_SET"
+            ]
+          }
+        },
+        "required": [
+          "case_id",
+          "category",
+          "expected_error",
+          "mutation",
+          "observed_error",
+          "result",
+          "validator"
+        ],
+        "type": "object"
+      },
+      "maxItems": 35,
+      "minItems": 35,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "fixture_scope": {
+      "const": "G1_REFERENCE_ONLY"
+    },
+    "production_admission": {
+      "const": "REJECT"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "runtime_release_execution_state": {
+      "const": "NOT_EXECUTED_G1"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "self_test_state": {
+      "const": "EXECUTED_DEFINITION_SELF_TEST"
+    },
+    "test_scope": {
+      "const": "ALPM_15_PHYSICAL_RESOURCE_BYTE_CLOSURE_AND_RELEASE_ADMISSION"
+    }
+  },
+  "required": [
+    "cases",
+    "execution_overlay",
+    "fixture_scope",
+    "production_admission",
+    "profile_id",
+    "profile_sha256",
+    "runtime_release_execution_state",
+    "schema_version",
+    "self_test_state",
+    "test_scope"
+  ],
+  "type": "object"
+}

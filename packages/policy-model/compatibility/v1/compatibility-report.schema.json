@@ -1,0 +1,148 @@
+{
+  "$id": "urn:bgow:policy:compatibility-report:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "baseline": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "NONE_INITIAL_VERSION"
+        },
+        "manifest_sha256": {
+          "type": "null"
+        },
+        "version": {
+          "type": "null"
+        }
+      },
+      "required": [
+        "kind",
+        "manifest_sha256",
+        "version"
+      ],
+      "type": "object"
+    },
+    "candidate": {
+      "additionalProperties": false,
+      "properties": {
+        "manifest_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "manifest_sha256",
+        "version"
+      ],
+      "type": "object"
+    },
+    "canonical_input_set_digest": {
+      "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+    },
+    "changed_fields": {
+      "const": []
+    },
+    "classification": {
+      "const": "INITIAL_MAJOR"
+    },
+    "mapping_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "migration_available": {
+      "const": false
+    },
+    "migration_required": {
+      "const": false
+    },
+    "migration_round_trip": {
+      "const": "PASS_IDENTITY_HELPER_EXACT_BYTES"
+    },
+    "non_release_fixture_result": {
+      "const": {
+        "classification": "EXPLICIT_MIGRATION_REQUIRED",
+        "fixture_id": "FUTURE_BREAKING_MAJOR_CLASSIFICATION_ONLY",
+        "release_scope": "NON_RELEASE",
+        "result": "PASS_NON_RELEASE_CLASSIFICATION_FIXTURE"
+      }
+    },
+    "operation_results": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "manifest_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "operation": {
+            "enum": [
+              "VALIDATE_MANIFEST",
+              "CLASSIFY",
+              "VERIFY_IDENTITY",
+              "MIGRATE",
+              "VERIFY_ROUND_TRIP"
+            ]
+          },
+          "result": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "manifest_sha256",
+          "operation",
+          "result"
+        ],
+        "type": "object"
+      },
+      "maxItems": 5,
+      "minItems": 5,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "result": {
+      "const": "PASS_INITIAL_MAJOR"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "semantic_invariants": {
+      "const": [
+        "FUTURE_ALGORITHM_FIXTURE_NON_RELEASE",
+        "IDENTITY_HELPER_EXACT_BYTES",
+        "NO_CROSS_VERSION_MIGRATION_CLAIM",
+        "NO_MIXED_VERSION",
+        "NO_SOURCE_BASELINE"
+      ]
+    }
+  },
+  "required": [
+    "baseline",
+    "candidate",
+    "canonical_input_set_digest",
+    "changed_fields",
+    "classification",
+    "mapping_sha256",
+    "migration_available",
+    "migration_required",
+    "migration_round_trip",
+    "non_release_fixture_result",
+    "operation_results",
+    "profile_id",
+    "profile_sha256",
+    "result",
+    "schema_version",
+    "semantic_invariants"
+  ],
+  "type": "object"
+}

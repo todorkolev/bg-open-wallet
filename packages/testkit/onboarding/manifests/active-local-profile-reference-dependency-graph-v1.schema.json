@@ -1,0 +1,180 @@
+{
+  "$id": "urn:bgow:active-local-profile-reference-dependency-graph:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "edges": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "consumer": {
+            "enum": [
+              "ACTIVE_CONTRACT_SCHEMA_SET",
+              "ALL_15_RESOURCE_BYTES",
+              "ARTIFACT_SET",
+              "BUNDLED_BRANDING_ASSET",
+              "CANONICAL_INPUT_SET",
+              "CANONICAL_PROFILE",
+              "CATALOGUE_PROVENANCE_DESCRIPTOR",
+              "COMPILED_STATIC_POLICY_5",
+              "CONTRACT_SCHEMAS",
+              "EMBEDDED_RELEASE_ARTIFACTS",
+              "FINAL_15_RESOURCES",
+              "FINAL_ALPM",
+              "FINAL_DYNAMIC_RESOURCES_7",
+              "G1_REFERENCE_ALPM",
+              "G1_REFERENCE_RESOURCE_SET",
+              "POLICY_MODELS",
+              "REFERENCE_FIXTURES_7",
+              "RELEASE_SIGNED_MANIFEST",
+              "RUN_RELEASE_INPUTS",
+              "SOURCE_LITERAL",
+              "TRANSPARENCY",
+              "VERSIONED_POLICY_BUNDLE"
+            ]
+          },
+          "producer": {
+            "enum": [
+              "ACTIVE_CONTRACT_SCHEMA_SET",
+              "ALL_15_RESOURCE_BYTES",
+              "ARTIFACT_SET",
+              "BUNDLED_BRANDING_ASSET",
+              "CANONICAL_INPUT_SET",
+              "CANONICAL_PROFILE",
+              "CATALOGUE_PROVENANCE_DESCRIPTOR",
+              "COMPILED_STATIC_POLICY_5",
+              "CONTRACT_SCHEMAS",
+              "EMBEDDED_RELEASE_ARTIFACTS",
+              "FINAL_15_RESOURCES",
+              "FINAL_ALPM",
+              "FINAL_DYNAMIC_RESOURCES_7",
+              "G1_REFERENCE_ALPM",
+              "G1_REFERENCE_RESOURCE_SET",
+              "POLICY_MODELS",
+              "REFERENCE_FIXTURES_7",
+              "RELEASE_SIGNED_MANIFEST",
+              "RUN_RELEASE_INPUTS",
+              "SOURCE_LITERAL",
+              "TRANSPARENCY",
+              "VERSIONED_POLICY_BUNDLE"
+            ]
+          },
+          "relation": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "consumer",
+          "producer",
+          "relation"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "graph_state": {
+      "const": "EXECUTABLE_ACYCLIC_REFERENCE_AND_RELEASE_PLAN"
+    },
+    "nodes": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "node_id": {
+            "enum": [
+              "ACTIVE_CONTRACT_SCHEMA_SET",
+              "ALL_15_RESOURCE_BYTES",
+              "ARTIFACT_SET",
+              "BUNDLED_BRANDING_ASSET",
+              "CANONICAL_INPUT_SET",
+              "CANONICAL_PROFILE",
+              "CATALOGUE_PROVENANCE_DESCRIPTOR",
+              "COMPILED_STATIC_POLICY_5",
+              "CONTRACT_SCHEMAS",
+              "EMBEDDED_RELEASE_ARTIFACTS",
+              "FINAL_15_RESOURCES",
+              "FINAL_ALPM",
+              "FINAL_DYNAMIC_RESOURCES_7",
+              "G1_REFERENCE_ALPM",
+              "G1_REFERENCE_RESOURCE_SET",
+              "POLICY_MODELS",
+              "REFERENCE_FIXTURES_7",
+              "RELEASE_SIGNED_MANIFEST",
+              "RUN_RELEASE_INPUTS",
+              "SOURCE_LITERAL",
+              "TRANSPARENCY",
+              "VERSIONED_POLICY_BUNDLE"
+            ]
+          },
+          "phase": {
+            "enum": [
+              "G1",
+              "RELEASE"
+            ]
+          }
+        },
+        "required": [
+          "node_id",
+          "phase"
+        ],
+        "type": "object"
+      },
+      "maxItems": 22,
+      "minItems": 22,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "normative_non_byte_constraints": {
+      "const": [
+        {
+          "byte_dependency": false,
+          "constraint_id": "CATALOGUE_RELEASE_ALPM_DIGEST_BINDING",
+          "descriptor_node": "CATALOGUE_PROVENANCE_DESCRIPTOR",
+          "target_field": "RELEASE_SIGNED_MANIFEST.active_local_profile_manifest_digest"
+        }
+      ]
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "prohibited_reverse_edges": {
+      "const": [
+        {
+          "consumer": "CATALOGUE_PROVENANCE_DESCRIPTOR",
+          "producer": "FINAL_ALPM"
+        },
+        {
+          "consumer": "CATALOGUE_PROVENANCE_DESCRIPTOR",
+          "producer": "G1_REFERENCE_ALPM"
+        },
+        {
+          "consumer": "CATALOGUE_PROVENANCE_DESCRIPTOR",
+          "producer": "RELEASE_SIGNED_MANIFEST"
+        },
+        {
+          "consumer": "CATALOGUE_PROVENANCE_DESCRIPTOR",
+          "producer": "VERSIONED_POLICY_BUNDLE"
+        }
+      ]
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    }
+  },
+  "required": [
+    "edges",
+    "execution_overlay",
+    "graph_state",
+    "nodes",
+    "normative_non_byte_constraints",
+    "profile_id",
+    "prohibited_reverse_edges",
+    "schema_version"
+  ],
+  "type": "object"
+}

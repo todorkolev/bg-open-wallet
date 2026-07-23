@@ -1,0 +1,137 @@
+{
+  "$id": "urn:bgow:policy:data-rights:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "backup_restore_reconciliation": {
+      "const": "REQUIRED_FOR_DELETION_OPTIONAL_CONTACT_REMOVAL_AND_ACCOUNT_CLOSURE"
+    },
+    "completion_rule": {
+      "const": "ACTION_SPECIFIC_ALL_SELECTED_SURFACES_COPY_HOLDERS_AND_APPLICABLE_DELETION_EVIDENCE"
+    },
+    "completion_surfaces": {
+      "const": [
+        "ACTIVE_STORE",
+        "PROJECTION",
+        "INDEX",
+        "CACHE",
+        "EXPORT",
+        "QUEUE",
+        "DLQ",
+        "PROCESSOR",
+        "BACKUP",
+        "DELETION_MARKER",
+        "RESTORE_RECONCILIATION"
+      ]
+    },
+    "controller_scope": {
+      "const": "EXACTLY_ONE_ACCOUNTABLE_CONTROLLER"
+    },
+    "disposition_states": {
+      "const": [
+        "INTAKE_ACCEPTED",
+        "VERIFICATION_REQUIRED",
+        "VERIFIED_FOR_ACTION",
+        "SCOPED",
+        "ACTIVE_STORES_APPLIED",
+        "PROCESSORS_PENDING",
+        "BACKUP_ERASURE_PENDING",
+        "COMPLETED",
+        "VERIFICATION_FAILED",
+        "REJECTED",
+        "PARTIAL",
+        "RETAINED_WITH_BASIS_AND_EXPIRY"
+      ]
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "global_subject_graph": {
+      "const": "PROHIBITED"
+    },
+    "legal_right_applicability": {
+      "const": "NOT_APPLICABLE_SYNTHETIC"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "receipt_payload": {
+      "const": "PROHIBITED"
+    },
+    "request_intake_requires_account": {
+      "const": false
+    },
+    "restore_before_serve": {
+      "const": "REQUIRED_ONLY_FOR_DELETION_FAMILY_ACTIONS"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "stable_reason_codes": {
+      "const": [
+        "RIGHTS_ACCOUNT_REQUIRED_AT_INTAKE",
+        "RIGHTS_BACKUP_CONDITION_MISSING",
+        "RIGHTS_CROSS_CONTROLLER_GRAPH_PROHIBITED",
+        "RIGHTS_FALSE_COMPLETION",
+        "RIGHTS_HANDOFF_FINAL",
+        "RIGHTS_HANDOFF_NOT_COMPLETION",
+        "RIGHTS_HANDOFF_RETRYABLE",
+        "RIGHTS_PARTIAL_SCOPE_REMAINS",
+        "RIGHTS_PROCESSOR_RECEIPT_MISSING",
+        "RIGHTS_RECEIPT_PAYLOAD_PROHIBITED",
+        "RIGHTS_RESTORE_RECONCILIATION_FAILED",
+        "RIGHTS_RETAINED_EXPIRY_MISSING",
+        "RIGHTS_RETAINED_REASON_MISSING",
+        "RIGHTS_RETENTION_REQUIREMENT_ACTIVE",
+        "RIGHTS_SCOPE_REJECTED",
+        "RIGHTS_STABLE_IDENTITY_CREATED_FOR_REQUEST",
+        "RIGHTS_STORE_RECEIPT_MISSING",
+        "RIGHTS_UNKNOWN_CONTROLLER_SCOPE",
+        "RIGHTS_VERIFICATION_FAILED"
+      ]
+    },
+    "transition_rules": {
+      "const": [
+        "ACTIVE_STORES_APPLIED->PARTIAL",
+        "ACTIVE_STORES_APPLIED->PROCESSORS_PENDING",
+        "ACTIVE_STORES_APPLIED->RETAINED_WITH_BASIS_AND_EXPIRY",
+        "BACKUP_ERASURE_PENDING->COMPLETED",
+        "BACKUP_ERASURE_PENDING->PARTIAL",
+        "BACKUP_ERASURE_PENDING->RETAINED_WITH_BASIS_AND_EXPIRY",
+        "INTAKE_ACCEPTED->REJECTED",
+        "INTAKE_ACCEPTED->VERIFICATION_REQUIRED",
+        "INTAKE_ACCEPTED->VERIFIED_FOR_ACTION",
+        "PROCESSORS_PENDING->BACKUP_ERASURE_PENDING",
+        "PROCESSORS_PENDING->COMPLETED",
+        "PROCESSORS_PENDING->PARTIAL",
+        "PROCESSORS_PENDING->RETAINED_WITH_BASIS_AND_EXPIRY",
+        "SCOPED->ACTIVE_STORES_APPLIED",
+        "SCOPED->PARTIAL",
+        "SCOPED->RETAINED_WITH_BASIS_AND_EXPIRY",
+        "VERIFICATION_REQUIRED->REJECTED",
+        "VERIFICATION_REQUIRED->VERIFICATION_FAILED",
+        "VERIFICATION_REQUIRED->VERIFIED_FOR_ACTION",
+        "VERIFIED_FOR_ACTION->REJECTED",
+        "VERIFIED_FOR_ACTION->SCOPED"
+      ]
+    }
+  },
+  "required": [
+    "backup_restore_reconciliation",
+    "completion_rule",
+    "completion_surfaces",
+    "controller_scope",
+    "disposition_states",
+    "execution_overlay",
+    "global_subject_graph",
+    "legal_right_applicability",
+    "profile_id",
+    "receipt_payload",
+    "request_intake_requires_account",
+    "restore_before_serve",
+    "schema_version",
+    "stable_reason_codes",
+    "transition_rules"
+  ],
+  "type": "object"
+}

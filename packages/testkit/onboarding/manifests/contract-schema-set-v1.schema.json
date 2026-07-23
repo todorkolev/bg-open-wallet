@@ -1,0 +1,1133 @@
+{
+  "$id": "urn:bgow:manifest:contract-schema-set:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "contracts": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-001"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-002"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-003"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-004"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-005"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-006"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": false
+              },
+              "contract_id": {
+                "const": "CTR-007"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-008"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-009"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-010"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-011"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": false
+              },
+              "contract_id": {
+                "const": "CTR-012"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-013"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-014"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-015"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-016"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-017"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-018"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-019"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-020"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-021"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-022"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-023"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-024"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": false
+              },
+              "contract_id": {
+                "const": "CTR-025"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-026"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-027"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-028"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-029"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": false
+              },
+              "contract_id": {
+                "const": "CTR-030"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": false
+              },
+              "contract_id": {
+                "const": "CTR-031"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": false
+              },
+              "contract_id": {
+                "const": "CTR-032"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": false
+              },
+              "contract_id": {
+                "const": "CTR-033"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-034"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-035"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-036"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-037"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-038"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": false
+              },
+              "contract_id": {
+                "const": "CTR-039"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": false
+              },
+              "contract_id": {
+                "const": "CTR-040"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": false
+              },
+              "contract_id": {
+                "const": "CTR-041"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-042"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-043"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "contract_id": {
+                "const": "CTR-044"
+              },
+              "schema_media_type": {
+                "const": "application/schema+json"
+              },
+              "schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "contract_id",
+              "schema_media_type",
+              "schema_sha256"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "maxItems": 44,
+      "minItems": 44,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    }
+  },
+  "required": [
+    "contracts",
+    "execution_overlay",
+    "profile_id",
+    "schema_version"
+  ],
+  "type": "object"
+}

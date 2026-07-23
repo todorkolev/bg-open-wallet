@@ -1,0 +1,2575 @@
+{
+  "$id": "urn:bgow:policy:rights:shared:restore-reconciliation:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "ADP-IDPROOF"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "ADP-INCIDENT-NOTIF"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "ADP-REG"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "ADP-RP-ACCESS-CA"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "ADP-SUPPORT"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "APP-AND"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "APP-IOS"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "APP-VERIFIER"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "OPS-EVIDENCE"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "OPS-IAM"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "OPS-KEYS"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "OPS-OBS"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "PKG-TESTKIT"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-ATTEST"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-INCIDENT"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-PID"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-RPREG"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-STATUS"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-TLOG"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-TRUST"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-VERIFIER"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "backup_generation_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-WP"
+        },
+        "deletion_markers_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "isolated_reconciliation": {
+          "const": true
+        },
+        "key_and_revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_application_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reconciliation_result": {
+          "enum": [
+            "RECONCILED_BEFORE_SERVE",
+            "FAILED_CLOSED",
+            "NOT_APPLICABLE"
+          ]
+        },
+        "replica_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "serve_gate": {
+          "enum": [
+            "OPEN_AFTER_RECONCILIATION",
+            "BLOCKED_FAIL_CLOSED"
+          ]
+        },
+        "tombstone_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_generation_digest",
+        "binding",
+        "controller_id",
+        "deletion_markers_digest",
+        "isolated_reconciliation",
+        "key_and_revocation_state_digest",
+        "marker_application_digest",
+        "production_or_legal_approval_claim",
+        "reconciliation_result",
+        "replica_state_digest",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "serve_gate",
+        "tombstone_state_digest"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "backup_generation_digest": {},
+    "binding": {},
+    "controller_id": {},
+    "deletion_markers_digest": {},
+    "isolated_reconciliation": {},
+    "key_and_revocation_state_digest": {},
+    "marker_application_digest": {},
+    "production_or_legal_approval_claim": {},
+    "reconciliation_result": {},
+    "replica_state_digest": {},
+    "request_digest": {},
+    "requested_action": {},
+    "schema_version": {},
+    "serve_gate": {},
+    "tombstone_state_digest": {}
+  },
+  "required": [
+    "backup_generation_digest",
+    "binding",
+    "controller_id",
+    "deletion_markers_digest",
+    "isolated_reconciliation",
+    "key_and_revocation_state_digest",
+    "marker_application_digest",
+    "production_or_legal_approval_claim",
+    "reconciliation_result",
+    "replica_state_digest",
+    "request_digest",
+    "requested_action",
+    "schema_version",
+    "serve_gate",
+    "tombstone_state_digest"
+  ],
+  "title": "BGOW shared controller-dispatched restore-reconciliation",
+  "type": "object",
+  "x-bgow-controller-dispatch": [
+    "ADP-IDPROOF",
+    "ADP-INCIDENT-NOTIF",
+    "ADP-REG",
+    "ADP-RP-ACCESS-CA",
+    "ADP-SUPPORT",
+    "APP-AND",
+    "APP-IOS",
+    "APP-VERIFIER",
+    "OPS-EVIDENCE",
+    "OPS-IAM",
+    "OPS-KEYS",
+    "OPS-OBS",
+    "PKG-TESTKIT",
+    "SVC-ATTEST",
+    "SVC-INCIDENT",
+    "SVC-PID",
+    "SVC-RPREG",
+    "SVC-STATUS",
+    "SVC-TLOG",
+    "SVC-TRUST",
+    "SVC-VERIFIER",
+    "SVC-WP"
+  ]
+}

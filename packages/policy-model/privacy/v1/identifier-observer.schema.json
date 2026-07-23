@@ -1,0 +1,386 @@
+{
+  "$id": "urn:bgow:policy:identifier-observer:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "envelope": {
+      "additionalProperties": false,
+      "properties": {
+        "accountable_component": {
+          "const": "PKG-POLICY"
+        },
+        "applicability_state": {
+          "enum": [
+            "ACTIVE",
+            "INACTIVE",
+            "NOT_APPLICABLE_SYNTHETIC",
+            "PENDING_PROMOTION_APPROVAL"
+          ]
+        },
+        "approval_state": {
+          "enum": [
+            "CANDIDATE",
+            "APPROVED_PROJECT_PROFILE"
+          ]
+        },
+        "canonical_input_set_digest": {
+          "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+        },
+        "compatibility_class": {
+          "enum": [
+            "COMPATIBLE",
+            "EXPLICIT_MIGRATION_REQUIRED",
+            "INCOMPATIBLE",
+            "INITIAL_MAJOR"
+          ]
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_E2E_V1"
+        },
+        "model_id": {
+          "pattern": "^[A-Z][A-Z0-9_]+$",
+          "type": "string"
+        },
+        "model_version": {
+          "const": "1.0.0"
+        },
+        "no_runtime_resolution": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "profile_id": {
+          "const": "onboarding-synthetic-v1"
+        },
+        "profile_sha256": {
+          "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+        },
+        "source_artifacts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "enum": [
+                  "baseline/conformance-profile.md",
+                  "baseline/test-profiles/onboarding-synthetic-v1.yaml",
+                  "docs/requirements/acceptance-criteria.md",
+                  "docs/requirements/services.md",
+                  "docs/requirements/wallet.md",
+                  "docs/components/pkg-policy.md",
+                  "docs/architecture/capability-crosswalk.md",
+                  "docs/architecture/data-and-events.md",
+                  "docs/architecture/interfaces.md",
+                  "docs/architecture/journeys.md",
+                  "docs/architecture/security-and-privacy.md",
+                  "docs/architecture/transparency.md",
+                  "docs/delivery/operations.md",
+                  "docs/governance/decisions/DEC-006.md",
+                  "docs/governance/decisions/DEC-014.md",
+                  "docs/governance/decisions/DEC-015.md",
+                  "docs/components/adp-idproof.md",
+                  "docs/components/adp-incident-notif.md",
+                  "docs/components/adp-match.md",
+                  "docs/components/adp-notif.md",
+                  "docs/components/adp-provider-notif.md",
+                  "docs/components/adp-qtsp.md",
+                  "docs/components/adp-reg.md",
+                  "docs/components/adp-rp-access-ca.md",
+                  "docs/components/adp-rp-regcert-ca.md",
+                  "docs/components/adp-sca.md",
+                  "docs/components/adp-support.md",
+                  "docs/components/app-and.md",
+                  "docs/components/app-ios.md",
+                  "docs/components/app-selfcare.md",
+                  "docs/components/app-verifier.md",
+                  "docs/components/ops-evidence.md",
+                  "docs/components/ops-iam.md",
+                  "docs/components/ops-keys.md",
+                  "docs/components/ops-obs.md",
+                  "docs/components/ops-platform.md",
+                  "docs/components/pkg-contracts.md",
+                  "docs/components/pkg-rp-sdk.md",
+                  "docs/components/pkg-testkit.md",
+                  "docs/components/svc-attest.md",
+                  "docs/components/svc-catalog.md",
+                  "docs/components/svc-incident.md",
+                  "docs/components/svc-pid.md",
+                  "docs/components/svc-preg.md",
+                  "docs/components/svc-rpreg.md",
+                  "docs/components/svc-status.md",
+                  "docs/components/svc-tlog.md",
+                  "docs/components/svc-trust.md",
+                  "docs/components/svc-val.md",
+                  "docs/components/svc-verifier.md",
+                  "docs/components/svc-wit.md",
+                  "docs/components/svc-wp.md",
+                  "docs/components/svc-wus.md"
+                ]
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "maxItems": 53,
+          "minItems": 53,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "source_base_commit": {
+          "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+        }
+      },
+      "required": [
+        "accountable_component",
+        "applicability_state",
+        "approval_state",
+        "canonical_input_set_digest",
+        "compatibility_class",
+        "execution_overlay",
+        "model_id",
+        "model_version",
+        "no_runtime_resolution",
+        "production_or_legal_approval_claim",
+        "profile_id",
+        "profile_sha256",
+        "source_artifacts",
+        "source_base_commit"
+      ],
+      "type": "object"
+    },
+    "records": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_resolution": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "correlation_expiry": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "entropy_source": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "identifier_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "instantiated": {
+            "type": "boolean"
+          },
+          "linkability": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "namespace": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "observer_visible": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "one_time": {
+            "type": "boolean"
+          },
+          "owner": {
+            "pattern": "^(APP|SVC|ADP|PKG|OPS)-",
+            "type": "string"
+          },
+          "prohibited_joins": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "provenance_class": {
+            "enum": [
+              "CANONICAL_REQUIREMENT",
+              "PROJECT_NORMALIZATION"
+            ]
+          },
+          "retention_policy_id": {
+            "enum": [
+              "ACCOUNT-UNIT",
+              "ACTIVE-PROJECTIONS",
+              "BOUNDED-EVIDENCE",
+              "DEVICE-CREDENTIAL-HISTORY",
+              "DEVICE-KEY-CUSTODY",
+              "FINAL-IDENTITY-MAPPING",
+              "FINAL-PUBLIC-STATUS",
+              "FINAL-RESTRICTED-CUSTODY",
+              "HANDOFF-METADATA",
+              "HANDOFF-PAYLOAD",
+              "INCIDENT-CASE",
+              "ISSUANCE-RAW-SESSION",
+              "KEY-CUSTODY",
+              "MOBILE-DIAGNOSTICS",
+              "NOTIFICATION-METADATA",
+              "NOTIFICATION-PAYLOAD",
+              "OPERATIONAL-TELEMETRY",
+              "OPTIONAL-CONTACT",
+              "PID-LIFECYCLE",
+              "POA-LIFECYCLE",
+              "POA-STATUS-ASSOCIATION",
+              "PUBLIC-ACTIVE-PROJECTIONS",
+              "PUBLIC-RELEASE-D0",
+              "RELEASE-CLOSURE",
+              "RP-REGISTRATION",
+              "RP-WORKFLOW",
+              "RX-BACKUP-RESTORE",
+              "RX-SYNTHETIC-HORIZON",
+              "SECURITY-AUDIT",
+              "SUBJECT-INDEX-MAPPING",
+              "SYNTHETIC-CA-PUBLIC",
+              "SYNTHETIC-CA-STATE",
+              "TRANSIENT-CONTROL-NO-STORAGE",
+              "TRANSPARENCY-ORDINARY",
+              "TRANSPARENCY-SECURITY",
+              "TRUST-CAPSULE-HISTORY",
+              "VALIDATION",
+              "VERIFIER-RAW",
+              "VERIFIER-RESULT",
+              "VERIFIER-SESSION",
+              "WIA-KA-ASSOCIATION"
+            ]
+          },
+          "schema_references": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "scope": {
+            "enum": [
+              "CONTROLLER_LOCAL",
+              "HOP_LOCAL",
+              "PUBLIC_D0",
+              "PURPOSE_LOCAL",
+              "RP_LOCAL",
+              "RUN_LOCAL"
+            ]
+          },
+          "source_artifact_path": {
+            "enum": [
+              "baseline/conformance-profile.md",
+              "baseline/test-profiles/onboarding-synthetic-v1.yaml",
+              "docs/requirements/acceptance-criteria.md",
+              "docs/requirements/services.md",
+              "docs/requirements/wallet.md",
+              "docs/components/pkg-policy.md",
+              "docs/architecture/capability-crosswalk.md",
+              "docs/architecture/data-and-events.md",
+              "docs/architecture/interfaces.md",
+              "docs/architecture/journeys.md",
+              "docs/architecture/security-and-privacy.md",
+              "docs/architecture/transparency.md",
+              "docs/delivery/operations.md",
+              "docs/governance/decisions/DEC-006.md",
+              "docs/governance/decisions/DEC-014.md",
+              "docs/governance/decisions/DEC-015.md",
+              "docs/components/adp-idproof.md",
+              "docs/components/adp-incident-notif.md",
+              "docs/components/adp-match.md",
+              "docs/components/adp-notif.md",
+              "docs/components/adp-provider-notif.md",
+              "docs/components/adp-qtsp.md",
+              "docs/components/adp-reg.md",
+              "docs/components/adp-rp-access-ca.md",
+              "docs/components/adp-rp-regcert-ca.md",
+              "docs/components/adp-sca.md",
+              "docs/components/adp-support.md",
+              "docs/components/app-and.md",
+              "docs/components/app-ios.md",
+              "docs/components/app-selfcare.md",
+              "docs/components/app-verifier.md",
+              "docs/components/ops-evidence.md",
+              "docs/components/ops-iam.md",
+              "docs/components/ops-keys.md",
+              "docs/components/ops-obs.md",
+              "docs/components/ops-platform.md",
+              "docs/components/pkg-contracts.md",
+              "docs/components/pkg-rp-sdk.md",
+              "docs/components/pkg-testkit.md",
+              "docs/components/svc-attest.md",
+              "docs/components/svc-catalog.md",
+              "docs/components/svc-incident.md",
+              "docs/components/svc-pid.md",
+              "docs/components/svc-preg.md",
+              "docs/components/svc-rpreg.md",
+              "docs/components/svc-status.md",
+              "docs/components/svc-tlog.md",
+              "docs/components/svc-trust.md",
+              "docs/components/svc-val.md",
+              "docs/components/svc-verifier.md",
+              "docs/components/svc-wit.md",
+              "docs/components/svc-wp.md",
+              "docs/components/svc-wus.md"
+            ]
+          },
+          "source_artifact_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "source_locator": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "allowed_resolution",
+          "correlation_expiry",
+          "entropy_source",
+          "identifier_id",
+          "instantiated",
+          "linkability",
+          "namespace",
+          "observer_visible",
+          "one_time",
+          "owner",
+          "prohibited_joins",
+          "provenance_class",
+          "retention_policy_id",
+          "schema_references",
+          "scope",
+          "source_artifact_path",
+          "source_artifact_sha256",
+          "source_locator"
+        ],
+        "type": "object"
+      },
+      "maxItems": 20000,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    }
+  },
+  "required": [
+    "envelope",
+    "records",
+    "schema_version"
+  ],
+  "type": "object"
+}

@@ -1,0 +1,39 @@
+{
+  "components": {
+    "schemas": {
+      "ContractAdmissionFailure": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "CONTRACT_DISABLED",
+              "PROFILE_MISMATCH",
+              "SCHEMA_MISMATCH",
+              "STALE_INPUT"
+            ]
+          },
+          "contract_id": {
+            "pattern": "^CTR-[0-9]{3}$",
+            "type": "string"
+          },
+          "retryable": {
+            "const": false
+          }
+        },
+        "required": [
+          "code",
+          "contract_id",
+          "retryable"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Reusable OpenAPI 3.1 components only; this package creates no runtime endpoint.",
+    "title": "BGOW contract admission components",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {}
+}

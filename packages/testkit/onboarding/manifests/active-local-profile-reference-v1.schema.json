@@ -1,0 +1,834 @@
+{
+  "$id": "urn:bgow:active-local-profile-manifest:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "bundled_branding": {
+      "additionalProperties": false,
+      "properties": {
+        "asset_id": {
+          "const": "BGOW_NEUTRAL_PLACEHOLDER_V1"
+        },
+        "media_type": {
+          "const": "image/svg+xml"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "asset_id",
+        "media_type",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "credential_configuration_profiles": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "branding_asset_id": {
+                "const": "BGOW_NEUTRAL_PLACEHOLDER_V1"
+              },
+              "configuration_profile_id": {
+                "const": "PID_MDOC"
+              },
+              "display_name_bg": {
+                "const": "Данни за самоличност — синтетичен тест"
+              },
+              "display_name_en": {
+                "const": "Person identification data — synthetic test"
+              },
+              "format": {
+                "const": "ISO_18013_5_MDOC"
+              },
+              "status_namespace": {
+                "const": "PID_MDOC"
+              },
+              "trust_domain_id": {
+                "const": "PID_MDOC"
+              },
+              "type_identifier": {
+                "const": "eu.europa.ec.eudi.pid.1"
+              },
+              "wire_credential_configuration_id": {
+                "const": "pid_mdoc_v1"
+              }
+            },
+            "required": [
+              "branding_asset_id",
+              "configuration_profile_id",
+              "display_name_bg",
+              "display_name_en",
+              "format",
+              "status_namespace",
+              "trust_domain_id",
+              "type_identifier",
+              "wire_credential_configuration_id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "branding_asset_id": {
+                "const": "BGOW_NEUTRAL_PLACEHOLDER_V1"
+              },
+              "configuration_profile_id": {
+                "const": "PID_SD_JWT_VC"
+              },
+              "display_name_bg": {
+                "const": "Данни за самоличност — синтетичен тест"
+              },
+              "display_name_en": {
+                "const": "Person identification data — synthetic test"
+              },
+              "format": {
+                "const": "SD_JWT_VC"
+              },
+              "status_namespace": {
+                "const": "PID_SD_JWT_VC"
+              },
+              "trust_domain_id": {
+                "const": "PID_SD_JWT"
+              },
+              "type_identifier": {
+                "const": "urn:eudi:pid:1"
+              },
+              "wire_credential_configuration_id": {
+                "const": "pid_sd_jwt_vc_v1"
+              }
+            },
+            "required": [
+              "branding_asset_id",
+              "configuration_profile_id",
+              "display_name_bg",
+              "display_name_en",
+              "format",
+              "status_namespace",
+              "trust_domain_id",
+              "type_identifier",
+              "wire_credential_configuration_id"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "branding_asset_id": {
+                "const": "BGOW_NEUTRAL_PLACEHOLDER_V1"
+              },
+              "configuration_profile_id": {
+                "const": "SYNTHETIC_PROOF_OF_AGE_MDOC"
+              },
+              "display_name_bg": {
+                "const": "Доказателство за навършени 18 години — синтетичен тест"
+              },
+              "display_name_en": {
+                "const": "Proof of age over 18 — synthetic test"
+              },
+              "format": {
+                "const": "ISO_18013_5_MDOC"
+              },
+              "status_namespace": {
+                "const": "PROOF_OF_AGE"
+              },
+              "trust_domain_id": {
+                "const": "PROOF_OF_AGE_MDOC"
+              },
+              "type_identifier": {
+                "const": "eu.europa.ec.av.1"
+              },
+              "wire_credential_configuration_id": {
+                "const": "synthetic_proof_of_age_mdoc_v1"
+              }
+            },
+            "required": [
+              "branding_asset_id",
+              "configuration_profile_id",
+              "display_name_bg",
+              "display_name_en",
+              "format",
+              "status_namespace",
+              "trust_domain_id",
+              "type_identifier",
+              "wire_credential_configuration_id"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "policy_and_contract_artifacts": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "ACTIVE_CONTRACT_SCHEMA_SET"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.contract-schema-set.v1+jcs"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "ANDROID_DIGITAL_ASSET_LINKS"
+              },
+              "media_type": {
+                "const": "application/json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "BUNDLED_BRANDING_ASSET"
+              },
+              "media_type": {
+                "const": "image/svg+xml"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "IOS_APPLE_APP_SITE_ASSOCIATION"
+              },
+              "media_type": {
+                "const": "application/json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "KEY_ATTESTATION_CERTIFICATION_INFORMATION"
+              },
+              "media_type": {
+                "const": "application/json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "OAUTH_AUTHORIZATION_SERVER_METADATA"
+              },
+              "media_type": {
+                "const": "application/json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "OPENID4VCI_PID_CREDENTIAL_ISSUER_METADATA"
+              },
+              "media_type": {
+                "const": "application/json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "OPENID4VCI_PROOF_OF_AGE_CREDENTIAL_ISSUER_METADATA"
+              },
+              "media_type": {
+                "const": "application/json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "PID_CANONICAL_CLAIM_MAPPING"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.pid-claim-mapping.v1+jcs"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "PID_CREDENTIAL_CONFIGURATION_PROFILE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.pid-configuration-profile.v1+jcs"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "RP_DISCLOSURE_POLICY"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.rp-disclosure-policy.v1+jcs"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "STATUS_NAMESPACE_PROFILE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.status-namespace-profile.v1+jcs"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "VALIDATION_POLICY"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.validation-policy.v1+jcs"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "VERSIONED_POLICY_BUNDLE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-bundle.v1+jcs"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "artifact_id": {
+                "const": "WALLET_SOLUTION_CERTIFICATION_INFORMATION"
+              },
+              "media_type": {
+                "const": "application/json"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "artifact_id",
+              "media_type",
+              "sha256"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "maxItems": 15,
+      "minItems": 15,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "relying_party_use_cases": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "access_certificate_binding": {
+                "const": "EXACT_RP_SERVICE_INSTANCE_PURPOSE_AND_ATTRIBUTES"
+              },
+              "access_certificate_profile": {
+                "const": "SYNTHETIC_WRP_ACCESS_P256"
+              },
+              "actor_id": {
+                "const": "urn:bgow:synthetic:actor:egov-login"
+              },
+              "allowed_attributes": {
+                "const": [
+                  "family_name",
+                  "given_name",
+                  "personal_administrative_number"
+                ]
+              },
+              "alternative_access_uri": {
+                "const": "https://assisted.egov-login.rp.bg-open-wallet.test"
+              },
+              "audience": {
+                "const": "https://egov-login.rp.bg-open-wallet.test"
+              },
+              "channel": {
+                "const": "ONLINE_OPENID4VP"
+              },
+              "controller_id": {
+                "const": "urn:bgow:synthetic:controller:egov-login"
+              },
+              "controller_name_bg": {
+                "const": "Синтетичен администратор на услугата за вход — тест"
+              },
+              "controller_name_en": {
+                "const": "Synthetic controller for the login service — test"
+              },
+              "credential_format": {
+                "const": "SD_JWT_VC"
+              },
+              "dpa_report_uri": {
+                "const": "https://report.egov-login.rp.bg-open-wallet.test"
+              },
+              "endpoint": {
+                "const": "https://egov-login.rp.bg-open-wallet.test/oid4vp/direct-post"
+              },
+              "identity_required": {
+                "const": true
+              },
+              "intended_use": {
+                "const": "SYNTHETIC_EGOV_ACCOUNT_LOGIN"
+              },
+              "lawful_basis": {
+                "const": "NOT_APPLICABLE_SYNTHETIC"
+              },
+              "lawful_basis_source": {
+                "const": "SYNTHETIC_TEST_DECLARATION_NOT_LEGAL_APPROVAL"
+              },
+              "legal_name_bg": {
+                "const": "Синтетична електронна услуга за вход — тест"
+              },
+              "legal_name_en": {
+                "const": "Synthetic e-government login service — test"
+              },
+              "policy_version": {
+                "const": "rp-syn-egov-login-policy-v1"
+              },
+              "purpose_bg": {
+                "const": "Вход в изолирана синтетична електронна услуга"
+              },
+              "purpose_en": {
+                "const": "Sign in to an isolated synthetic e-government service"
+              },
+              "raw_input_retention": {
+                "const": "DELETE_AFTER_ONE_PARSE_MAX_15_MINUTES_NO_BACKUP"
+              },
+              "recipients": {
+                "const": [
+                  {
+                    "id": "urn:bgow:synthetic:recipient:egov-login-service",
+                    "name_bg": "Синтетична услуга за вход — тест",
+                    "name_en": "Synthetic login service — test"
+                  }
+                ]
+              },
+              "result_retention": {
+                "const": "ONE_TIME_DELIVERY_DELETE_MAX_15_MINUTES_NO_BACKUP"
+              },
+              "rights_uri": {
+                "const": "https://rights.egov-login.rp.bg-open-wallet.test"
+              },
+              "rp_id": {
+                "const": "rp-syn-egov-login"
+              },
+              "service_id": {
+                "const": "urn:bgow:synthetic:service:egov-login"
+              },
+              "service_instance_id": {
+                "const": "rp-syn-egov-login-v1"
+              },
+              "status": {
+                "const": "REGISTERED"
+              },
+              "support_uri": {
+                "const": "https://support.egov-login.rp.bg-open-wallet.test"
+              },
+              "use_case_id": {
+                "const": "RP-SYN-EGOV-LOGIN"
+              },
+              "validity": {
+                "const": "RUN_START_TO_EARLIER_OF_30_DAYS_OR_ENVIRONMENT_TEARDOWN"
+              }
+            },
+            "required": [
+              "access_certificate_binding",
+              "access_certificate_profile",
+              "actor_id",
+              "allowed_attributes",
+              "alternative_access_uri",
+              "audience",
+              "channel",
+              "controller_id",
+              "controller_name_bg",
+              "controller_name_en",
+              "credential_format",
+              "dpa_report_uri",
+              "endpoint",
+              "identity_required",
+              "intended_use",
+              "lawful_basis",
+              "lawful_basis_source",
+              "legal_name_bg",
+              "legal_name_en",
+              "policy_version",
+              "purpose_bg",
+              "purpose_en",
+              "raw_input_retention",
+              "recipients",
+              "result_retention",
+              "rights_uri",
+              "rp_id",
+              "service_id",
+              "service_instance_id",
+              "status",
+              "support_uri",
+              "use_case_id",
+              "validity"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "access_certificate_binding": {
+                "const": "EXACT_RP_SERVICE_INSTANCE_PURPOSE_AND_AGE_OVER_18"
+              },
+              "access_certificate_profile": {
+                "const": "SYNTHETIC_WRP_ACCESS_P256"
+              },
+              "actor_id": {
+                "const": "urn:bgow:synthetic:actor:age-check"
+              },
+              "age_at_least_years": {
+                "const": 18
+              },
+              "allowed_attributes": {
+                "const": [
+                  "age_over_18"
+                ]
+              },
+              "alternative_access_uri": {
+                "const": "https://assisted.age-check.rp.bg-open-wallet.test"
+              },
+              "audience": {
+                "const": "SYNTHETIC_READER_ACCESS_CERTIFICATE_RP_INSTANCE_BINDING"
+              },
+              "channel": {
+                "const": "PROXIMITY_ISO_18013_5"
+              },
+              "controller_id": {
+                "const": "urn:bgow:synthetic:controller:age-check"
+              },
+              "controller_name_bg": {
+                "const": "Синтетичен администратор на проверката за възраст — тест"
+              },
+              "controller_name_en": {
+                "const": "Synthetic controller for the proof-of-age check — test"
+              },
+              "credential_format": {
+                "const": "SYNTHETIC_PROOF_OF_AGE_MDOC"
+              },
+              "derived_claim_only": {
+                "const": true
+              },
+              "dpa_report_uri": {
+                "const": "https://report.age-check.rp.bg-open-wallet.test"
+              },
+              "endpoint": {
+                "const": "NONE_PROXIMITY_ZERO_NETWORK"
+              },
+              "identity_required": {
+                "const": false
+              },
+              "intended_use": {
+                "const": "SYNTHETIC_AGE_OVER_18_CHECK"
+              },
+              "lawful_basis": {
+                "const": "NOT_APPLICABLE_SYNTHETIC"
+              },
+              "lawful_basis_source": {
+                "const": "SYNTHETIC_TEST_DECLARATION_NOT_LEGAL_APPROVAL"
+              },
+              "legal_name_bg": {
+                "const": "Синтетичен проверител на възраст — тест"
+              },
+              "legal_name_en": {
+                "const": "Synthetic proof-of-age verifier — test"
+              },
+              "policy_version": {
+                "const": "rp-syn-age-check-policy-v1"
+              },
+              "purpose_bg": {
+                "const": "Проверка само дали лицето е навършило 18 години"
+              },
+              "purpose_en": {
+                "const": "Verify only whether the person is at least 18 years old"
+              },
+              "raw_input_retention": {
+                "const": "DELETE_AT_SESSION_END_MAX_15_MINUTES_NO_BACKUP"
+              },
+              "recipients": {
+                "const": [
+                  {
+                    "id": "urn:bgow:synthetic:recipient:age-check-terminal",
+                    "name_bg": "Синтетичен терминал за проверка на възраст — тест",
+                    "name_en": "Synthetic proof-of-age terminal — test"
+                  }
+                ]
+              },
+              "result_retention": {
+                "const": "LOCAL_TYPED_BOOLEAN_DELETE_MAX_15_MINUTES_NO_BACKUP"
+              },
+              "rights_uri": {
+                "const": "https://rights.age-check.rp.bg-open-wallet.test"
+              },
+              "risk_class": {
+                "const": "LOW"
+              },
+              "rp_id": {
+                "const": "rp-syn-age-check"
+              },
+              "service_id": {
+                "const": "urn:bgow:synthetic:service:age-check"
+              },
+              "service_instance_id": {
+                "const": "rp-syn-age-check-v1"
+              },
+              "status": {
+                "const": "REGISTERED"
+              },
+              "support_uri": {
+                "const": "https://support.age-check.rp.bg-open-wallet.test"
+              },
+              "use_case_id": {
+                "const": "RP-SYN-AGE-CHECK"
+              },
+              "validity": {
+                "const": "RUN_START_TO_EARLIER_OF_30_DAYS_OR_ENVIRONMENT_TEARDOWN"
+              }
+            },
+            "required": [
+              "access_certificate_binding",
+              "access_certificate_profile",
+              "actor_id",
+              "age_at_least_years",
+              "allowed_attributes",
+              "alternative_access_uri",
+              "audience",
+              "channel",
+              "controller_id",
+              "controller_name_bg",
+              "controller_name_en",
+              "credential_format",
+              "derived_claim_only",
+              "dpa_report_uri",
+              "endpoint",
+              "identity_required",
+              "intended_use",
+              "lawful_basis",
+              "lawful_basis_source",
+              "legal_name_bg",
+              "legal_name_en",
+              "policy_version",
+              "purpose_bg",
+              "purpose_en",
+              "raw_input_retention",
+              "recipients",
+              "result_retention",
+              "rights_uri",
+              "risk_class",
+              "rp_id",
+              "service_id",
+              "service_instance_id",
+              "status",
+              "support_uri",
+              "use_case_id",
+              "validity"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "schema_version": {
+      "const": 1
+    }
+  },
+  "required": [
+    "bundled_branding",
+    "credential_configuration_profiles",
+    "execution_overlay",
+    "policy_and_contract_artifacts",
+    "profile_id",
+    "relying_party_use_cases",
+    "schema_version"
+  ],
+  "type": "object"
+}

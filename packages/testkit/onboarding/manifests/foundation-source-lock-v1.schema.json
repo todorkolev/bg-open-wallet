@@ -1,0 +1,62 @@
+{
+  "$id": "urn:bgow:manifest:foundation-source-lock:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_file_count": {
+      "const": 134
+    },
+    "canonical_input_record_count": {
+      "const": 252
+    },
+    "canonical_input_set_digest": {
+      "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+    },
+    "canonical_input_set_version": {
+      "const": "bgow-canonical-input-set-v1"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "gitlink_count": {
+      "const": 115
+    },
+    "gitlink_set_sha256": {
+      "const": "66fca0f3ce792d8e8b2bf040c88ddb829ffadadda9cb5a8edcfe208a877b51c8"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_path": {
+      "const": "baseline/test-profiles/onboarding-synthetic-v1.yaml"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "source_base_commit": {
+      "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+    },
+    "versions_lock_path": {
+      "const": "baseline/versions.lock"
+    },
+    "versions_lock_sha256": {
+      "const": "78590d6cb7c5666290ec3550ab96dea02beda4bd99a851c4145ed9cc5f19a252"
+    }
+  },
+  "required": [
+    "canonical_file_count",
+    "canonical_input_record_count",
+    "canonical_input_set_digest",
+    "canonical_input_set_version",
+    "execution_overlay",
+    "gitlink_count",
+    "gitlink_set_sha256",
+    "profile_id",
+    "profile_path",
+    "profile_sha256",
+    "source_base_commit",
+    "versions_lock_path",
+    "versions_lock_sha256"
+  ],
+  "type": "object"
+}

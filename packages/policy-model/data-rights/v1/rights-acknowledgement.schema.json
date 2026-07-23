@@ -1,0 +1,2397 @@
+{
+  "$id": "urn:bgow:policy:rights:shared:rights-acknowledgement:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "ADP-IDPROOF"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "ADP-INCIDENT-NOTIF"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "ADP-REG"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "ADP-RP-ACCESS-CA"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "ADP-SUPPORT"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "APP-AND"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "APP-IOS"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "APP-VERIFIER"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "OPS-EVIDENCE"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "OPS-IAM"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "OPS-KEYS"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "OPS-OBS"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "PKG-TESTKIT"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "SVC-ATTEST"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "SVC-INCIDENT"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "SVC-PID"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "SVC-RPREG"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "SVC-STATUS"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "SVC-TLOG"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "SVC-TRUST"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "SVC-VERIFIER"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "completion_asserted": {
+          "const": false
+        },
+        "controller_id": {
+          "const": "SVC-WP"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "intake_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "minimum_verification_required": {
+          "const": true
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt": {
+          "type": "boolean"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "ACCESS",
+            "EXPORT",
+            "RECTIFICATION",
+            "RESTRICTION",
+            "OBJECTION",
+            "PORTABILITY",
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state": {
+          "const": "INTAKE_ACCEPTED"
+        },
+        "verification_challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "completion_asserted",
+        "controller_id",
+        "expires_at",
+        "intake_reference",
+        "minimum_verification_required",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt",
+        "request_digest",
+        "requested_action",
+        "schema_version",
+        "state",
+        "verification_challenge_digest"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "additional_identity_requested": {},
+    "binding": {},
+    "completion_asserted": {},
+    "controller_id": {},
+    "expires_at": {},
+    "intake_reference": {},
+    "minimum_verification_required": {},
+    "production_or_legal_approval_claim": {},
+    "reasonable_doubt": {},
+    "request_digest": {},
+    "requested_action": {},
+    "schema_version": {},
+    "state": {},
+    "verification_challenge_digest": {}
+  },
+  "required": [
+    "additional_identity_requested",
+    "binding",
+    "completion_asserted",
+    "controller_id",
+    "expires_at",
+    "intake_reference",
+    "minimum_verification_required",
+    "production_or_legal_approval_claim",
+    "reasonable_doubt",
+    "request_digest",
+    "requested_action",
+    "schema_version",
+    "state",
+    "verification_challenge_digest"
+  ],
+  "title": "BGOW shared controller-dispatched rights-acknowledgement",
+  "type": "object",
+  "x-bgow-controller-dispatch": [
+    "ADP-IDPROOF",
+    "ADP-INCIDENT-NOTIF",
+    "ADP-REG",
+    "ADP-RP-ACCESS-CA",
+    "ADP-SUPPORT",
+    "APP-AND",
+    "APP-IOS",
+    "APP-VERIFIER",
+    "OPS-EVIDENCE",
+    "OPS-IAM",
+    "OPS-KEYS",
+    "OPS-OBS",
+    "PKG-TESTKIT",
+    "SVC-ATTEST",
+    "SVC-INCIDENT",
+    "SVC-PID",
+    "SVC-RPREG",
+    "SVC-STATUS",
+    "SVC-TLOG",
+    "SVC-TRUST",
+    "SVC-VERIFIER",
+    "SVC-WP"
+  ]
+}

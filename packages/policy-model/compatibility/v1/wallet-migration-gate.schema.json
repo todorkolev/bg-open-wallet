@@ -1,0 +1,191 @@
+{
+  "$id": "urn:bgow:policy:wallet-migration-gate:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "blocker": {
+      "const": "Q-27"
+    },
+    "capability_id": {
+      "const": "CAP-030"
+    },
+    "credential_import_export": {
+      "const": false
+    },
+    "database_created": {
+      "const": false
+    },
+    "disposition": {
+      "const": "DISABLED_GATE"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "history_export_is_migration": {
+      "const": false
+    },
+    "process_present": {
+      "const": false
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "proprietary_representation_present": {
+      "const": false
+    },
+    "queue_present": {
+      "const": false
+    },
+    "required_decision": {
+      "const": "DEC-027"
+    },
+    "route_present": {
+      "const": false
+    },
+    "runtime_present": {
+      "const": false
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "selected": {
+      "const": false
+    },
+    "state": {
+      "const": "DISABLED"
+    },
+    "surfaces": {
+      "additionalProperties": false,
+      "properties": {
+        "credential": {
+          "const": "ABSENT"
+        },
+        "credential_configuration": {
+          "const": "ABSENT"
+        },
+        "database": {
+          "const": "ABSENT"
+        },
+        "database_role": {
+          "const": "ABSENT"
+        },
+        "discovery_projection": {
+          "const": "ABSENT"
+        },
+        "disposition": {
+          "const": "ABSENT"
+        },
+        "durable_state": {
+          "const": "ABSENT"
+        },
+        "egress": {
+          "const": "ABSENT"
+        },
+        "endpoint": {
+          "const": "ABSENT"
+        },
+        "executor": {
+          "const": "ABSENT"
+        },
+        "factor_evaluator": {
+          "const": "ABSENT"
+        },
+        "image": {
+          "const": "ABSENT"
+        },
+        "import_export": {
+          "const": "ABSENT"
+        },
+        "importer": {
+          "const": "ABSENT"
+        },
+        "journal": {
+          "const": "ABSENT"
+        },
+        "module": {
+          "const": "ABSENT"
+        },
+        "process": {
+          "const": "ABSENT"
+        },
+        "queue": {
+          "const": "ABSENT"
+        },
+        "reconciler": {
+          "const": "ABSENT"
+        },
+        "registry": {
+          "const": "ABSENT"
+        },
+        "reissuance": {
+          "const": "ABSENT"
+        },
+        "remediation": {
+          "const": "ABSENT"
+        },
+        "selected_capability": {
+          "const": "ABSENT"
+        },
+        "user_interface": {
+          "const": "ABSENT"
+        },
+        "worker": {
+          "const": "ABSENT"
+        }
+      },
+      "required": [
+        "credential",
+        "credential_configuration",
+        "database",
+        "database_role",
+        "discovery_projection",
+        "disposition",
+        "durable_state",
+        "egress",
+        "endpoint",
+        "executor",
+        "factor_evaluator",
+        "image",
+        "import_export",
+        "importer",
+        "journal",
+        "module",
+        "process",
+        "queue",
+        "reconciler",
+        "registry",
+        "reissuance",
+        "remediation",
+        "selected_capability",
+        "user_interface",
+        "worker"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "blocker",
+    "capability_id",
+    "credential_import_export",
+    "database_created",
+    "disposition",
+    "execution_overlay",
+    "history_export_is_migration",
+    "process_present",
+    "profile_id",
+    "profile_sha256",
+    "proprietary_representation_present",
+    "queue_present",
+    "required_decision",
+    "route_present",
+    "runtime_present",
+    "schema_version",
+    "selected",
+    "state",
+    "surfaces"
+  ],
+  "type": "object"
+}

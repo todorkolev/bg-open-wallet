@@ -1,0 +1,2127 @@
+{
+  "$id": "urn:bgow:policy:rights:shared:verification-evidence:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "ADP-IDPROOF"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "ADP-INCIDENT-NOTIF"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "ADP-REG"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "ADP-RP-ACCESS-CA"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "ADP-SUPPORT"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "APP-AND"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "APP-IOS"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "APP-VERIFIER"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "OPS-EVIDENCE"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "OPS-IAM"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "OPS-KEYS"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "OPS-OBS"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "PKG-TESTKIT"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-ATTEST"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-INCIDENT"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-PID"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-RPREG"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-STATUS"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-TLOG"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-TRUST"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-VERIFIER"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "additional_identity_requested": {
+          "type": "boolean"
+        },
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "challenge_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "controller_id": {
+          "const": "SVC-WP"
+        },
+        "evidence_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "CONTROLLER_MINIMUM_VERIFICATION",
+            "CONTROLLER_MINIMUM_PLUS_PROPORTIONATE_ADDITIONAL_IDENTITY"
+          ]
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "reasonable_doubt_record_digest": {
+          "oneOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "result": {
+          "const": "VERIFIED_FOR_ACTION"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "additional_identity_requested",
+        "binding",
+        "challenge_digest",
+        "controller_id",
+        "evidence_digest",
+        "method",
+        "production_or_legal_approval_claim",
+        "reasonable_doubt_record_digest",
+        "request_digest",
+        "result",
+        "schema_version"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "additional_identity_requested": {},
+    "binding": {},
+    "challenge_digest": {},
+    "controller_id": {},
+    "evidence_digest": {},
+    "method": {},
+    "production_or_legal_approval_claim": {},
+    "reasonable_doubt_record_digest": {},
+    "request_digest": {},
+    "result": {},
+    "schema_version": {}
+  },
+  "required": [
+    "additional_identity_requested",
+    "binding",
+    "challenge_digest",
+    "controller_id",
+    "evidence_digest",
+    "method",
+    "production_or_legal_approval_claim",
+    "reasonable_doubt_record_digest",
+    "request_digest",
+    "result",
+    "schema_version"
+  ],
+  "title": "BGOW shared controller-dispatched verification-evidence",
+  "type": "object",
+  "x-bgow-controller-dispatch": [
+    "ADP-IDPROOF",
+    "ADP-INCIDENT-NOTIF",
+    "ADP-REG",
+    "ADP-RP-ACCESS-CA",
+    "ADP-SUPPORT",
+    "APP-AND",
+    "APP-IOS",
+    "APP-VERIFIER",
+    "OPS-EVIDENCE",
+    "OPS-IAM",
+    "OPS-KEYS",
+    "OPS-OBS",
+    "PKG-TESTKIT",
+    "SVC-ATTEST",
+    "SVC-INCIDENT",
+    "SVC-PID",
+    "SVC-RPREG",
+    "SVC-STATUS",
+    "SVC-TLOG",
+    "SVC-TRUST",
+    "SVC-VERIFIER",
+    "SVC-WP"
+  ]
+}

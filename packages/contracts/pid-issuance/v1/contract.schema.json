@@ -1,0 +1,3713 @@
+{
+  "$id": "urn:bgow:contract:ctr-002:wire:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Executable project domain boundary; incorporated protocol encodings remain governed by their pinned specifications.",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "verify_android_callback_association"
+        },
+        "operation": {
+          "const": "VERIFY_ANDROID_CALLBACK_ASSOCIATION"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "android_manifest_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "android_signer_certificate_fingerprint": {
+              "pattern": "^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$",
+              "type": "string"
+            },
+            "application_id": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{15,127}$",
+              "type": "string"
+            },
+            "association_document_bytes": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "association_document_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "association_uri": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "callback_uri": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "link_open_application_id": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{15,127}$",
+              "type": "string"
+            },
+            "link_open_state": {
+              "enum": [
+                "VERIFIED"
+              ]
+            },
+            "os_association_state": {
+              "enum": [
+                "VERIFIED"
+              ]
+            },
+            "os_verification_evidence_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "release_application_identity_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "run_hex": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "run_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "split_dns_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "split_dns_state": {
+              "enum": [
+                "CONFIGURED"
+              ]
+            },
+            "system_trust_root_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "system_trust_root_state": {
+              "enum": [
+                "INSTALLED"
+              ]
+            },
+            "teardown_plan_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "android_manifest_digest",
+            "android_signer_certificate_fingerprint",
+            "application_id",
+            "association_document_bytes",
+            "association_document_sha256",
+            "association_uri",
+            "callback_uri",
+            "link_open_application_id",
+            "link_open_state",
+            "os_association_state",
+            "os_verification_evidence_digest",
+            "release_application_identity_digest",
+            "run_hex",
+            "run_id",
+            "split_dns_digest",
+            "split_dns_state",
+            "system_trust_root_digest",
+            "system_trust_root_state",
+            "teardown_plan_digest"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "openid4vci-pid-pair-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "verify_ios_callback_association"
+        },
+        "operation": {
+          "const": "VERIFY_IOS_CALLBACK_ASSOCIATION"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "application_id": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{15,127}$",
+              "type": "string"
+            },
+            "association_document_bytes": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "association_document_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "association_uri": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "callback_uri": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "developer_mode_state": {
+              "enum": [
+                "ENABLED"
+              ]
+            },
+            "direct_origin_fetch_state": {
+              "enum": [
+                "VERIFIED_NO_CDN"
+              ]
+            },
+            "ios_entitlement_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "link_open_application_id": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{15,127}$",
+              "type": "string"
+            },
+            "link_open_state": {
+              "enum": [
+                "VERIFIED"
+              ]
+            },
+            "os_association_state": {
+              "enum": [
+                "VERIFIED"
+              ]
+            },
+            "os_verification_evidence_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "release_application_identity_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "run_hex": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "run_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "split_dns_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "split_dns_state": {
+              "enum": [
+                "CONFIGURED"
+              ]
+            },
+            "system_trust_root_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "system_trust_root_state": {
+              "enum": [
+                "INSTALLED"
+              ]
+            },
+            "teardown_plan_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "application_id",
+            "association_document_bytes",
+            "association_document_sha256",
+            "association_uri",
+            "callback_uri",
+            "developer_mode_state",
+            "direct_origin_fetch_state",
+            "ios_entitlement_digest",
+            "link_open_application_id",
+            "link_open_state",
+            "os_association_state",
+            "os_verification_evidence_digest",
+            "release_application_identity_digest",
+            "run_hex",
+            "run_id",
+            "split_dns_digest",
+            "split_dns_state",
+            "system_trust_root_digest",
+            "system_trust_root_state",
+            "teardown_plan_digest"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "openid4vci-pid-pair-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "pid_authorization_par"
+        },
+        "operation": {
+          "const": "SUBMIT_PID_PAR"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "accepted_proof_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "authorization_endpoint": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "authorization_kind": {
+              "enum": [
+                "INITIAL",
+                "ORDINARY_REISSUANCE",
+                "LOST_UNIT_REPLACEMENT"
+              ]
+            },
+            "authorization_request_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "authorization_server_issuer": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "authorization_transaction_binding_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "callback_association_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "callback_uri": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "client_id": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "oauth_state": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "ordinary_dpop_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "ordinary_dpop_jwk": {
+              "additionalProperties": false,
+              "properties": {
+                "crv": {
+                  "const": "P-256"
+                },
+                "kty": {
+                  "const": "EC"
+                },
+                "x": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                },
+                "y": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "crv",
+                "kty",
+                "x",
+                "y"
+              ],
+              "type": "object"
+            },
+            "par_endpoint": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "par_expires_in": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "par_request_uri": {
+              "pattern": "^urn:ietf:params:oauth:request_uri:[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "pkce_challenge": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "pkce_method": {
+              "enum": [
+                "S256"
+              ]
+            },
+            "poa_dpop_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "poa_dpop_jwk": {
+              "additionalProperties": false,
+              "properties": {
+                "crv": {
+                  "const": "P-256"
+                },
+                "kty": {
+                  "const": "EC"
+                },
+                "x": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                },
+                "y": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "crv",
+                "kty",
+                "x",
+                "y"
+              ],
+              "type": "object"
+            },
+            "poa_par_dpop_proof": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "response_type": {
+              "enum": [
+                "code"
+              ]
+            },
+            "run_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "scope": {
+              "enum": [
+                "pid_mdoc pid_sd_jwt_vc proof_of_age_replenishment"
+              ]
+            },
+            "trusted_now": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "wia_compact_jwt": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "wia_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "wia_pop_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "wia_pop_proof": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "accepted_proof_digest",
+            "authorization_endpoint",
+            "authorization_kind",
+            "authorization_request_id",
+            "authorization_server_issuer",
+            "authorization_transaction_binding_digest",
+            "callback_association_digest",
+            "callback_uri",
+            "client_id",
+            "oauth_state",
+            "ordinary_dpop_jkt",
+            "ordinary_dpop_jwk",
+            "par_endpoint",
+            "par_expires_in",
+            "par_request_uri",
+            "pkce_challenge",
+            "pkce_method",
+            "poa_dpop_jkt",
+            "poa_dpop_jwk",
+            "poa_par_dpop_proof",
+            "response_type",
+            "run_id",
+            "scope",
+            "trusted_now",
+            "wia_compact_jwt",
+            "wia_digest",
+            "wia_pop_digest",
+            "wia_pop_proof"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "openid4vci-pid-pair-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "pid_authorization_callback"
+        },
+        "operation": {
+          "const": "CONSUME_PID_AUTHORIZATION_CALLBACK"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "accepted_proof_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "application_id": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{15,127}$",
+              "type": "string"
+            },
+            "authorization_code": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "authorization_code_expires_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "authorization_code_maximum_use_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "authorization_request_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "authorization_transaction_binding_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "callback_association_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "callback_uri": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "client_id": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "expected_oauth_state": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "issuer": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "oauth_state": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "ordinary_dpop_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "par_request_uri": {
+              "pattern": "^urn:ietf:params:oauth:request_uri:[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "platform": {
+              "enum": [
+                "ANDROID",
+                "IOS"
+              ]
+            },
+            "poa_dpop_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "run_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "wia_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "accepted_proof_digest",
+            "application_id",
+            "authorization_code",
+            "authorization_code_expires_at",
+            "authorization_code_maximum_use_count",
+            "authorization_request_id",
+            "authorization_transaction_binding_digest",
+            "callback_association_digest",
+            "callback_uri",
+            "client_id",
+            "expected_oauth_state",
+            "issuer",
+            "oauth_state",
+            "ordinary_dpop_jkt",
+            "par_request_uri",
+            "platform",
+            "poa_dpop_jkt",
+            "run_id",
+            "wia_digest"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "openid4vci-pid-pair-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "pid_token_exchange"
+        },
+        "operation": {
+          "const": "EXCHANGE_PID_AUTHORIZATION_CODE"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "accepted_proof_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "access_token": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "access_token_cnf_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "authorization_code": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "authorization_code_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "authorization_request_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "authorization_transaction_binding_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "callback_association_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "callback_uri": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "client_id": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "expires_in": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "grant_type": {
+              "enum": [
+                "authorization_code"
+              ]
+            },
+            "issuer": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "oauth_state": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "ordinary_dpop_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "ordinary_dpop_jwk": {
+              "additionalProperties": false,
+              "properties": {
+                "crv": {
+                  "const": "P-256"
+                },
+                "kty": {
+                  "const": "EC"
+                },
+                "x": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                },
+                "y": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "crv",
+                "kty",
+                "x",
+                "y"
+              ],
+              "type": "object"
+            },
+            "ordinary_dpop_proof": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "par_request_uri": {
+              "pattern": "^urn:ietf:params:oauth:request_uri:[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "pkce_challenge": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "pkce_verifier": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "pkce_verifier_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "poa_dpop_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "poa_dpop_jwk": {
+              "additionalProperties": false,
+              "properties": {
+                "crv": {
+                  "const": "P-256"
+                },
+                "kty": {
+                  "const": "EC"
+                },
+                "x": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                },
+                "y": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "crv",
+                "kty",
+                "x",
+                "y"
+              ],
+              "type": "object"
+            },
+            "poa_token_dpop_proof": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "refresh_family_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "refresh_token": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "run_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "token_endpoint": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "token_response_jcs": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "token_response_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "token_type": {
+              "enum": [
+                "DPoP"
+              ]
+            },
+            "trusted_now": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "wia_compact_jwt": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "wia_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "wia_pop_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "wia_pop_proof": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "accepted_proof_digest",
+            "access_token",
+            "access_token_cnf_jkt",
+            "authorization_code",
+            "authorization_code_digest",
+            "authorization_request_id",
+            "authorization_transaction_binding_digest",
+            "callback_association_digest",
+            "callback_uri",
+            "client_id",
+            "expires_in",
+            "grant_type",
+            "issuer",
+            "oauth_state",
+            "ordinary_dpop_jkt",
+            "ordinary_dpop_jwk",
+            "ordinary_dpop_proof",
+            "par_request_uri",
+            "pkce_challenge",
+            "pkce_verifier",
+            "pkce_verifier_digest",
+            "poa_dpop_jkt",
+            "poa_dpop_jwk",
+            "poa_token_dpop_proof",
+            "refresh_family_jkt",
+            "refresh_token",
+            "run_id",
+            "token_endpoint",
+            "token_response_jcs",
+            "token_response_sha256",
+            "token_type",
+            "trusted_now",
+            "wia_compact_jwt",
+            "wia_digest",
+            "wia_pop_digest",
+            "wia_pop_proof"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "openid4vci-pid-pair-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "pid_mdoc_nonce_response"
+        },
+        "operation": {
+          "const": "OBTAIN_PID_MDOC_C_NONCE"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "authorization_present": {
+              "const": false
+            },
+            "authorization_request_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "c_nonce": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "credential_format": {
+              "enum": [
+                "PID_MDOC"
+              ]
+            },
+            "dpop_nonce": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "dpop_present": {
+              "const": false
+            },
+            "expires_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "format_ordinal": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "issuance_transaction_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "issued_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "maximum_use_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "nonce_endpoint": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "request_body_octets": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "run_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "authorization_present",
+            "authorization_request_id",
+            "c_nonce",
+            "credential_format",
+            "dpop_nonce",
+            "dpop_present",
+            "expires_at",
+            "format_ordinal",
+            "issuance_transaction_id",
+            "issued_at",
+            "maximum_use_count",
+            "nonce_endpoint",
+            "request_body_octets",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "openid4vci-pid-pair-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "pid_sd_jwt_vc_nonce_response"
+        },
+        "operation": {
+          "const": "OBTAIN_PID_SD_JWT_VC_C_NONCE"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "authorization_present": {
+              "const": false
+            },
+            "authorization_request_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "c_nonce": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "credential_format": {
+              "enum": [
+                "PID_SD_JWT_VC"
+              ]
+            },
+            "dpop_nonce": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "dpop_present": {
+              "const": false
+            },
+            "expires_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "format_ordinal": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "issuance_transaction_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "issued_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "maximum_use_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "nonce_endpoint": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "request_body_octets": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "run_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "authorization_present",
+            "authorization_request_id",
+            "c_nonce",
+            "credential_format",
+            "dpop_nonce",
+            "dpop_present",
+            "expires_at",
+            "format_ordinal",
+            "issuance_transaction_id",
+            "issued_at",
+            "maximum_use_count",
+            "nonce_endpoint",
+            "request_body_octets",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "openid4vci-pid-pair-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "pid_mdoc_credential_exchange"
+        },
+        "operation": {
+          "const": "ISSUE_PID_MDOC_CREDENTIAL"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "access_token": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "authorization_request_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "c_nonce": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "credential_configuration_id": {
+              "enum": [
+                "pid_mdoc_v1"
+              ]
+            },
+            "credential_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "credential_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "credential_dpop_proof": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "credential_endpoint": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "credential_format": {
+              "enum": [
+                "PID_MDOC"
+              ]
+            },
+            "credential_proof_jwt": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "credential_request_jcs": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "credential_request_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "credential_response_jcs": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "credential_response_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "dpop_nonce": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "format_ordinal": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "issuance_transaction_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "ka_compact_jwt": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "ka_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "mdoc_crl_der": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "mdoc_crl_next_update": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "mdoc_crl_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "mdoc_crl_this_update": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "mdoc_document_signer_activated_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "mdoc_document_signer_der_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "mdoc_document_signer_key_version": {
+              "enum": [
+                "CURRENT_SINGLE_RUN_VERSION"
+              ]
+            },
+            "mdoc_document_signer_replacement_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "mdoc_iaca_der_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "ordinary_dpop_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "run_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "status_reference_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "target_public_jwk": {
+              "additionalProperties": false,
+              "properties": {
+                "crv": {
+                  "const": "P-256"
+                },
+                "kty": {
+                  "const": "EC"
+                },
+                "x": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                },
+                "y": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "crv",
+                "kty",
+                "x",
+                "y"
+              ],
+              "type": "object"
+            },
+            "usable_before_pair_activation": {
+              "const": false
+            },
+            "wia_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "access_token",
+            "authorization_request_id",
+            "c_nonce",
+            "credential_configuration_id",
+            "credential_count",
+            "credential_digest",
+            "credential_dpop_proof",
+            "credential_endpoint",
+            "credential_format",
+            "credential_proof_jwt",
+            "credential_request_jcs",
+            "credential_request_sha256",
+            "credential_response_jcs",
+            "credential_response_sha256",
+            "dpop_nonce",
+            "format_ordinal",
+            "issuance_transaction_id",
+            "ka_compact_jwt",
+            "ka_sha256",
+            "mdoc_crl_der",
+            "mdoc_crl_next_update",
+            "mdoc_crl_sha256",
+            "mdoc_crl_this_update",
+            "mdoc_document_signer_activated_at",
+            "mdoc_document_signer_der_sha256",
+            "mdoc_document_signer_key_version",
+            "mdoc_document_signer_replacement_count",
+            "mdoc_iaca_der_sha256",
+            "ordinary_dpop_jkt",
+            "run_id",
+            "status_reference_digest",
+            "target_public_jwk",
+            "usable_before_pair_activation",
+            "wia_digest"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "openid4vci-pid-pair-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "pid_sd_jwt_vc_credential_exchange"
+        },
+        "operation": {
+          "const": "ISSUE_PID_SD_JWT_VC_CREDENTIAL"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "access_token": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "authorization_request_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "c_nonce": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "credential_configuration_id": {
+              "enum": [
+                "pid_sd_jwt_vc_v1"
+              ]
+            },
+            "credential_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "credential_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "credential_dpop_proof": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "credential_endpoint": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "credential_format": {
+              "enum": [
+                "PID_SD_JWT_VC"
+              ]
+            },
+            "credential_proof_jwt": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "credential_request_jcs": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "credential_request_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "credential_response_jcs": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "credential_response_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "dpop_nonce": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "format_ordinal": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "issuance_transaction_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "ka_compact_jwt": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "ka_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "ordinary_dpop_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "run_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "sd_jwt_disclosure_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sd_jwt_issuer_leaf_der_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "sd_jwt_issuer_root_der_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "status_reference_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "target_public_jwk": {
+              "additionalProperties": false,
+              "properties": {
+                "crv": {
+                  "const": "P-256"
+                },
+                "kty": {
+                  "const": "EC"
+                },
+                "x": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                },
+                "y": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "crv",
+                "kty",
+                "x",
+                "y"
+              ],
+              "type": "object"
+            },
+            "usable_before_pair_activation": {
+              "const": false
+            },
+            "wia_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "access_token",
+            "authorization_request_id",
+            "c_nonce",
+            "credential_configuration_id",
+            "credential_count",
+            "credential_digest",
+            "credential_dpop_proof",
+            "credential_endpoint",
+            "credential_format",
+            "credential_proof_jwt",
+            "credential_request_jcs",
+            "credential_request_sha256",
+            "credential_response_jcs",
+            "credential_response_sha256",
+            "dpop_nonce",
+            "format_ordinal",
+            "issuance_transaction_id",
+            "ka_compact_jwt",
+            "ka_sha256",
+            "ordinary_dpop_jkt",
+            "run_id",
+            "sd_jwt_disclosure_count",
+            "sd_jwt_issuer_leaf_der_sha256",
+            "sd_jwt_issuer_root_der_sha256",
+            "status_reference_digest",
+            "target_public_jwk",
+            "usable_before_pair_activation",
+            "wia_digest"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "openid4vci-pid-pair-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "complete_pid_credential_sequence"
+        },
+        "operation": {
+          "const": "COMPLETE_ORDERED_PID_CREDENTIAL_SEQUENCE"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "accepted_proof_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "access_token_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "authorization_code_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "authorization_request_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "authorization_transaction_binding_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "callback_association_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "callback_uri": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "client_id": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "first_format": {
+              "enum": [
+                "PID_MDOC"
+              ]
+            },
+            "first_ka_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "first_key_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "first_nonce_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "first_proof_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "first_request_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "first_response_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "full_transaction_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "issuance_transaction_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "oauth_state_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "ordinary_dpop_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "par_request_uri": {
+              "pattern": "^urn:ietf:params:oauth:request_uri:[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "poa_dpop_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "run_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "second_format": {
+              "enum": [
+                "PID_SD_JWT_VC"
+              ]
+            },
+            "second_ka_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "second_key_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "second_nonce_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "second_proof_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "second_request_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "second_response_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "token_response_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "transaction_commit_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "wia_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "accepted_proof_digest",
+            "access_token_digest",
+            "authorization_code_digest",
+            "authorization_request_id",
+            "authorization_transaction_binding_digest",
+            "callback_association_digest",
+            "callback_uri",
+            "client_id",
+            "first_format",
+            "first_ka_digest",
+            "first_key_digest",
+            "first_nonce_digest",
+            "first_proof_digest",
+            "first_request_sha256",
+            "first_response_sha256",
+            "full_transaction_digest",
+            "issuance_transaction_id",
+            "oauth_state_digest",
+            "ordinary_dpop_jkt",
+            "par_request_uri",
+            "poa_dpop_jkt",
+            "run_id",
+            "second_format",
+            "second_ka_digest",
+            "second_key_digest",
+            "second_nonce_digest",
+            "second_proof_digest",
+            "second_request_sha256",
+            "second_response_sha256",
+            "token_response_sha256",
+            "transaction_commit_count",
+            "wia_digest"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "openid4vci-pid-pair-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "pid_invalid_nonce_restart"
+        },
+        "operation": {
+          "const": "RESTART_ONE_PID_FORMAT_AFTER_INVALID_NONCE"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "affected_format": {
+              "enum": [
+                "PID_MDOC",
+                "PID_SD_JWT_VC"
+              ]
+            },
+            "authorization_repeat_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "issuance_transaction_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "new_ka_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "new_nonce_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "new_proof_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "no_side_effects_receipt_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "old_ka_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "old_material_destroyed": {
+              "const": true
+            },
+            "old_nonce_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "old_proof_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "other_format_repeat_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "other_format_state_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "par_repeat_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "replacement_target_key_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "replacement_token_binding_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "replacement_wia_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "restart_attempt": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_key_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "token_binding_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "token_repeat_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unchanged_other_format_state_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "wia_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "affected_format",
+            "authorization_repeat_count",
+            "issuance_transaction_id",
+            "new_ka_digest",
+            "new_nonce_digest",
+            "new_proof_digest",
+            "no_side_effects_receipt_digest",
+            "old_ka_digest",
+            "old_material_destroyed",
+            "old_nonce_digest",
+            "old_proof_digest",
+            "other_format_repeat_count",
+            "other_format_state_digest",
+            "par_repeat_count",
+            "replacement_target_key_digest",
+            "replacement_token_binding_digest",
+            "replacement_wia_digest",
+            "restart_attempt",
+            "target_key_digest",
+            "token_binding_digest",
+            "token_repeat_count",
+            "unchanged_other_format_state_digest",
+            "wia_digest"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "openid4vci-pid-pair-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "pid_partial_compensation"
+        },
+        "operation": {
+          "const": "COMPENSATE_PARTIAL_PID_RESULT"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "deletion_committed": {
+              "const": true
+            },
+            "deletion_receipt_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "issuance_transaction_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "new_authorization_required": {
+              "const": true
+            },
+            "partial_credential_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "revocation_committed": {
+              "const": true
+            },
+            "revocation_receipt_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "status_outbox_commit_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "usable_after_compensation": {
+              "const": false
+            }
+          },
+          "required": [
+            "deletion_committed",
+            "deletion_receipt_digest",
+            "issuance_transaction_id",
+            "new_authorization_required",
+            "partial_credential_digest",
+            "revocation_committed",
+            "revocation_receipt_digest",
+            "status_outbox_commit_digest",
+            "usable_after_compensation"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "openid4vci-pid-pair-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "activate_pid_pair"
+        },
+        "operation": {
+          "const": "ACTIVATE_PID_PAIR_ATOMICALLY"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "activated_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "activation_challenge": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "activation_kind": {
+              "enum": [
+                "INITIAL",
+                "ORDINARY_REISSUANCE",
+                "LOST_UNIT_REPLACEMENT"
+              ]
+            },
+            "activation_request_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "gate_lift_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "issuance_transaction_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "mdoc_activation_proof": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "ordered_pair_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "ordered_pair_jcs": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "ordered_proof_digests": {
+              "items": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "pair_activation_receipt": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "pair_activation_receipt_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "pair_lineage_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "pid_mdoc_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "pid_mdoc_target_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "pid_mdoc_target_jwk": {
+              "additionalProperties": false,
+              "properties": {
+                "crv": {
+                  "const": "P-256"
+                },
+                "kty": {
+                  "const": "EC"
+                },
+                "x": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                },
+                "y": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "crv",
+                "kty",
+                "x",
+                "y"
+              ],
+              "type": "object"
+            },
+            "pid_sd_jwt_vc_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "pid_sd_jwt_vc_target_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "pid_sd_jwt_vc_target_jwk": {
+              "additionalProperties": false,
+              "properties": {
+                "crv": {
+                  "const": "P-256"
+                },
+                "kty": {
+                  "const": "EC"
+                },
+                "x": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                },
+                "y": {
+                  "maxLength": 43,
+                  "minLength": 43,
+                  "pattern": "^[A-Za-z0-9_-]{43}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "crv",
+                "kty",
+                "x",
+                "y"
+              ],
+              "type": "object"
+            },
+            "pid_status_epoch": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "predecessor_disposition": {
+              "enum": [
+                "NOT_APPLICABLE"
+              ]
+            },
+            "predecessor_pair_reference": {
+              "pattern": "^(?:NONE_INITIAL|[A-Za-z0-9_-]{22})$",
+              "type": "string"
+            },
+            "predecessor_status_outbox_commit_reference": {
+              "enum": [
+                "NONE_INITIAL"
+              ]
+            },
+            "receipt_checked_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "receipt_expires_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "run_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "sd_jwt_vc_activation_proof": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "activated_at",
+            "activation_challenge",
+            "activation_kind",
+            "activation_request_id",
+            "gate_lift_count",
+            "issuance_transaction_id",
+            "mdoc_activation_proof",
+            "ordered_pair_digest",
+            "ordered_pair_jcs",
+            "ordered_proof_digests",
+            "pair_activation_receipt",
+            "pair_activation_receipt_digest",
+            "pair_lineage_digest",
+            "pid_mdoc_digest",
+            "pid_mdoc_target_jkt",
+            "pid_mdoc_target_jwk",
+            "pid_sd_jwt_vc_digest",
+            "pid_sd_jwt_vc_target_jkt",
+            "pid_sd_jwt_vc_target_jwk",
+            "pid_status_epoch",
+            "predecessor_disposition",
+            "predecessor_pair_reference",
+            "predecessor_status_outbox_commit_reference",
+            "receipt_checked_at",
+            "receipt_expires_at",
+            "run_id",
+            "sd_jwt_vc_activation_proof"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "openid4vci-pid-pair-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "message_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_type": {
+          "const": "issue_poa_grant"
+        },
+        "operation": {
+          "const": "ISSUE_WALLET_TO_ATTESTATION_GRANT"
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "audience": {
+              "enum": [
+                "SVC-ATTEST"
+              ]
+            },
+            "content_encoding": {
+              "enum": [
+                "bgow-pad-v1"
+              ]
+            },
+            "data_frame_payload_bytes": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "dedicated_dpop_jkt": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "derivation_reference": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "expires_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "grant_compact_jwt": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "grant_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "grant_endpoint": {
+              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+              "type": "string"
+            },
+            "grant_jti": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "grant_padded_request": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "grant_padded_request_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "grant_padded_response": {
+              "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+              "type": "string"
+            },
+            "grant_padded_response_sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "header_table_size": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "http_method": {
+              "enum": [
+                "POST"
+              ]
+            },
+            "http_version": {
+              "enum": [
+                "HTTP_2_TLS_1_3"
+              ]
+            },
+            "huffman_state": {
+              "enum": [
+                "DISABLED"
+              ]
+            },
+            "idempotency_retention_hours": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "issued_at": {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "type": "string"
+            },
+            "ka_compact_jwt": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "ka_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "observed_use_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "one_time_state": {
+              "enum": [
+                "COMMITTED_UNCONSUMED"
+              ]
+            },
+            "ordered_key_set_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "ordered_target_public_keys": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "crv": {
+                    "const": "P-256"
+                  },
+                  "kty": {
+                    "const": "EC"
+                  },
+                  "x": {
+                    "maxLength": 43,
+                    "minLength": 43,
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "type": "string"
+                  },
+                  "y": {
+                    "maxLength": 43,
+                    "minLength": 43,
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "crv",
+                  "kty",
+                  "x",
+                  "y"
+                ],
+                "type": "object"
+              },
+              "maxItems": 30,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "padding_length": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "predicate": {
+              "enum": [
+                "age_over_18"
+              ]
+            },
+            "predicate_value": {
+              "const": true
+            },
+            "release_timing_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "request_binding_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "request_content_length": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "request_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "response_content_length": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "run_id": {
+              "maxLength": 22,
+              "minLength": 22,
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "stream_count": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "transport_shape_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "wia_compact_jwt": {
+              "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+              "type": "string"
+            },
+            "wia_digest": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "audience",
+            "content_encoding",
+            "data_frame_payload_bytes",
+            "dedicated_dpop_jkt",
+            "derivation_reference",
+            "expires_at",
+            "grant_compact_jwt",
+            "grant_digest",
+            "grant_endpoint",
+            "grant_jti",
+            "grant_padded_request",
+            "grant_padded_request_sha256",
+            "grant_padded_response",
+            "grant_padded_response_sha256",
+            "header_table_size",
+            "http_method",
+            "http_version",
+            "huffman_state",
+            "idempotency_retention_hours",
+            "issued_at",
+            "ka_compact_jwt",
+            "ka_digest",
+            "observed_use_count",
+            "one_time_state",
+            "ordered_key_set_digest",
+            "ordered_target_public_keys",
+            "padding_length",
+            "predicate",
+            "predicate_value",
+            "release_timing_digest",
+            "request_binding_digest",
+            "request_content_length",
+            "request_id",
+            "response_content_length",
+            "run_id",
+            "stream_count",
+            "transport_shape_digest",
+            "wia_compact_jwt",
+            "wia_digest"
+          ],
+          "type": "object"
+        },
+        "privacy_context": {
+          "additionalProperties": false,
+          "properties": {
+            "classification": {
+              "const": "D3"
+            },
+            "identifier_scope": {
+              "const": "RUN_LOCAL"
+            },
+            "telemetry": {
+              "const": "PROHIBITED"
+            }
+          },
+          "required": [
+            "classification",
+            "identifier_scope",
+            "telemetry"
+          ],
+          "type": "object"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "protocol_version": {
+          "const": "openid4vci-pid-pair-v1"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "message_id",
+        "message_type",
+        "operation",
+        "payload",
+        "privacy_context",
+        "production_claim",
+        "protocol_version",
+        "schema_version"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "binding": {},
+    "contract_id": {},
+    "message_id": {},
+    "message_type": {},
+    "operation": {},
+    "payload": {},
+    "privacy_context": {},
+    "production_claim": {},
+    "protocol_version": {},
+    "schema_version": {}
+  },
+  "required": [],
+  "title": "CTR-002 pid_pair_and_poa_grant wire contract",
+  "type": "object",
+  "x-bgow-accountable-component": "SVC-PID",
+  "x-bgow-canonical-source": "docs/architecture/interfaces.md:151",
+  "x-bgow-execution-disposition": "READY"
+}

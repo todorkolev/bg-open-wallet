@@ -1,0 +1,74 @@
+{
+  "$id": "urn:bgow:testkit:foundation-failure-vectors:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_input_set_digest": {
+      "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_base_commit": {
+      "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+    },
+    "vectors": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "const": "REJECT"
+          },
+          "mutation": {
+            "enum": [
+              "ARTIFACT_DIGEST_DRIFT",
+              "CROSS_PROFILE",
+              "CROSS_RUN",
+              "DISABLED_CONTRACT_INVOCATION",
+              "DUPLICATE_CONTROL",
+              "INCONSISTENT_REPORT_VECTOR",
+              "MISSING_CONTROL",
+              "PLACEHOLDER_DIGEST",
+              "PRODUCTION_OVERCLAIM",
+              "SCHEMA_SUBSTITUTION",
+              "STALE_CANONICAL_ROW",
+              "STALE_CANONICAL_SNAPSHOT",
+              "UNKNOWN_CONTRACT",
+              "UNPINNED_ACTIVE_EXECUTION_INPUT",
+              "UNSORTED_STANDARD_IMPACTS",
+              "ZERO_DIGEST"
+            ]
+          }
+        },
+        "required": [
+          "expected",
+          "mutation"
+        ],
+        "type": "object"
+      },
+      "maxItems": 16,
+      "minItems": 16,
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "canonical_input_set_digest",
+    "execution_overlay",
+    "profile_id",
+    "profile_sha256",
+    "schema_version",
+    "source_base_commit",
+    "vectors"
+  ],
+  "type": "object"
+}

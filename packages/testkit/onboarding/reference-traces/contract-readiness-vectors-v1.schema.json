@@ -1,0 +1,587 @@
+{
+  "$id": "urn:bgow:testkit:contract-readiness-vectors:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_input_set_digest": {
+      "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_base_commit": {
+      "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+    },
+    "vectors": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "admission_schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "cases": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "case_id": {
+                      "pattern": "^ctr-[0-9]{3}-[a-z0-9-]+$",
+                      "type": "string"
+                    },
+                    "category": {
+                      "enum": [
+                        "AUTHORIZATION",
+                        "CONTROL_ORACLE_PAIR",
+                        "CRASH",
+                        "CROSS_PROFILE",
+                        "CROSS_RUN",
+                        "DOWNGRADE",
+                        "ENABLE_DISABLED_SURFACE",
+                        "ENABLE_DURABLE_STATE",
+                        "ENABLE_EXTERNAL_CALL",
+                        "ENABLE_QUEUE_OR_RETRY",
+                        "ENABLE_ROUTE",
+                        "ERROR_RELATION",
+                        "FAILURE",
+                        "IDENTIFIER_COLLISION",
+                        "IDENTIFIER_NONCANONICAL",
+                        "INVARIANT",
+                        "MALFORMED",
+                        "MESSAGE_SUCCESS",
+                        "OUTAGE",
+                        "PRIVACY",
+                        "PRODUCTION_OVERCLAIM",
+                        "REPLAY",
+                        "SCHEMA_VERSION_DRIFT",
+                        "SEMANTIC_NEGATIVE",
+                        "SEMANTIC_POSITIVE",
+                        "STALE_CANONICAL_BINDING",
+                        "STATE_GRAPH_NEGATIVE",
+                        "STATE_RELATION",
+                        "STATE_TRANSITION",
+                        "SUCCESS",
+                        "UNEXPECTED_CLAIM"
+                      ]
+                    },
+                    "expected_error_code": {
+                      "pattern": "^(NONE|[A-Z][A-Z0-9_]+)$",
+                      "type": "string"
+                    },
+                    "expected_rejection_detail": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "expected_rejection_layer": {
+                      "enum": [
+                        "NONE",
+                        "SCHEMA",
+                        "SEMANTIC",
+                        "STATEFUL",
+                        "STATE_GRAPH"
+                      ]
+                    },
+                    "expected_validation": {
+                      "enum": [
+                        "ACCEPT",
+                        "REJECT"
+                      ]
+                    },
+                    "fixture_sha256": {
+                      "pattern": "^[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    "mutated_fixture_sha256": {
+                      "pattern": "^[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    "observed_error_code": {
+                      "pattern": "^(NONE|[A-Z][A-Z0-9_]+)$",
+                      "type": "string"
+                    },
+                    "observed_rejection_detail": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "observed_rejection_layer": {
+                      "enum": [
+                        "NONE",
+                        "SCHEMA",
+                        "SEMANTIC",
+                        "STATEFUL",
+                        "STATE_GRAPH"
+                      ]
+                    },
+                    "observed_validation": {
+                      "enum": [
+                        "ACCEPT",
+                        "REJECT"
+                      ]
+                    },
+                    "semantic_rule_id": {
+                      "pattern": "^[A-Z0-9][A-Z0-9_.-]+$",
+                      "type": "string"
+                    },
+                    "target_schema": {
+                      "enum": [
+                        "ADMISSION",
+                        "ERROR",
+                        "STATE",
+                        "WIRE"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "case_id",
+                    "category",
+                    "expected_error_code",
+                    "expected_rejection_detail",
+                    "expected_rejection_layer",
+                    "expected_validation",
+                    "fixture_sha256",
+                    "mutated_fixture_sha256",
+                    "observed_error_code",
+                    "observed_rejection_detail",
+                    "observed_rejection_layer",
+                    "observed_validation",
+                    "semantic_rule_id",
+                    "target_schema"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 512,
+                "minItems": 14,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "compatibility_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "contract_id": {
+                "enum": [
+                  "CTR-001",
+                  "CTR-002",
+                  "CTR-003",
+                  "CTR-004",
+                  "CTR-005",
+                  "CTR-006",
+                  "CTR-007",
+                  "CTR-008",
+                  "CTR-009",
+                  "CTR-010",
+                  "CTR-011",
+                  "CTR-012",
+                  "CTR-013",
+                  "CTR-014",
+                  "CTR-015",
+                  "CTR-016",
+                  "CTR-017",
+                  "CTR-018",
+                  "CTR-019",
+                  "CTR-021",
+                  "CTR-022",
+                  "CTR-023",
+                  "CTR-024",
+                  "CTR-025",
+                  "CTR-026",
+                  "CTR-027",
+                  "CTR-028",
+                  "CTR-029",
+                  "CTR-030",
+                  "CTR-031",
+                  "CTR-032",
+                  "CTR-033",
+                  "CTR-034",
+                  "CTR-035",
+                  "CTR-036",
+                  "CTR-037",
+                  "CTR-038",
+                  "CTR-039",
+                  "CTR-040",
+                  "CTR-041",
+                  "CTR-042",
+                  "CTR-043",
+                  "CTR-044"
+                ]
+              },
+              "disposition": {
+                "enum": [
+                  "DISABLED_GATE",
+                  "READY"
+                ]
+              },
+              "error_schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "execution_engine": {
+                "const": "BGOW_STRICT_UTF8_JCS_AND_JSON_SCHEMA_2020_12_SUBSET_V1"
+              },
+              "fixture_bundle_path": {
+                "pattern": "^packages/(contracts|policy-model)/.+/contract-fixtures\\.json$",
+                "type": "string"
+              },
+              "fixture_bundle_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "model_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "profile_binding_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "selector": {
+                "pattern": "^contract/CTR-[0-9]{3}/executed-domain-cases$",
+                "type": "string"
+              },
+              "state_schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "wire_schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "admission_schema_sha256",
+              "cases",
+              "compatibility_sha256",
+              "contract_id",
+              "disposition",
+              "error_schema_sha256",
+              "execution_engine",
+              "fixture_bundle_path",
+              "fixture_bundle_sha256",
+              "model_sha256",
+              "profile_binding_sha256",
+              "selector",
+              "state_schema_sha256",
+              "wire_schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "contract_id": {
+                "const": "CTR-020"
+              },
+              "control_plan_path": {
+                "const": "packages/testkit/control-plans/synthetic-e2e-v1.json"
+              },
+              "control_plan_schema_path": {
+                "const": "packages/contracts/evidence/implementation-control-plan/v1/schema.json"
+              },
+              "control_plan_schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "control_plan_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "definition_results_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "definition_self_test_evidence_class": {
+                "const": "ORACLE_DEFINITION_SELF_TEST"
+              },
+              "definition_self_test_scope": {
+                "const": "SEPARATE_REFERENCE_ARTIFACT_NOT_IMPLEMENTATION_EVIDENCE"
+              },
+              "definitions": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "control_id": {
+                      "enum": [
+                        "DAT-001-C01",
+                        "DAT-001-C02",
+                        "DAT-001-C03",
+                        "DAT-001-C04",
+                        "DAT-001-C05",
+                        "DAT-001-C06",
+                        "DAT-001-C07",
+                        "DAT-001-C08",
+                        "DAT-002-C01",
+                        "DAT-002-C02",
+                        "DAT-002-C03",
+                        "DAT-002-C04",
+                        "DAT-002-C05",
+                        "DAT-003-C01",
+                        "DAT-003-C02",
+                        "DAT-003-C03",
+                        "DAT-003-C04",
+                        "DAT-003-C05",
+                        "OPS-001-C01",
+                        "OPS-001-C02",
+                        "SEC-001-C01",
+                        "SEC-001-C02",
+                        "SRV-001-C01",
+                        "SRV-010-C01",
+                        "SRV-010-C02",
+                        "SRV-010-C03",
+                        "SRV-010-C04",
+                        "SRV-010-C05",
+                        "SRV-010-C06",
+                        "SRV-012-C01",
+                        "SRV-012-C02",
+                        "SRV-012-C03",
+                        "SRV-012-C04",
+                        "SRV-021-C01",
+                        "SRV-021-C02",
+                        "SRV-021-C03",
+                        "SRV-021-C04",
+                        "SRV-021-C05",
+                        "SRV-021-C06",
+                        "SRV-021-C07",
+                        "SRV-021-C08",
+                        "SRV-022-C01",
+                        "SRV-022-C02",
+                        "SRV-022-C03",
+                        "SRV-022-C04",
+                        "SRV-022-C05",
+                        "SRV-022-C06",
+                        "SRV-022-C07",
+                        "SRV-023-C01",
+                        "SRV-023-C02",
+                        "SRV-024-C01",
+                        "SRV-024-C02",
+                        "SRV-024-C03",
+                        "SRV-024-C04",
+                        "SRV-025-C01",
+                        "SRV-025-C02",
+                        "SRV-025-C03",
+                        "SRV-026-C01",
+                        "SRV-026-C02",
+                        "SRV-026-C03",
+                        "SRV-026-C04",
+                        "SRV-027-C01",
+                        "SRV-027-C02",
+                        "SRV-027-C03",
+                        "SRV-028-C01",
+                        "SRV-028-C02",
+                        "SRV-028-C03",
+                        "SRV-029-C01",
+                        "SRV-029-C02",
+                        "SRV-029-C03",
+                        "SRV-029-C04",
+                        "SRV-029-C05",
+                        "SRV-030-C01",
+                        "SRV-030-C02",
+                        "SRV-030-C03",
+                        "SRV-030-C04",
+                        "SRV-030-C05",
+                        "SRV-031-C01",
+                        "SRV-031-C02",
+                        "SRV-031-C03",
+                        "SRV-031-C04",
+                        "SRV-031-C05",
+                        "SRV-032-C01",
+                        "SRV-032-C02",
+                        "SRV-032-C03",
+                        "SRV-032-C04",
+                        "SRV-033-C01",
+                        "SRV-033-C02",
+                        "SRV-033-C03",
+                        "SRV-033-C04",
+                        "SRV-033-C05",
+                        "WAL-001-C01",
+                        "WAL-005-C01",
+                        "WAL-005-C02",
+                        "WAL-005-C03",
+                        "WAL-006-C01",
+                        "WAL-006-C02",
+                        "WAL-006-C03",
+                        "WAL-007-C01",
+                        "WAL-007-C02",
+                        "WAL-009-C01",
+                        "WAL-009-C02",
+                        "WAL-009-C03",
+                        "WAL-013-C01",
+                        "WAL-013-C02",
+                        "WAL-013-C03",
+                        "WAL-017-C01",
+                        "WAL-017-C02",
+                        "WAL-024-C01",
+                        "WAL-024-C02",
+                        "WAL-028-C01",
+                        "WAL-028-C02",
+                        "WAL-028-C03",
+                        "WAL-028-C04",
+                        "WAL-029-C01",
+                        "WAL-029-C02",
+                        "WAL-029-C03",
+                        "WAL-030-C01",
+                        "WAL-030-C02",
+                        "WAL-030-C03",
+                        "WAL-030-C04",
+                        "WAL-031-C01",
+                        "WAL-031-C02",
+                        "WAL-031-C03",
+                        "WAL-032-C01",
+                        "WAL-032-C02",
+                        "WAL-032-C03",
+                        "WAL-032-C04",
+                        "WAL-032-C05",
+                        "WAL-032-C06",
+                        "WAL-033-C01",
+                        "WAL-033-C02",
+                        "WAL-033-C03",
+                        "WAL-034-C01",
+                        "WAL-034-C02",
+                        "WAL-034-C03",
+                        "WAL-034-C04",
+                        "WAL-035-C01",
+                        "WAL-035-C02",
+                        "WAL-035-C03",
+                        "WAL-035-C04",
+                        "WAL-036-C01",
+                        "WAL-036-C02",
+                        "WAL-036-C03",
+                        "WAL-036-C04",
+                        "WAL-036-C05"
+                      ]
+                    },
+                    "definition_state": {
+                      "const": "VALIDATED_G1"
+                    },
+                    "evaluator_source_sha256": {
+                      "const": "cdfb1be6b204c678b591e68ad2ef15fed8fed1f7fd0fa1d038db3b9cc1b26fa2"
+                    },
+                    "implementation_evidence_state": {
+                      "const": "NOT_EXECUTED_G1"
+                    },
+                    "oracle_id": {
+                      "pattern": "^ORC-(WAL|SRV|INC|GOV|DAT|SEC|SUP|OPS)-[0-9]{3}-C[0-9]{2}-V1$",
+                      "type": "string"
+                    },
+                    "predicate_spec_sha256": {
+                      "pattern": "^[0-9a-f]{64}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "control_id",
+                    "definition_state",
+                    "evaluator_source_sha256",
+                    "implementation_evidence_state",
+                    "oracle_id",
+                    "predicate_spec_sha256"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 146,
+                "minItems": 146,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "disposition": {
+                "const": "READY"
+              },
+              "domain_spec_set_sha256": {
+                "const": "80d46f4bf2fc8968d9d7a5438801da3329bea417028aa54a726d1f43a758ab0c"
+              },
+              "domain_specs_source_path": {
+                "const": "scripts/contracts/control_domain_specs.py"
+              },
+              "domain_specs_source_sha256": {
+                "const": "883814c024a9ee3d35d56f043f94e1d83694ecc9747d08203292bf5018026a41"
+              },
+              "fixture_bundle_path": {
+                "const": "packages/testkit/control-plans/synthetic-e2e-v1.json"
+              },
+              "fixture_bundle_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "implementation_evidence_count": {
+                "const": 0
+              },
+              "implementation_execution_count": {
+                "const": 0
+              },
+              "implementation_states": {
+                "const": {
+                  "NOT_EXECUTED_G1": 146
+                }
+              },
+              "outcome_scope": {
+                "const": "CTR020_PLAN_AND_EXECUTOR_READINESS"
+              },
+              "profile_binding_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "selector": {
+                "const": "contract/CTR-020/validated-control-plan-definitions"
+              },
+              "validated_plan_row_count": {
+                "const": 146
+              },
+              "validation_engine": {
+                "const": "BGOW_CONTROL_DEFINITION_VALIDATOR_V1"
+              }
+            },
+            "required": [
+              "contract_id",
+              "control_plan_path",
+              "control_plan_schema_path",
+              "control_plan_schema_sha256",
+              "control_plan_sha256",
+              "definition_results_sha256",
+              "definition_self_test_evidence_class",
+              "definition_self_test_scope",
+              "definitions",
+              "disposition",
+              "domain_spec_set_sha256",
+              "domain_specs_source_path",
+              "domain_specs_source_sha256",
+              "fixture_bundle_path",
+              "fixture_bundle_sha256",
+              "implementation_evidence_count",
+              "implementation_execution_count",
+              "implementation_states",
+              "outcome_scope",
+              "profile_binding_sha256",
+              "selector",
+              "validated_plan_row_count",
+              "validation_engine"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "maxItems": 44,
+      "minItems": 44,
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "canonical_input_set_digest",
+    "execution_overlay",
+    "profile_id",
+    "profile_sha256",
+    "schema_version",
+    "source_base_commit",
+    "vectors"
+  ],
+  "type": "object"
+}

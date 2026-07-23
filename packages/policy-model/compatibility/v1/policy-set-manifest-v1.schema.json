@@ -1,0 +1,2006 @@
+{
+  "$id": "urn:bgow:policy:set-manifest:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_input_set_digest": {
+      "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+    },
+    "compatibility_baseline": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "NONE_INITIAL_VERSION"
+        },
+        "manifest_sha256": {
+          "type": "null"
+        },
+        "version": {
+          "type": "null"
+        }
+      },
+      "required": [
+        "kind",
+        "manifest_sha256",
+        "version"
+      ],
+      "type": "object"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "members": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.pid-claim-mapping.v1+jcs"
+              },
+              "member_id": {
+                "const": "COMPILED_PID_CANONICAL_CLAIM_MAPPING"
+              },
+              "path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/pid-canonical-claim-mapping.json"
+              },
+              "role": {
+                "const": "COMPILED_POLICY_INPUT"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.pid-configuration-profile.v1+jcs"
+              },
+              "member_id": {
+                "const": "COMPILED_PID_CREDENTIAL_CONFIGURATION_PROFILE"
+              },
+              "path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/pid-credential-configuration-profile.json"
+              },
+              "role": {
+                "const": "COMPILED_POLICY_INPUT"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.rp-disclosure-policy.v1+jcs"
+              },
+              "member_id": {
+                "const": "COMPILED_RP_DISCLOSURE_POLICY"
+              },
+              "path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/rp-disclosure-policy.json"
+              },
+              "role": {
+                "const": "COMPILED_POLICY_INPUT"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "COMPILED_SCHEMA_PID_CANONICAL_CLAIM_MAPPING"
+              },
+              "path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/pid-canonical-claim-mapping.schema.json"
+              },
+              "role": {
+                "const": "COMPILED_POLICY_INPUT_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "COMPILED_SCHEMA_PID_CREDENTIAL_CONFIGURATION_PROFILE"
+              },
+              "path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/pid-credential-configuration-profile.schema.json"
+              },
+              "role": {
+                "const": "COMPILED_POLICY_INPUT_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "COMPILED_SCHEMA_RP_DISCLOSURE_POLICY"
+              },
+              "path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/rp-disclosure-policy.schema.json"
+              },
+              "role": {
+                "const": "COMPILED_POLICY_INPUT_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "COMPILED_SCHEMA_STATUS_NAMESPACE_PROFILE"
+              },
+              "path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/status-namespace-profile.schema.json"
+              },
+              "role": {
+                "const": "COMPILED_POLICY_INPUT_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "COMPILED_SCHEMA_VALIDATION_POLICY"
+              },
+              "path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/validation-policy.schema.json"
+              },
+              "role": {
+                "const": "COMPILED_POLICY_INPUT_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.status-namespace-profile.v1+jcs"
+              },
+              "member_id": {
+                "const": "COMPILED_STATUS_NAMESPACE_PROFILE"
+              },
+              "path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/status-namespace-profile.json"
+              },
+              "role": {
+                "const": "COMPILED_POLICY_INPUT"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.validation-policy.v1+jcs"
+              },
+              "member_id": {
+                "const": "COMPILED_VALIDATION_POLICY"
+              },
+              "path": {
+                "const": "packages/policy-model/onboarding/v1/compiled/validation-policy.json"
+              },
+              "role": {
+                "const": "COMPILED_POLICY_INPUT"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-model.v1+jcs"
+              },
+              "member_id": {
+                "const": "MODEL_ACTOR_PURPOSE_BASIS"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/actor-purpose-basis.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-model.v1+jcs"
+              },
+              "member_id": {
+                "const": "MODEL_CATALOGUE_PROVENANCE"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/catalogue-provenance.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-model.v1+jcs"
+              },
+              "member_id": {
+                "const": "MODEL_DATA_FIELD"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/data-fields.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-model.v1+jcs"
+              },
+              "member_id": {
+                "const": "MODEL_IDENTIFIER_OBSERVER"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/identifier-observer.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-model.v1+jcs"
+              },
+              "member_id": {
+                "const": "MODEL_INTENDED_USE_DISCLOSURE"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/intended-use-disclosure.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-model.v1+jcs"
+              },
+              "member_id": {
+                "const": "MODEL_LIFECYCLE_VOCABULARY"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/lifecycle-vocabulary.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-model.v1+jcs"
+              },
+              "member_id": {
+                "const": "MODEL_PROCESSING_ACTIVITY"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/processing-activities.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-model.v1+jcs"
+              },
+              "member_id": {
+                "const": "MODEL_RECIPIENT_PROCESSOR_TRANSFER"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/recipient-processor-transfer.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-model.v1+jcs"
+              },
+              "member_id": {
+                "const": "MODEL_RECORD_FAMILY"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/record-families.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-model.v1+jcs"
+              },
+              "member_id": {
+                "const": "MODEL_RETENTION_DELETION"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/retention-deletion.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-model.v1+jcs"
+              },
+              "member_id": {
+                "const": "MODEL_RIGHTS_CONTROLLER_INVENTORY"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/rights-controller-inventory.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-model.v1+jcs"
+              },
+              "member_id": {
+                "const": "MODEL_TELEMETRY_RISK"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/telemetry-risk.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "POLICY_BUNDLE_SCHEMA"
+              },
+              "path": {
+                "const": "packages/policy-model/onboarding/v1/policy.schema.json"
+              },
+              "role": {
+                "const": "POLICY_BUNDLE_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.policy-compatibility-operations.v1+jcs"
+              },
+              "member_id": {
+                "const": "POLICY_COMPATIBILITY_OPERATIONS"
+              },
+              "path": {
+                "const": "packages/policy-model/compatibility/v1/policy-compatibility-operations-v1.json"
+              },
+              "role": {
+                "const": "EXECUTABLE_POLICY_COMPATIBILITY_OPERATION_CONTRACT"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "POLICY_COMPATIBILITY_OPERATIONS_SCHEMA"
+              },
+              "path": {
+                "const": "packages/policy-model/compatibility/v1/policy-compatibility-operations-v1.schema.json"
+              },
+              "role": {
+                "const": "EXECUTABLE_POLICY_COMPATIBILITY_OPERATION_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "text/x-python"
+              },
+              "member_id": {
+                "const": "POLICY_COMPATIBILITY_RUNTIME_HELPER"
+              },
+              "path": {
+                "const": "packages/policy-model/runtime/policy_compatibility.py"
+              },
+              "role": {
+                "const": "PACKAGE_FACING_POLICY_COMPATIBILITY_RUNTIME"
+              },
+              "schema_version": {
+                "const": "PYTHON_3_STDLIB"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "POLICY_ENVELOPE_SCHEMA"
+              },
+              "path": {
+                "const": "packages/policy-model/core/v1/policy-envelope.schema.json"
+              },
+              "role": {
+                "const": "POLICY_ENVELOPE_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.rights-examples.v1+jcs"
+              },
+              "member_id": {
+                "const": "RIGHTS_EXAMPLES"
+              },
+              "path": {
+                "const": "packages/policy-model/data-rights/v1/rights-examples.json"
+              },
+              "role": {
+                "const": "RIGHTS_EXAMPLE_SET"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "RIGHTS_EXAMPLES_SCHEMA"
+              },
+              "path": {
+                "const": "packages/policy-model/data-rights/v1/rights-examples.schema.json"
+              },
+              "role": {
+                "const": "RIGHTS_EXAMPLE_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "RIGHTS_MESSAGE_SCHEMA_DELETION_MARKER"
+              },
+              "path": {
+                "const": "packages/policy-model/data-rights/v1/deletion-marker.schema.json"
+              },
+              "role": {
+                "const": "RIGHTS_MESSAGE_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "RIGHTS_MESSAGE_SCHEMA_PROCESSOR_CONFIRMATION"
+              },
+              "path": {
+                "const": "packages/policy-model/data-rights/v1/processor-confirmation.schema.json"
+              },
+              "role": {
+                "const": "RIGHTS_MESSAGE_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "RIGHTS_MESSAGE_SCHEMA_RESTORE_RECONCILIATION"
+              },
+              "path": {
+                "const": "packages/policy-model/data-rights/v1/restore-reconciliation.schema.json"
+              },
+              "role": {
+                "const": "RIGHTS_MESSAGE_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "RIGHTS_MESSAGE_SCHEMA_RIGHTS_ACKNOWLEDGEMENT"
+              },
+              "path": {
+                "const": "packages/policy-model/data-rights/v1/rights-acknowledgement.schema.json"
+              },
+              "role": {
+                "const": "RIGHTS_MESSAGE_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "RIGHTS_MESSAGE_SCHEMA_RIGHTS_DISPOSITION"
+              },
+              "path": {
+                "const": "packages/policy-model/data-rights/v1/rights-disposition.schema.json"
+              },
+              "role": {
+                "const": "RIGHTS_MESSAGE_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "RIGHTS_MESSAGE_SCHEMA_RIGHTS_REQUEST"
+              },
+              "path": {
+                "const": "packages/policy-model/data-rights/v1/rights-request.schema.json"
+              },
+              "role": {
+                "const": "RIGHTS_MESSAGE_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "RIGHTS_MESSAGE_SCHEMA_VERIFICATION_EVIDENCE"
+              },
+              "path": {
+                "const": "packages/policy-model/data-rights/v1/verification-evidence.schema.json"
+              },
+              "role": {
+                "const": "RIGHTS_MESSAGE_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.rights-policy.v1+jcs"
+              },
+              "member_id": {
+                "const": "RIGHTS_POLICY"
+              },
+              "path": {
+                "const": "packages/policy-model/data-rights/v1/rights-policy.json"
+              },
+              "role": {
+                "const": "RIGHTS_POLICY_INSTANCE"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "RIGHTS_POLICY_SCHEMA"
+              },
+              "path": {
+                "const": "packages/policy-model/data-rights/v1/rights.schema.json"
+              },
+              "role": {
+                "const": "RIGHTS_POLICY_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "SCHEMA_ACTOR_PURPOSE_BASIS"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/actor-purpose-basis.schema.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "SCHEMA_CATALOGUE_PROVENANCE"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/catalogue-provenance.schema.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "SCHEMA_DATA_FIELD"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/data-fields.schema.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "SCHEMA_IDENTIFIER_OBSERVER"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/identifier-observer.schema.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "SCHEMA_INTENDED_USE_DISCLOSURE"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/intended-use-disclosure.schema.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "SCHEMA_LIFECYCLE_VOCABULARY"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/lifecycle-vocabulary.schema.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "SCHEMA_PROCESSING_ACTIVITY"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/processing-activities.schema.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "SCHEMA_RECIPIENT_PROCESSOR_TRANSFER"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/recipient-processor-transfer.schema.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "SCHEMA_RECORD_FAMILY"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/record-families.schema.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "SCHEMA_RETENTION_DELETION"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/retention-deletion.schema.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "SCHEMA_RIGHTS_CONTROLLER_INVENTORY"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/rights-controller-inventory.schema.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "ACTIVE"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "SCHEMA_TELEMETRY_RISK"
+              },
+              "path": {
+                "const": "packages/policy-model/privacy/v1/telemetry-risk.schema.json"
+              },
+              "role": {
+                "const": "AUTHORITATIVE_POLICY_MODEL_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "NOT_APPLICABLE_SYNTHETIC"
+              },
+              "media_type": {
+                "const": "application/vnd.bg-open-wallet.wallet-migration-gate.v1+jcs"
+              },
+              "member_id": {
+                "const": "WALLET_MIGRATION_GATE"
+              },
+              "path": {
+                "const": "packages/policy-model/compatibility/v1/wallet-migration-gate.json"
+              },
+              "role": {
+                "const": "DISABLED_TS10_GATE"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "applicability_state": {
+                "const": "NOT_APPLICABLE_SYNTHETIC"
+              },
+              "media_type": {
+                "const": "application/schema+json"
+              },
+              "member_id": {
+                "const": "WALLET_MIGRATION_GATE_SCHEMA"
+              },
+              "path": {
+                "const": "packages/policy-model/compatibility/v1/wallet-migration-gate.schema.json"
+              },
+              "role": {
+                "const": "DISABLED_TS10_GATE_SCHEMA"
+              },
+              "schema_version": {
+                "const": "2020-12"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "applicability_state",
+              "media_type",
+              "member_id",
+              "path",
+              "role",
+              "schema_version",
+              "sha256"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "maxItems": 52,
+      "minItems": 52,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "policy_release_version": {
+      "const": "1.0.0"
+    },
+    "policy_set_id": {
+      "const": "BGOW_SYNTHETIC_E2E_V1_POLICY_SET"
+    },
+    "profile_approval_state": {
+      "const": "APPROVED_PROJECT_PROFILE"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "release_admission_state": {
+      "const": "G1_CANDIDATE_PENDING_SIGNED_RELEASE_MANIFEST"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_base_commit": {
+      "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+    }
+  },
+  "required": [
+    "canonical_input_set_digest",
+    "compatibility_baseline",
+    "execution_overlay",
+    "members",
+    "policy_release_version",
+    "policy_set_id",
+    "profile_approval_state",
+    "profile_id",
+    "profile_sha256",
+    "release_admission_state",
+    "schema_version",
+    "source_base_commit"
+  ],
+  "type": "object"
+}

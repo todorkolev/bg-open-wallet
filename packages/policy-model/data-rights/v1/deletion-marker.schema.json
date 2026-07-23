@@ -1,0 +1,2555 @@
+{
+  "$id": "urn:bgow:policy:rights:shared:deletion-marker:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "ADP-IDPROOF"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "ADP-INCIDENT-NOTIF"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "ADP-REG"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "ADP-RP-ACCESS-CA"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "ADP-SUPPORT"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "APP-AND"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "APP-IOS"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "APP-VERIFIER"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "OPS-EVIDENCE"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "OPS-IAM"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "OPS-KEYS"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "OPS-OBS"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "PKG-TESTKIT"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-ATTEST"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-INCIDENT"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-PID"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-RPREG"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-STATUS"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-TLOG"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-TRUST"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-VERIFIER"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "controller_scope": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{16,128}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "controller_scope",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id"
+          ],
+          "type": "object"
+        },
+        "controller_id": {
+          "const": "SVC-WP"
+        },
+        "created_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T",
+          "type": "string"
+        },
+        "expiry_or_end_trigger": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "key_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "marker_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "production_or_legal_approval_claim": {
+          "const": "PROHIBITED"
+        },
+        "purpose": {
+          "const": "PREVENT_RESTORED_PROCESSING"
+        },
+        "record_scope_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replica_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "request_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "requested_action": {
+          "enum": [
+            "DELETION",
+            "OPTIONAL_CONTACT_REMOVAL",
+            "ACCOUNT_CLOSURE"
+          ]
+        },
+        "revocation_state_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "subject_activity_ledger_created": {
+          "const": false
+        },
+        "tombstone_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "controller_id",
+        "created_at",
+        "expiry_or_end_trigger",
+        "key_state_digest",
+        "marker_id",
+        "production_or_legal_approval_claim",
+        "purpose",
+        "record_scope_digest",
+        "replica_set_digest",
+        "request_digest",
+        "requested_action",
+        "revocation_state_digest",
+        "schema_version",
+        "subject_activity_ledger_created",
+        "tombstone_digest"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "binding": {},
+    "controller_id": {},
+    "created_at": {},
+    "expiry_or_end_trigger": {},
+    "key_state_digest": {},
+    "marker_id": {},
+    "production_or_legal_approval_claim": {},
+    "purpose": {},
+    "record_scope_digest": {},
+    "replica_set_digest": {},
+    "request_digest": {},
+    "requested_action": {},
+    "revocation_state_digest": {},
+    "schema_version": {},
+    "subject_activity_ledger_created": {},
+    "tombstone_digest": {}
+  },
+  "required": [
+    "binding",
+    "controller_id",
+    "created_at",
+    "expiry_or_end_trigger",
+    "key_state_digest",
+    "marker_id",
+    "production_or_legal_approval_claim",
+    "purpose",
+    "record_scope_digest",
+    "replica_set_digest",
+    "request_digest",
+    "requested_action",
+    "revocation_state_digest",
+    "schema_version",
+    "subject_activity_ledger_created",
+    "tombstone_digest"
+  ],
+  "title": "BGOW shared controller-dispatched deletion-marker",
+  "type": "object",
+  "x-bgow-controller-dispatch": [
+    "ADP-IDPROOF",
+    "ADP-INCIDENT-NOTIF",
+    "ADP-REG",
+    "ADP-RP-ACCESS-CA",
+    "ADP-SUPPORT",
+    "APP-AND",
+    "APP-IOS",
+    "APP-VERIFIER",
+    "OPS-EVIDENCE",
+    "OPS-IAM",
+    "OPS-KEYS",
+    "OPS-OBS",
+    "PKG-TESTKIT",
+    "SVC-ATTEST",
+    "SVC-INCIDENT",
+    "SVC-PID",
+    "SVC-RPREG",
+    "SVC-STATUS",
+    "SVC-TLOG",
+    "SVC-TRUST",
+    "SVC-VERIFIER",
+    "SVC-WP"
+  ]
+}

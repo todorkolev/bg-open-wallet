@@ -1,0 +1,248 @@
+{
+  "$id": "urn:bgow:contract:fixtures:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "admission_schema_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "canonical_input_set_digest": {
+      "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+    },
+    "cases": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "case_id": {
+            "pattern": "^ctr-[0-9]{3}-[a-z0-9-]+$",
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "AUTHORIZATION",
+              "CONTROL_ORACLE_PAIR",
+              "CRASH",
+              "CROSS_PROFILE",
+              "CROSS_RUN",
+              "DOWNGRADE",
+              "ENABLE_DISABLED_SURFACE",
+              "ENABLE_DURABLE_STATE",
+              "ENABLE_EXTERNAL_CALL",
+              "ENABLE_QUEUE_OR_RETRY",
+              "ENABLE_ROUTE",
+              "ERROR_RELATION",
+              "FAILURE",
+              "IDENTIFIER_COLLISION",
+              "IDENTIFIER_NONCANONICAL",
+              "INVARIANT",
+              "MALFORMED",
+              "MESSAGE_SUCCESS",
+              "OUTAGE",
+              "PRIVACY",
+              "PRODUCTION_OVERCLAIM",
+              "REPLAY",
+              "SCHEMA_VERSION_DRIFT",
+              "SEMANTIC_NEGATIVE",
+              "SEMANTIC_POSITIVE",
+              "STALE_CANONICAL_BINDING",
+              "STATE_GRAPH_NEGATIVE",
+              "STATE_RELATION",
+              "STATE_TRANSITION",
+              "SUCCESS",
+              "UNEXPECTED_CLAIM"
+            ]
+          },
+          "expected_error_code": {
+            "pattern": "^(NONE|[A-Z][A-Z0-9_]+)$",
+            "type": "string"
+          },
+          "expected_rejection_detail": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "expected_rejection_layer": {
+            "enum": [
+              "NONE",
+              "SCHEMA",
+              "SEMANTIC",
+              "STATEFUL",
+              "STATE_GRAPH"
+            ]
+          },
+          "expected_validation": {
+            "enum": [
+              "ACCEPT",
+              "REJECT"
+            ]
+          },
+          "fixture_jcs": {
+            "minLength": 2,
+            "type": "string"
+          },
+          "fixture_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "mutated_fixture_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "observed_error_code": {
+            "pattern": "^(NONE|[A-Z][A-Z0-9_]+)$",
+            "type": "string"
+          },
+          "observed_rejection_detail": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "observed_rejection_layer": {
+            "enum": [
+              "NONE",
+              "SCHEMA",
+              "SEMANTIC",
+              "STATEFUL",
+              "STATE_GRAPH"
+            ]
+          },
+          "observed_validation": {
+            "enum": [
+              "ACCEPT",
+              "REJECT"
+            ]
+          },
+          "semantic_rule_id": {
+            "pattern": "^[A-Z0-9][A-Z0-9_.-]+$",
+            "type": "string"
+          },
+          "target_schema": {
+            "enum": [
+              "ADMISSION",
+              "CONTROL_ORACLE",
+              "ERROR",
+              "STATE",
+              "WIRE"
+            ]
+          }
+        },
+        "required": [
+          "case_id",
+          "category",
+          "expected_error_code",
+          "expected_rejection_detail",
+          "expected_rejection_layer",
+          "expected_validation",
+          "fixture_jcs",
+          "fixture_sha256",
+          "mutated_fixture_sha256",
+          "observed_error_code",
+          "observed_rejection_detail",
+          "observed_rejection_layer",
+          "observed_validation",
+          "semantic_rule_id",
+          "target_schema"
+        ],
+        "type": "object"
+      },
+      "maxItems": 512,
+      "minItems": 14,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "contract_id": {
+      "enum": [
+        "CTR-001",
+        "CTR-002",
+        "CTR-003",
+        "CTR-004",
+        "CTR-005",
+        "CTR-006",
+        "CTR-007",
+        "CTR-008",
+        "CTR-009",
+        "CTR-010",
+        "CTR-011",
+        "CTR-012",
+        "CTR-013",
+        "CTR-014",
+        "CTR-015",
+        "CTR-016",
+        "CTR-017",
+        "CTR-018",
+        "CTR-019",
+        "CTR-020",
+        "CTR-021",
+        "CTR-022",
+        "CTR-023",
+        "CTR-024",
+        "CTR-025",
+        "CTR-026",
+        "CTR-027",
+        "CTR-028",
+        "CTR-029",
+        "CTR-030",
+        "CTR-031",
+        "CTR-032",
+        "CTR-033",
+        "CTR-034",
+        "CTR-035",
+        "CTR-036",
+        "CTR-037",
+        "CTR-038",
+        "CTR-039",
+        "CTR-040",
+        "CTR-041",
+        "CTR-042",
+        "CTR-043",
+        "CTR-044"
+      ]
+    },
+    "error_schema_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "model_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_base_commit": {
+      "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+    },
+    "state_schema_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "wire_schema_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "admission_schema_sha256",
+    "canonical_input_set_digest",
+    "cases",
+    "contract_id",
+    "error_schema_sha256",
+    "execution_overlay",
+    "model_sha256",
+    "profile_id",
+    "profile_sha256",
+    "schema_version",
+    "source_base_commit",
+    "state_schema_sha256",
+    "wire_schema_sha256"
+  ],
+  "type": "object"
+}

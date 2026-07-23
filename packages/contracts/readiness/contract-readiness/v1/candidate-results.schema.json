@@ -1,0 +1,271 @@
+{
+  "$id": "urn:bgow:readiness:contract-candidate-results:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_input_set_digest": {
+      "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "results": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "accepted_case_count": {
+                "type": "integer"
+              },
+              "case_results_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "compatibility_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "contract_id": {
+                "enum": [
+                  "CTR-001",
+                  "CTR-002",
+                  "CTR-003",
+                  "CTR-004",
+                  "CTR-005",
+                  "CTR-006",
+                  "CTR-007",
+                  "CTR-008",
+                  "CTR-009",
+                  "CTR-010",
+                  "CTR-011",
+                  "CTR-012",
+                  "CTR-013",
+                  "CTR-014",
+                  "CTR-015",
+                  "CTR-016",
+                  "CTR-017",
+                  "CTR-018",
+                  "CTR-019",
+                  "CTR-021",
+                  "CTR-022",
+                  "CTR-023",
+                  "CTR-024",
+                  "CTR-025",
+                  "CTR-026",
+                  "CTR-027",
+                  "CTR-028",
+                  "CTR-029",
+                  "CTR-030",
+                  "CTR-031",
+                  "CTR-032",
+                  "CTR-033",
+                  "CTR-034",
+                  "CTR-035",
+                  "CTR-036",
+                  "CTR-037",
+                  "CTR-038",
+                  "CTR-039",
+                  "CTR-040",
+                  "CTR-041",
+                  "CTR-042",
+                  "CTR-043",
+                  "CTR-044"
+                ]
+              },
+              "executed_case_count": {
+                "type": "integer"
+              },
+              "execution_disposition": {
+                "enum": [
+                  "DISABLED_GATE",
+                  "READY"
+                ]
+              },
+              "execution_engine": {
+                "const": "BGOW_STRICT_UTF8_JCS_AND_JSON_SCHEMA_2020_12_SUBSET_V1"
+              },
+              "fixture_bundle_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "outcome": {
+                "const": "PASS"
+              },
+              "profile_binding_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "profile_sha256": {
+                "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+              },
+              "rejection_case_count": {
+                "type": "integer"
+              },
+              "selector": {
+                "pattern": "^contract/CTR-[0-9]{3}/executed-domain-cases$",
+                "type": "string"
+              },
+              "vector_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "wire_schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "accepted_case_count",
+              "case_results_sha256",
+              "compatibility_sha256",
+              "contract_id",
+              "executed_case_count",
+              "execution_disposition",
+              "execution_engine",
+              "fixture_bundle_sha256",
+              "outcome",
+              "profile_binding_sha256",
+              "profile_sha256",
+              "rejection_case_count",
+              "selector",
+              "vector_sha256",
+              "wire_schema_sha256"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "contract_id": {
+                "const": "CTR-020"
+              },
+              "control_plan_schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "control_plan_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "definition_results_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "definition_self_test_evidence_class": {
+                "const": "ORACLE_DEFINITION_SELF_TEST"
+              },
+              "definition_self_test_scope": {
+                "const": "SEPARATE_REFERENCE_ARTIFACT_NOT_IMPLEMENTATION_EVIDENCE"
+              },
+              "domain_spec_set_sha256": {
+                "const": "80d46f4bf2fc8968d9d7a5438801da3329bea417028aa54a726d1f43a758ab0c"
+              },
+              "domain_specs_source_path": {
+                "const": "scripts/contracts/control_domain_specs.py"
+              },
+              "domain_specs_source_sha256": {
+                "const": "883814c024a9ee3d35d56f043f94e1d83694ecc9747d08203292bf5018026a41"
+              },
+              "execution_disposition": {
+                "const": "READY"
+              },
+              "fixture_bundle_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "implementation_evidence_count": {
+                "const": 0
+              },
+              "implementation_execution_count": {
+                "const": 0
+              },
+              "implementation_states": {
+                "const": {
+                  "NOT_EXECUTED_G1": 146
+                }
+              },
+              "outcome": {
+                "const": "READINESS_VALIDATED"
+              },
+              "outcome_scope": {
+                "const": "CTR020_PLAN_AND_EXECUTOR_READINESS"
+              },
+              "profile_binding_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "profile_sha256": {
+                "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+              },
+              "selector": {
+                "const": "contract/CTR-020/validated-control-plan-definitions"
+              },
+              "validated_plan_row_count": {
+                "const": 146
+              },
+              "validation_engine": {
+                "const": "BGOW_CONTROL_DEFINITION_VALIDATOR_V1"
+              },
+              "vector_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "contract_id",
+              "control_plan_schema_sha256",
+              "control_plan_sha256",
+              "definition_results_sha256",
+              "definition_self_test_evidence_class",
+              "definition_self_test_scope",
+              "domain_spec_set_sha256",
+              "domain_specs_source_path",
+              "domain_specs_source_sha256",
+              "execution_disposition",
+              "fixture_bundle_sha256",
+              "implementation_evidence_count",
+              "implementation_execution_count",
+              "implementation_states",
+              "outcome",
+              "outcome_scope",
+              "profile_binding_sha256",
+              "profile_sha256",
+              "selector",
+              "validated_plan_row_count",
+              "validation_engine",
+              "vector_sha256"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "maxItems": 44,
+      "minItems": 44,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "test_scope": {
+      "const": "DETERMINISTIC_G1_SCHEMA_PROFILE_COMPATIBILITY_POSITIVE_NEGATIVE_AND_FAILURE"
+    }
+  },
+  "required": [
+    "canonical_input_set_digest",
+    "execution_overlay",
+    "profile_id",
+    "profile_sha256",
+    "results",
+    "schema_version",
+    "test_scope"
+  ],
+  "type": "object"
+}

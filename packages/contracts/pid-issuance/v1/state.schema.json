@@ -1,0 +1,4996 @@
+{
+  "$id": "urn:bgow:contract:ctr-002:state:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "ASSOCIATION_VERIFIED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_authorization"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "CREATED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "CREATED->ASSOCIATION_VERIFIED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "PAR_ACCEPTED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_authorization"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "ASSOCIATION_VERIFIED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "ASSOCIATION_VERIFIED->PAR_ACCEPTED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "CALLBACK_ACCEPTED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_authorization"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "PAR_ACCEPTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "PAR_ACCEPTED->CALLBACK_ACCEPTED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "TOKEN_ISSUED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_authorization"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "CALLBACK_ACCEPTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "CALLBACK_ACCEPTED->TOKEN_ISSUED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "CANCELLED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_authorization"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "CREATED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "CREATED->CANCELLED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "CANCELLED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_authorization"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "ASSOCIATION_VERIFIED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "ASSOCIATION_VERIFIED->CANCELLED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "EXPIRED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_authorization"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "PAR_ACCEPTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "PAR_ACCEPTED->EXPIRED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "REJECTED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_authorization"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "PAR_ACCEPTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "PAR_ACCEPTED->REJECTED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "REJECTED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_authorization"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "CALLBACK_ACCEPTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "CALLBACK_ACCEPTED->REJECTED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "NONCE_ISSUED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_format_subflow"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "NONCE_PENDING"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "NONCE_PENDING->NONCE_ISSUED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "KA_ISSUED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_format_subflow"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "NONCE_ISSUED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "NONCE_ISSUED->KA_ISSUED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "CREDENTIAL_REQUESTED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_format_subflow"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "KA_ISSUED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "KA_ISSUED->CREDENTIAL_REQUESTED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "ISSUED_PENDING_ACTIVATION"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_format_subflow"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "CREDENTIAL_REQUESTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "CREDENTIAL_REQUESTED->ISSUED_PENDING_ACTIVATION"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "INVALID_NONCE_CONFIRMED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_format_subflow"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "CREDENTIAL_REQUESTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "CREDENTIAL_REQUESTED->INVALID_NONCE_CONFIRMED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "RESTART_NONCE_ISSUED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_format_subflow"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "INVALID_NONCE_CONFIRMED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "INVALID_NONCE_CONFIRMED->RESTART_NONCE_ISSUED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "RESTART_KA_ISSUED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_format_subflow"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "RESTART_NONCE_ISSUED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "RESTART_NONCE_ISSUED->RESTART_KA_ISSUED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "RESTART_REQUESTED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_format_subflow"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "RESTART_KA_ISSUED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "RESTART_KA_ISSUED->RESTART_REQUESTED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "ISSUED_PENDING_ACTIVATION"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_format_subflow"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "RESTART_REQUESTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "RESTART_REQUESTED->ISSUED_PENDING_ACTIVATION"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "COMPENSATION_PENDING"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_format_subflow"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "INVALID_NONCE_CONFIRMED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "INVALID_NONCE_CONFIRMED->COMPENSATION_PENDING"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "COMPENSATION_PENDING"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_format_subflow"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "CREDENTIAL_REQUESTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "CREDENTIAL_REQUESTED->COMPENSATION_PENDING"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "COMPENSATED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_format_subflow"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "COMPENSATION_PENDING"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "COMPENSATION_PENDING->COMPENSATED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "ACTIVATION_REQUESTED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_pair_activation"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "PAIR_PENDING"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "PAIR_PENDING->ACTIVATION_REQUESTED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "ACTIVE"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_pair_activation"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "ACTIVATION_REQUESTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "ACTIVATION_REQUESTED->ACTIVE"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "AMBIGUOUS_PENDING"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_pair_activation"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "ACTIVATION_REQUESTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "ACTIVATION_REQUESTED->AMBIGUOUS_PENDING"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "ACTIVE"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_pair_activation"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "AMBIGUOUS_PENDING"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "AMBIGUOUS_PENDING->ACTIVE"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "COMPENSATION_PENDING"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_pair_activation"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "ACTIVATION_REQUESTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "ACTIVATION_REQUESTED->COMPENSATION_PENDING"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "COMPENSATION_PENDING"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_pair_activation"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "AMBIGUOUS_PENDING"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "AMBIGUOUS_PENDING->COMPENSATION_PENDING"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "COMPENSATED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_pair_activation"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "COMPENSATION_PENDING"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "COMPENSATION_PENDING->COMPENSATED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "EXPIRED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_pair_activation"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "PAIR_PENDING"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "PAIR_PENDING->EXPIRED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "EXPIRED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "pid_pair_activation"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "ACTIVATION_REQUESTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "ACTIVATION_REQUESTED->EXPIRED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "COMMITTED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "poa_grant"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "REQUESTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "REQUESTED->COMMITTED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "CONSUMED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "poa_grant"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "COMMITTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "COMMITTED->CONSUMED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "EXPIRED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "poa_grant"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "COMMITTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "COMMITTED->EXPIRED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "additionalProperties": false,
+          "properties": {
+            "canonical_contract_row_sha256": {
+              "const": "5fbee7a3a38d568a735395d3885ef91bf37d16686087c89b58c57979e06f8e01"
+            },
+            "canonical_input_set_digest": {
+              "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+            },
+            "execution_overlay": {
+              "const": "SYNTHETIC_E2E_V1"
+            },
+            "profile_id": {
+              "const": "onboarding-synthetic-v1"
+            },
+            "profile_sha256": {
+              "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+            },
+            "request_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "run_id": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "source_base_commit": {
+              "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+            }
+          },
+          "required": [
+            "canonical_contract_row_sha256",
+            "canonical_input_set_digest",
+            "execution_overlay",
+            "profile_id",
+            "profile_sha256",
+            "request_id",
+            "run_id",
+            "source_base_commit"
+          ],
+          "type": "object"
+        },
+        "contract_id": {
+          "const": "CTR-002"
+        },
+        "credential_format": {
+          "enum": [
+            "NONE",
+            "PID_MDOC",
+            "PID_SD_JWT_VC",
+            "PAIR",
+            "POA"
+          ]
+        },
+        "current_state": {
+          "const": "CONFLICT_REJECTED"
+        },
+        "format_ordinal": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "issuance_transaction_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "ka_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "machine_name": {
+          "const": "poa_grant"
+        },
+        "material_epoch": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "nonce_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "pair_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "previous_state": {
+          "const": "REQUESTED"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "proof_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "retry_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "state_record_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "target_key_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "transition": {
+          "const": "REQUESTED->CONFLICT_REJECTED"
+        },
+        "wia_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "contract_id",
+        "credential_format",
+        "current_state",
+        "format_ordinal",
+        "issuance_transaction_id",
+        "ka_digest",
+        "machine_name",
+        "material_epoch",
+        "nonce_digest",
+        "pair_binding_digest",
+        "previous_state",
+        "production_claim",
+        "proof_digest",
+        "retry_count",
+        "schema_version",
+        "state_record_id",
+        "target_key_digest",
+        "transition",
+        "wia_digest"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "binding": {},
+    "contract_id": {},
+    "credential_format": {},
+    "current_state": {},
+    "format_ordinal": {},
+    "issuance_transaction_id": {},
+    "ka_digest": {},
+    "machine_name": {},
+    "material_epoch": {},
+    "nonce_digest": {},
+    "pair_binding_digest": {},
+    "previous_state": {},
+    "production_claim": {},
+    "proof_digest": {},
+    "retry_count": {},
+    "schema_version": {},
+    "state_record_id": {},
+    "target_key_digest": {},
+    "transition": {},
+    "wia_digest": {}
+  },
+  "required": [],
+  "title": "CTR-002 lifecycle state",
+  "type": "object"
+}

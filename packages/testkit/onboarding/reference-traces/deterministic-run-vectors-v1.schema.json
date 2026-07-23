@@ -1,0 +1,91 @@
+{
+  "$id": "urn:bgow:testkit:deterministic-run-vectors:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_input_set_digest": {
+      "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "fixture_scope": {
+      "const": "NON_SECURITY_SEMANTIC_INPUT_ONLY"
+    },
+    "production_admission": {
+      "const": "REJECT"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "runtime_security_randomness": {
+      "const": "OS_CSPRNG_UNSEEDED_UNRECORDED"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_base_commit": {
+      "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+    },
+    "traces": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "const": "ACCEPT_SEMANTIC_FIXTURE_ONLY"
+          },
+          "fixture_seed": {
+            "const": "bgow-foundation-reference-v1"
+          },
+          "linked_object_run_ids": {
+            "items": {
+              "pattern": "^[A-Za-z0-9_-]{22}$",
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "run_id": {
+            "pattern": "^[A-Za-z0-9_-]{22}$",
+            "type": "string"
+          },
+          "trace_id": {
+            "enum": [
+              "REFERENCE_RUN_A",
+              "REFERENCE_RUN_B"
+            ]
+          }
+        },
+        "required": [
+          "expected",
+          "fixture_seed",
+          "linked_object_run_ids",
+          "run_id",
+          "trace_id"
+        ],
+        "type": "object"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "canonical_input_set_digest",
+    "execution_overlay",
+    "fixture_scope",
+    "production_admission",
+    "profile_id",
+    "profile_sha256",
+    "runtime_security_randomness",
+    "schema_version",
+    "source_base_commit",
+    "traces"
+  ],
+  "type": "object"
+}

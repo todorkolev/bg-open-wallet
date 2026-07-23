@@ -1,0 +1,79 @@
+{
+  "$id": "urn:bgow:policy:validation-results:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "cases": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "case_id": {
+            "pattern": "^[a-z0-9-]+$",
+            "type": "string"
+          },
+          "expected": {
+            "enum": [
+              "ACCEPT",
+              "REJECT"
+            ]
+          },
+          "fixture_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "mutation": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "observed": {
+            "enum": [
+              "ACCEPT",
+              "REJECT"
+            ]
+          },
+          "target": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "expected",
+          "fixture_sha256",
+          "mutation",
+          "observed",
+          "target"
+        ],
+        "type": "object"
+      },
+      "maxItems": 117,
+      "minItems": 117,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "execution_engine": {
+      "const": "BGOW_STRICT_UTF8_JCS_POLICY_ORACLE_V1"
+    },
+    "outcome": {
+      "const": "PASS"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    }
+  },
+  "required": [
+    "cases",
+    "execution_engine",
+    "outcome",
+    "profile_id",
+    "profile_sha256",
+    "schema_version"
+  ],
+  "type": "object"
+}

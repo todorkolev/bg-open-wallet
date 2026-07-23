@@ -1,0 +1,115 @@
+{
+  "$id": "urn:bgow:policy:compiled:validation-policy:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "artifact_id": {
+      "const": "VALIDATION_POLICY"
+    },
+    "caller_controlled_url_fetch": {
+      "const": "PROHIBITED"
+    },
+    "canonical_input_set_digest": {
+      "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+    },
+    "compilation_state": {
+      "const": "DETERMINISTIC_G1_COMPILED"
+    },
+    "decision_values": {
+      "const": [
+        "VALID",
+        "INVALID",
+        "INDETERMINATE",
+        "UNSUPPORTED"
+      ]
+    },
+    "elevated_max_age_hours": {
+      "const": 1
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "high_risk_offline": {
+      "const": "PROHIBITED"
+    },
+    "input_binding": {
+      "const": "EXACT_BYTE_VERIFIED_ACTIVE_LOCAL_PROFILE_AND_SIGNED_RELEASE_MANIFEST"
+    },
+    "low_max_age_hours": {
+      "const": 24
+    },
+    "media_type": {
+      "const": "application/vnd.bg-open-wallet.validation-policy.v1+jcs"
+    },
+    "network_calls_during_presentation": {
+      "const": 0
+    },
+    "policy_cache": {
+      "const": "PROHIBITED"
+    },
+    "policy_signer": {
+      "const": "PROHIBITED"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "qualified_profiles": {
+      "const": "UNSUPPORTED"
+    },
+    "report_lifecycle": {
+      "const": "TRANSIENT_AUTHENTICATED_REQUEST_BOUND_NEVER_REUSABLE"
+    },
+    "runtime_resolution": {
+      "const": "PROHIBITED"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "stale_unknown_or_time_uncertain": {
+      "const": "REJECT"
+    },
+    "supported_inputs": {
+      "const": [
+        "PID_MDOC",
+        "PID_SD_JWT_VC",
+        "WIA",
+        "KA",
+        "TRUST_AND_STATUS_ARTEFACTS",
+        "RELEASE_EVIDENCE",
+        "SYNTHETIC_DEVICE_SIGNING"
+      ]
+    },
+    "trusted_time_max_skew_minutes": {
+      "const": 5
+    }
+  },
+  "required": [
+    "artifact_id",
+    "caller_controlled_url_fetch",
+    "canonical_input_set_digest",
+    "compilation_state",
+    "decision_values",
+    "elevated_max_age_hours",
+    "execution_overlay",
+    "high_risk_offline",
+    "input_binding",
+    "low_max_age_hours",
+    "media_type",
+    "network_calls_during_presentation",
+    "policy_cache",
+    "policy_signer",
+    "profile_id",
+    "profile_sha256",
+    "qualified_profiles",
+    "report_lifecycle",
+    "runtime_resolution",
+    "schema_version",
+    "stale_unknown_or_time_uncertain",
+    "supported_inputs",
+    "trusted_time_max_skew_minutes"
+  ],
+  "type": "object"
+}

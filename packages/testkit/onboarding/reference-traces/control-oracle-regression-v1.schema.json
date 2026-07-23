@@ -1,0 +1,745 @@
+{
+  "$id": "urn:bgow:testkit:control-definition-self-tests:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_input_set_digest": {
+      "const": "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+    },
+    "definition_count": {
+      "const": 146
+    },
+    "definition_self_test_negative_count": {
+      "const": 146
+    },
+    "definition_self_test_positive_count": {
+      "const": 146
+    },
+    "domain_spec_set_sha256": {
+      "const": "80d46f4bf2fc8968d9d7a5438801da3329bea417028aa54a726d1f43a758ab0c"
+    },
+    "evaluator": {
+      "const": {
+        "domain_specs_path": "scripts/contracts/control_domain_specs.py",
+        "domain_specs_sha256": "883814c024a9ee3d35d56f043f94e1d83694ecc9747d08203292bf5018026a41",
+        "id": "BGOW_CONTROL_DOMAIN_PREDICATE_EVALUATOR",
+        "source_path": "scripts/contracts/control_evaluator.py",
+        "source_sha256": "cdfb1be6b204c678b591e68ad2ef15fed8fed1f7fd0fa1d038db3b9cc1b26fa2",
+        "version": "1.0.0"
+      }
+    },
+    "evidence_class": {
+      "const": "ORACLE_DEFINITION_SELF_TEST"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "implementation_evidence_count": {
+      "const": 0
+    },
+    "implementation_evidence_state": {
+      "const": "NOT_EXECUTED_G1"
+    },
+    "outcome_scope": {
+      "const": "DEFINITION_INTERPRETER_REGRESSION_ONLY"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_sha256": {
+      "const": "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+    },
+    "rows": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "control_id": {
+            "enum": [
+              "DAT-001-C01",
+              "DAT-001-C02",
+              "DAT-001-C03",
+              "DAT-001-C04",
+              "DAT-001-C05",
+              "DAT-001-C06",
+              "DAT-001-C07",
+              "DAT-001-C08",
+              "DAT-002-C01",
+              "DAT-002-C02",
+              "DAT-002-C03",
+              "DAT-002-C04",
+              "DAT-002-C05",
+              "DAT-003-C01",
+              "DAT-003-C02",
+              "DAT-003-C03",
+              "DAT-003-C04",
+              "DAT-003-C05",
+              "OPS-001-C01",
+              "OPS-001-C02",
+              "SEC-001-C01",
+              "SEC-001-C02",
+              "SRV-001-C01",
+              "SRV-010-C01",
+              "SRV-010-C02",
+              "SRV-010-C03",
+              "SRV-010-C04",
+              "SRV-010-C05",
+              "SRV-010-C06",
+              "SRV-012-C01",
+              "SRV-012-C02",
+              "SRV-012-C03",
+              "SRV-012-C04",
+              "SRV-021-C01",
+              "SRV-021-C02",
+              "SRV-021-C03",
+              "SRV-021-C04",
+              "SRV-021-C05",
+              "SRV-021-C06",
+              "SRV-021-C07",
+              "SRV-021-C08",
+              "SRV-022-C01",
+              "SRV-022-C02",
+              "SRV-022-C03",
+              "SRV-022-C04",
+              "SRV-022-C05",
+              "SRV-022-C06",
+              "SRV-022-C07",
+              "SRV-023-C01",
+              "SRV-023-C02",
+              "SRV-024-C01",
+              "SRV-024-C02",
+              "SRV-024-C03",
+              "SRV-024-C04",
+              "SRV-025-C01",
+              "SRV-025-C02",
+              "SRV-025-C03",
+              "SRV-026-C01",
+              "SRV-026-C02",
+              "SRV-026-C03",
+              "SRV-026-C04",
+              "SRV-027-C01",
+              "SRV-027-C02",
+              "SRV-027-C03",
+              "SRV-028-C01",
+              "SRV-028-C02",
+              "SRV-028-C03",
+              "SRV-029-C01",
+              "SRV-029-C02",
+              "SRV-029-C03",
+              "SRV-029-C04",
+              "SRV-029-C05",
+              "SRV-030-C01",
+              "SRV-030-C02",
+              "SRV-030-C03",
+              "SRV-030-C04",
+              "SRV-030-C05",
+              "SRV-031-C01",
+              "SRV-031-C02",
+              "SRV-031-C03",
+              "SRV-031-C04",
+              "SRV-031-C05",
+              "SRV-032-C01",
+              "SRV-032-C02",
+              "SRV-032-C03",
+              "SRV-032-C04",
+              "SRV-033-C01",
+              "SRV-033-C02",
+              "SRV-033-C03",
+              "SRV-033-C04",
+              "SRV-033-C05",
+              "WAL-001-C01",
+              "WAL-005-C01",
+              "WAL-005-C02",
+              "WAL-005-C03",
+              "WAL-006-C01",
+              "WAL-006-C02",
+              "WAL-006-C03",
+              "WAL-007-C01",
+              "WAL-007-C02",
+              "WAL-009-C01",
+              "WAL-009-C02",
+              "WAL-009-C03",
+              "WAL-013-C01",
+              "WAL-013-C02",
+              "WAL-013-C03",
+              "WAL-017-C01",
+              "WAL-017-C02",
+              "WAL-024-C01",
+              "WAL-024-C02",
+              "WAL-028-C01",
+              "WAL-028-C02",
+              "WAL-028-C03",
+              "WAL-028-C04",
+              "WAL-029-C01",
+              "WAL-029-C02",
+              "WAL-029-C03",
+              "WAL-030-C01",
+              "WAL-030-C02",
+              "WAL-030-C03",
+              "WAL-030-C04",
+              "WAL-031-C01",
+              "WAL-031-C02",
+              "WAL-031-C03",
+              "WAL-032-C01",
+              "WAL-032-C02",
+              "WAL-032-C03",
+              "WAL-032-C04",
+              "WAL-032-C05",
+              "WAL-032-C06",
+              "WAL-033-C01",
+              "WAL-033-C02",
+              "WAL-033-C03",
+              "WAL-034-C01",
+              "WAL-034-C02",
+              "WAL-034-C03",
+              "WAL-034-C04",
+              "WAL-035-C01",
+              "WAL-035-C02",
+              "WAL-035-C03",
+              "WAL-035-C04",
+              "WAL-036-C01",
+              "WAL-036-C02",
+              "WAL-036-C03",
+              "WAL-036-C04",
+              "WAL-036-C05"
+            ]
+          },
+          "evidence_class": {
+            "const": "ORACLE_DEFINITION_SELF_TEST"
+          },
+          "negative": {
+            "additionalProperties": false,
+            "properties": {
+              "derived_result": {
+                "additionalProperties": false,
+                "properties": {
+                  "control_id": {
+                    "enum": [
+                      "DAT-001-C01",
+                      "DAT-001-C02",
+                      "DAT-001-C03",
+                      "DAT-001-C04",
+                      "DAT-001-C05",
+                      "DAT-001-C06",
+                      "DAT-001-C07",
+                      "DAT-001-C08",
+                      "DAT-002-C01",
+                      "DAT-002-C02",
+                      "DAT-002-C03",
+                      "DAT-002-C04",
+                      "DAT-002-C05",
+                      "DAT-003-C01",
+                      "DAT-003-C02",
+                      "DAT-003-C03",
+                      "DAT-003-C04",
+                      "DAT-003-C05",
+                      "OPS-001-C01",
+                      "OPS-001-C02",
+                      "SEC-001-C01",
+                      "SEC-001-C02",
+                      "SRV-001-C01",
+                      "SRV-010-C01",
+                      "SRV-010-C02",
+                      "SRV-010-C03",
+                      "SRV-010-C04",
+                      "SRV-010-C05",
+                      "SRV-010-C06",
+                      "SRV-012-C01",
+                      "SRV-012-C02",
+                      "SRV-012-C03",
+                      "SRV-012-C04",
+                      "SRV-021-C01",
+                      "SRV-021-C02",
+                      "SRV-021-C03",
+                      "SRV-021-C04",
+                      "SRV-021-C05",
+                      "SRV-021-C06",
+                      "SRV-021-C07",
+                      "SRV-021-C08",
+                      "SRV-022-C01",
+                      "SRV-022-C02",
+                      "SRV-022-C03",
+                      "SRV-022-C04",
+                      "SRV-022-C05",
+                      "SRV-022-C06",
+                      "SRV-022-C07",
+                      "SRV-023-C01",
+                      "SRV-023-C02",
+                      "SRV-024-C01",
+                      "SRV-024-C02",
+                      "SRV-024-C03",
+                      "SRV-024-C04",
+                      "SRV-025-C01",
+                      "SRV-025-C02",
+                      "SRV-025-C03",
+                      "SRV-026-C01",
+                      "SRV-026-C02",
+                      "SRV-026-C03",
+                      "SRV-026-C04",
+                      "SRV-027-C01",
+                      "SRV-027-C02",
+                      "SRV-027-C03",
+                      "SRV-028-C01",
+                      "SRV-028-C02",
+                      "SRV-028-C03",
+                      "SRV-029-C01",
+                      "SRV-029-C02",
+                      "SRV-029-C03",
+                      "SRV-029-C04",
+                      "SRV-029-C05",
+                      "SRV-030-C01",
+                      "SRV-030-C02",
+                      "SRV-030-C03",
+                      "SRV-030-C04",
+                      "SRV-030-C05",
+                      "SRV-031-C01",
+                      "SRV-031-C02",
+                      "SRV-031-C03",
+                      "SRV-031-C04",
+                      "SRV-031-C05",
+                      "SRV-032-C01",
+                      "SRV-032-C02",
+                      "SRV-032-C03",
+                      "SRV-032-C04",
+                      "SRV-033-C01",
+                      "SRV-033-C02",
+                      "SRV-033-C03",
+                      "SRV-033-C04",
+                      "SRV-033-C05",
+                      "WAL-001-C01",
+                      "WAL-005-C01",
+                      "WAL-005-C02",
+                      "WAL-005-C03",
+                      "WAL-006-C01",
+                      "WAL-006-C02",
+                      "WAL-006-C03",
+                      "WAL-007-C01",
+                      "WAL-007-C02",
+                      "WAL-009-C01",
+                      "WAL-009-C02",
+                      "WAL-009-C03",
+                      "WAL-013-C01",
+                      "WAL-013-C02",
+                      "WAL-013-C03",
+                      "WAL-017-C01",
+                      "WAL-017-C02",
+                      "WAL-024-C01",
+                      "WAL-024-C02",
+                      "WAL-028-C01",
+                      "WAL-028-C02",
+                      "WAL-028-C03",
+                      "WAL-028-C04",
+                      "WAL-029-C01",
+                      "WAL-029-C02",
+                      "WAL-029-C03",
+                      "WAL-030-C01",
+                      "WAL-030-C02",
+                      "WAL-030-C03",
+                      "WAL-030-C04",
+                      "WAL-031-C01",
+                      "WAL-031-C02",
+                      "WAL-031-C03",
+                      "WAL-032-C01",
+                      "WAL-032-C02",
+                      "WAL-032-C03",
+                      "WAL-032-C04",
+                      "WAL-032-C05",
+                      "WAL-032-C06",
+                      "WAL-033-C01",
+                      "WAL-033-C02",
+                      "WAL-033-C03",
+                      "WAL-034-C01",
+                      "WAL-034-C02",
+                      "WAL-034-C03",
+                      "WAL-034-C04",
+                      "WAL-035-C01",
+                      "WAL-035-C02",
+                      "WAL-035-C03",
+                      "WAL-035-C04",
+                      "WAL-036-C01",
+                      "WAL-036-C02",
+                      "WAL-036-C03",
+                      "WAL-036-C04",
+                      "WAL-036-C05"
+                    ]
+                  },
+                  "derived_candidate_decision": {
+                    "pattern": "^[A-Z][A-Z0-9_]+$",
+                    "type": "string"
+                  },
+                  "derived_outcome": {
+                    "const": "FAIL"
+                  },
+                  "effect_constraints_satisfied": {
+                    "type": "boolean"
+                  },
+                  "evaluator_id": {
+                    "const": "BGOW_CONTROL_DOMAIN_PREDICATE_EVALUATOR"
+                  },
+                  "evaluator_version": {
+                    "const": "1.0.0"
+                  },
+                  "predicate_satisfied": {
+                    "type": "boolean"
+                  },
+                  "source_set_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "stable_error_code": {
+                    "pattern": "^(NONE|[A-Z][A-Z0-9_]+)$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "control_id",
+                  "derived_candidate_decision",
+                  "derived_outcome",
+                  "effect_constraints_satisfied",
+                  "evaluator_id",
+                  "evaluator_version",
+                  "predicate_satisfied",
+                  "source_set_sha256",
+                  "stable_error_code"
+                ],
+                "type": "object"
+              },
+              "sources": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "artifact_type": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "media_type": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "raw_base64url": {
+                      "pattern": "^[A-Za-z0-9_-]*$",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "pattern": "^[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    "slot": {
+                      "pattern": "^[A-Z][A-Z0-9_]+$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "artifact_type",
+                    "media_type",
+                    "raw_base64url",
+                    "sha256",
+                    "slot"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 4,
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "derived_result",
+              "sources"
+            ],
+            "type": "object"
+          },
+          "positive": {
+            "additionalProperties": false,
+            "properties": {
+              "derived_result": {
+                "additionalProperties": false,
+                "properties": {
+                  "control_id": {
+                    "enum": [
+                      "DAT-001-C01",
+                      "DAT-001-C02",
+                      "DAT-001-C03",
+                      "DAT-001-C04",
+                      "DAT-001-C05",
+                      "DAT-001-C06",
+                      "DAT-001-C07",
+                      "DAT-001-C08",
+                      "DAT-002-C01",
+                      "DAT-002-C02",
+                      "DAT-002-C03",
+                      "DAT-002-C04",
+                      "DAT-002-C05",
+                      "DAT-003-C01",
+                      "DAT-003-C02",
+                      "DAT-003-C03",
+                      "DAT-003-C04",
+                      "DAT-003-C05",
+                      "OPS-001-C01",
+                      "OPS-001-C02",
+                      "SEC-001-C01",
+                      "SEC-001-C02",
+                      "SRV-001-C01",
+                      "SRV-010-C01",
+                      "SRV-010-C02",
+                      "SRV-010-C03",
+                      "SRV-010-C04",
+                      "SRV-010-C05",
+                      "SRV-010-C06",
+                      "SRV-012-C01",
+                      "SRV-012-C02",
+                      "SRV-012-C03",
+                      "SRV-012-C04",
+                      "SRV-021-C01",
+                      "SRV-021-C02",
+                      "SRV-021-C03",
+                      "SRV-021-C04",
+                      "SRV-021-C05",
+                      "SRV-021-C06",
+                      "SRV-021-C07",
+                      "SRV-021-C08",
+                      "SRV-022-C01",
+                      "SRV-022-C02",
+                      "SRV-022-C03",
+                      "SRV-022-C04",
+                      "SRV-022-C05",
+                      "SRV-022-C06",
+                      "SRV-022-C07",
+                      "SRV-023-C01",
+                      "SRV-023-C02",
+                      "SRV-024-C01",
+                      "SRV-024-C02",
+                      "SRV-024-C03",
+                      "SRV-024-C04",
+                      "SRV-025-C01",
+                      "SRV-025-C02",
+                      "SRV-025-C03",
+                      "SRV-026-C01",
+                      "SRV-026-C02",
+                      "SRV-026-C03",
+                      "SRV-026-C04",
+                      "SRV-027-C01",
+                      "SRV-027-C02",
+                      "SRV-027-C03",
+                      "SRV-028-C01",
+                      "SRV-028-C02",
+                      "SRV-028-C03",
+                      "SRV-029-C01",
+                      "SRV-029-C02",
+                      "SRV-029-C03",
+                      "SRV-029-C04",
+                      "SRV-029-C05",
+                      "SRV-030-C01",
+                      "SRV-030-C02",
+                      "SRV-030-C03",
+                      "SRV-030-C04",
+                      "SRV-030-C05",
+                      "SRV-031-C01",
+                      "SRV-031-C02",
+                      "SRV-031-C03",
+                      "SRV-031-C04",
+                      "SRV-031-C05",
+                      "SRV-032-C01",
+                      "SRV-032-C02",
+                      "SRV-032-C03",
+                      "SRV-032-C04",
+                      "SRV-033-C01",
+                      "SRV-033-C02",
+                      "SRV-033-C03",
+                      "SRV-033-C04",
+                      "SRV-033-C05",
+                      "WAL-001-C01",
+                      "WAL-005-C01",
+                      "WAL-005-C02",
+                      "WAL-005-C03",
+                      "WAL-006-C01",
+                      "WAL-006-C02",
+                      "WAL-006-C03",
+                      "WAL-007-C01",
+                      "WAL-007-C02",
+                      "WAL-009-C01",
+                      "WAL-009-C02",
+                      "WAL-009-C03",
+                      "WAL-013-C01",
+                      "WAL-013-C02",
+                      "WAL-013-C03",
+                      "WAL-017-C01",
+                      "WAL-017-C02",
+                      "WAL-024-C01",
+                      "WAL-024-C02",
+                      "WAL-028-C01",
+                      "WAL-028-C02",
+                      "WAL-028-C03",
+                      "WAL-028-C04",
+                      "WAL-029-C01",
+                      "WAL-029-C02",
+                      "WAL-029-C03",
+                      "WAL-030-C01",
+                      "WAL-030-C02",
+                      "WAL-030-C03",
+                      "WAL-030-C04",
+                      "WAL-031-C01",
+                      "WAL-031-C02",
+                      "WAL-031-C03",
+                      "WAL-032-C01",
+                      "WAL-032-C02",
+                      "WAL-032-C03",
+                      "WAL-032-C04",
+                      "WAL-032-C05",
+                      "WAL-032-C06",
+                      "WAL-033-C01",
+                      "WAL-033-C02",
+                      "WAL-033-C03",
+                      "WAL-034-C01",
+                      "WAL-034-C02",
+                      "WAL-034-C03",
+                      "WAL-034-C04",
+                      "WAL-035-C01",
+                      "WAL-035-C02",
+                      "WAL-035-C03",
+                      "WAL-035-C04",
+                      "WAL-036-C01",
+                      "WAL-036-C02",
+                      "WAL-036-C03",
+                      "WAL-036-C04",
+                      "WAL-036-C05"
+                    ]
+                  },
+                  "derived_candidate_decision": {
+                    "pattern": "^[A-Z][A-Z0-9_]+$",
+                    "type": "string"
+                  },
+                  "derived_outcome": {
+                    "const": "PASS"
+                  },
+                  "effect_constraints_satisfied": {
+                    "type": "boolean"
+                  },
+                  "evaluator_id": {
+                    "const": "BGOW_CONTROL_DOMAIN_PREDICATE_EVALUATOR"
+                  },
+                  "evaluator_version": {
+                    "const": "1.0.0"
+                  },
+                  "predicate_satisfied": {
+                    "type": "boolean"
+                  },
+                  "source_set_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "stable_error_code": {
+                    "pattern": "^(NONE|[A-Z][A-Z0-9_]+)$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "control_id",
+                  "derived_candidate_decision",
+                  "derived_outcome",
+                  "effect_constraints_satisfied",
+                  "evaluator_id",
+                  "evaluator_version",
+                  "predicate_satisfied",
+                  "source_set_sha256",
+                  "stable_error_code"
+                ],
+                "type": "object"
+              },
+              "sources": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "artifact_type": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "media_type": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "raw_base64url": {
+                      "pattern": "^[A-Za-z0-9_-]*$",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "pattern": "^[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    "slot": {
+                      "pattern": "^[A-Z][A-Z0-9_]+$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "artifact_type",
+                    "media_type",
+                    "raw_base64url",
+                    "sha256",
+                    "slot"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 4,
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "derived_result",
+              "sources"
+            ],
+            "type": "object"
+          },
+          "predicate_spec_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "control_id",
+          "evidence_class",
+          "negative",
+          "positive",
+          "predicate_spec_sha256"
+        ],
+        "type": "object"
+      },
+      "maxItems": 146,
+      "minItems": 146,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "self_test_source": {
+      "const": {
+        "path": "scripts/contracts/control_selftest.py",
+        "sha256": "d03765732a11860db95a566c9ab4a6371321ae88d9f80c4599973669ed32abf8"
+      }
+    },
+    "source_base_commit": {
+      "const": "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+    }
+  },
+  "required": [
+    "canonical_input_set_digest",
+    "definition_count",
+    "definition_self_test_negative_count",
+    "definition_self_test_positive_count",
+    "domain_spec_set_sha256",
+    "evaluator",
+    "evidence_class",
+    "execution_overlay",
+    "implementation_evidence_count",
+    "implementation_evidence_state",
+    "outcome_scope",
+    "profile_id",
+    "profile_sha256",
+    "rows",
+    "schema_version",
+    "self_test_source",
+    "source_base_commit"
+  ],
+  "type": "object"
+}

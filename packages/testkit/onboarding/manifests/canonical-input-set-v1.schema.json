@@ -1,0 +1,83 @@
+{
+  "$id": "urn:bgow:canonical-input-set:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "descriptor": {
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "const": "BGOW_CANONICAL_INPUT_SET_V1"
+        },
+        "records": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "content_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "git_object_id": {
+                "pattern": "^[0-9a-f]{40}$",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "canonical_blob",
+                  "gitmodules_blob",
+                  "upstream_gitlink",
+                  "upstream_owned_blob"
+                ]
+              },
+              "mode": {
+                "enum": [
+                  "100644",
+                  "100755"
+                ]
+              },
+              "path": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "type": "object"
+          },
+          "maxItems": 252,
+          "minItems": 252,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "schema_version": {
+          "const": "bgow-canonical-input-set-v1"
+        }
+      },
+      "required": [
+        "domain",
+        "records",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    "descriptor_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "record_count": {
+      "const": 252
+    },
+    "schema_version": {
+      "const": "bgow-canonical-input-set-v1"
+    }
+  },
+  "required": [
+    "descriptor",
+    "descriptor_sha256",
+    "record_count",
+    "schema_version"
+  ],
+  "type": "object"
+}
