@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: Done
+status: To Do
 assignee:
   - '@codex-g1-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-23 10:12'
+updated_date: '2026-07-23 12:55'
 labels:
   - foundation
   - implementation
@@ -183,17 +183,17 @@ All active contracts receive exact READY candidates and every disabled or promot
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 All 146 canonical atomic controls appear exactly once with exact row digest, canonical snapshot digest, concrete accountable component, acceptance mapping, executable oracle, expected evidence and stage disposition
-- [x] #2 All CTR-001–CTR-044 entries have versioned artifacts, immutable profile digests, owners, compatibility results and honest READY, DISABLED_GATE or PROMOTION_BLOCKED state with no invoked unresolved contract
-- [x] #3 The exact adopted machine profile, versions lock, upstream gitlinks and canonical files are reproducibly locked without modifying docs, baseline, .gitmodules or upstream
-- [x] #4 Schemas and validators reject duplicate, missing, stale, cross-profile, cross-run, placeholder or production-overclaim input and all foundation tests pass
+- [ ] #1 All 146 canonical atomic controls appear exactly once with exact row digest, canonical snapshot digest, concrete accountable component, acceptance mapping, executable oracle, expected evidence and stage disposition
+- [ ] #2 All CTR-001–CTR-044 entries have versioned artifacts, immutable profile digests, owners, compatibility results and honest READY, DISABLED_GATE or PROMOTION_BLOCKED state with no invoked unresolved contract
+- [ ] #3 The exact adopted machine profile, versions lock, upstream gitlinks and canonical files are reproducibly locked without modifying docs, baseline, .gitmodules or upstream
+- [ ] #4 Schemas and validators reject duplicate, missing, stale, cross-profile, cross-run, placeholder or production-overclaim input and all foundation tests pass
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [x] #1 Declared verification commands pass
-- [x] #2 Independent review passes for the exact candidate commit
-- [x] #3 Accepted commit is integrated and recorded
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -205,36 +205,30 @@ Build the canonical snapshot descriptor and resolved implementation locks first;
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 5
-Worker branch: codex/bgow-001-01-attempt-5
-Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
 Superseded evidence (immutable; not current acceptance):
-superseded_attempt=2
-superseded_base=fc1ec48ea06e2fc965a761c9ad163934dc876292
-superseded_candidate=8755ad926576aca99a03237f4d15e51687964749
-superseded_review_verdict=REWORK
-superseded_attempt=3
-superseded_base=a359c6aa7fbce09bffc0afb2fee7c96d7c89f965
-superseded_candidate=86edb9643d38e480ca28c80e4c76091d77d9fd2c
-superseded_review_verdict=NOT_REVIEWED_CANONICAL_DOCS_CHANGED
-bounded_alpm_review=PASS_FROZEN_SNAPSHOT_F67A7B09
-supersession_reason=CANONICAL_DOCS_CHANGED_BEFORE_CANDIDATE_REVIEW
-superseded_attempt=4
-superseded_base=ef394a6804d960f3e21e4c9836818072556a0428
-superseded_candidate=133bad1fc9f4fe950573b43fd58bf6aa59fe83fa
-superseded_review_verdict=REWORK
-Canonical documentation update: 260dd48c5a54a8adc5bf62b66145552d6746f520.
-Rework focus: carry forward all verified attempt-4 protections and generated outputs, then (1) replace caller-asserted control observations with evidence-derived executable semantic oracles for all 146 controls while retaining definition self-tests only as supplementary evidence; (2) bind CTR-020 readiness and execution to the exact packages/testkit/control-plans/synthetic-e2e-v1.json instance, its schema and digest; (3) materialize and test the exact CTR-001/CTR-002 WIA, KA, JOSE, nonce, DPoP/PAR, callback, key-binding, restart and stable failure semantics required by docs/architecture/interfaces.md, rejecting wrong typ, kid, ath, nonce, JKT, proof and callback bindings before retaining READY; and (4) make the public policy compatibility helper validate trusted digest, canonical manifest structure, member-path containment and installed file identities before every read, returning only stable fail-closed policy rejections for malformed, traversal, missing or substituted input. Add focused regressions for every reviewer reproduction, regenerate only after source completion, and run every declared verification command.
+Superseded attempt: 2
+Superseded base: fc1ec48ea06e2fc965a761c9ad163934dc876292
+Superseded candidate: 8755ad926576aca99a03237f4d15e51687964749
+Superseded review verdict: REWORK
+Superseded attempt: 3
+Superseded base: a359c6aa7fbce09bffc0afb2fee7c96d7c89f965
+Superseded candidate: 86edb9643d38e480ca28c80e4c76091d77d9fd2c
+Superseded review verdict: NOT_REVIEWED_CANONICAL_DOCS_CHANGED
+Bounded ALPM review: PASS_FROZEN_SNAPSHOT_F67A7B09
+Supersession reason: CANONICAL_DOCS_CHANGED_BEFORE_CANDIDATE_REVIEW
+Superseded attempt: 4
+Superseded base: ef394a6804d960f3e21e4c9836818072556a0428
+Superseded candidate: 133bad1fc9f4fe950573b43fd58bf6aa59fe83fa
+Superseded review verdict: REWORK
+Superseded attempt: 5
+Superseded base: 83683683639a265579a011f0839e3cec7a8c1f0c
+Superseded candidate: aafb2a1a17d4849701007f44134d35c409890262
+Superseded reviewed candidate: aafb2a1a17d4849701007f44134d35c409890262
+Superseded review verdict: PASS
+Superseded verification result: PASS
+Superseded integration commit: aafb2a1a17d4849701007f44134d35c409890262
+Superseded canonical input-set digest: 93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a
+Supersession reason: canonical input docs changed at 7d76fc7560fc601c418ff8fba22b0cea2588f7a3; prior generated snapshot is no longer current acceptance.
+Regeneration focus: preserve all accepted G1 semantics and protections, update the canonical input-set descriptor and every derived digest-bound contract/control/reference artefact for the exact current docs, and add or update focused regression evidence only where the Trivy foundation/release trust staging changes a generated row. Do not edit canonical docs, baseline, automation, backlog, .gitmodules or upstream.
+Verification commands after reactivation: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
-
-## Final Summary
-
-<!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Attempt: 5
-Assigned base: 83683683639a265579a011f0839e3cec7a8c1f0c
-Candidate commit: aafb2a1a17d4849701007f44134d35c409890262
-Reviewed candidate: aafb2a1a17d4849701007f44134d35c409890262
-Review verdict: PASS
-Verification result: PASS
-Integration commit: aafb2a1a17d4849701007f44134d35c409890262
-<!-- SECTION:FINAL_SUMMARY:END -->

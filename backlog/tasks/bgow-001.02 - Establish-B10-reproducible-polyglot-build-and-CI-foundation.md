@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.02
 title: Establish B10 reproducible polyglot build and CI foundation
-status: In Progress
+status: To Do
 assignee:
   - '@codex-b10-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-23 10:38'
+updated_date: '2026-07-23 12:55'
 labels:
   - foundation
   - implementation
@@ -57,9 +57,9 @@ delivery_gate_ids: DOR-009; DOR-011; DOD-001; DOD-002; DOD-004–DOD-006
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Pinned JDK/Gradle/npm/Node/Go toolchains build and test from a clean checkout through repository-owned Docker entry points
-- [ ] #2 Root make targets cover bootstrap, format, lint, unit, contract, integration, security, SBOM, provenance and verify and fail closed when a required component target is absent
-- [ ] #3 GitHub Actions uses the same locked commands and the existing Backlog, automation and generated-agent drift checks remain green
-- [ ] #4 Candidate workloads receive no Docker socket and the build foundation records exact dependency/image checksums and licences
+- [ ] #2 Root make targets cover bootstrap, format, lint, unit, contract, integration, security, SBOM, provenance and verify; the exact-digest offline FOUNDATION_DIAGNOSTIC and full foundation OCI/dependency evidence are included, and a missing required component target fails closed
+- [ ] #3 GitHub Actions verifies or provisions its locked manager runtime, executes the same locked root commands, and keeps the existing Backlog, automation and generated-agent drift checks green
+- [ ] #4 Candidate workloads receive no Docker socket; exact direct/transitive dependency and image checksums, licences, SBOM and provenance are recorded; every unresolved Critical/High finding fails the foundation gate without a release-trust claim
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,13 +72,17 @@ delivery_gate_ids: DOR-009; DOR-011; DOD-001; DOD-002; DOD-004–DOD-006
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Create the minimal polyglot workspaces and shared build logic, consume resolved locks from G1, wire deterministic Make targets and component discovery, pin the devcontainer and CI images by digest, and prove clean bootstrap/build/cache/rebuild behavior without changing automation or canonical documentation.
+Create the minimal polyglot workspaces and shared build logic, consume regenerated G1 locks, wire deterministic Make targets and fail-closed component discovery, and pin the devcontainer, CI and build inputs. Add the bounded exact Trivy v0.69.3 FOUNDATION_DIAGNOSTIC with manager-fetched digest-bound feed and an offline no-secret/no-network/no-capability/no-socket scan; produce complete foundation-image/dependency SBOM, licence and provenance evidence; prove clean bootstrap/build/cache/rebuild and CI replay. This task makes no release-grade supply-chain claim: BGOW-001.04 must replace the diagnostic with the independently rebuilt, reviewed, project-signed internal Trivy image and controlled feed bundles.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-02-attempt-1
-Verification commands: make verify && git diff --check
+Superseded attempt: 1
+Superseded base: 8f26355d6bfaa62c2deaafa755cb139e968631f4
+Superseded branch: codex/bgow-001-02-attempt-1
+Superseded review verdict: STALE_TASK_NO_CANDIDATE
+Supersession reason: canonical Trivy trust staging clarified by 7d76fc7560fc601c418ff8fba22b0cea2588f7a3; current G1 snapshot must be regenerated before B10 dispatch.
+Preserved worktree: /home/user/work/bg-open-wallet-worktrees/bgow-001-02-attempt-1
+Verification commands after reactivation: make verify && git diff --check
 <!-- SECTION:NOTES:END -->

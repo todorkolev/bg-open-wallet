@@ -4,7 +4,7 @@ title: 'Implement release artifacts, SBOM, provenance and manifest tooling'
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-22 08:57'
+updated_date: '2026-07-23 12:54'
 labels:
   - implementation
   - security
@@ -37,20 +37,21 @@ ordinal: 5000
 Work package: WP-10
 Blocking decisions: none
 
-Outcome: implement exact artifact-set, OCI/mobile admission, CycloneDX, provenance, signing, release-manifest chain, trust-capsule, heartbeat, kill, rollback and content-addressed closure mechanics.
-requirement_ids: GOV-001; SUP-001; OPS-001
-acceptance_ids: ACC-012; ACC-014; ACC-026; ACC-036; ACC-043
+Outcome: implement exact artifact-set, OCI/mobile admission, complete dependency/licence/vulnerability evidence, CycloneDX, provenance, signing, release-manifest chain, trust-capsule, heartbeat, kill, rollback and content-addressed closure mechanics.
+requirement_ids: GOV-001; SEC-001; SUP-001; OPS-001
+acceptance_ids: ACC-012; ACC-014; ACC-026; ACC-035; ACC-036; ACC-043
 contract_ids: CTR-013; CTR-014; CTR-021; CTR-036; CTR-038
 capability_ids: CAP-001; CAP-052; CAP-055
 journey_ids: J-10
 risk_ids: R-03; R-04; R-10; R-12; R-17; R-21
+delivery_gate_ids: DOR-009; DOD-004–DOD-006; DOD-010
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Tooling enforces the exact 21-row/20-family artifact set, platform identity/version rules, one supported OCI manifest shape and Android/iOS byte-level safety constraints
-- [ ] #2 CycloneDX 1.6 SBOM, licence disposition, DSSE/in-toto provenance and signatures bind every exact stored artifact and fail on incomplete digest closure
-- [ ] #3 Manifest policy implements monotonic chain, immediate change publication, bounded heartbeat, Rekor plus 2-of-3 witnesses, kill/restore and compatible rollback without downgrade
+- [ ] #2 ORT with local ScanCode and OSV produces complete direct/transitive dependency, licence, NOTICE and CycloneDX 1.6 evidence; scripts/release/supply-chain/trivy-trust-lock.json denylist/allowlist, independent clean source rebuild, review, project signature, exact internal image digest and fresh offline feed bundles replace the B10 FOUNDATION_DIAGNOSTIC and reject every unresolved Critical/High without an approved exception
+- [ ] #3 DSSE/in-toto provenance and signatures bind every exact stored artifact; manifest policy enforces complete digest closure, monotonic chain, immediate change publication, bounded heartbeat, Rekor plus 2-of-3 witnesses, kill/restore and compatible rollback without downgrade
 - [ ] #4 Producer can generate source-commit-bound external content-addressed release bytes after candidate C without adding self-referential bytes to Git tree C
 <!-- AC:END -->
 
@@ -64,5 +65,5 @@ risk_ids: R-03; R-04; R-10; R-12; R-17; R-21
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Implement bounded canonical serializers and validators, artifact/SBOM/provenance builders, OCI/mobile inspectors, manifest/trust-capsule/transparency bundle chain logic and offline closure replay. Pin every tool and add golden and adversarial vectors before wiring the later integrated RC.
+Implement bounded canonical serializers and validators, artifact/SBOM/provenance builders, OCI/mobile inspectors, manifest/trust-capsule/transparency bundle chain logic and offline closure replay. Materialize the incident-aware Trivy trust lock, deny every affected release/image/time window, rebuild the exact known-safe source in an independent clean builder, review and project-sign the result, allow only its internal digest, mirror fresh digest-bound offline feeds, and remove all release reliance on the B10 FOUNDATION_DIAGNOSTIC. Pin ORT, ScanCode, OSV, Trivy, Cosign and every dependency; add golden, adversarial, vulnerability, licence and stale-feed vectors before wiring the later integrated RC.
 <!-- SECTION:PLAN:END -->
