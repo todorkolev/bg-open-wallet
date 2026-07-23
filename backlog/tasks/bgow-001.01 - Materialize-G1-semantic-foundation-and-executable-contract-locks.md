@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
+status: In Progress
 assignee:
   - '@codex-g1-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-23 12:55'
+updated_date: '2026-07-23 14:30'
 labels:
   - foundation
   - implementation
@@ -231,4 +231,11 @@ Superseded canonical input-set digest: 93d2aaf5ef9ed9933f255a8f28762f7c52cf64779
 Supersession reason: canonical input docs changed at 7d76fc7560fc601c418ff8fba22b0cea2588f7a3; prior generated snapshot is no longer current acceptance.
 Regeneration focus: preserve all accepted G1 semantics and protections, update the canonical input-set descriptor and every derived digest-bound contract/control/reference artefact for the exact current docs, and add or update focused regression evidence only where the Trivy foundation/release trust staging changes a generated row. Do not edit canonical docs, baseline, automation, backlog, .gitmodules or upstream.
 Verification commands after reactivation: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
+
+Attempt: 6
+Worker branch: codex/bgow-001-01-attempt-6
+Canonical plan base: 09cbd9e2cbc28e7740213fd9bce7b2c91d98e9de
+Canonical input-set digest: 420c57f498f6d765862ae761d29bf48fa095e2605872beb76f2da278c4afc66e
+Attempt base: activation checkpoint commit containing this task state
+Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
