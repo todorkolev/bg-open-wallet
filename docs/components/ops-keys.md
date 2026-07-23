@@ -16,10 +16,14 @@ separate from wallet WSCA/WSCD/keystores and from an external QTSP rQSCD. A
 generic HSM label never proves the assurance required for another boundary.
 
 For the active `SYNTHETIC_E2E_V1` profile the provider is no longer open:
-`synthetic-key-management-v1` selects `synthetic-key-provider-v1`, implemented
-by OpenBao 2.6.x integrated Raft with the checksum-pinned
-`openbao-plugin-kms-pkcs11`, backed only by SoftHSM2; the exact image and plugin
-digests are mandatory at G1. The typed `OPS-KEYS` broker is the sole general
+`synthetic-key-management-v1` selects `synthetic-key-provider-v1` as the only
+permitted active-runtime implementation: OpenBao 2.6.x integrated Raft with
+checksum-pinned `openbao-plugin-kms-pkcs11`, backed only by SoftHSM2. G1 locks
+that selection, the exact pin schema and stage owners, and rejects active
+execution while any applicable runtime pin is unresolved; it does not execute
+provider binaries or claim runtime key evidence. Exact non-placeholder image,
+module and plugin digests and the component-runtime proofs are mandatory before
+BGOW-001.22 admits the active runtime. The typed `OPS-KEYS` broker is the sole general
 cryptographic caller and directly invokes each exact non-seal domain SoftHSM
 PKCS#11 token except the single-key `transport-tls-edge` token. The exact narrow
 persistent exception is pinned Nginx/OpenSSL3: it may read and sign only with
@@ -445,6 +449,10 @@ The machine-verifiable negative-oracle set is exactly
 `SHARED_WITNESS_IDENTITY_POLICY_CONTROL_OR_ADMIN_DOMAIN_REJECTED`,
 `VERIFICATION_MATERIAL_REMOVED_BEFORE_MAX_REFERENCED_ARTEFACT_EXPIRY_REJECTED`,
 `RELEASE_VERIFICATION_HISTORY_DELETION_REJECTED`,
+`STABLE_ARTEFACT_ID_USED_AS_JOSE_KID_REJECTED`,
+`UNKNOWN_NOT_PREPUBLISHED_OR_NON_CURRENT_SIGNING_KEY_VERSION_REJECTED`,
+`WRONG_ARTEFACT_ID_AND_DSSE_PAYLOAD_TYPE_PAIR_REJECTED`,
+`BOOTSTRAP_SPKI_DIGEST_SIGNATURE_OR_RELEASE_BINDING_MISMATCH_REJECTED`,
 `RUNTIME_INVENTORY_PROJECTION_DRIFT_REJECTED`,
 `AMBIGUOUS_OR_EXCESS_DECRYPT_OVERLAP_REJECTED`,
 `PLAINTEXT_OR_PRIVATE_EXPORT_REJECTED`,
@@ -484,20 +492,27 @@ sealed after commit and destroyed at expiry, and early shutdown retains only
 the anonymous publication plane to the original horizon. The transport root
 and sole edge certificate cover the same interval; the root is sealed before
 run start, and the edge can do only P-256 TLS 1.3 `CertificateVerify` for the
-read-only post-run static routes until listener/key destruction at +31 d. G1 proves
-exact P-256 `CKM_ECDSA` and Ed25519 `CKM_EDDSA` key-ID/non-export sign/verify
-through the typed broker, application/wrapper/ordinary-one-shot PKCS#11
-exclusion, and the exact seal bootstrap exception: empty-state seal-only
-initialization, cold start/same-run restart with the read-only `0600` tmpfs PIN,
-non-seal PIN delivery only to exact brokers, strict plugin/broker/initializer
-token partitions and whole-run rebuild on missing/wrong/lost PIN. Tests also
-cover authenticated-time interval
-enforcement, maximum-expiry or indefinite verification retention and
-the replacement-precedence of the row-specific 15-minute, 60-minute or 24-hour
-decrypt bound; crash tests cover generate/publish/activate/revoke/destroy
-boundaries. Teardown proves token directories/private objects are gone while
-required public history remains. Non-synthetic startup rejects SoftHSM and
-every catalogue key/root.
+read-only post-run static routes until listener/key destruction at +31 d. G1
+materialises and self-tests the exact pin schema, stage ownership, 33-item
+negative-oracle inventory and fail-closed
+`UNPINNED_ACTIVE_EXECUTION_INPUT` mutation; it neither executes provider
+binaries nor claims component-runtime key evidence. G2 executes only portable
+semantic/model oracles with non-deployable fixtures. BGOW-001.22 resolves and
+consumes the exact non-placeholder runtime pins and proves exact P-256
+`CKM_ECDSA` and Ed25519 `CKM_EDDSA` key-ID/non-export sign/verify through the
+typed broker, application/wrapper/ordinary-one-shot PKCS#11 exclusion and the
+exact seal bootstrap exception: empty-state seal-only initialization,
+cold start/same-run restart with the read-only `0600` tmpfs PIN, non-seal PIN
+delivery only to exact brokers, strict plugin/broker/initializer token
+partitions and whole-run rebuild on missing/wrong/lost PIN. Its component tests
+also cover authenticated-time interval enforcement, maximum-expiry or
+indefinite verification retention, replacement precedence of the row-specific
+15-minute, 60-minute or 24-hour decrypt bound and
+generate/publish/activate/revoke/destroy crash boundaries. BGOW-001.09 replays
+the complete integrated startup, partition, fallback and teardown matrix,
+including removal of token directories/private objects while required public
+history remains. Non-synthetic startup rejects SoftHSM and every catalogue
+key/root.
 
 Primary coverage: `SEC-001`, `SRV-014`, `SRV-030`, `ACC-038`, `ACC-058`, `J-22` and
 `CTR-036`.

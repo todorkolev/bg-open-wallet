@@ -46,6 +46,7 @@ SIGNING_DESIGN_HISTORY = (
 )
 COMPONENT_INDEX = ROOT / "docs/components/README.md"
 COMPONENT_DIRECTORY = ROOT / "docs/components"
+OPS_KEYS = COMPONENT_DIRECTORY / "ops-keys.md"
 INTEGRATION_INDEX = ROOT / "docs/integrations/README.md"
 INTEGRATION_DIRECTORY = ROOT / "docs/integrations"
 TECHNOLOGY_STACK = ROOT / "docs/architecture/implementation-technology-stack.md"
@@ -3213,7 +3214,7 @@ def validate_synthetic_implementation_profile(
         "relying_parties": "a6b7c6d0fd7e860a0fa349898d58eda87a287d6c1cea66ff31f4d61a17f897ad",
         "trust_and_status": "e702b6eb62225c75e917a45790c0e67b8f2e15129b2c141e5e1d7ae1fb3e487d",
         "distribution": "72a72b8f96f1fb08745e14c9b414d8371d999b2cf5767cf571f9f1159bc0edc0",
-        "key_management": "0203dacc62214cd936e1bbc7f6f28136080e846f4c94247f97f3b9cfe6d1db31",
+        "key_management": "91270c85cc816ab48ee49fc68954c397e1bdf48eddbbc0ac2302f68bea3322a9",
         "contract_binding": "b39bceb96f0162b2f74cde9b025edab77f5f4171b0cfcbdccc1b29fa704bcb4c",
     }
 
@@ -7158,7 +7159,7 @@ def validate_synthetic_implementation_profile(
                 "INITIALIZATION_ONE_SHOT_AND_THE_EXACT_PERSISTENT_TRANSPORT_TLS_"
                 "EDGE_HANDSHAKE_EXCEPTION"
             ),
-            "required_g1_tests": [
+            "required_runtime_key_tests": [
                 "CKM_ECDSA_P256_AND_CKM_EDDSA_END_TO_END_SIGN_VERIFY_THROUGH_TYPED_BROKER",
                 "APPLICATION_AND_WRAPPER_PROCESSES_CANNOT_LOAD_PKCS11_MODULE_ENUMERATE_TOKENS_OR_OBTAIN_PIN",
                 "OPENBAO_PLUGIN_CANNOT_BE_USED_AS_A_GENERAL_SIGNING_ROUTE",
@@ -7170,19 +7171,54 @@ def validate_synthetic_implementation_profile(
                 "MISSING_EDGE_PIN_PROVIDER_TOKEN_OR_KEY_FAILS_NEW_TLS_HANDSHAKES_CLOSED_WITHOUT_FILE_KEY_OR_BROKER_BYPASS",
             ],
         }
+        expected_key_verification_staging = {
+            "g1": {
+                "owner": "BGOW-001.01",
+                "obligation": (
+                    "MATERIALIZE_AND_SELF_TEST_EXACT_PIN_SCHEMA_STAGE_OWNERS_"
+                    "33_ITEM_ORACLE_INVENTORY_AND_UNPINNED_ACTIVE_RUNTIME_"
+                    "REJECTION_WITHOUT_PROVIDER_RUNTIME_PASS_CLAIM"
+                ),
+            },
+            "g2": {
+                "owner": "BGOW-001.03",
+                "obligation": (
+                    "EXECUTE_PORTABLE_SEMANTIC_AND_MODEL_ORACLES_WITH_NON_"
+                    "DEPLOYABLE_FIXTURES_ONLY"
+                ),
+            },
+            "component_runtime": {
+                "owner": "BGOW-001.22",
+                "obligation": (
+                    "RESOLVE_AND_CONSUME_EXACT_RUNTIME_PINS_AND_EXECUTE_REAL_"
+                    "PROVIDER_BROKER_BOOTSTRAP_EDGE_AND_PARTITION_TESTS"
+                ),
+            },
+            "integrated_runtime": {
+                "owner": "BGOW-001.09",
+                "obligation": (
+                    "REPLAY_COMPLETE_STARTUP_EXACT_DIRECT_PKCS11_ALLOWLIST_"
+                    "PARTITION_FALLBACK_AND_TEARDOWN_MATRIX"
+                ),
+            },
+        }
         if (
             key_profile.get("broker")
             != "TYPED_MTLS_OPS_KEYS_DIRECT_PKCS11_BROKER"
             or key_profile.get("secret_and_seal_custody")
             != "OPENBAO_2_6_X_WITH_PINNED_PKCS11_PLUGIN"
             or key_profile.get("provider_and_plugin_pins")
-            != "EXACT_IMAGE_MODULE_AND_PLUGIN_DIGESTS_REQUIRED_AT_G1"
+            != "EXACT_NON_PLACEHOLDER_IMAGE_MODULE_AND_PLUGIN_DIGESTS_REQUIRED_BEFORE_BGOW_001_22_ACTIVE_RUNTIME"
+            or key_profile.get("unresolved_runtime_pin_admission")
+            != "REJECT_WITH_UNPINNED_ACTIVE_EXECUTION_INPUT"
+            or key_profile.get("verification_staging")
+            != expected_key_verification_staging
             or key_profile.get("operation_boundary")
             != expected_operation_boundary
         ):
             errors.append(
-                f"{location}: OPS-KEYS must directly own PKCS#11 operations and "
-                "OpenBao must remain the exact seal/wrapping exception"
+                f"{location}: G1 must lock the exact OPS-KEYS boundary and reject "
+                "unresolved active pins without claiming provider-runtime proof"
             )
 
         allowed_owners_value = key_profile.get("allowed_service_owners")
@@ -8341,9 +8377,9 @@ def validate_synthetic_implementation_profile(
                 "MARK_REVOKED_REMOVE_DOMAIN_VOTE_FAIL_CLOSED_IF_QUORUM_LOST_"
                 "AND_RESEED_WHOLE_SYNTHETIC_DOMAIN_IN_A_NEW_RUN"
             ),
-            "g1_provider_proof": (
-                "REQUIRED_EXACT_CKM_EDDSA_SIGN_VERIFY_KEY_ID_AND_NONEXPORT_"
-                "TEST_THROUGH_TYPED_OPS_KEYS_BROKER"
+            "component_runtime_provider_proof": (
+                "REQUIRED_AT_BGOW_001_22_EXACT_CKM_EDDSA_SIGN_VERIFY_KEY_ID_"
+                "AND_NONEXPORT_TEST_THROUGH_TYPED_OPS_KEYS_BROKER"
             ),
         }:
             errors.append(
@@ -8483,7 +8519,7 @@ def validate_synthetic_implementation_profile(
                 "projection of the static or patterned catalogue"
             )
 
-        required_key_oracles = {
+        required_key_oracles = [
             "UNBOUND_OR_MISMATCHED_ARTEFACT_KEY_REFERENCE_REJECTED",
             "UNKNOWN_KEY_CLASS_OWNER_OR_DOMAIN_REJECTED",
             "TRANSPORT_TLS_EDGE_BROKER_BOUNDARY_OR_NON_EDGE_DIRECT_PKCS11_BOUNDARY_REJECTED",
@@ -8496,16 +8532,110 @@ def validate_synthetic_implementation_profile(
             "BOOTSTRAP_SPKI_DIGEST_SIGNATURE_OR_RELEASE_BINDING_MISMATCH_REJECTED",
             "RUNTIME_INVENTORY_PROJECTION_DRIFT_REJECTED",
             "AMBIGUOUS_OR_EXCESS_DECRYPT_OVERLAP_REJECTED",
-        }
+            "PLAINTEXT_OR_PRIVATE_EXPORT_REJECTED",
+            "WRONG_CALLER_PURPOSE_DOMAIN_OR_TOKEN_REJECTED",
+            "DUPLICATE_PUBLIC_KEY_ACROSS_PURPOSES_REJECTED",
+            "DETERMINISTIC_RUNTIME_KEY_MATERIAL_REJECTED",
+            "AES_GCM_NONCE_REUSE_REJECTED",
+            "DISABLED_EXPIRED_REVOKED_OR_DESTROYED_KEY_REJECTED",
+            "ROTATION_WITHOUT_DISTINCT_APPROVAL_REJECTED",
+            "OLD_KEY_SIGNING_AFTER_CUTOVER_REJECTED",
+            "DECRYPT_AFTER_BOUNDED_OVERLAP_REJECTED",
+            "RESTORE_OR_PROVIDER_FALLBACK_REJECTED",
+            "DIRECT_APPLICATION_OR_WRAPPER_PKCS11_ACCESS_REJECTED",
+            "OPENBAO_PLUGIN_GENERAL_SIGNING_ROUTE_REJECTED",
+            "SEAL_INITIALIZER_OR_PLUGIN_TOKEN_PARTITION_ESCAPE_REJECTED",
+            "SEAL_PIN_PERSISTENCE_EXPOSURE_OR_NON_0600_TMPFS_DELIVERY_REJECTED",
+            "MISSING_WRONG_OR_LOST_SEAL_PIN_REQUIRES_WHOLE_RUN_REBUILD",
+            "FINAL_STATUS_TOMBSTONE_MISSING_LATE_RESIGNED_OR_NONIDENTICAL_REJECTED",
+            "POST_TEARDOWN_STATUS_SIGN_ALLOCATE_ISSUE_OR_REACTIVATE_REJECTED",
+            "PROJECT_EXTERNAL_C2SP_KEY_OR_PRIVATE_OBJECT_REUSE_REJECTED",
+            "WRONG_C2SP_KEY_NAME_TYPE_KEY_ID_VERSION_OR_TIMESTAMP_REJECTED",
+            "FEWER_THAN_TWO_VALID_WITNESS_DOMAINS_BLOCKS_RELEASE",
+            "SYNTHETIC_KEY_OR_ROOT_IN_NON_SYNTHETIC_PROFILE_REJECTED",
+        ]
         negative_oracles = key_profile.get("negative_oracles")
         if (
             not isinstance(negative_oracles, list)
             or not all(isinstance(value, str) for value in negative_oracles)
-            or not required_key_oracles <= set(negative_oracles)
+            or negative_oracles != required_key_oracles
         ):
             errors.append(
-                f"{location}: key-management fail-closed negative oracles are incomplete"
+                f"{location}: key-management negative oracles must equal the "
+                "reviewed ordered 33-item set"
             )
+        ops_keys_text = required_text(OPS_KEYS, errors, "OPS-KEYS component")
+        if ops_keys_text is not None:
+            oracle_marker = "The machine-verifiable negative-oracle set is exactly"
+            oracle_start = ops_keys_text.find(oracle_marker)
+            oracle_end = ops_keys_text.find(
+                ". Lifecycle tests prove", oracle_start + len(oracle_marker)
+            )
+            if (
+                ops_keys_text.count(oracle_marker) != 1
+                or oracle_start < 0
+                or oracle_end < 0
+            ):
+                errors.append(
+                    "docs/components/ops-keys.md: must contain exactly one "
+                    "machine-verifiable negative-oracle inventory"
+                )
+            else:
+                documented_key_oracles = re.findall(
+                    r"`([A-Z][A-Z0-9_]+)`",
+                    ops_keys_text[
+                        oracle_start + len(oracle_marker) : oracle_end
+                    ],
+                )
+                if documented_key_oracles != required_key_oracles:
+                    errors.append(
+                        "docs/components/ops-keys.md: negative-oracle inventory "
+                        "must exactly equal the machine profile's reviewed "
+                        "ordered 33-item set"
+                    )
+        for stage_path, row_anchor, forbidden_claim, required_markers in (
+            (
+                ROOT / "docs/requirements/services.md",
+                '<a id="srv-014"></a>',
+                "G1 доказва P-256",
+                (
+                    "33-те negative-oracle ID",
+                    "BGOW-001.22",
+                    "BGOW-001.09",
+                    "exact direct-PKCS#11 allowlist",
+                ),
+            ),
+            (
+                CAPABILITIES,
+                '<a id="cap-048"></a>',
+                "G1 proves P-256",
+                (
+                    "33 negative-oracle IDs",
+                    "BGOW-001.22",
+                    "BGOW-001.09",
+                    "exact direct-PKCS11 allowlist",
+                ),
+            ),
+        ):
+            stage_text = required_text(
+                stage_path, errors, f"{stage_path.relative_to(ROOT)} staging"
+            )
+            if stage_text is None:
+                continue
+            stage_rows = [
+                line for line in stage_text.splitlines() if row_anchor in line
+            ]
+            if (
+                len(stage_rows) != 1
+                or forbidden_claim in stage_rows[0]
+                or not all(
+                    marker in stage_rows[0] for marker in required_markers
+                )
+            ):
+                errors.append(
+                    f"{stage_path.relative_to(ROOT)}: {row_anchor} must preserve "
+                    "the exact G1/G2/BGOW-001.22/BGOW-001.09 key-runtime staging"
+                )
 
     device_held_signing = profile.get("device_held_signing")
     if not isinstance(device_held_signing, dict):

@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: In Progress
+status: To Do
 assignee:
   - '@codex-g1-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-23 14:30'
+updated_date: '2026-07-23 16:54'
 labels:
   - foundation
   - implementation
@@ -184,9 +184,9 @@ All active contracts receive exact READY candidates and every disabled or promot
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 All 146 canonical atomic controls appear exactly once with exact row digest, canonical snapshot digest, concrete accountable component, acceptance mapping, executable oracle, expected evidence and stage disposition
-- [ ] #2 All CTR-001–CTR-044 entries have versioned artifacts, immutable profile digests, owners, compatibility results and honest READY, DISABLED_GATE or PROMOTION_BLOCKED state with no invoked unresolved contract
+- [ ] #2 All CTR-001–CTR-044 entries have versioned artifacts, immutable profile digests, owners, compatibility results and honest READY, DISABLED_GATE or PROMOTION_BLOCKED state with no invoked unresolved contract; CTR-036 G1 readiness is explicitly provider-neutral schema/fixture readiness and never a runtime-pin or provider-execution claim
 - [ ] #3 The exact adopted machine profile, versions lock, upstream gitlinks and canonical files are reproducibly locked without modifying docs, baseline, .gitmodules or upstream
-- [ ] #4 Schemas and validators reject duplicate, missing, stale, cross-profile, cross-run, placeholder or production-overclaim input and all foundation tests pass
+- [ ] #4 Schemas and validators reject duplicate, missing, stale, cross-profile, cross-run, placeholder or production-overclaim input; the exact ordered 33-item key negative-oracle registry is materialized with its stage owners, an unresolved active runtime pin is genuinely mutated and rejected as UNPINNED_ACTIVE_EXECUTION_INPUT, no provider-runtime pass is claimed, and all foundation tests pass
 <!-- AC:END -->
 
 ## Definition of Done
@@ -199,7 +199,7 @@ All active contracts receive exact READY candidates and every disabled or promot
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Build the canonical snapshot descriptor and resolved implementation locks first; then implement JSON Schema/OpenAPI/AsyncAPI and typed policy artifacts, generate the 146-row control plan and 44-row readiness manifest, add deterministic reference vectors and negative validation suites, and verify byte-for-byte regeneration from the immutable inputs.
+Build the canonical snapshot descriptor and resolved implementation locks first; then implement JSON Schema/OpenAPI/AsyncAPI and typed policy artifacts, generate the 146-row control plan and 44-row readiness manifest, add deterministic reference vectors and negative validation suites, and verify byte-for-byte regeneration from the immutable inputs. For key custody, materialize the exact ordered 33-item negative-oracle registry and G1/G2/BGOW-001.22/BGOW-001.09 stage ownership, execute a real fail-closed mutation of unresolved active runtime pin input through the validator, and keep CTR-036 provider-neutral at G1 without executing or claiming OpenBao, SoftHSM, Nginx/OpenSSL or broker runtime evidence.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -229,13 +229,16 @@ Superseded verification result: PASS
 Superseded integration commit: aafb2a1a17d4849701007f44134d35c409890262
 Superseded canonical input-set digest: 93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a
 Supersession reason: canonical input docs changed at 7d76fc7560fc601c418ff8fba22b0cea2588f7a3; prior generated snapshot is no longer current acceptance.
-Regeneration focus: preserve all accepted G1 semantics and protections, update the canonical input-set descriptor and every derived digest-bound contract/control/reference artefact for the exact current docs, and add or update focused regression evidence only where the Trivy foundation/release trust staging changes a generated row. Do not edit canonical docs, baseline, automation, backlog, .gitmodules or upstream.
+Superseded attempt: 6
+Superseded base: 415194ef8927210b8713f8d162aec5cb771a24a0
+Superseded candidate: 5f5790a34b7fb3324b14790366f1237b34a7d456
+Superseded reviewed candidate: 5f5790a34b7fb3324b14790366f1237b34a7d456
+Superseded review verdict: BLOCKED_CANONICAL_INPUT_CONTRADICTION
+Superseded verification result: PASS_505_FOUNDATION_FILES_50_UNIT_TESTS_134_AUTOMATION_TESTS
+Superseded integration result: NOT_INTEGRATED
+Superseded canonical plan base: 09cbd9e2cbc28e7740213fd9bce7b2c91d98e9de
+Superseded canonical input-set digest: 420c57f498f6d765862ae761d29bf48fa095e2605872beb76f2da278c4afc66e
+Supersession reason: G1 provider-runtime wording and the 29-vs-24 exact key-oracle inventories contradicted canonical work-package ownership and pending versions.lock pins.
+Regeneration focus after canonical repair: preserve accepted G1 semantics and protections; update every derived digest binding; materialize the exact ordered 33-item key-oracle registry and stage ownership; genuinely execute fail-closed UNPINNED_ACTIVE_EXECUTION_INPUT validation; retain provider-neutral CTR-036 G1 readiness; do not execute or claim provider runtime evidence.
 Verification commands after reactivation: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
-
-Attempt: 6
-Worker branch: codex/bgow-001-01-attempt-6
-Canonical plan base: 09cbd9e2cbc28e7740213fd9bce7b2c91d98e9de
-Canonical input-set digest: 420c57f498f6d765862ae761d29bf48fa095e2605872beb76f2da278c4afc66e
-Attempt base: activation checkpoint commit containing this task state
-Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
