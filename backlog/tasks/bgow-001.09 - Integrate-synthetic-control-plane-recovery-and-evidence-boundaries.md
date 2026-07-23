@@ -4,7 +4,7 @@ title: 'Integrate synthetic control plane, recovery and evidence boundaries'
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-07-23 13:20'
+updated_date: '2026-07-23 13:38'
 labels:
   - feature
   - integration
@@ -60,7 +60,7 @@ risk_ids: R-08–R-13; R-16–R-18; R-21–R-29
 - [ ] #1 Privileged operations require exact scoped approvals, separate roles and immutable audit/evidence across service, key and witness administration
 - [ ] #2 Injected key/token/IAM/database/telemetry/evidence/witness failures fail closed and clean synthetic rebuild/reseed/regenerate recovers without application/key backup
 - [ ] #3 Retention, deletion, restore and teardown tests prove no resurrection, shadow copy, cross-region/processor path, hidden external egress or production HA/RTO/RPO claim
-- [ ] #4 The complete control plane runs under the exact Docker runtime, health/restart/mTLS contracts and no workload Docker socket
+- [ ] #4 The complete active control plane proves the exact startup chain: manager seal initialization, OpenBao, typed OPS-KEYS broker and one-use SPIRE bootstrap credential, OPS-KEYS-issued realm/SPIRE/transport/bootstrap material, first broker SVID followed by bootstrap destruction, then normal SPIFFE-mTLS service health; no G2 fixture, file/JWK/JKS fallback or workload Docker socket is admitted
 <!-- AC:END -->
 
 ## Definition of Done
@@ -73,5 +73,5 @@ risk_ids: R-08–R-13; R-16–R-18; R-21–R-29
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Compose the already implemented platform services without duplicating ownership, run role/key/failure-domain matrices and deterministic restore/teardown drills, validate immutable evidence and alert linkage, and prove every production, real-data, certified-custody and external-processor knob is absent or rejected.
+Compose the already implemented platform services without duplicating ownership. Prove the full active bootstrap order from manager seal initialization through OpenBao, OPS-KEYS, one-use SPIRE bootstrap credential, first broker SVID/destruction, real realm/SPIRE/transport/bootstrap key operations and normal SPIFFE-mTLS health; reject every G2 fixture and fallback. Run role/key/failure-domain matrices and deterministic restore/teardown drills, validate immutable evidence and alert linkage, and prove every production, real-data, certified-custody and external-processor knob is absent or rejected.
 <!-- SECTION:PLAN:END -->
