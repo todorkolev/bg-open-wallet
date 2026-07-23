@@ -1,10 +1,11 @@
 ---
 id: BGOW-001.02
 title: Establish B10 reproducible polyglot build and CI foundation
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex-b10-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-22 08:57'
+updated_date: '2026-07-23 10:38'
 labels:
   - foundation
   - implementation
@@ -73,3 +74,11 @@ delivery_gate_ids: DOR-009; DOR-011; DOD-001; DOD-002; DOD-004–DOD-006
 <!-- SECTION:PLAN:BEGIN -->
 Create the minimal polyglot workspaces and shared build logic, consume resolved locks from G1, wire deterministic Make targets and component discovery, pin the devcontainer and CI images by digest, and prove clean bootstrap/build/cache/rebuild behavior without changing automation or canonical documentation.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-02-attempt-1
+Verification commands: make verify && git diff --check
+<!-- SECTION:NOTES:END -->
