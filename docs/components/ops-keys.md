@@ -49,10 +49,11 @@ stays in the qualified macOS runner Keychain and never enters OpenBao or
 SoftHSM. Application and wrapper workloads receive only a SPIFFE-mTLS typed
 artefact operation and opaque logical key ID; none can load the PKCS#11 module,
 enumerate token/slot, obtain a PIN/private handle or use the OpenBao plugin as a
-signing route. Other one-shot jobs use that same typed broker path. Apart from
-the exact seal-token initializer/plugin boundary and the exact persistent edge
-handshake exception above, no other process loads the PKCS#11 module, obtains a
-token PIN/private handle or directly accesses SoftHSM.
+signing route. Other one-shot jobs use that same typed broker path. Only the
+typed `OPS-KEYS` broker, the exact seal-token initializer/plugin boundary and
+the exact persistent edge handshake exception above may load the PKCS#11
+module or directly access SoftHSM; no other process obtains a token PIN/private
+handle.
 
 Every broker-managed private/symmetric object is generated from the OS CSPRNG with
 `CKA_EXTRACTABLE=false`; its token volume is excluded
@@ -334,7 +335,7 @@ synthetic control plane and the key-management profile.
 | `algorithm` | resolved from `classes[key_class].algorithm`; callers cannot override it |
 | `service_owner` | exact concrete static or pattern-row owner; runtime owner selectors are prohibited |
 | `domain` | exact static domain or one member of the pattern row's declared `domains` list |
-| `boundary` | native class boundary only for `ios-synthetic-app-signer`; pinned OpenBao plugin plus exact seal token only for `syn-openbao-seal`; otherwise exact typed `OPS-KEYS` broker namespace plus the domain's isolated non-seal SoftHSM token |
+| `boundary` | native class boundary only for `ios-synthetic-app-signer`; pinned OpenBao plugin plus exact seal token only for `syn-openbao-seal`; pinned Nginx/OpenSSL3 PKCS#11 provider plus isolated single-key `transport-tls-edge` token only for `transport-tls-edge-signer`; otherwise exact typed `OPS-KEYS` broker namespace plus the domain's isolated non-seal SoftHSM token |
 | `created_at`, `expires_at`, `status`, `replacement_key_version_id` | runtime-assigned lifecycle fields; initial replacement is the explicit `NONE` literal, never an omitted field |
 
 Static rows must contain exactly `key_id`, `purpose`, `key_class`,
@@ -433,11 +434,14 @@ Tests enumerate every catalogue row and reject a missing/extra key or required
 metadata field, a non-derivable runtime projection, shared token directory,
 sequence rollback and provider outage. Mutation tests swap valid-looking
 artefact signers, duplicate witness boundaries, shorten public-history
-retention, introduce unknown classes/owners/domains and create ambiguous or
-overlong decrypt overlap; every case must fail with a semantic diagnostic.
+retention, introduce unknown classes/owners/domains, broker-bind the direct
+transport edge, grant a non-edge key a direct-PKCS#11 boundary and create
+ambiguous or overlong decrypt overlap; every case must fail with a semantic
+diagnostic.
 The machine-verifiable negative-oracle set is exactly
 `UNBOUND_OR_MISMATCHED_ARTEFACT_KEY_REFERENCE_REJECTED`,
 `UNKNOWN_KEY_CLASS_OWNER_OR_DOMAIN_REJECTED`,
+`TRANSPORT_TLS_EDGE_BROKER_BOUNDARY_OR_NON_EDGE_DIRECT_PKCS11_BOUNDARY_REJECTED`,
 `SHARED_WITNESS_IDENTITY_POLICY_CONTROL_OR_ADMIN_DOMAIN_REJECTED`,
 `VERIFICATION_MATERIAL_REMOVED_BEFORE_MAX_REFERENCED_ARTEFACT_EXPIRY_REJECTED`,
 `RELEASE_VERIFICATION_HISTORY_DELETION_REJECTED`,
