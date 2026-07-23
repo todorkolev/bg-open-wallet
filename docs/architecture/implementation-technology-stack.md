@@ -1611,10 +1611,51 @@ internal-mirror allowlist се материализират по `DOR-009` въ�
 repository-owned `scripts/release/supply-chain/trivy-trust-lock.json`, преди
 Trivy да стане release gate. Upstream tag, official release, signature или
 Rekor record сами по себе си не възстановяват release trust, защото са били
-част от компрометирания publish path. Избраният known-safe source commit се
-rebuild-ва в clean independent builder, source/diff/output се review-ват,
-artefact-ът се подписва с project Cosign key и само exact internal-mirror
-digest влиза в release allowlist.
+част от компрометирания publish path.
+
+Release-tooling slice-ът материализира denylist-а, clean independent rebuild-а,
+review evidence, lock schema и signature verifier-а, но докато `OPS-KEYS` не е
+готов, може да ги изпитва само с generated non-release fixture key и оставя
+lock-а в `PENDING_PROJECT_SIGNATURE`. Fixture key/signature/digest никога не
+влиза в internal mirror allowlist и не създава release-trust claim. След
+реалната key-custody интеграция избраният known-safe source commit се rebuild-ва
+в clean independent builder, source/diff/output се review-ват и
+two-distinct-role approval разрешава само typed `OPS-KEYS` операция
+`RELEASE_SUPPLY_CHAIN_TOOL_IMAGE` чрез отделния
+`supply-chain-tool-signer` в domain `supply-chain-tooling`. Project Cosign
+signature/attestation bind-ва exact internal-mirror image digest, source commit,
+rebuild/review evidence и authenticated `activated_at`; final lock-ът bind-ва
+exact signature bundle и допуска само този digest. Това е supporting
+supply-chain admission evidence, а не допълнителен ред в exact 21-row/20-family
+product artefact set и не е release-verification-capsule key.
+
+Executable wire contract-ът е
+`key_management.supply_chain_tool_signing` в machine profile-а. Cosign DSSE
+envelope-ът съдържа exact RFC 8785 JCS in-toto Statement v1 с точно
+`_type`, `subject`, `predicateType`, `predicate`, exact
+`_type=https://in-toto.io/Statement/v1` и един subject с точно `name` и
+`digest.sha256` — bare lowercase SHA-256 върху exact OCI image-manifest bytes —
+и predicate type
+`urn:bg-open-wallet:supply-chain-tool-trust:v1`. Predicate-ът
+има точно `schema_version`, `profile_id`, `execution_overlay`, `run_id`,
+`tool_id`, `source_commit`, `image_digest`, `preactivation_digest`,
+`rebuild_recipe_digest`,
+`source_diff_digest`, `review_evidence_digest` и `activated_at`;
+`profile_id=onboarding-synthetic-v1`,
+`execution_overlay=SYNTHETIC_E2E_V1`, а `run_id` е base64url-no-padding върху
+точно 16 OS-CSPRNG octets и съвпада с active bootstrap run;
+`activated_at` е RFC 3339 UTC seconds `Z` и е authenticated signed-time source.
+Predicate `image_digest` и final-lock `image_digest` са точно
+`sha256:` плюс единствения bare subject digest. `preactivation_digest` е
+`sha256:` плюс SHA-256 върху exact RFC 8785 JCS preactivation object, а
+`signature_bundle_digest` е `sha256:` плюс SHA-256 върху exact stored Cosign
+bundle bytes.
+Final lock activation добавя точно status, същите profile/overlay/run и
+image/preactivation digests, signature-bundle digest, immutable key-version ID
+и същото `activated_at`,
+без да променя preactivation object-а; verifier-ът recompute-ва всички връзки.
+Така няма self-reference между lock и attestation, а wrong subject, digest,
+time, key interval, review evidence или fixture state fail-ва closed.
 
 Преди този release-grade lock да е готов, `WP-10 build-foundation READY` може
 да използва само отделен `FOUNDATION_DIAGNOSTIC` върху exact official
@@ -1628,7 +1669,8 @@ secrets, network, capabilities или Docker socket.
 Този bounded signal може да fail-не B10 при unresolved Critical/High, но не
 възстановява project release trust, не се reuse-ва като release verdict и
 трябва да бъде заменен от independently rebuilt/project-signed internal image
-преди завършване на release/SBOM tooling slice-а. Не използваме
+при завършване на integrated release pipeline-а, строго преди release-candidate
+cut. Не използваме
 `trivy-action`, `setup-trivy`, floating tags или auto-downloaded binary.
 
 ### 8.2 Защо няма SonarQube

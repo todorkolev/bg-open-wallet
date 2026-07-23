@@ -5844,6 +5844,7 @@ key_management:
       TRUST_SYNTHETIC_RUN_BOOTSTRAP: VERIFIED_GENERATED_AT
       ROOT_SYNTHETIC_DEVICE_SIGNING_CA_CERTIFICATE: VERIFIED_X509_NOT_BEFORE
       STATUS_SYNTHETIC_DEVICE_SIGNING_CRL: VERIFIED_X509_THIS_UPDATE
+      RELEASE_SUPPLY_CHAIN_TOOL_IMAGE: VERIFIED_COSIGN_ACTIVATED_AT
       RELEASE_SIGNED_MANIFEST: VERIFIED_ISSUED_AT
       RELEASE_SBOM_AND_PROVENANCE_DSSE: VERIFIED_SLSA_RUN_DETAILS_METADATA_FINISHED_ON
       RELEASE_EVIDENCE_INDEX_BINDING_DSSE: VERIFIED_BOUND_AT
@@ -5977,6 +5978,7 @@ key_management:
     - transport-tls-edge
     - status-trust
     - device-signing
+    - supply-chain-tooling
     - release
     - release-provenance
     - android-distribution
@@ -6147,6 +6149,11 @@ key_management:
       key_class: synthetic_ca_p256
       service_owner: PKG-TESTKIT
       domain: device-signing
+    - key_id: supply-chain-tool-signer
+      purpose: TRUSTED_SUPPLY_CHAIN_TOOL_IMAGE_SIGNING
+      key_class: online_signer_p256
+      service_owner: OPS-PLATFORM
+      domain: supply-chain-tooling
     - key_id: release-manifest-signer
       purpose: RELEASE_MANIFEST_SIGNING
       key_class: online_signer_p256
@@ -6398,6 +6405,11 @@ key_management:
       key_id: device-signing-ca
       operation: CA_SIGN
       verification_material_retention: THROUGH_MAX_REFERENCED_ARTEFACT_EXPIRY
+    - artefact_id: RELEASE_SUPPLY_CHAIN_TOOL_IMAGE
+      artefact_category: RELEASE
+      key_id: supply-chain-tool-signer
+      operation: SIGN
+      verification_material_retention: INDEFINITE_RELEASE_HISTORY
     - artefact_id: RELEASE_SIGNED_MANIFEST
       artefact_category: RELEASE
       key_id: release-manifest-signer
@@ -6503,6 +6515,71 @@ key_management:
       key_id: spire-upstream-ca
       operation: CA_SIGN
       verification_material_retention: THROUGH_MAX_REFERENCED_ARTEFACT_EXPIRY
+  supply_chain_tool_signing:
+    artefact_id: RELEASE_SUPPLY_CHAIN_TOOL_IMAGE
+    key_id: supply-chain-tool-signer
+    domain: supply-chain-tooling
+    operation: SIGN
+    signature_envelope: COSIGN_DSSE_IN_TOTO_STATEMENT_V1
+    payload_type: application/vnd.in-toto+json
+    payload_serialization: RFC8785_JCS_UTF8_NO_BOM
+    statement_exact_fields:
+      - _type
+      - subject
+      - predicateType
+      - predicate
+    statement_type: https://in-toto.io/Statement/v1
+    subject_cardinality: EXACTLY_ONE
+    subject_exact_fields:
+      - name
+      - digest
+    subject_name: TRIVY_INTERNAL_OCI_IMAGE
+    subject_digest_exact_fields:
+      - sha256
+    subject_digest_rule: BARE_LOWERCASE_HEX_SHA256_OF_EXACT_OCI_IMAGE_MANIFEST_BYTES
+    predicate_type: urn:bg-open-wallet:supply-chain-tool-trust:v1
+    predicate_exact_fields:
+      - schema_version
+      - profile_id
+      - execution_overlay
+      - run_id
+      - tool_id
+      - source_commit
+      - image_digest
+      - preactivation_digest
+      - rebuild_recipe_digest
+      - source_diff_digest
+      - review_evidence_digest
+      - activated_at
+    predicate_schema_version: bg-open-wallet.supply-chain-tool-trust/v1
+    predicate_profile_id: onboarding-synthetic-v1
+    predicate_execution_overlay: SYNTHETIC_E2E_V1
+    predicate_run_id_encoding: BASE64URL_NO_PADDING_EXACTLY_16_OS_CSPRNG_OCTETS
+    predicate_tool_id: TRIVY
+    predicate_and_lock_digest_encoding: SHA256_COLON_LOWERCASE_HEX_64
+    predicate_image_digest_rule: MUST_EQUAL_SHA256_COLON_PLUS_SINGLE_SUBJECT_DIGEST_VALUE
+    source_commit_encoding: LOWERCASE_HEX_40
+    activated_at_encoding: RFC3339_UTC_SECONDS_Z
+    preactivation_digest_formula: SHA256_COLON_LOWERCASE_HEX_OF_RFC8785_JCS_EXACT_PREACTIVATION_OBJECT
+    signature_bundle_digest_formula: SHA256_COLON_LOWERCASE_HEX_OF_EXACT_STORED_COSIGN_BUNDLE_BYTES
+    final_lock_activation_exact_fields:
+      - status
+      - profile_id
+      - execution_overlay
+      - run_id
+      - image_digest
+      - preactivation_digest
+      - signature_bundle_digest
+      - key_version_id
+      - activated_at
+    final_lock_status: ACTIVE_PROJECT_SIGNATURE
+    final_lock_binding: UNCHANGED_PREACTIVATION_OBJECT_AND_EXACT_VERIFIED_ATTESTATION_BUNDLE_WITH_MATCHING_PROFILE_EXECUTION_OVERLAY_RUN_IMAGE_DIGEST_EQUAL_TO_PREDICATE_AND_SHA256_COLON_SUBJECT_PLUS_MATCHING_PREACTIVATION_KEY_VERSION_ACTIVATED_AT_AND_EXACT_BUNDLE_DIGEST
+    signature_approval: TWO_DISTINCT_ROLES_THROUGH_TYPED_OPS_KEYS
+    fixture_state: PENDING_PROJECT_SIGNATURE
+    fixture_key_signature_digest_or_allowlist_activation: PROHIBITED
+    foundation_diagnostic_release_use: PROHIBITED
+    product_release_artifact_set_membership: PROHIBITED
+    release_verification_capsule_membership: PROHIBITED
   transparency_log_authorization_boundary:
     project_key_id: transparency-log-signer
     external_c2sp_key_id: transparency-log-c2sp-note-signer

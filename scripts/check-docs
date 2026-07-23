@@ -3213,7 +3213,7 @@ def validate_synthetic_implementation_profile(
         "relying_parties": "a6b7c6d0fd7e860a0fa349898d58eda87a287d6c1cea66ff31f4d61a17f897ad",
         "trust_and_status": "e702b6eb62225c75e917a45790c0e67b8f2e15129b2c141e5e1d7ae1fb3e487d",
         "distribution": "72a72b8f96f1fb08745e14c9b414d8371d999b2cf5767cf571f9f1159bc0edc0",
-        "key_management": "e7969622038d6437ed30841a5308b6c902c79433652b0fdf8be1e9075a09cfb3",
+        "key_management": "47cccd13725d46aa48b80dbf33261e0ca51fb4699e06686676d93a0efacce941",
         "contract_binding": "b39bceb96f0162b2f74cde9b025edab77f5f4171b0cfcbdccc1b29fa704bcb4c",
     }
 
@@ -3535,7 +3535,103 @@ def validate_synthetic_implementation_profile(
         },
     )
     exact_profile_section("mdoc_issuer_auth", {})
-    exact_profile_section("key_management", {})
+    exact_profile_section(
+        "key_management",
+        {
+            "supply_chain_tool_signing": {
+                "artefact_id": "RELEASE_SUPPLY_CHAIN_TOOL_IMAGE",
+                "key_id": "supply-chain-tool-signer",
+                "domain": "supply-chain-tooling",
+                "operation": "SIGN",
+                "signature_envelope": "COSIGN_DSSE_IN_TOTO_STATEMENT_V1",
+                "payload_type": "application/vnd.in-toto+json",
+                "payload_serialization": "RFC8785_JCS_UTF8_NO_BOM",
+                "statement_exact_fields": [
+                    "_type",
+                    "subject",
+                    "predicateType",
+                    "predicate",
+                ],
+                "statement_type": "https://in-toto.io/Statement/v1",
+                "subject_cardinality": "EXACTLY_ONE",
+                "subject_exact_fields": ["name", "digest"],
+                "subject_name": "TRIVY_INTERNAL_OCI_IMAGE",
+                "subject_digest_exact_fields": ["sha256"],
+                "subject_digest_rule": (
+                    "BARE_LOWERCASE_HEX_SHA256_OF_EXACT_OCI_IMAGE_MANIFEST_BYTES"
+                ),
+                "predicate_type": "urn:bg-open-wallet:supply-chain-tool-trust:v1",
+                "predicate_exact_fields": [
+                    "schema_version",
+                    "profile_id",
+                    "execution_overlay",
+                    "run_id",
+                    "tool_id",
+                    "source_commit",
+                    "image_digest",
+                    "preactivation_digest",
+                    "rebuild_recipe_digest",
+                    "source_diff_digest",
+                    "review_evidence_digest",
+                    "activated_at",
+                ],
+                "predicate_schema_version": (
+                    "bg-open-wallet.supply-chain-tool-trust/v1"
+                ),
+                "predicate_profile_id": "onboarding-synthetic-v1",
+                "predicate_execution_overlay": "SYNTHETIC_E2E_V1",
+                "predicate_run_id_encoding": (
+                    "BASE64URL_NO_PADDING_EXACTLY_16_OS_CSPRNG_OCTETS"
+                ),
+                "predicate_tool_id": "TRIVY",
+                "predicate_and_lock_digest_encoding": (
+                    "SHA256_COLON_LOWERCASE_HEX_64"
+                ),
+                "predicate_image_digest_rule": (
+                    "MUST_EQUAL_SHA256_COLON_PLUS_SINGLE_SUBJECT_DIGEST_VALUE"
+                ),
+                "source_commit_encoding": "LOWERCASE_HEX_40",
+                "activated_at_encoding": "RFC3339_UTC_SECONDS_Z",
+                "preactivation_digest_formula": (
+                    "SHA256_COLON_LOWERCASE_HEX_OF_RFC8785_JCS_EXACT_"
+                    "PREACTIVATION_OBJECT"
+                ),
+                "signature_bundle_digest_formula": (
+                    "SHA256_COLON_LOWERCASE_HEX_OF_EXACT_STORED_COSIGN_"
+                    "BUNDLE_BYTES"
+                ),
+                "final_lock_activation_exact_fields": [
+                    "status",
+                    "profile_id",
+                    "execution_overlay",
+                    "run_id",
+                    "image_digest",
+                    "preactivation_digest",
+                    "signature_bundle_digest",
+                    "key_version_id",
+                    "activated_at",
+                ],
+                "final_lock_status": "ACTIVE_PROJECT_SIGNATURE",
+                "final_lock_binding": (
+                    "UNCHANGED_PREACTIVATION_OBJECT_AND_EXACT_VERIFIED_"
+                    "ATTESTATION_BUNDLE_WITH_MATCHING_PROFILE_EXECUTION_"
+                    "OVERLAY_RUN_IMAGE_DIGEST_EQUAL_TO_PREDICATE_AND_SHA256_"
+                    "COLON_SUBJECT_PLUS_MATCHING_PREACTIVATION_KEY_VERSION_"
+                    "ACTIVATED_AT_AND_EXACT_BUNDLE_DIGEST"
+                ),
+                "signature_approval": (
+                    "TWO_DISTINCT_ROLES_THROUGH_TYPED_OPS_KEYS"
+                ),
+                "fixture_state": "PENDING_PROJECT_SIGNATURE",
+                "fixture_key_signature_digest_or_allowlist_activation": (
+                    "PROHIBITED"
+                ),
+                "foundation_diagnostic_release_use": "PROHIBITED",
+                "product_release_artifact_set_membership": "PROHIBITED",
+                "release_verification_capsule_membership": "PROHIBITED",
+            }
+        },
+    )
     exact_profile_section(
         "data",
         {
@@ -7339,6 +7435,11 @@ def validate_synthetic_implementation_profile(
                 "PKG-TESTKIT",
                 "device-signing",
             ),
+            "supply-chain-tool-signer": (
+                "online_signer_p256",
+                "OPS-PLATFORM",
+                "supply-chain-tooling",
+            ),
             "release-manifest-signer": (
                 "online_signer_p256",
                 "OPS-PLATFORM",
@@ -7728,6 +7829,7 @@ def validate_synthetic_implementation_profile(
             ),
             "ROOT_SYNTHETIC_DEVICE_SIGNING_CA_CERTIFICATE": "device-signing-ca",
             "STATUS_SYNTHETIC_DEVICE_SIGNING_CRL": "device-signing-ca",
+            "RELEASE_SUPPLY_CHAIN_TOOL_IMAGE": "supply-chain-tool-signer",
             "RELEASE_SIGNED_MANIFEST": "release-manifest-signer",
             "RELEASE_SBOM_AND_PROVENANCE_DSSE": "release-provenance-signer",
             "RELEASE_EVIDENCE_INDEX_BINDING_DSSE": (
@@ -8141,6 +8243,9 @@ def validate_synthetic_implementation_profile(
             "PROJECTION_TRUST": "VERIFIED_ISSUED_AT",
             "CONTROL_TRUSTED_TIME_REFRESH_PROOF": "VERIFIED_SERVER_TIME",
             "TRUST_SYNTHETIC_RUN_BOOTSTRAP": "VERIFIED_GENERATED_AT",
+            "RELEASE_SUPPLY_CHAIN_TOOL_IMAGE": (
+                "VERIFIED_COSIGN_ACTIVATED_AT"
+            ),
             "RELEASE_SIGNED_MANIFEST": "VERIFIED_ISSUED_AT",
             "RELEASE_SBOM_AND_PROVENANCE_DSSE": (
                 "VERIFIED_SLSA_RUN_DETAILS_METADATA_FINISHED_ON"
