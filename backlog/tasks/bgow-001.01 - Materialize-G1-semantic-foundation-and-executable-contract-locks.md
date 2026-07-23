@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: Rework
+status: Done
 assignee:
   - '@codex-g1-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-22 23:00'
+updated_date: '2026-07-23 10:12'
 labels:
   - foundation
   - implementation
@@ -183,17 +183,17 @@ All active contracts receive exact READY candidates and every disabled or promot
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 All 146 canonical atomic controls appear exactly once with exact row digest, canonical snapshot digest, concrete accountable component, acceptance mapping, executable oracle, expected evidence and stage disposition
-- [ ] #2 All CTR-001–CTR-044 entries have versioned artifacts, immutable profile digests, owners, compatibility results and honest READY, DISABLED_GATE or PROMOTION_BLOCKED state with no invoked unresolved contract
-- [ ] #3 The exact adopted machine profile, versions lock, upstream gitlinks and canonical files are reproducibly locked without modifying docs, baseline, .gitmodules or upstream
-- [ ] #4 Schemas and validators reject duplicate, missing, stale, cross-profile, cross-run, placeholder or production-overclaim input and all foundation tests pass
+- [x] #1 All 146 canonical atomic controls appear exactly once with exact row digest, canonical snapshot digest, concrete accountable component, acceptance mapping, executable oracle, expected evidence and stage disposition
+- [x] #2 All CTR-001–CTR-044 entries have versioned artifacts, immutable profile digests, owners, compatibility results and honest READY, DISABLED_GATE or PROMOTION_BLOCKED state with no invoked unresolved contract
+- [x] #3 The exact adopted machine profile, versions lock, upstream gitlinks and canonical files are reproducibly locked without modifying docs, baseline, .gitmodules or upstream
+- [x] #4 Schemas and validators reject duplicate, missing, stale, cross-profile, cross-run, placeholder or production-overclaim input and all foundation tests pass
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -226,3 +226,15 @@ superseded_review_verdict=REWORK
 Canonical documentation update: 260dd48c5a54a8adc5bf62b66145552d6746f520.
 Rework focus: carry forward all verified attempt-4 protections and generated outputs, then (1) replace caller-asserted control observations with evidence-derived executable semantic oracles for all 146 controls while retaining definition self-tests only as supplementary evidence; (2) bind CTR-020 readiness and execution to the exact packages/testkit/control-plans/synthetic-e2e-v1.json instance, its schema and digest; (3) materialize and test the exact CTR-001/CTR-002 WIA, KA, JOSE, nonce, DPoP/PAR, callback, key-binding, restart and stable failure semantics required by docs/architecture/interfaces.md, rejecting wrong typ, kid, ath, nonce, JKT, proof and callback bindings before retaining READY; and (4) make the public policy compatibility helper validate trusted digest, canonical manifest structure, member-path containment and installed file identities before every read, returning only stable fail-closed policy rejections for malformed, traversal, missing or substituted input. Add focused regressions for every reviewer reproduction, regenerate only after source completion, and run every declared verification command.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Attempt: 5
+Assigned base: 83683683639a265579a011f0839e3cec7a8c1f0c
+Candidate commit: aafb2a1a17d4849701007f44134d35c409890262
+Reviewed candidate: aafb2a1a17d4849701007f44134d35c409890262
+Review verdict: PASS
+Verification result: PASS
+Integration commit: aafb2a1a17d4849701007f44134d35c409890262
+<!-- SECTION:FINAL_SUMMARY:END -->
