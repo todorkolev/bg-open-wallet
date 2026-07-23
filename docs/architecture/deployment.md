@@ -27,9 +27,11 @@ process/profile, нито `catalog-source-worker`, `trust-fetch-worker` или
 `status-fetch-worker`. За тях се изграждат само declared schemas/models и
 immediate negative no-route fixtures. Active `SVC-TRUST`/`SVC-STATUS` core
 publisher/validator/read paths остават, а lifecycle notice state е единствено
-в изолирания `PKG-TESTKIT` `.test` mailbox. Active artefact set е exact
-17-family inventory от technology baseline-а; target zone membership не
-разрешава executable unit.
+в изолирания `PKG-TESTKIT` `.test` mailbox. Active application execution-unit
+set-ът е exact 17-family inventory от technology baseline-а. Заедно с трите
+platform-extension families той образува exact 20-family/21-row release
+artefact set; target zone membership не разрешава допълнителен executable unit
+или release artefact.
 
 ## Active synthetic run transport overlay
 

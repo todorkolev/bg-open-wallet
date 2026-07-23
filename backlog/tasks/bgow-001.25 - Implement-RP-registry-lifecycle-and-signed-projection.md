@@ -4,7 +4,7 @@ title: Implement RP registry lifecycle and signed projection
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:12'
+updated_date: '2026-07-23 14:01'
 labels:
   - feature
   - implementation
@@ -40,7 +40,7 @@ Blocking decisions: none
 
 Outcome: implement SVC-RPREG for the exact two synthetic relying parties, lifecycle transitions, purpose/attribute policy and chained signed projections without a usage graph.
 requirement_ids: WAL-005; WAL-006; WAL-008; WAL-020; WAL-026; WAL-028; SRV-007; SRV-008; SRV-022; SRV-025; DAT-001; DAT-002
-contract_ids: CTR-005; CTR-007; CTR-017; CTR-023; CTR-042
+contract_ids: CTR-005–CTR-007; CTR-017; CTR-023; CTR-042
 acceptance_ids: ACC-003; ACC-004; ACC-005; ACC-020; ACC-023; ACC-025; ACC-040; ACC-045; ACC-047; ACC-052; ACC-053; ACC-062; ACC-064
 component_ids: SVC-RPREG
 journey_ids: J-06; J-08; J-27

@@ -1340,9 +1340,13 @@ production blocker.
 
 За `SYNTHETIC_E2E_V1` се използва manager-owned embedded Docker Engine 29.6.2
 DinD с repository-owned component Docker Compose profiles, deny-by-default
-egress, test-only OpenBao auto-unseal/wrapping control и `OPS-KEYS`-only direct
-PKCS#11 access до domain-isolated SoftHSM2; workload container не
-получава Docker socket. Application/key backup и restore са забранени: active
+egress, test-only OpenBao auto-unseal/wrapping control и `OPS-KEYS` като
+единствен general direct-PKCS#11 caller до domain-isolated SoftHSM2. Exact
+active exceptions са manager initializer/OpenBao plugin само за
+`openbao-seal` и pinned Nginx/OpenSSL3 read/sign само с isolated single-key
+`transport-tls-edge-signer` за TLS 1.3 `CertificateVerify`; active SPIRE
+използва broker-а и direct SPIRE CA PKCS#11 е production-only. Workload
+container не получава Docker socket. Application/key backup и restore са забранени: active
 recovery oracle-ът е clean rebuild/reseed/regeneration от подписани non-secret
 manifests и fixtures с purge/no-resurrection проверка. Rocky Linux
 10/Podman 5.8/Quadlet/Ansible, sovereignty, HA/DR, RTO/RPO, real HSM/TEE и

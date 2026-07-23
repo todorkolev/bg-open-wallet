@@ -4,7 +4,7 @@ title: 'Integrate synthetic control plane, recovery and evidence boundaries'
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-07-23 13:38'
+updated_date: '2026-07-23 14:00'
 labels:
   - feature
   - integration
@@ -60,7 +60,7 @@ risk_ids: R-08–R-13; R-16–R-18; R-21–R-29
 - [ ] #1 Privileged operations require exact scoped approvals, separate roles and immutable audit/evidence across service, key and witness administration
 - [ ] #2 Injected key/token/IAM/database/telemetry/evidence/witness failures fail closed and clean synthetic rebuild/reseed/regenerate recovers without application/key backup
 - [ ] #3 Retention, deletion, restore and teardown tests prove no resurrection, shadow copy, cross-region/processor path, hidden external egress or production HA/RTO/RPO claim
-- [ ] #4 The complete active control plane proves the exact startup chain: manager seal initialization, OpenBao, typed OPS-KEYS broker and one-use SPIRE bootstrap credential, OPS-KEYS-issued realm/SPIRE/transport/bootstrap material, first broker SVID followed by bootstrap destruction, then normal SPIFFE-mTLS service health; no G2 fixture, file/JWK/JKS fallback or workload Docker socket is admitted
+- [ ] #4 The complete active control plane proves the exact startup chain: manager seal-token initialization, OpenBao, OPS-KEYS bootstrap mode, one-use run/profile/audience-bound credential authorized only for spire-upstream-ca CA operations, SPIRE startup and first broker SVID, atomic credential destruction plus bootstrap-endpoint disablement, then realm/transport/run-bootstrap and every remaining typed operation over normal SPIFFE, followed by Keycloak, the exact Nginx/OpenSSL3 edge and all service READY checks; only the seal boundary and single-key TLS 1.3 CertificateVerify edge exception may directly access PKCS#11, and no G2 fixture, other direct path, file/JWK/JKS fallback or workload Docker socket is admitted
 <!-- AC:END -->
 
 ## Definition of Done
@@ -73,5 +73,5 @@ risk_ids: R-08–R-13; R-16–R-18; R-21–R-29
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Compose the already implemented platform services without duplicating ownership. Prove the full active bootstrap order from manager seal initialization through OpenBao, OPS-KEYS, one-use SPIRE bootstrap credential, first broker SVID/destruction, real realm/SPIRE/transport/bootstrap key operations and normal SPIFFE-mTLS health; reject every G2 fixture and fallback. Run role/key/failure-domain matrices and deterministic restore/teardown drills, validate immutable evidence and alert linkage, and prove every production, real-data, certified-custody and external-processor knob is absent or rejected.
+Compose the already implemented platform services without duplicating ownership. Prove the full active order from seal initialization through OpenBao and OPS-KEYS CA-only bootstrap mode, SPIRE startup/first broker SVID, atomic credential destruction and bootstrap-endpoint disablement, then all realm/transport/run-bootstrap and remaining broker operations over normal SPIFFE before Keycloak, the exact edge and complete control-plane readiness. Admit only the isolated edge read/TLS 1.3 CertificateVerify direct-PKCS11 path plus the separate seal boundary, and reject every G2 fixture, direct active-SPIRE CA path and file/JWK/JKS/software fallback. Run role/key/failure-domain matrices and deterministic restore/teardown drills, validate immutable evidence and alert linkage, and prove every production, real-data, certified-custody and external-processor knob is absent or rejected.
 <!-- SECTION:PLAN:END -->

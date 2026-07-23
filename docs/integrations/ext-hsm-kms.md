@@ -5,12 +5,17 @@
 > **Status:** `DRAFT`
 
 > **Active allocation:** `OPS-KEYS` uses only local synthetic SoftHSM2 and does
-> not call an external HSM/KMS. Its typed brokers alone call exact non-seal
-> tokens. The sole direct bootstrap exception is the manager-owned minimized
-> initializer plus pinned OpenBao plugin for only `openbao-seal`, using one
-> run-scoped 256-bit PIN via read-only `0600` tmpfs Compose secret; OpenBao then
-> protects each non-seal PIN for its exact broker. Token-partition escape fails,
-> and seal-PIN loss requires a whole-run rebuild without fallback. External
+> not call an external HSM/KMS. Its typed brokers are the sole general
+> cryptographic direct callers for exact non-seal tokens, except that pinned
+> Nginx/OpenSSL3 may read/sign only with the isolated single-key
+> `transport-tls-edge-signer` for TLS 1.3 `CertificateVerify`. The separate
+> direct bootstrap exception is the manager-owned minimized initializer plus
+> pinned OpenBao plugin for only `openbao-seal`, using one run-scoped 256-bit
+> PIN via read-only `0600` tmpfs Compose secret. OpenBao protects each non-seal
+> PIN for its exact broker, except the edge PIN delivered only to that edge
+> process as a `0600` tmpfs secret. Active SPIRE uses the typed broker; direct
+> SPIRE CA PKCS#11 is production-only. Token-partition escape fails, and
+> seal-PIN loss requires a whole-run rebuild without fallback. External
 > endpoints, credentials, egress, HA/DR and assurance are promotion-only.
 
 ## Authority and ownership

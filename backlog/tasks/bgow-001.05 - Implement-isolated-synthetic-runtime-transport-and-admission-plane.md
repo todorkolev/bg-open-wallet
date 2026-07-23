@@ -4,7 +4,7 @@ title: 'Implement isolated synthetic runtime, transport and admission plane'
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-23 13:40'
+updated_date: '2026-07-23 13:59'
 labels:
   - implementation
   - security
@@ -53,8 +53,8 @@ delivery_gate_ids: DOD-009; DOD-011
 <!-- AC:BEGIN -->
 - [ ] #1 Docker Engine 29.6.2 Compose projects implement isolated networks/volumes and no workload receives a Docker socket, host secret or undeclared egress
 - [ ] #2 The one-use bootstrap validator and transition state machine enforce generated_at < run_start < expires_at, duration over 24 hours and at most 30 days, all pre-start transitions, no override/backdating/extension and exact teardown behavior under G2 component fixtures
-- [ ] #3 CoreDNS and TLS-edge code implements the exact 24-name .test inventory, TLS 1.3/SNI/Host/SPIFFE rules, scoped trust installation and final-static horizon as pre-activation substrate only; before OPS-KEYS exists it is exercised solely through an isolated generated non-deployable G2 typed-broker fixture, while key-dependent readiness and traffic remain hard-gated and fixture key/material cannot enter active admission, release output or runtime fallback
-- [ ] #4 Real-data, production, external-provider, production-root, backup and fallback configuration is rejected; fixture loss/rebuild tests pass, active admission fails closed without the real OPS-KEYS broker, and this task makes no operational key-custody or active-runtime READY claim
+- [ ] #3 CoreDNS and TLS-edge code implements the exact 24-name .test inventory, TLS 1.3/SNI/Host/SPIFFE rules, scoped trust installation and final-static horizon as pre-activation substrate only; before OPS-KEYS exists, brokered issuance/upstream contracts use an isolated generated non-deployable G2 typed-broker fixture while the Nginx handshake path uses a separate generated non-deployable single-key SoftHSM fixture with read and TLS 1.3 CertificateVerify-only ACL, and neither fixture can enter active admission, release output or runtime fallback
+- [ ] #4 Real-data, production, external-provider, production-root, backup and fallback configuration is rejected; fixture loss/rebuild and edge partition-escape tests pass, active admission fails closed without the real OPS-KEYS broker plus real edge token/PIN/ACL custody, and this task makes no operational key-custody or active-runtime READY claim
 <!-- AC:END -->
 
 ## Definition of Done
@@ -67,5 +67,5 @@ delivery_gate_ids: DOD-009; DOD-011
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Build digest-pinned Compose pre-activation substrate, bootstrap validator, CoreDNS and TLS-edge implementations with isolated secrets and health contracts. Use only the G2 generated non-deployable typed-broker/material fixture for bounded component tests; mark every fixture identity and output non-admissible, expose no file/JWK/JKS/private-key fallback, and hard-gate key-dependent readiness, traffic and active bootstrap/TLS/SPIFFE startup until BGOW-001.22 plus BGOW-001.09 integration. Test pre-start, rotation logic, early shutdown, teardown+31d static mode, fixture loss/rebuild and all production-admission negatives in Docker.
+Build digest-pinned Compose pre-activation substrate, bootstrap validator, CoreDNS and TLS-edge implementations with isolated secrets and health contracts. Use the generated non-deployable G2 typed-broker/material fixture only for brokered issuance/upstream component contracts and a separate generated non-deployable single-key SoftHSM fixture only for the pinned Nginx/OpenSSL3 read/TLS 1.3 CertificateVerify handshake path; mark every fixture identity/output non-admissible and test that the edge cannot enumerate or operate on any other key/token. Expose no file/JWK/JKS/private-key fallback and hard-gate key-dependent readiness, traffic and active bootstrap/TLS/SPIFFE startup until BGOW-001.22 plus BGOW-001.09 integration. Test pre-start, rotation logic, early shutdown, teardown+31d static mode, fixture loss/rebuild and all production-admission negatives in Docker.
 <!-- SECTION:PLAN:END -->

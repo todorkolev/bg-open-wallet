@@ -4,7 +4,7 @@ title: Implement typed non-exporting key custody and lifecycle catalogue
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:07'
-updated_date: '2026-07-23 13:38'
+updated_date: '2026-07-23 13:59'
 labels:
   - feature
   - implementation
@@ -51,9 +51,9 @@ risk_ids: R-08; R-09; R-16; R-18; R-22; R-29
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Separate domain tokens and the complete static/pattern catalogue, including supply-chain-tool-signer in the supply-chain-tooling domain and RELEASE_SUPPLY_CHAIN_TOOL_IMAGE binding, reject missing, duplicate, wrong-domain, cross-run, expired and unapproved key operations
-- [ ] #2 Only the typed OPS-KEYS broker directly calls PKCS#11 and provides the real realm-signing, SPIRE upstream-CA, transport/bootstrap TLS and other declared opaque operations; applications, wrappers and jobs receive no PIN, private handle or exported material
-- [ ] #3 OpenBao is limited to auto-unseal and non-seal PIN wrapping; direct application/plugin signing, plaintext PIN/key, backup, fallback, G2 fixture admission and production admission all fail
-- [ ] #4 The manager-issued one-use SPIRE bootstrap credential is run/profile/audience bound, destroyed immediately after the first broker SVID, and cannot be replayed; subsequent broker access uses normal SPIFFE SVIDs, while rotation, destruction, terminal loss/reseed and project/external transparency separation remain deterministic under broker, SoftHSM and Docker tests
+- [ ] #2 The typed OPS-KEYS broker is the sole general cryptographic direct PKCS#11 caller for non-seal tokens except the exact pinned Nginx/OpenSSL3 read and TLS 1.3 CertificateVerify-only transport-edge signer; the broker provides real realm-signing, SPIRE upstream-CA, transport-root/leaf issuance, run-bootstrap and other declared opaque operations, and this task provisions the real isolated edge token/PIN/ACL custody without brokering the TLS handshake or exposing any PIN, private handle or material to applications, wrappers or jobs
+- [ ] #3 OpenBao is limited to auto-unseal and non-seal PIN wrapping; only the exact seal initializer/plugin boundary and the exact single-key edge handshake exception are admitted, while direct application/plugin general signing, direct active-SPIRE CA PKCS#11, plaintext PIN/key, backup, fallback, G2 fixture admission and production admission all fail
+- [ ] #4 The manager-issued one-use SPIRE bootstrap credential is bound to run, profile, audience and only the spire-upstream-ca CA operations; after SPIRE issues the first broker SVID, credential destruction and bootstrap-endpoint disablement are atomic and replay-proof, and every subsequent broker access uses normal SPIFFE SVIDs while rotation, destruction, terminal loss/reseed and project/external transparency separation remain deterministic under broker, SoftHSM and Docker tests
 <!-- AC:END -->
 
 ## Definition of Done
@@ -66,5 +66,5 @@ risk_ids: R-08; R-09; R-16; R-18; R-22; R-29
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Implement the Kotlin typed key broker, SoftHSM token bootstrap, exact machine-profile static/pattern catalogue and OpenBao wrapping boundary. Provide the real opaque operations and public outputs required by Keycloak realm signing, SPIRE upstream CA, transport/bootstrap TLS and all declared consumers; implement the manager-issued one-use SPIRE bootstrap credential, first-SVID destruction and transition to normal SPIFFE identity. Include the dedicated supply-chain-tool-signer/domain/binding and permit only its later approved two-role OPS-PLATFORM flow. Add non-export, fixture rejection, bootstrap replay, role separation, rotation, destruction, loss/reseed, cross-domain and forbidden-plugin-route tests with pinned health checks; BGOW-001.09 owns cross-component startup wiring.
+Implement the Kotlin typed key broker, SoftHSM token bootstrap, exact machine-profile static/pattern catalogue and OpenBao wrapping boundary. Provide real brokered operations and public outputs for Keycloak realm signing, SPIRE upstream CA, transport root/leaf issuance, run bootstrap and all declared consumers; provision the isolated edge token/PIN/object ACL for the exact Nginx/OpenSSL3 TLS 1.3 CertificateVerify exception without routing the handshake through the broker. Implement the CA-only one-use SPIRE bootstrap endpoint, first broker SVID, atomic credential destruction/endpoint disablement and transition to normal SPIFFE identity. Include the dedicated supply-chain-tool-signer/domain/binding and permit only its later approved two-role OPS-PLATFORM flow. Add non-export, fixture rejection, bootstrap replay, edge partition, forbidden active-SPIRE direct PKCS#11, role separation, rotation, destruction, loss/reseed, cross-domain and forbidden-plugin-route tests with pinned health checks; BGOW-001.09 owns cross-component startup wiring.
 <!-- SECTION:PLAN:END -->

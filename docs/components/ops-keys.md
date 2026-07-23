@@ -21,19 +21,27 @@ by OpenBao 2.6.x integrated Raft with the checksum-pinned
 `openbao-plugin-kms-pkcs11`, backed only by SoftHSM2; the exact image and plugin
 digests are mandatory at G1. The typed `OPS-KEYS` broker is the sole general
 cryptographic caller and directly invokes each exact non-seal domain SoftHSM
-PKCS#11 token. The only direct bootstrap exception is the pinned OpenBao plugin,
-which can access only the `openbao-seal` token for auto-unseal/wrapping and is
-never a general signing/CA/MAC/derive/encrypt/decrypt API. Before OpenBao starts,
-the manager generates one run-scoped 256-bit OS-CSPRNG seal PIN; a minimized
-manager-owned one-shot initializes only the empty seal token and cannot enumerate
-or operate on any other token. The PIN is a read-only `0600` tmpfs Compose
-secret mounted only in the plugin process for cold start and same-run restart,
-never an image/env/CLI/log/volume/OpenBao/evidence/backup value, and is destroyed
-at teardown. Missing/wrong/lost seal PIN fails closed and rebuilds the whole run
-with a new ID, keys and bootstrap. OpenBao generates and protects every non-seal
-run PIN and releases each only to its exact `OPS-KEYS` broker; plugin, initializer
-and brokers cannot cross their token partitions. The manager starts them in the
-canonical DinD/Compose runtime. Each token/domain in
+PKCS#11 token except the single-key `transport-tls-edge` token. The exact narrow
+persistent exception is pinned Nginx/OpenSSL3: it may read and sign only with
+`transport-tls-edge-signer` for TLS 1.3 server `CertificateVerify`, and has no
+generate, import, export, delete, CA or general-sign operation. Active SPIRE
+uses the typed broker; direct SPIRE CA PKCS#11 access is production-only.
+
+The separate direct bootstrap exception is the pinned OpenBao plugin, which can
+access only the `openbao-seal` token for auto-unseal/wrapping and is never a
+general signing/CA/MAC/derive/encrypt/decrypt API. Before OpenBao starts, the
+manager generates one run-scoped 256-bit OS-CSPRNG seal PIN; a minimized
+manager-owned one-shot initializes only the empty seal token and cannot
+enumerate or operate on any other token. The PIN is a read-only `0600` tmpfs
+Compose secret mounted only in the plugin process for cold start and same-run
+restart, never an image/env/CLI/log/volume/OpenBao/evidence/backup value, and is
+destroyed at teardown. Missing/wrong/lost seal PIN fails closed and rebuilds the
+whole run with a new ID, keys and bootstrap. OpenBao generates and protects every
+non-seal run PIN and releases each only to its exact `OPS-KEYS` broker, except
+the distinct edge-token PIN, which is delivered only to the synthetic edge as a
+read-only `0600` tmpfs secret. Plugin, initializer, brokers and edge cannot cross
+their exact token partitions. The manager starts them in the canonical
+DinD/Compose runtime. Each token/domain in
 the broker-managed inventory below has a separate SoftHSM token directory,
 token, role, broker namespace and Docker volume. The sole platform-native
 exception, `ios-synthetic-app-signer`, is tracked in the same catalogue but
@@ -41,8 +49,10 @@ stays in the qualified macOS runner Keychain and never enters OpenBao or
 SoftHSM. Application and wrapper workloads receive only a SPIFFE-mTLS typed
 artefact operation and opaque logical key ID; none can load the PKCS#11 module,
 enumerate token/slot, obtain a PIN/private handle or use the OpenBao plugin as a
-signing route. Other one-shot jobs use that same typed broker path; only the
-exact seal-token initializer above has direct SoftHSM access.
+signing route. Other one-shot jobs use that same typed broker path. Apart from
+the exact seal-token initializer/plugin boundary and the exact persistent edge
+handshake exception above, no other process loads the PKCS#11 module, obtains a
+token PIN/private handle or directly accesses SoftHSM.
 
 Every broker-managed private/symmetric object is generated from the OS CSPRNG with
 `CKA_EXTRACTABLE=false`; its token volume is excluded
