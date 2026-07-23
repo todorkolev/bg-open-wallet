@@ -48,10 +48,39 @@ approval. Never delegate campaign ownership or create a supervisor service.
    exact three unsigned-index/detached-signature/release-binding files and no
    other path, and follows RC. FINAL follows INDEX, is also manager-owned
    `controlled-change`, and may modify only
-   `docs/evidence/artifacts/synthetic-e2e-v1/final-review-request.json`. That
-   request binds the RC manifest/index/signature/release-binding digests and
-   exact specialist review scopes, but contains no verdict or future candidate
-   SHA. All implementation/integration/automation source tasks precede RC.
+   `docs/evidence/artifacts/synthetic-e2e-v1/real-teardown-observation.json`
+   and `docs/evidence/artifacts/synthetic-e2e-v1/final-review-request.json`.
+   The observation is produced after the immutable exact-horizon cutover.
+   Static/GONE probes use only frozen public-client DNS/TLS static-edge access
+   without run private-key, workload mTLS, dynamic upstream or control-plane
+   access. The precommitted automatic teardown controller exports complete
+   purge/non-resurrection receipts through one-shot bounded adapters to a
+   separate caller-controlled external handoff store, destroys its internal
+   access, and `.47` verifies those bytes offline; archive replay is fully
+   offline from the caller-held anchor and archive bytes. Four exact
+   finite-inventory-bound,
+   content-addressed objects bind the results without a post-teardown run
+   signature. The request binds that observation
+   plus the RC manifest/index/signature/release-binding digests and exact
+   specialist review scopes, but contains no verdict or future candidate SHA.
+   At the start of `.50`, reserve the fresh run ID and immutable horizon before
+   materializing the run-bound three-row external reviewer trust set. Require
+   the caller-held out-of-band trust-set pin and exactly one fresh
+   `BGOW_FINAL_REVIEW_KEYHOLDER_CHALLENGE_V1` proof for each scope, whose
+   signed projection binds exact `run_id`, `reserved_run_start` and
+   `reserved_expires_at`, separately from its five-minute `expires_at`.
+   Verification, bootstrap signing, external-handoff readiness, immutable
+   trigger installation, nonce consumption, activation and context-lock write
+   all finish before every proof expires. `.50` binds the canonical `.36`
+   controller-closure manifest, installs an empty one-way inventory slot and
+   an exact-project fail-safe teardown primitive; `.44` seals the final
+   inventory exactly once before candidate freeze. An unsealed slot still
+   tears down the invalid run at the signed horizon but yields no acceptable
+   purge evidence.
+   Reviewer private keys never enter Git, Compose, manager runtime, `OPS-KEYS`
+   or run history. After FINAL commit accept only
+   `FINAL_REVIEW_VERDICT_DSSE_V1` signed by those exact out-of-run scope keys.
+   All implementation/integration/automation source tasks precede RC.
 5. Use only Backlog.md CLI-supported fields and sections. Put the outcome,
    controlled IDs and exact `Blocking decisions: none` or `Blocking decisions:
    Q-..` line in Description; use references, modified files, dependencies,
@@ -118,12 +147,18 @@ approval. Never delegate campaign ownership or create a supervisor service.
    the post-manifest transparency/witness evidence, and keep all those bytes out
    of tree `C`. The later INDEX candidate changes exactly its three declared
    derived evidence files and only aggregates prior accepted results; it cannot
-   manufacture RC or its own missing `ACC-014` evidence. FINAL changes exactly
-   the derived `final-review-request.json`, never product/integration/automation
-   source. After that candidate exists, obtain fresh privacy, security and
-   technical verdicts bound to its exact SHA and the request digest; those
-   verdicts remain external task evidence and must precede FINAL Done. Then
-   invoke a fresh `$review-task` context while campaign `HEAD` remains `A`.
+   manufacture RC or its own missing `ACC-014` evidence. INDEX must finish
+   before the immutable run horizon while its run signers are current. After
+   the automatic cutover, FINAL changes exactly the derived
+   `real-teardown-observation.json` and `final-review-request.json`, never
+   product/integration/automation source and never by using a post-teardown run
+   signer or trusted-time refresh. After that candidate exists, obtain fresh
+   privacy, security and technical `FINAL_REVIEW_VERDICT_DSSE_V1` envelopes,
+   each with one Ed25519 signature from the matching caller-pinned out-of-run
+   scope key and bound to its exact SHA and request digest; those verdicts
+   remain external task evidence and must
+   precede FINAL Done. Then invoke a fresh `$review-task` context while campaign
+   `HEAD` remains `A`.
    Do not set or commit Backlog status `Review` before integration. Reviewer
    `PASS` is a procedural, unauthenticated assessment bound to `C`, not mutation
    authority by itself.

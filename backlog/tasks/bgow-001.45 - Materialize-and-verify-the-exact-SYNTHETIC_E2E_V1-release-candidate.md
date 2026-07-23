@@ -4,7 +4,7 @@ title: Materialize and verify the exact SYNTHETIC_E2E_V1 release candidate
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-23 13:20'
+updated_date: '2026-07-23 22:44'
 labels:
   - feature
   - implementation
@@ -58,6 +58,7 @@ dependencies:
   - BGOW-001.44
   - BGOW-001.48
   - BGOW-001.49
+  - BGOW-001.50
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
@@ -93,10 +94,12 @@ risk_ids: R-01–R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Immediately before candidate C, run and record the mandatory official-source currentness and change-watch preflight; any detected C1/C2 change affecting active synthetic inputs blocks RC until its impact/disposition and resulting canonical changes are integrated, while unresolved production-only applicability remains explicit and cannot become a compliance claim; then C contains the complete source and integration harness, passes every repository/component/profile gate and has no post-candidate source mutation
-- [ ] #2 After C exists, reproducibly generate external content-addressed distributables, SBOM, licence/provenance and exact release manifest with source_commit=C; none of those source-bound bytes enters tree C
-- [ ] #3 Exercise the accepted transparency and witness services for exact Rekor-v2/project/external proof binding and durable two-of-three witness quorum within 15 minutes, capturing immutable ACC-014 evidence
-- [ ] #4 Fresh exact-C review, active signed supply-chain-tool trust-lock verification, release-manifest verification, artifact closure, all acceptance/control outcomes and task Done evidence agree on the same profile, run, source and digests without certification or production claims
+- [ ] #1 Run official-source/change-watch preflight, freeze/reverify accepted .50/.48/.49/Trivy/index inputs and create exact candidate commit C with no generated record/manifest/native-output bytes and no later source or implementation-lock mutation. Reverify that .44 one-way-sealed the exact C teardown-inventory digest with the same run/context/controller-closure/source binding, that the immutable seal receipt read-backs, and that no topology/inventory/adapter/controller mutation followed it. Only after C exists obtain one fresh trusted-time proof, then create the sole RFC-8785-JCS candidate-cut record binding exact C, run/context, frozen index, feed bundle and proof. Its time is inside the context and inside the fetched_at-to-fetched_at-plus-24h interval of every feed row; stale/untrusted/unsealed input rejects that C and reopens .44 before a new candidate.
+- [ ] #2 From exact C deterministically rebuild all reproducible targets and perform one bounded native signing/qualification pass. Emit two raw Android apksigner reports, exactly three MobSF assessment requests bound to artifact/accepted qualification/toolchains/time-proof inputs, three zero-allowlist normalized results/redaction closures, then Android/iOS DSSE qualification results and native evidence without cycles. Publish every distributable/SBOM/licence/provenance/manifest/index/baseline/schema/lock, candidate-cut record/proof, complete Trivy image/feed/OSV-schema/time-proof closure and MobSF image/static/request/result/redaction/time-proof closure; manifest binds the six-field identity and provenance contains exactly two ordered descriptors: source-C first and the complete-index descriptor second.
+- [ ] #3 While the accepted control plane, transport and signers are live, exercise exact Rekor-v2 project/external binding and durable two-of-three witness quorum within 15 minutes, capture immutable ACC-014 evidence, atomically export the complete public D0 archive including candidate-cut record/proof outside Compose and verify a second full read, and verify the protected-IPA deletion schedule. .45 must finish before the immutable horizon and performs no real accepted-run teardown; .46 signs the evidence index while keys are current and .47 owns terminal observation after the automatic cutover.
+- [ ] #4 Fresh exact-C review verifies per-row feed freshness, pinned OSV schema and literal Trivy OCI contracts, preactivation/transition history, signed closure, all-38 component/owner-schema/native discovery, complete index/baseline/schema/lock bytes, .50 context/trigger/controller/handoff readiness, immutable .48/.49 inputs, exact sealed teardown inventory and seal receipt, MobSF request/result replay DAG, Android/iOS native evidence equality and six-field successor/rollback/retention on one profile/run/source/digest set. Missing, stale, placeholder, post-index, mismatched, expired, unsealed or lost state fails closed and reopens affected stages; no certification/production claim is made.
+- [ ] #5 Before RC completion verify the physical IPA only through exact protected mTLS, publish only digest/SBOM/provenance/redacted qualification/native evidence, and prove public endpoint/archive constant refusal, no cache/temp/backup/export/hold and scheduled bounded delete+crypto-erasure. Public Apple review DSSE contains only fresh bundle-scoped approval refs and distinctness assertion; exact workforce mapping remains protected and 180-day bounded.
+- [ ] #6 Every one of the exactly three normalized MobSF results must carry the byte-identical authoritative static_assessment_tool row from both its accepted qualification lock and toolchains lock and literal outcome PASS; wrong tool bytes or any non-PASS result rejects before mobile DSSE/native evidence and invalidates RC.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -109,5 +112,5 @@ risk_ids: R-01–R-29
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Run the mandatory pre-RC official-source/change-watch currentness check and record exact source identifiers, checked-at time, detected diffs, active-profile impact and disposition; stop for any unintegrated release-affecting change. Then create the final pre-index integration/release harness commit C and run the complete clean build/test/security/profile suite, including verification of the active OPS-KEYS-signed supply-chain-tool trust lock. Only after C exists, generate and retain external source-bound artifacts, manifest, transparency and witness evidence; verify every digest and bind the fresh review/Done record to exact C.
+Run official-source/change-watch preflight; freeze accepted context/mobile/Trivy/feed/index inputs; verify the immutable .44 inventory seal receipt and exact run/context/controller/source/inventory binding; then create final C first. Reverify C did not mutate the sealed topology, controller, adapters or inventory. Obtain a new trusted-time proof after C exists and materialize/store the external candidate-cut record/proof; stale, unsealed or mismatched input rejects that C and reopens .44. Rebuild exact-C outputs, create three schema-valid MobSF requests and results, sign once, emit Android raw reports then platform DSSE results/native evidence, and publish complete artifact/index/Trivy/MobSF/cut-record closure. Exercise transparency/witness quorum, protected IPA checks and pre-teardown D0 archive export plus second read while the run/signers remain live. Complete fresh exact-C review and .45 Done before the immutable horizon; leave evidence-index signing to .46 and automatic controller/public/offline real-teardown observation/final specialist review to .47.
 <!-- SECTION:PLAN:END -->

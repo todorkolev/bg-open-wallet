@@ -118,7 +118,56 @@ compact JWS с current immutable `key_version_id` за logical
 `release-manifest-signer` като `kid` и release-manifest `typ`.
 `previous_digest` е lowercase-hex SHA-256 върху ASCII предходния compact JWS
 (64 нули за genesis); `artifact_set_digest` е SHA-256 върху exact unsigned RFC
-8785 JCS artifact-set file bytes. Всеки от exact 21 ordered rows за 20 families
+8785 JCS artifact-set file bytes, а `implementation_lock_index_digest` е
+SHA-256 върху exact stored RFC 8785 JCS pre-RC implementation-lock-index bytes.
+В първата pre-activation фаза на BGOW-001.50 manager-ът резервира fresh
+`run_id` и immutable horizon, материализира caller-pinned three-row external
+reviewer trust set и проверява по един exact five-minute one-use Ed25519
+challenge proof за всеки scope. Projection-ът подписва exact
+`reserved_run_start`/`reserved_expires_at`, отделно от five-minute proof
+`expires_at`. След три `PASS` същият `run_id` се bootstrap-sign-ва; handoff
+readiness, immutable controller-trigger installation, nonce consumption,
+activation и lock write завършват преди всички proofs да изтекат. Accepted
+release-run-context lock-ът bind-ва trust-set/readiness/controller/installation
+digest-ите; Android, iOS и Trivy bind-ват същите run/bootstrap/context bytes.
+Context/key/transport/reviewer-trust/controller primitives и
+accepted locks са immutable и остават live през `.45`; `.44` може да
+deploy/restart-ва exact
+candidate workloads, а teardown tests работят само в disposable clones.
+BGOW-001.44 генерира index-а без
+source-commit/self reference от immutable `baseline/versions.lock` digest и
+exact union-а на седемте profile-fixed owner locks, техните седем indexed
+schemas, common component schema, всичките exact 29-active/9-inactive
+`COMPONENT.yaml` files и всички recognized Git-tracked native locks: 53 fixed
+rows плюс native set. Петте exact kinds са `OWNER_IMPLEMENTATION_LOCK`,
+`OWNER_LOCK_SCHEMA`, `COMPONENT_MANIFEST_SCHEMA`, `COMPONENT_MANIFEST` и
+`NATIVE_LOCK`, с precedence в този ред. Fixed owner locks са registry-only, не
+component native-lock rows. Index row-ът съдържа само normalized
+`path`, exact file SHA-256 и `lock_kind`, защото fixed owner mapping-ът е
+отделен и shared workspace lock няма един task owner. BGOW-001.45 публикува
+index-а, baseline-а, every indexed schema/lock и complete digest-referenced
+Trivy activation/image/feed plus MobSF input closure като content-addressed
+objects и проверява exact
+ordered provenance descriptors: source commit, после един URI/digest за целия
+index; “relevant rows” subset няма.
+Missing declaration, unregistered recognized lock, path/symlink violation,
+placeholder, stale или post-index-mutated lock reject-ва.
+Trivy schema-ът допуска само exact pending и accepted variants; final pending
+`status` се променя, но всички останали pending field values и
+digest-addressed exact preactivation projection bytes остават непроменени при
+activation. Indexed offline bundle приема само official OSV
+`storage.googleapis.com/osv-vulnerabilities/all.zip` и exact GHCR
+`aquasecurity/trivy-db:2`/`trivy-java-db:1` OCI contracts, с trusted fetch
+proof за всеки ред, общ acquisition window≤15m и full manifest/config/layer
+closure. OSV ZIP се stream-ва с hard caps compressed≤4 GiB,
+entries≤2 000 000, entry≤64 MiB и total uncompressed≤16 GiB плюс strict
+path/type/duplicate/UTF-8/schema rejects. Trusted candidate cut и manifest
+issuance трябва поотделно да са в
+`[fetched_at,fetched_at+24h)` за всеки от трите реда; newest aggregate
+timestamp не може да прикрие стар feed. Context/material loss, untrusted source
+или stale feed reopen-ва downstream stages и не оставя stale `Done`.
+Всеки от exact 21
+ordered rows за 20 families
 bind-ва artifact и SBOM digest върху exact stored bytes, provenance digest върху
 exact stored DSSE envelope bytes и signature-evidence digest върху exact stored
 signature/attestation bytes (`NONE` само за simulator row). DSSE,
@@ -148,14 +197,16 @@ prohibited; missing deadline rejects и recreates the run without backdating. Т
 `schema_version`, `profile_id`, `run_id`, `release_profile_id`, `execution_overlay`,
 `active_local_profile_manifest_digest`, `trust_bootstrap_digest`,
 `initial_trust_projection_digest`, `release_verification_trust_capsule_digest`,
-`device_signing_lane`, `build_id`, `version`,
-`sequence`, `issued_at`, `expires_at`, `previous_digest`, `source_commit`,
-`artifact_set_digest`, `minimum_supported_version`,
+`implementation_lock_index_digest`, `candidate_cut_record_digest`,
+`device_signing_lane`, `build_id`, `version`, `sequence`, `issued_at`,
+`expires_at`, `previous_digest`, `source_commit`, `artifact_set_digest`,
+`minimum_supported_version`,
 `blocked_versions` и `compatible_rollback_versions`. Local-profile digest-ът е
 lowercase SHA-256 върху exact RFC 8785 JCS bytes на unsigned embedded manifest;
 двата trust digests са lowercase SHA-256 върху ASCII exact compact JWS. Липсващ
-или несъвпадащ local/bootstrap/initial-projection/artifact-set binding блокира
-build/install преди runtime traffic. OCI row допуска само проверен top-level
+или несъвпадащ local/bootstrap/initial-projection/index/candidate-cut/
+artifact-set binding блокира build/install преди runtime traffic. OCI row
+допуска само проверен top-level
 image manifest (`schemaVersion=2`, exact OCI manifest media type, no
 `artifactType`/`subject`, index/nested manifest prohibited) и complete
 same-origin digest-only config/layer closure. OCI config document-ът има точно
@@ -223,18 +274,33 @@ verifier must supply the expected bootstrap SPKI pin from an independent durable
 release record; capsule bytes/discovery never self-anchor, missing objects/links reject
 and an unanchored pin yields `INDETERMINATE`.
 
-Successor tuple rules are exclusive: policy-only keeps version/build/artifact
-tuple byte-identical; artifact-changing changes the digest and strictly raises
-both version and build. A valid policy-only emergency head may place clients in
+Successor tuple rules are exclusive: policy-only keeps
+version/build/source-commit/artifact-set/implementation-lock-index/
+candidate-cut-record identity
+byte-identical; artifact-changing changes the artifact digest, binds exact
+source/index/cut record and strictly raises both version and build. Source-only,
+lock-only, cut-record-only or any other partial change rejects. A valid
+policy-only emergency head may place clients in
 `KILLED`, but cannot become a new artifact origin. Rollback resolves the exact
 tuple to its earliest accepted origin—sequence zero or its artifact-changing
 successor—and uses that origin sequence's original verified bundle, never a
 later same-tuple heartbeat. The complete content-addressed transitive closure
-(artifact set, artefacts, SBOM, provenance, signature evidence, OCI config and
-layers) remains retrievable byte-identically until the later of planned
+(candidate-cut record and proof, implementation-lock index, baseline and every
+indexed lock input, artifact
+set, artefacts, SBOM, provenance, signature evidence, OCI config and layers)
+remains retrievable byte-identically until the later of planned
 teardown+31d and the last referencing accepted manifest expiry, and only while
 no current head/rollback policy references it may it be deleted. Manifest,
 checkpoint, proof and cosignature D0 history is retained indefinitely.
+Единственото physical-byte изключение е development/ad-hoc iOS IPA, чийто
+embedded profile съдържа `ProvisionedDevices`: exact bytes се retrieve-ват
+само от protected `OPS-EVIDENCE` mTLS namespace за exact runner/reviewer и
+matching run/digest/purpose, encrypted per object, `private,no-store`, без
+public path/cache/temp/backup/export/hold. След същия minimum boundary те се
+delete/crypto-erase-ват; public/indefinite closure пази само digest, SBOM,
+provenance и redacted signed results. Public Apple trust-review DSSE също
+използва fresh unlinkable approval refs; actual workforce mapping е protected
+security-audit data за 180 дни, не D0 history.
 
 At exact planned teardown platform coordinates the one final SVC-STATUS/
 SVC-TRUST publication set. Status root/four leaves and trust/time public-key
@@ -253,33 +319,56 @@ signing/publication plane to the original horizon. Partial or missed exact-
 second set fails closed without backdating.
 
 Release-candidate commit C съществува преди source-bound release outputs.
-Distributables, SBOM, provenance и manifest с `source_commit=C` са external,
+Fresh trusted-time proof и candidate-cut record се създават след C и bind-ват
+exact run/context/index/feed/C без self-reference. Record/proof,
+distributables, SBOM, provenance и manifest с `source_commit=C` са external,
 content-addressed artefacts и не се записват в tree C. След exact manifest
 transparency/witness execution, fresh RC review и Done checkpoint, canonical
-unsigned implementation index и неговата отделна evidence DSSE signature
+unsigned completion-evidence index и неговата отделна evidence DSSE signature
 platform-ът създава
 `implementation-evidence-release-binding.dsse.json`. Payload-ът му съдържа
 само exact source/profile, release-manifest digest, index-file digest,
 index-DSSE digest и binding time/domain и се подписва с
-`release-provenance-signer`. Existing release manifest остава независим и не
-получава index или binding digest; binding-ът не влиза в собствения си input.
+`release-provenance-signer`. Existing release manifest вече съдържа exact
+pre-RC `implementation_lock_index_digest`, но остава независим от този по-късен
+completion-evidence index и не получава неговия или release-binding digest;
+binding-ът не влиза в собствения си input.
 Manifest `source_commit` е exact strict ancestor на index-generating candidate
 и съвпада с `release_candidate_commit` в index-а; индексът никога не се опитва
 да запише собственото си бъдещо commit SHA. Binding `source_commit` съвпада
 едновременно с manifest `source_commit` и index `release_candidate_commit`.
 
 INDEX candidate-ът променя точно index JSON, detached index DSSE и release
-binding DSSE. След fresh review и INDEX Done, FINAL candidate-ът променя точно
+binding DSSE преди immutable horizon-а. След fresh review и INDEX Done
+автоматичният exact-`expires_at` cutover публикува final status/trust/time и
+премахва dynamic routes без extension. Fresh isolated verifier използва само
+frozen public DNS/TLS static edge-а без run private key, workload mTLS, dynamic
+upstream или control-plane access за static/GONE probes. Precommitted automatic
+teardown controller-ът използва one-shot inventory-bounded internal adapters,
+изнася complete purge/non-resurrection receipts към отделен caller-controlled
+external handoff store и унищожава internal access-а си; `.47` проверява
+embedded receipt bytes offline. `.50` е инсталирал empty one-way inventory
+slot и exact-project fail-safe primitive, а `.44` е CAS-seal-нал exact
+inventory/controller digest преди freeze; unsealed run пак се teardown-ва, но
+е неприемлив. `.47` качва само static/GONE/archive roots чрез отделна
+create-if-absent capability и я унищожава след verified read-back. Друг fully
+offline lane reverify-ва archive-а само от
+caller anchor и archive bytes. Така се създава canonical
+`real-teardown-observation.json`.
+FINAL candidate-ът променя точно observation-а и
 `final-review-request.json`: RFC 8785 JCS с domain
-`BGOW_FINAL_REVIEW_REQUEST_V1`, exact profile/overlay/run/source and the four
-manifest/index/index-DSSE/binding digests plus ordered scopes `PRIVACY`,
-`SECURITY`, `TECHNICAL`. Request-ът не съдържа собственото си future commit SHA
-или verdict. След candidate commit се изисква точно един current external
-`synthetic-evidence-v1` DSSE verdict от distinct verified reviewer за всеки
-scope, bound към exact request-file SHA-256 и exact FINAL candidate commit.
-Само три `PASS` разрешават FINAL Done; missing/extra/duplicate/stale/wrong-
-candidate verdict reject-ва, а `FAIL` връща Rework. Final Summary записва
-immutable evidence URI и stored DSSE-envelope digest за трите verdict-а.
+`BGOW_FINAL_REVIEW_REQUEST_V1`, exact profile/overlay/run/source,
+manifest/index/index-DSSE/binding/observation/trust-set digests и ordered
+scopes `PRIVACY`, `SECURITY`, `TECHNICAL`. Request-ът не съдържа собственото
+си future commit SHA или verdict, а post-teardown runtime signing/time refresh
+е забранено. След candidate commit се изисква точно един current external
+`FINAL_REVIEW_VERDICT_DSSE_V1` с една Ed25519 signature от matching caller-
+pinned institutional scope-role key за всеки scope, bound към exact request-
+file SHA-256 и exact FINAL candidate commit. Runtime/run/`OPS-KEYS`/
+`evidence-dsse-signer`, shared или cross-scope key reject-ва. Само три `PASS`
+разрешават FINAL Done; missing/extra/duplicate/stale/wrong-candidate verdict
+reject-ва, а `FAIL` връща Rework. Final Summary записва immutable evidence URI
+и stored DSSE-envelope digest за трите verdict-а.
 
 Misconfiguration, capacity exhaustion, dependency outage, failed deployment,
 regional loss and backup/restore failure have explicit degraded/fail-closed

@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@codex-b10-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-23 13:22'
+updated_date: '2026-07-23 20:37'
 labels:
   - foundation
   - implementation
@@ -36,6 +36,44 @@ modified_files:
   - .devcontainer
   - .github/workflows/implementation.yml
   - scripts/build
+  - adapters/identity-proofing/COMPONENT.yaml
+  - adapters/incident-notifications/COMPONENT.yaml
+  - adapters/identity-matching/COMPONENT.yaml
+  - adapters/notifications/COMPONENT.yaml
+  - adapters/provider-notifications/COMPONENT.yaml
+  - adapters/qtsp/COMPONENT.yaml
+  - adapters/authentic-sources/COMPONENT.yaml
+  - adapters/rp-access-ca/COMPONENT.yaml
+  - adapters/rp-registration-ca/COMPONENT.yaml
+  - adapters/payment-sca/COMPONENT.yaml
+  - adapters/support-reporting/COMPONENT.yaml
+  - apps/android-wallet/COMPONENT.yaml
+  - apps/ios-wallet/COMPONENT.yaml
+  - apps/selfcare-portal/COMPONENT.yaml
+  - apps/verifier/COMPONENT.yaml
+  - infra/evidence/COMPONENT.yaml
+  - infra/iam/COMPONENT.yaml
+  - infra/key-management/COMPONENT.yaml
+  - infra/observability/COMPONENT.yaml
+  - infra/platform/COMPONENT.yaml
+  - packages/contracts/COMPONENT.yaml
+  - packages/policy-model/COMPONENT.yaml
+  - packages/rp-sdk/COMPONENT.yaml
+  - packages/testkit/COMPONENT.yaml
+  - services/attestation-provider/COMPONENT.yaml
+  - services/catalogue/COMPONENT.yaml
+  - services/incident-orchestration/COMPONENT.yaml
+  - services/pid-provider/COMPONENT.yaml
+  - services/provider-registry/COMPONENT.yaml
+  - services/rp-registry/COMPONENT.yaml
+  - services/status-service/COMPONENT.yaml
+  - services/transparency-service/COMPONENT.yaml
+  - services/trust-publication/COMPONENT.yaml
+  - services/validation-service/COMPONENT.yaml
+  - services/verifier/COMPONENT.yaml
+  - services/witness-service/COMPONENT.yaml
+  - services/wallet-provider/COMPONENT.yaml
+  - services/wallet-unit-services/COMPONENT.yaml
 parent_task_id: BGOW-001
 type: task
 ordinal: 3000
@@ -57,9 +95,9 @@ delivery_gate_ids: DOR-009; DOR-011; DOD-001; DOD-002; DOD-004–DOD-006
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Pinned JDK/Gradle/npm/Node/Go toolchains build and test from a clean checkout through repository-owned Docker entry points
-- [ ] #2 Root make targets cover bootstrap, format, lint, unit, contract, integration, security, SBOM, provenance and verify; pinned Opengrep, Gitleaks and zizmor runners are included, the exact-digest offline FOUNDATION_DIAGNOSTIC and full foundation OCI/dependency evidence are included, and a missing required component target fails closed
-- [ ] #3 GitHub Actions verifies or provisions its locked manager runtime, executes the same locked root commands, and keeps the existing Backlog, automation and generated-agent drift checks green
-- [ ] #4 Candidate workloads receive no Docker socket; exact direct/transitive dependency and image checksums, licences, SBOM and provenance are recorded; every unresolved Critical/High finding fails the foundation gate without a release-trust claim
+- [ ] #2 GitHub Actions verifies or provisions its locked manager runtime, executes the same locked root commands, and keeps the existing Backlog, automation and generated-agent drift checks green
+- [ ] #3 Materialize exactly one tracked regular RFC-8785-JCS/YAML-1.2-JSON-subset COMPONENT.yaml at every one of the 38 machine-registry paths within this task's declared scope. Exactly 29 active rows carry SYNTHETIC_E2E_V1 and at least one normalized native-lock row; 9 inactive rows carry empty overlay/lock arrays. Discovery, common-schema validation and five-kind/53-fixed-row fixture checks reject missing, unknown, duplicate, wrong ID/path/activation, symlink, untracked, non-JCS, shared-kind or native-registration drift.
+- [ ] #4 scripts/build/toolchains.lock.json validates against its indexed schema/common owner header and records the sole authoritative MobSF row. The row binds the complete image closure, four .02-owned policy/config/command/rule files, and exact path/digests of both G1-owned mobile-static-assessment-request-v1.schema.json and mobile-static-assessment-result-v1.schema.json. The no-shell offline command mounts exact artifact, request, accepted qualification/toolchains locks and trusted-time proof; wrapper validates all digests and copies only an allowlisted .apk/.ipa filename into tmpfs. Config covers exactly two Android APKs and the physical iOS IPA, allowlist is empty, Critical/High/Medium/Unknown fails, raw output is deleted, and unresolved closure/schema/request/rule/config/redaction/count drift, floating input or runtime network rejects.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,7 +110,7 @@ delivery_gate_ids: DOR-009; DOR-011; DOD-001; DOD-002; DOD-004–DOD-006
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Create the minimal polyglot workspaces and shared build logic, consume regenerated G1 locks, wire deterministic Make targets and fail-closed component discovery, and pin the devcontainer, CI, build inputs, Opengrep rules/runner, Gitleaks and zizmor. Add the bounded exact Trivy v0.69.3 FOUNDATION_DIAGNOSTIC with manager-fetched digest-bound feed and an offline no-secret/no-network/no-capability/no-socket scan; produce complete foundation-image/dependency SBOM, licence and provenance evidence; prove clean bootstrap/build/cache/rebuild and CI replay. This task makes no release-grade supply-chain claim: BGOW-001.04 builds and tests the PENDING_PROJECT_SIGNATURE trust-lock/rebuild/verifier path with non-release fixtures, BGOW-001.22 supplies the dedicated signer, and BGOW-001.44 alone activates the reviewed project-signed internal image before RC.
+Create minimal polyglot workspaces and consume current G1 contracts. Materialize all 38 registry COMPONENT.yaml files in their exact paths, then discover root-direct/exact-prefix Git-index native locks with exclusions and classification precedence and fixture-test the five kinds/53 fixed rows. Materialize toolchains.lock.json and exactly one authoritative MobSF row; produce four digest-bound policy/config/no-shell-command/rule-inventory files, reference both G1 request/result schemas, and wire the exact request/artifact/qualification/toolchains/time-proof command dataflow with zero allowlist and complete offline OCI closure. Pin devcontainer, CI/security tools, execute the bounded Trivy foundation diagnostic, SBOM/licence/provenance and clean rebuild tests. Never edit baseline or claim release trust; .04 validates publication, .48/.49 consume the row, .44 activates final release inputs.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes

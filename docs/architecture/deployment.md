@@ -357,12 +357,21 @@ Retention and payload prohibitions remain canonical in
 
 ## Required component deployment specification
 
-Every runtime `COMPONENT.yaml` and deployment profile must declare:
+Machine profile-ът фиксира exact 38 component ID/path/activation rows. Всеки
+path има exactly one tracked regular `COMPONENT.yaml`: 29 active manifest-а
+декларират exact `SYNTHETIC_E2E_V1` overlay и поне един native lock, а 9
+inactive manifest-а имат празни overlay/lock списъци и не създават executable
+unit. Всеки файл е exact RFC 8785 JCS JSON в YAML 1.2 JSON subset и се валидира
+от общия tracked Draft 2020-12 schema; schema + всичките 38 manifest-а са
+release-index rows. Unknown/missing/duplicate/non-JCS manifest, schema или
+activation drift reject-ва. Всеки active component repository dossier и
+deployment profile декларира:
 
 | Area | Required content |
 |---|---|
+| Activation | exact registry component ID/path, profile ID, execution overlay and active/inactive equality |
 | Identity | component ID, accountable owner, runtime/service account, privileged roles and approval group |
-| Artefact | immutable image/binary/chart/module digest, source/provenance/SBOM and supported compatibility range |
+| Artefact | immutable image/binary/chart/module digest, source/provenance/SBOM, supported compatibility range and exact `implementation_locks` path/kind rows for every consumed native lock |
 | Network | public/internal ports, callers, consumers, ingress/egress allowlists, DNS and certificate dependencies |
 | Compute | resource requests/limits, concurrency, scaling signal, disruption budget and availability class |
 | State | authoritative stores, schemas, queues/outboxes, caches, migrations, backup and restore order |

@@ -129,6 +129,63 @@ skeleton. Той отключва само G2 task-а; едва след indepen
 `WP-20`–`WP-50`. Production hosting, edge, backup/DR и Q-25-gated slices на
 `WP-10` продължават отделно и не блокират feature development след G2.
 
+WP-10 lock handoff-ът е отделен от post-RC evidence indexing. BGOW-001.01
+материализира common component-manifest schema и registry/schema validators,
+BGOW-001.02 създава exact 38 tracked `COMPONENT.yaml` файла и Git-tracked
+native-lock discovery, а BGOW-001.04 добавя release canonicalizer/publication
+fixtures. BGOW-001.50 активира един late release run и материализира седмия
+accepted owner lock за exact run/bootstrap/context. BGOW-001.48/.49 и final
+Trivy activation bind-ват immutable context primitives; controlled `.44`
+workload deployment е разрешено, но accepted run остава live през `.45` и
+`.46`, а teardown tests са само в disposable clones. `.50` schedule-ва
+неизменяем exact-horizon cutover, а `.47` след него е sole terminal observation
+и final-review owner; няма post-teardown runtime signing. `.02` е единственият
+producer на byte-identical Android/iOS MobSF tool/policy/config/command/rule row
+и сочи двата G1-owned assessment-request/normalized-result schema path/digest
+чифта. MobSF allowlist-ът е празен; command-ът получава exact artifact,
+request, qualification/toolchains locks и trusted-time proof; request/result/
+redaction/time-proof closure-ът и пълният OCI manifest/config/layer closure се
+пазят content-addressed offline.
+Mobile owner locks съдържат само stable pre-build/pre-sign inputs; exact-C
+outputs и DSSE qualification results се генерират external от `.45`.
+Android lock-ът използва fixed source-ID→root tree projections, exact decided
+toolchain и fixed retrievable runner harness/policy; `.45` materialize-ва raw
+apksigner report преди qualification result и native evidence. iOS lock-ът
+използва trusted post-provisioning `input_qualified_at`, full certificate
+paths, exact signed-device hash membership и complete xcarchive→IPA entitlement
+projection. Публичната Apple trust review DSSE съдържа fresh unlinkable
+bundle-scoped approval refs и signed distinct-approver outcome; actual workforce
+mapping е protected audit object за точно 180 дни. Physical IPA plaintext
+никога не влиза в public `/objects/` или indefinite archive, защото embedded
+profile съдържа raw device identifiers. `.04/.44/.45/.49` реализират отделен
+release flow, но `.23` е единственият runtime owner на отделния per-object
+encrypted `OPS-EVIDENCE` mTLS path; `.04` доставя tooling, `.49` е producer, а
+`.44/.45` го интегрират и проверяват. Path-ът изисква exact runner/reviewer и
+matching run/digest/purpose, `private,no-store`, без cache/temp/backup/export/
+hold, с delete+crypto-erasure след по-късния от teardown+31d и last manifest
+expiry; public остават digest/SBOM/provenance/redacted result/native evidence.
+BGOW-001.44 генерира exact
+`infra/platform/release/synthetic-e2e-v1-lock-index.json` от immutable
+`baseline/versions.lock` digest и exact union-а на седемте fixed owner locks,
+техните седем indexed schemas, exact component registry и recognized tracked
+native locks, без source commit или self-reference. Row-ът е само normalized
+`path`,`sha256`,`lock_kind`; ownership остава в fixed profile registry и task
+ledger. Trivy owner schema има exact pending/accepted variants и bind-ва
+an acyclic preactivation projection plus indefinitely retained exact
+official-source offline OSV/Trivy feed bundle; candidate cut и manifest остават
+в strict 24h freshness спрямо всеки authenticated fetch row. BGOW-001.45
+публикува exact index, baseline, indexed schema/lock bytes и complete Trivy
+activation/image/feed/time-proof plus MobSF manifest/config/layer/input closure
+content-addressed, bind-ва digest-а
+му в signed release manifest и използва exact two ordered provenance
+descriptors: source commit, после един complete-index descriptor. Липсваща
+registration/schema, unregistered recognized lock, path/symlink problem,
+placeholder, stale/post-index mutation или mismatch reject-ва.
+Context/material loss или stale feed reopen-ва засегнатите `.45/.44/.49/.48`
+в reverse order и изисква нов run/locks/index/build/evidence без stale `Done`.
+По-късният WP-90 `implementation-evidence-index.json` остава различен acyclic
+completion-evidence artefact и никога не се вкарва обратно в release manifest-а.
+
 ## Work package catalog
 
 | ID | Резултат | Implementation ownership / read-only inputs | Основни gates |
@@ -143,8 +200,13 @@ skeleton. Той отключва само G2 task-а; едва след indepen
 | <a id="wp-60"></a>`WP-60` | online and exact QR/BLE proximity presentation, local history, active synthetic trust/status/time core; other channels and external trust/status source ingestion remain gated | `services/trust-publication/`, `services/status-service/`, `integration/presentation/` | ACC-003–007/017/018/024/027/028/030/032/036/039/047/048/049/051/063/064; exact ES256 trust/status/CRL projections, signed-UTC+monotonic time, single-use PoA and full ReaderAuth/transport/termination/no-phone-home matrix. Every status list reserves 4,096 exact decoys, allocates among 12,288 UNUSED only and seals/rolls over at assignment 9,216. RP/trust/PID-status/time chains publish immediate change and ≤15m unchanged heartbeat with durable due/single-writer recovery; PID republishes both full list sets/new epoch before snapshot CAS, missed expiry fail-closes. One-use bootstrap signer is durably stored then destroyed/retired with zero active successor and its terminal row enters initial projection. Active units are the synthetic publishers/validators/readers only; no `trust-fetch-worker`, `status-fetch-worker`, external-source credential or external egress is built. Enabled `CAP-055` requires the project portable suite now; independent OpenID/ISO suites are a separate promotion gate before an external interoperability or conformity claim. Other inactive owners unchanged. |
 | <a id="wp-70"></a>`WP-70` | active typed validation and bounded synthetic device-held PAdES signing, plus negative gates for disabled future external-QES, qualified seal, qualified preservation and payment-SCA slices | active ownership: `services/validation-service/`, `integration/qes/`; future target paths `adapters/qtsp/`, `adapters/payment-sca/` and `integration/payment-sca/` receive no active capability implementation | Active V1 implements `synthetic-device-signing-v1`, final typed validation and exact external-QES/payment-SCA no-route gates. `ADP-QTSP` and `ADP-SCA` are represented actively only by WP-00 schemas/models and negative no-route fixtures: no process/image/endpoint/provider credential/egress/queue/state is built. Future V1-B requires at least two independently accepted external providers, equal admission criteria, neutral explicit user choice and no switch/downgrade; WAL-027/WAL-032/WAL-035, SRV-032; ACC-009/010/032/034/037/038/050/060/061 only for selected domain profiles and otherwise their disabled/gate results; ACC-011 only when matching `CAP-050` is enabled; ACC-031 only if `DEC-011` enables it. Inactive-gate owners: `CAP-033`, `CAP-034`, `CAP-037`, `CAP-038`, plus disabled `CAP-035/qualified-seal` and `CAP-035/qualified-timestamp`. |
 | <a id="wp-80"></a>`WP-80` | WebAuthn self-care/lost-unit recovery plus internal `.test` notification, rights, DPA, support and incident handoffs; migration and real notification channels remain gated | active ownership: `apps/selfcare-portal/`, `services/incident-orchestration/`, `adapters/incident-notifications/`, `adapters/support-reporting/`, `integration/recovery-migration-incidents/`; the active notification mailbox implementation is the WP-00-owned `PKG-TESTKIT` fixture, while future `adapters/notifications/` receives no active implementation | ACC-008/019/022/023/044/045/055/057/066/068/069; notification exact retries/24h/30d and `synthetic-institutional-handoffs-v1` states/TTL/no-backup/no-authority-claim. No active `ADP-NOTIF` process/image/provider endpoint/credential/external queue or real e-mail/SMS/push plug-in exists; queue/state is confined to the isolated `.test` mailbox. Q-13 gates multi-unit, Q-27 migration and ACC-031 optional QES. |
-| <a id="wp-90"></a>`WP-90` | release transparency/witness plus exact synthetic IAM/key/observability/evidence control plane; after the accepted RC, a separate exact evidence-index/signature/binding task; identity transparency, certified custody and production HA remain gated | `services/transparency-service/`, `services/witness-service/`, `docs/evidence/artifacts/`, `docs/threat-models/`, `docs/data-inventories/`, `infra/iam/`, `infra/key-management/`, `infra/observability/`, `infra/evidence/`, `integration/control-plane/` | Pre-RC implementation tasks deliver `synthetic-control-plane-v1`, maker/checker/key-custodian/auditor, two-role approval, no superadmin/key reuse and SPIFFE ≤24h SVID. Implement `synthetic-key-management-v1` with provider `synthetic-key-provider-v1`: separate domain SoftHSM2 tokens and typed `OPS-KEYS` broker as sole general cryptographic direct PKCS#11 caller, except the exact pinned Nginx/OpenSSL3 single-key edge path for TLS 1.3 `CertificateVerify`; applications/wrappers/one-shot jobs receive opaque operations only, active SPIRE uses the broker and direct SPIRE CA PKCS#11 remains production-only. The separate manager initializer/OpenBao exception accesses only `openbao-seal`; OpenBao is auto-unseal/wrapping-only and never a general signing route. Full catalogue/lifecycles, edge-only ACL/PIN partition, non-export/no-backup/no-fallback and `NONE` assurance are mandatory; production manifest rejects it. The RC task exercises those already implemented services and captures `ACC-014` transparency/witness evidence. The unique later `Evidence gate: INDEX` task only aggregates prior accepted results, then produces the unsigned index, detached evidence DSSE and release-binding DSSE without changing the accepted manifest. `synthetic-evidence-v1` stores only SHA-256 digest+typed outcome 180d. Evidence gates are ACC-012/013/014/021/029/033/035/038/041/042/043/058/062/065. Public D0 release proof is indefinite, op journal30d/security180d; Q17 is 2/3≤15m/no bypass. Certified HSM/ceremonies/continuity remain Q-25; inactive owners `CAP-050`, `CAP-053`. |
-| <a id="wp-99"></a>`WP-99` | two uniquely marked gates around the post-candidate evidence step: integrated `SYNTHETIC_E2E_V1` RC materialization, then final engineering decision/handoff; additional integration slices, if needed, are pre-RC; production release/handoff is a separate G4–G6 outcome | `integration/release/`; без component ownership | The unique `Release gate: RC` task runs after every implementation task. Its exact candidate commit C exists first; only then do release tooling create external/content-addressed distributables, SBOM, provenance and manifest with `source_commit=C`, exercise transparency/witness and capture immutable `ACC-014` result evidence. Those self-referentially source-bound bytes are never stored in tree C. Fresh review and the Done checkpoint bind C to their exact digests. After the unique WP-90 `Evidence gate: INDEX` task, the unique `Release gate: FINAL` first creates and commits the exact final-review request candidate. Only then do three distinct external reviewers issue ordered `PRIVACY`, `SECURITY` and `TECHNICAL` verdicts, each bound to that exact FINAL candidate and request-file digest; exactly three current `PASS` verdicts are prerequisite to the FINAL Done checkpoint, while missing/extra/duplicate/stale/different-candidate or `FAIL` evidence rejects. Every applicable `ACC-001`–`ACC-070` receives an exact scoped verdict; each conditional/future capability has a disabled/gate test. The synthetic result is never relabelled as LoA, certification or production pass. |
+| <a id="wp-90"></a>`WP-90` | release transparency/witness plus exact synthetic IAM/key/observability/evidence control plane; after the accepted RC, a separate exact evidence-index/signature/binding task; identity transparency, certified custody and production HA remain gated | `services/transparency-service/`, `services/witness-service/`, `docs/evidence/artifacts/`, `docs/threat-models/`, `docs/data-inventories/`, `infra/iam/`, `infra/key-management/`, `infra/observability/`, `infra/evidence/`, `integration/control-plane/` | Pre-RC implementation tasks deliver `synthetic-control-plane-v1`, maker/checker/key-custodian/auditor, two-role approval, no superadmin/key reuse and SPIFFE ≤24h SVID. Implement `synthetic-key-management-v1` with provider `synthetic-key-provider-v1`: separate domain SoftHSM2 tokens and typed `OPS-KEYS` broker as sole general cryptographic direct PKCS#11 caller, except the exact pinned Nginx/OpenSSL3 single-key edge path for TLS 1.3 `CertificateVerify`; applications/wrappers/one-shot jobs receive opaque operations only, active SPIRE uses the broker and direct SPIRE CA PKCS#11 remains production-only. The separate manager initializer/OpenBao exception accesses only `openbao-seal`; OpenBao is auto-unseal/wrapping-only and never a general signing route. Full catalogue/lifecycles, edge-only ACL/PIN partition, non-export/no-backup/no-fallback and `NONE` assurance are mandatory; production manifest rejects it. `.23` owns the public typed evidence runtime and exactly two encrypted protected exceptions: physical IPA through later-of teardown+31d/last-manifest expiry and Apple review workforce mapping through 180d, both with purpose-bound mTLS, no public oracle/cache/temp/backup/export/hold and deletion+crypto-erasure receipts. Default `synthetic-evidence-v1` stores only SHA-256 digest+typed outcome. `.23` also implements the caller-pinned external reviewer trust-set and `FINAL_REVIEW_VERDICT_DSSE_V1` verifier; its three reviewer private keys are never run/`OPS-KEYS` keys. The RC task exercises those already implemented services and captures `ACC-014` transparency/witness evidence. The unique later `Evidence gate: INDEX` task only aggregates prior accepted results, then produces the unsigned index, detached evidence DSSE and release-binding DSSE without changing the accepted manifest. Evidence gates are ACC-012/013/014/021/029/033/035/038/041/042/043/058/062/065. Public D0 release proof is indefinite, op journal30d/security180d; Q17 is 2/3≤15m/no bypass. Certified HSM/ceremonies/continuity remain Q-25; inactive owners `CAP-050`, `CAP-053`. |
+| <a id="wp-99"></a>`WP-99` | two uniquely marked gates around the post-candidate evidence step: integrated `SYNTHETIC_E2E_V1` RC materialization, then final engineering decision/handoff; additional integration slices, if needed, are pre-RC; production release/handoff is a separate G4–G6 outcome | `integration/release/`; без component ownership | The unique `Release gate: RC` task runs after every implementation task. Its exact candidate commit C exists first; only then does it obtain a fresh trusted-time proof, create the external candidate-cut record and build content-addressed distributables, SBOM, provenance and manifest with `source_commit=C`; it exercises transparency/witness, verifies the D0 archive twice and captures immutable `ACC-014` result evidence before teardown. Those source-bound bytes are never stored in tree C. Fresh review and the Done checkpoint bind C to their exact digests. As the first pre-activation steps inside `.50`, the manager reserves the fresh run ID and immutable horizon, materializes and validates the run-bound exact three-row external Ed25519 reviewer trust set, has the caller pin its digest out of band and proves all keyholder handoffs reachable with challenges whose signed projections bind that same run ID/start/expiry; only then may the horizon be bootstrap-signed and activated, with the trust-set digest in the context. The later WP-90 `Evidence gate: INDEX` signs the pre-teardown evidence index/binding while run signers remain current. The immutable `.50` scheduler then performs exact-horizon teardown without extension, and its precommitted controller exports complete purge/non-resurrection receipts through one-shot inventory-bounded adapters to a separate caller-controlled external handoff store before destroying internal access. The unique `Release gate: FINAL` probes static/GONE through the frozen public edge and verifies purge receipts plus archive fully offline, commits exactly the teardown observation plus final-review request bound to its and the trust-set digest, and only then obtains ordered `PRIVACY`, `SECURITY` and `TECHNICAL` `FINAL_REVIEW_VERDICT_DSSE_V1` envelopes. Each has one matching out-of-run signature and binds the exact FINAL candidate/request; exactly three current `PASS` verdicts are prerequisite to FINAL Done, while runtime/shared/cross-scope keys or missing/extra/duplicate/stale/different-candidate/`FAIL` reject. No post-teardown runtime signing or trusted-time refresh is permitted. Every applicable `ACC-001`–`ACC-070` receives an exact scoped verdict; each conditional/future capability has a disabled/gate test. The synthetic result is never relabelled as LoA, certification or production pass. |
+
+The compact WP-10 catalog phrase “same-version/build/artifact-set successor” is
+only shorthand for the complete machine-profile identity below. It never
+permits `source_commit`, `implementation_lock_index_digest` or
+`candidate_cut_record_digest` to change in a policy-only successor.
 
 `WP-10` release implementation additionally enforces one immutable exact-JCS
 transparency bundle, addressed by exact compact-manifest SHA-256, for every
@@ -167,11 +229,15 @@ note/cosignature bytes, enforces
 `issued_at≤integrated_at≤witnessed_at≤expires_at`, exact key intervals/run
 horizon and durable 2-of-3 quorum by `issued_at+15m` before current-head CAS.
 Policy-only successors preserve the
-exact version/build/artifact-set tuple; artifact-changing successors strictly
-increase both version and build. Rollback selects the tuple's earliest accepted
+exact version/build/source-commit/artifact-set/implementation-lock-index/
+candidate-cut-record tuple;
+artifact-changing successors strictly increase both version and build and bind
+exact source/index/cut record. Rollback selects the complete tuple's earliest accepted
 genesis/artifact-changing origin and its original verified bundle; a later
 same-tuple policy/heartbeat cannot replace either. The complete transitive
-digest closure remains byte-identical/retrievable until the later of
+digest closure, including candidate-cut record/proof, index/baseline/every
+indexed lock, remains
+byte-identical/retrievable until the later of
 teardown+31d and last referencing manifest expiry and until no head/rollback
 reference remains; manifest/transparency/bound-capsule D0 history is indefinite.
 Policy-head acceptance remains separate from
@@ -318,7 +384,11 @@ task only aggregates those and all other prior accepted control results into
 the canonical unsigned evidence index, its detached DSSE and the release
 binding; it neither rebuilds nor changes/promotes the accepted release
 manifest. The unique
-`Release gate: FINAL` task consumes those outcomes and performs the integrated
+`Release gate: FINAL` task waits for the immutable cutover, records the exact
+static/GONE public-probe roots, offline archive root and offline-verified
+controller-exported purge root without run signing, commits only their
+digest-bound observation and review request, and requires three distinct
+external `PRIVACY`/`SECURITY`/`TECHNICAL` PASS verdicts before the integrated
 engineering distribution/handoff decision. Likewise,
 `WP-30`, `WP-40` and `WP-70` do not depend on transparency unless their
 separately gated `CAP-050` event type is enabled.
@@ -415,22 +485,25 @@ readiness evidence.
 
 ## Component repository contract
 
-Всеки компонент ТРЯБВА да има `COMPONENT.yaml` със:
+Всеки active component repository dossier ТРЯБВА като цяло да документира owner и
+backup owner; source/upstream и licence; runtime/toolchain; interfaces; data и
+retention; secrets/keys/trust; dependencies/consumers; verification; threat
+model; deployment и deviations чрез файловете по-долу. Това е dossier contract,
+не field list на release-discovery файла.
 
-- owner и backup owner;
-- source/upstream и license;
-- runtime и pinned toolchain;
-- public/internal interfaces;
-- data classes и retention;
-- secrets/keys;
-- trust assumptions;
-- dependencies и consumers;
-- verification commands;
-- threat-model path;
-- deployment profile;
-- current status и known deviations.
+`COMPONENT.yaml` е минимална machine declaration и съдържа точно
+`schema_version`, `component_id`, `profile_id`, `execution_overlays` и
+`implementation_locks`. Файлът е RFC 8785 JCS JSON, съхранен като валиден YAML
+1.2 JSON subset без tags/aliases/anchors/merge/duplicate members и се валидира
+с common Draft 2020-12 schema
+`packages/contracts/generated/implementation-locks/component-manifest-v1.schema.json`
+без remote refs/extra properties. Всеки active component има exact
+`execution_overlays=["SYNTHETIC_E2E_V1"]` и поне един sorted unique
+`{path,lock_kind:"NATIVE_LOCK"}` ред за консумиран tracked native lock; всеки
+inactive component има два празни масива. Owner/interface/data/key/deployment
+metadata не се дублира в този release index input.
 
-Общите задължителни component files са:
+Общите задължителни component files за active component repositories са:
 
 ```text
 README.md
@@ -445,6 +518,11 @@ adr/
 tests/
 ```
 
+За деветте inactive component repositories този profile изисква само exact
+tracked `COMPONENT.yaml` с празни `execution_overlays` и
+`implementation_locks`; runtime/build dossier файловете по-горе не се
+материализират, докато компонентът не бъде активиран чрез нов приет profile.
+
 Interface artefact-ът е **kind-specific**, а не фиктивен универсален API файл:
 
 | Component kind | Задължителен interface/source artefact, когато е приложим |
@@ -458,8 +536,8 @@ Interface artefact-ът е **kind-specific**, а не фиктивен унив�
 | pure UI/reference tool | navigation/input/output and external-boundary contract plus deterministic test fixtures |
 
 Всеки declared `CTR-*` трябва да сочи точния kind-specific artefact и version;
-ако component няма network/event interface, `COMPONENT.yaml` записва `none` с
-обосновка вместо празен `openapi.yaml`/`asyncapi.yaml`.
+ако component няма network/event interface, repository dossier-ът записва
+`none` с обосновка вместо празен `openapi.yaml`/`asyncapi.yaml`.
 
 Целевите component paths са в
 [Architecture](../architecture/README.md#целева-workspace-структура), а shared
@@ -578,9 +656,16 @@ traceability/compliance статус. `IMPLEMENTED`, `VERIFIED` и `COMPLIANT` �
    commit и записва всички consumers.
 3. Един path има точно един активен owner. Cross-cutting промяна се разделя на
    contract commit и последващи consumer commits.
-4. Използваната crypto library и нейният profile консумират immutable pin-а от
-   `baseline/versions.lock`; resolved implementation lock и SBOM се генерират в
-   implementation/release artefacts.
+4. Използваната crypto library и profile консумират immutable canonical
+   product-family/source/protocol input и точния `baseline/versions.lock`
+   digest. Exact executable version/module/image/dependency pins се
+   independently resolve-ват и записват само в разрешения owner-local/native
+   implementation lock и SBOM. Feature/foundation candidate не редактира и не
+   изисква implementation pin в `baseline/versions.lock`; missing, placeholder
+   или mismatched applicable local lock fail-ва closed. Всеки active
+   `COMPONENT.yaml` регистрира native lock inputs; recognized Git-tracked lock
+   без registration и declared path, който не е tracked regular exact input,
+   fail-ват closed.
 5. Failure path е част от feature-а, а не отделен backlog: timeout, cancel,
    replay, stale status, partial commit и dependency outage имат deterministic
    result.

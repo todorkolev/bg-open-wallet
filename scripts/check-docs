@@ -2998,6 +2998,18 @@ def validate_synthetic_implementation_profile(
     )
     if profile_text is None:
         return source_baseline
+    for forbidden_literal in (
+        "COREDNS_1_14_6_OFFICIAL_BINARY_OR_OCI_BY_EXACT_SHA256_LOCKED_AT_G1",
+        "AXE_CORE_EXACT_LOCK_AT_G1",
+        "EXACT_G1_VERSIONS_LOCK_TOOL_ID",
+        "AND_G1_PIN",
+        "PINNED_AT_G1",
+    ):
+        if forbidden_literal in profile_text:
+            errors.append(
+                f"{location}: implementation pin staging retains forbidden "
+                f"G1 literal {forbidden_literal!r}"
+            )
     try:
         parsed_profile = parse_controlled_yaml(profile_text)
     except ControlledYamlError as exc:
@@ -3203,18 +3215,18 @@ def validate_synthetic_implementation_profile(
 
     complex_section_sha256 = {
         "pid": "b6504243f26d47bc2e66c6d65ecfc29c828c836734276cc874e66c61d7f75040",
-        "synthetic_transport": "655833b40acfb9cef4c701dae3389bdeb705f2adcf5b0d0f0bd540e4bfd3de6d",
-        "post_run_public_history_delivery": "117ce6b743880913f4a155b45eb2e1291e640b8cbff0dc4cc8e82f0263cae9a5",
+        "synthetic_transport": "f18c3d118feacea4f9bd32cfea431887d4ffb307a0e670628d55a72e25530333",
+        "post_run_public_history_delivery": "6539632deb03f8c7b4bfd97a9b8ed977151d8112ecad2aec5a0f346d66573766",
         "proof_of_age": "c93e1f8696896010e62c95ddf1d8453013095d7e554eda9c1466a6515bbff4c8",
-        "project_wire_formats": "a2893bf6aa206411c5d23af253f5d31e2da0990ca5a77d27ef6e7b0a1245c05a",
+        "project_wire_formats": "2467e9f56df1934a120dda8b5d5df686287280f88785fcdab3d7623e30474dad",
         "protocols": "49c5f0b60b07b1c36ef82171876ac7811081c49abf9abf9a12adff978864f093",
         "mdoc_issuer_auth": "4ef60bf97d1c64896dba488b2540d4ec2ca211441bc6cd990c206d34a4de04bc",
         "security_profile": "20ae651d5bac09f4653286912341e67a952d81501d14f8d8f72f0197b08c53e6",
         "wua": "b0d3f7c05c2a2b15539bede7f845e93459be532619b7f4763a0251a9a99d1bec",
         "relying_parties": "a6b7c6d0fd7e860a0fa349898d58eda87a287d6c1cea66ff31f4d61a17f897ad",
         "trust_and_status": "e702b6eb62225c75e917a45790c0e67b8f2e15129b2c141e5e1d7ae1fb3e487d",
-        "distribution": "72a72b8f96f1fb08745e14c9b414d8371d999b2cf5767cf571f9f1159bc0edc0",
-        "key_management": "91270c85cc816ab48ee49fc68954c397e1bdf48eddbbc0ac2302f68bea3322a9",
+        "distribution": "f497397216020c2eb32f20019072530073b3e388a6d0af06e82711b463a65aac",
+        "key_management": "9c92cd3b1bfc2aeb423d4beefc4f6e17905be00cf8c03cbbcd2eac2ca465493f",
         "contract_binding": "b39bceb96f0162b2f74cde9b025edab77f5f4171b0cfcbdccc1b29fa704bcb4c",
     }
 
@@ -3355,6 +3367,10 @@ def validate_synthetic_implementation_profile(
             ],
             "authority_order": "ASCII_LOWERCASE_LEXICOGRAPHIC_ASCENDING_UNIQUE",
             "dns": {
+                "implementation": (
+                    "COREDNS_1_14_6_OFFICIAL_BINARY_OR_OCI_BY_EXACT_SHA256_"
+                    "IN_BGOW_001_05_TRANSPORT_LOCK"
+                ),
                 "record_ttl_seconds": 30,
                 "wildcard_record": "PROHIBITED",
                 "unknown_name_inside_zone": "AUTHORITATIVE_NXDOMAIN",
@@ -3428,10 +3444,54 @@ def validate_synthetic_implementation_profile(
                     "trust_capsule_sha256",
                     "object_digests",
                 ],
+                "release_row_order": (
+                    "RELEASE_ID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE"
+                ),
                 "release_row_cardinality_maximum": 10000,
+                "object_digest_order": (
+                    "LOWERCASE_HEX_SHA256_ASCENDING_UNIQUE"
+                ),
                 "object_digest_cardinality_per_release_maximum": 1000000,
                 "object_path": "sha256/{first_two_hex}/{remaining_62_hex}",
+                "object_bytes": (
+                    "EXACT_ORIGINAL_BYTES_NO_RESERIALIZATION_RECOMPRESSION_OR_"
+                    "ENVELOPE"
+                ),
+                "filesystem_shape": (
+                    "ONLY_ONE_REGULAR_ROOT_INDEX_AND_REGULAR_FILES_AT_EXACT_"
+                    "LOWERCASE_CONTENT_ADDRESSED_PATHS_NO_SYMLINK_HARDLINK_"
+                    "DEVICE_FIFO_SOCKET_DOT_SEGMENT_CASE_ALIAS_OR_UNREFERENCED_"
+                    "FILE"
+                ),
+                "parser_bounds": (
+                    "REJECT_DUPLICATE_JSON_MEMBERS_INVALID_UTF8_NON_JCS_INDEX_"
+                    "DUPLICATE_RELEASE_OR_DIGEST_AND_ANY_COUNT_OR_BYTE_LIMIT_"
+                    "BEFORE_ALLOCATING_THE_DECLARED_COLLECTION"
+                ),
             },
+            "closure_per_release": [
+                "EXACT_SIGNED_RELEASE_MANIFEST_AND_PAYLOAD",
+                (
+                    "EXACT_RELEASE_CANDIDATE_CUT_RECORD_AND_ITS_BOUND_TRUSTED_"
+                    "TIME_PROOF"
+                ),
+                (
+                    "EXACT_RELEASE_TRANSPARENCY_BUNDLE_CHECKPOINT_NOTE_AND_"
+                    "REQUIRED_PROJECT_AND_EXTERNAL_WITNESS_SIGNATURES"
+                ),
+                "EXACT_RELEASE_VERIFICATION_TRUST_CAPSULE",
+                (
+                    "EVERY_CONTENT_ADDRESSED_TRUST_PROJECTION_OBJECT_REQUIRED_"
+                    "TO_TRAVERSE_FROM_THE_CAPSULE_REQUIRED_HEAD_TO_SEQUENCE_ZERO"
+                ),
+                (
+                    "EVERY_INDEFINITELY_RETAINED_PUBLIC_NON_IDENTITY_RELEASE_"
+                    "SBOM_PROVENANCE_EVIDENCE_BINDING_AND_RELEASE_ARTIFACT_"
+                    "DIGEST_OBJECT_REQUIRED_BY_THE_MANIFEST_BUT_NEVER_THE_"
+                    "PROTECTED_PLAINTEXT_IOS_IPA_PROVISIONING_PROFILE_RAW_"
+                    "DEVICE_IDENTIFIER_OR_PROTECTED_WORKFORCE_APPROVAL_MAPPING"
+                ),
+            ],
             "external_anchor_record": {
                 "custody": (
                     "CALLER_CONTROLLED_DURABLE_RECORD_SEPARATE_FROM_THE_ARCHIVE"
@@ -3446,8 +3506,25 @@ def validate_synthetic_implementation_profile(
                 "bootstrap_pin_source": "NEVER_THE_UNTRUSTED_ARCHIVE_OR_CAPSULE",
             },
             "storage_and_delivery": {
+                "canonical_export": (
+                    "READ_ONLY_CONTENT_ADDRESSED_DIRECTORY_OR_BYTE_PRESERVING_"
+                    "OBJECT_STORE_PREFIX"
+                ),
+                "atomic_export": (
+                    "WRITE_TO_ONE_NEW_RUN_SCOPED_STAGING_PREFIX_STREAM_VERIFY_"
+                    "EVERY_OBJECT_AND_INDEX_FSYNC_WHERE_SUPPORTED_THEN_"
+                    "ATOMICALLY_PUBLISH_THE_IMMUTABLE_FINAL_PREFIX_WITH_NO_"
+                    "PARTIAL_VISIBLE_INDEX"
+                ),
                 "mutable_LATEST_ALIAS_DELETE_OR_OVERWRITE": "PROHIBITED",
                 "retention": "INDEFINITE",
+                "protected_object_exclusion": (
+                    "THE_EXACT_IOS_PHYSICAL_IPA_AND_PROTECTED_WORKFORCE_"
+                    "APPROVAL_MAPPING_ARE_NEVER_EXPORTED_COPIED_OR_"
+                    "RECONSTRUCTED_IN_THIS_PUBLIC_ARCHIVE_ONLY_THEIR_NON_"
+                    "IDENTITY_DIGEST_BINDINGS_AND_REDACTED_SIGNED_RESULTS_ARE_"
+                    "ALLOWED"
+                ),
             },
             "status_trust_time_tombstone_delivery": (
                 "SEPARATE_EXACT_31_DAY_STATIC_RUN_PUBLICATION_PLANE_NOT_PART_"
@@ -3458,6 +3535,27 @@ def validate_synthetic_implementation_profile(
                 "MARK_RELEASE_OR_RUN_HISTORY_INCOMPLETE_BLOCK_COMPLETE_"
                 "EVIDENCE_AND_NEVER_CLAIM_POST_RUN_AUDITABILITY"
             ),
+            "conformance_tests": [
+                (
+                    "FROM_A_FRESH_ISOLATED_VERIFIER_WITHOUT_ACCESS_TO_RUN_"
+                    "PRIVATE_KEYS_DYNAMIC_DNS_TLS_ROUTES_OR_CONTROL_PLANE_"
+                    "REVERIFY_EVERY_RELEASE_FROM_A_FRESH_COPY_USING_ONLY_THE_"
+                    "EXTERNAL_ANCHOR_RECORD_AND_ARCHIVE_BYTES_WITHOUT_WAITING_"
+                    "FOR_THE_SEPARATE_PLUS_31_DAY_DESTRUCTION_HORIZON"
+                ),
+                (
+                    "MISSING_REWRITTEN_TRUNCATED_OVERSIZE_WRONG_PATH_OR_"
+                    "UNREFERENCED_OBJECT_IS_REJECTED"
+                ),
+                (
+                    "ARCHIVE_SUPPLIED_BOOTSTRAP_PIN_WITHOUT_THE_CALLER_EXTERNAL_"
+                    "RECORD_IS_INDETERMINATE"
+                ),
+                (
+                    "TWO_INDEPENDENT_FULL_EXPORT_READS_HAVE_THE_SAME_INDEX_AND_"
+                    "OBJECT_DIGEST_SET"
+                ),
+            ],
         },
     )
     exact_profile_section(
@@ -3539,6 +3637,473 @@ def validate_synthetic_implementation_profile(
     exact_profile_section(
         "key_management",
         {
+            "provider_and_plugin_pins": (
+                "EXACT_NON_PLACEHOLDER_IMAGE_MODULE_AND_PLUGIN_DIGESTS_"
+                "REQUIRED_IN_OWNER_LOCAL_LOCKS_BEFORE_BGOW_001_22_ACTIVE_RUNTIME"
+            ),
+            "unresolved_runtime_pin_admission": (
+                "REJECT_WITH_UNPINNED_ACTIVE_EXECUTION_INPUT"
+            ),
+            "canonical_baseline_path": "baseline/versions.lock",
+            "canonical_baseline_candidate_mutation": "PROHIBITED",
+            "verification_staging": {
+                "g1": {
+                    "owner": "BGOW-001.01",
+                    "obligation": (
+                        "MATERIALIZE_AND_SELF_TEST_EXACT_PIN_SCHEMA_STAGE_"
+                        "OWNERS_33_ITEM_ORACLE_INVENTORY_AND_UNPINNED_ACTIVE_"
+                        "RUNTIME_REJECTION_WITHOUT_PROVIDER_RUNTIME_PASS_CLAIM"
+                    ),
+                },
+                "component_runtime": {
+                    "owner": "BGOW-001.22",
+                    "implementation_lock_path": (
+                        "infra/key-management/locks/"
+                        "synthetic-key-provider-v1.lock.json"
+                    ),
+                    "required_read_only_transport_lock_path": (
+                        "infra/platform/local/locks/"
+                        "synthetic-run-transport-v1.lock.json"
+                    ),
+                    "baseline_implementation_pin_write": "PROHIBITED",
+                    "obligation": (
+                        "RESOLVE_AND_CONSUME_EXACT_RUNTIME_PINS_AND_EXECUTE_"
+                        "REAL_PROVIDER_BROKER_BOOTSTRAP_EDGE_AND_PARTITION_TESTS"
+                    ),
+                },
+            },
+            "classes": {
+                "native_ios_distribution": {
+                    "algorithm": (
+                        "EXACT_APPLE_ISSUED_CODE_SIGNING_CERTIFICATE_PUBLIC_"
+                        "KEY_PARAMETERS_AND_CERTIFICATE_SIGNATURE_ALGORITHM_"
+                        "RESOLVED_BY_BGOW_001_49_QUALIFICATION_LOCK"
+                    ),
+                    "g1_obligation": (
+                        "MATERIALIZE_SCHEMA_OWNER_LOCK_PATH_REQUIRED_FIELDS_"
+                        "AND_FAIL_CLOSED_UNRESOLVED_QUALIFICATION_ORACLES_"
+                        "WITHOUT_ISSUED_ARTIFACT_SIGNING_OR_PASS_CLAIM"
+                    ),
+                    "qualification_owner": "BGOW-001.49",
+                    "implementation_lock_path": (
+                        "integration/mobile/ios-qualification/locks/"
+                        "apple-development-signing-v1.lock.json"
+                    ),
+                    "unresolved_qualification_admission": (
+                        "REJECT_PHYSICAL_IPA_SIGNING_VERIFICATION_RELEASE_"
+                        "AGGREGATION_AND_PASS_CLAIM"
+                    ),
+                    "qualification_lock_exact_fields": [
+                        "schema_version",
+                        "profile_id",
+                        "execution_overlay",
+                        "run_id",
+                        "release_run_context_lock_sha256",
+                        "owner_task",
+                        "status",
+                        "baseline_versions_lock_sha256",
+                        "toolchains_lock_sha256",
+                        "macos_version",
+                        "xcode_build_id",
+                        "swift_version",
+                        "swift_package_tools_version",
+                        "package_resolved_sha256",
+                        "verifier_tools",
+                        "static_assessment_tool",
+                        "input_qualified_at",
+                        "input_qualified_at_time_proof_jws_sha256",
+                        "leaf_certificate_der_sha256",
+                        "leaf_spki_sha256",
+                        "leaf_public_key_algorithm",
+                        "leaf_public_key_parameters",
+                        "certificate_signature_algorithm",
+                        "apple_trust_source_bundle_sha256",
+                        "apple_trust_source_review_dsse_sha256",
+                        "apple_trust_anchors",
+                        "leaf_not_before",
+                        "leaf_not_after",
+                        "ordered_chain_der_sha256",
+                        "code_signing_eku",
+                        "team_id",
+                        "application_identifier_prefix",
+                        "bundle_id",
+                        "provisioning_profile_sha256",
+                        "provisioning_profile_type",
+                        "provisioning_profile_uuid",
+                        "provisioning_profile_created_at",
+                        "provisioning_profile_expires_at",
+                        "provisioning_profile_encapsulated_plist_sha256",
+                        "provisioning_profile_cms_signer_info_der_sha256",
+                        "provisioning_profile_cms_signer_der_sha256",
+                        "provisioning_profile_cms_ordered_chain_der_sha256",
+                        "device_scope_sha256",
+                        "qualified_device_id_sha256",
+                        "provisioning_profile_entitlements_sha256",
+                        "expected_code_objects",
+                        "export_options_sha256",
+                    ],
+                    "qualification_lock_serialization": (
+                        "RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS"
+                    ),
+                    "qualification_lock_maximum_bytes": 1048576,
+                    "qualification_lock_schema_version": 1,
+                    "qualification_lock_profile_id": (
+                        "onboarding-synthetic-v1"
+                    ),
+                    "qualification_lock_execution_overlay": (
+                        "SYNTHETIC_E2E_V1"
+                    ),
+                    "qualification_lock_run_id_encoding": (
+                        "BASE64URL_NO_PADDING_EXACTLY_16_OCTETS"
+                    ),
+                    "qualification_lock_release_run_context_binding": (
+                        "SHA256_EXACT_ACCEPTED_RELEASE_RUN_CONTEXT_LOCK_FILE_"
+                        "OCTETS_AND_RUN_ID_BOOTSTRAP_HORIZON_EQUALITY"
+                    ),
+                    "qualification_lock_owner_task": "BGOW-001.49",
+                    "qualification_lock_status": (
+                        "ACCEPTED_QUALIFICATION_INPUT"
+                    ),
+                    "qualification_lock_digest_encoding": (
+                        "BARE_LOWERCASE_HEX_EXACTLY_64"
+                    ),
+                    "qualification_lock_sha256_fields": [
+                        "baseline_versions_lock_sha256",
+                        "toolchains_lock_sha256",
+                        "release_run_context_lock_sha256",
+                        "package_resolved_sha256",
+                        "input_qualified_at_time_proof_jws_sha256",
+                        "leaf_certificate_der_sha256",
+                        "leaf_spki_sha256",
+                        "apple_trust_source_bundle_sha256",
+                        "apple_trust_source_review_dsse_sha256",
+                        "provisioning_profile_encapsulated_plist_sha256",
+                        "provisioning_profile_cms_signer_info_der_sha256",
+                        "provisioning_profile_cms_signer_der_sha256",
+                        "provisioning_profile_sha256",
+                        "device_scope_sha256",
+                        "qualified_device_id_sha256",
+                        "provisioning_profile_entitlements_sha256",
+                        "export_options_sha256",
+                    ],
+                    "qualification_lock_version_encoding": (
+                        "ASCII_CANONICAL_NUMERIC_DOT_VERSION_NO_WHITESPACE"
+                    ),
+                    "qualification_lock_verifier_tool_row_exact_fields": [
+                        "tool_id",
+                        "version",
+                        "executable_or_container_sha256",
+                    ],
+                    "qualification_lock_verifier_tool_ids": [
+                        "codesign",
+                        "otool",
+                        "plutil",
+                        "security",
+                        "xcodebuild",
+                        "xcrun",
+                    ],
+                    "qualification_lock_verifier_tool_order": (
+                        "TOOL_ID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_EXACT_"
+                        "ALLOWLIST"
+                    ),
+                    "qualification_lock_static_assessment_tool_exact_fields": [
+                        "tool_id",
+                        "version",
+                        "container_manifest_sha256",
+                        "policy_path",
+                        "policy_sha256",
+                        "config_path",
+                        "config_sha256",
+                        "command_path",
+                        "command_sha256",
+                        "rule_data_path",
+                        "rule_data_sha256",
+                        "assessment_request_schema_path",
+                        "assessment_request_schema_sha256",
+                        "normalized_result_schema_path",
+                        "normalized_result_schema_sha256",
+                    ],
+                    "qualification_lock_static_assessment_tool_id": "MOBSF",
+                    "qualification_lock_static_assessment_tool_digest_formula": (
+                        "SHA256_EXACT_TOP_LEVEL_OCI_IMAGE_MANIFEST_OCTETS_"
+                        "LOWERCASE_HEX"
+                    ),
+                    "qualification_lock_static_assessment_tool_source": (
+                        "EXACT_BYTE_IDENTICAL_MOBILE_STATIC_ASSESSMENT_ROW_FROM_"
+                        "ACCEPTED_SCRIPTS_BUILD_TOOLCHAINS_LOCK"
+                    ),
+                    "qualification_lock_toolchains_digest_formula": (
+                        "SHA256_EXACT_ACCEPTED_SCRIPTS_BUILD_TOOLCHAINS_LOCK_"
+                        "FILE_OCTETS_LOWERCASE_HEX"
+                    ),
+                    "qualification_lock_leaf_public_key_algorithm_encoding": (
+                        "LOWERCASE_DOTTED_DECIMAL_SPKI_ALGORITHM_IDENTIFIER_OID"
+                    ),
+                    "qualification_lock_leaf_public_key_parameters_encoding": (
+                        "ASCII_ABSENT_OR_LOWERCASE_HEX_EXACT_DER_ALGORITHM_"
+                        "IDENTIFIER_PARAMETERS_TLV"
+                    ),
+                    "qualification_lock_certificate_signature_algorithm_encoding": (
+                        "LOWERCASE_DOTTED_DECIMAL_OID_COLON_ABSENT_OR_LOWERCASE_"
+                        "HEX_EXACT_DER_ALGORITHM_IDENTIFIER_PARAMETERS_TLV"
+                    ),
+                    "qualification_lock_certificate_signature_algorithm_source": (
+                        "OUTER_CERTIFICATE_SIGNATURE_ALGORITHM_IDENTIFIER_WITH_"
+                        "TBS_SIGNATURE_ALGORITHM_IDENTIFIER_REQUIRED_BYTE_"
+                        "IDENTICAL"
+                    ),
+                    "qualification_lock_timestamp_encoding": (
+                        "RFC3339_UTC_SECONDS_Z"
+                    ),
+                    "qualification_lock_input_qualified_at_rule": (
+                        "EXACT_VERIFIED_TRUSTED_TIME_PROOF_SERVER_TIME_EQUAL_"
+                        "TO_INPUT_QUALIFIED_AT_AFTER_OR_EQUAL_RELEASE_CONTEXT_"
+                        "RUN_START_STRICTLY_BEFORE_RELEASE_CONTEXT_EXPIRES_AT_"
+                        "AND_AFTER_OR_EQUAL_PROFILE_CREATION_AND_EVERY_SELECTED_"
+                        "PATH_CERTIFICATE_NOT_BEFORE"
+                    ),
+                    "qualification_lock_apple_trust_source_bundle": {
+                        "media_type": (
+                            "application/vnd.bg-open-wallet."
+                            "apple-trust-source-bundle.v1+jcs"
+                        ),
+                        "exact_fields": [
+                            "schema_version",
+                            "source_id",
+                            "official_source_uri",
+                            "official_source_object_sha256",
+                            "retrieved_at",
+                            "anchors",
+                        ],
+                        "schema_version": 1,
+                        "source_id": "APPLE_PKI_OFFICIAL_ROOTS",
+                        "anchor_row_exact_fields": [
+                            "certificate_der_base64",
+                            "certificate_der_sha256",
+                            "spki_sha256",
+                            "not_before",
+                            "not_after",
+                        ],
+                        "retrieval": (
+                            "CONTENT_ADDRESSED_OBJECT_ENDPOINT_BY_BUNDLE_DIGEST_"
+                            "AND_OFFICIAL_SOURCE_OBJECT_BY_ITS_DIGEST_NO_RUNTIME_"
+                            "NETWORK_OR_RUNNER_TRUST_STORE"
+                        ),
+                        "retention": "INDEFINITE_RELEASE_HISTORY",
+                    },
+                    "qualification_lock_apple_trust_source_review_dsse": {
+                        "payload_exact_fields": [
+                            "schema_version",
+                            "profile_id",
+                            "bundle_sha256",
+                            "reviewed_at",
+                            "approvals",
+                            "distinct_approvers_verified",
+                            "protected_approval_evidence_sha256",
+                            "outcome",
+                        ],
+                        "approval_roles_ordered_exact": [
+                            "MOBILE_RELEASE_REVIEWER",
+                            "SECURITY_REVIEWER",
+                        ],
+                        "distinct_approvers_verified": True,
+                        "outcome": "PASS",
+                    },
+                    "qualification_lock_apple_trust_anchor_row_exact_fields": [
+                        "certificate_der_sha256",
+                        "spki_sha256",
+                        "not_before",
+                        "not_after",
+                    ],
+                    "qualification_lock_apple_trust_anchor_order_and_cardinality": (
+                        "CERTIFICATE_DER_SHA256_UTF8_LEXICOGRAPHIC_ASCENDING_"
+                        "UNIQUE_ONE_TO_SIXTEEN"
+                    ),
+                    "qualification_lock_apple_trust_anchor_source": (
+                        "EXACT_PROJECTION_OF_THE_FETCHED_REVIEWED_APPLE_TRUST_"
+                        "SOURCE_BUNDLE_ANCHOR_ROWS_NEVER_RUNNER_LOCAL_CUSTOM_OR_"
+                        "NETWORK_DISCOVERED_ROOTS"
+                    ),
+                    "qualification_lock_chain_order_and_cardinality": (
+                        "TWO_TO_TEN_UNIQUE_LEAF_FIRST_THROUGH_ONE_EXACT_LOCKED_"
+                        "APPLE_TRUST_ANCHOR_INCLUSIVE_FIRST_EQUALS_LEAF_"
+                        "CERTIFICATE_DER_SHA256"
+                    ),
+                    "qualification_lock_code_signing_chain_validation": (
+                        "EXACTLY_ONE_ORDERED_PATH_IS_ACCEPTED_EVERY_ROW_DIGEST_"
+                        "MATCHES_THE_EXACT_DER_CERTIFICATE_FIRST_IS_NON_CA_WITH_"
+                        "DIGITAL_SIGNATURE_KEY_USAGE_AND_CODE_SIGNING_EKU_"
+                        "EVERY_NON_ANCHOR_PARENT_HAS_CA_TRUE_KEY_CERT_SIGN_AND_"
+                        "VALID_PATH_LENGTH_CHILD_ISSUER_MATCHES_PARENT_SUBJECT_"
+                        "AND_CHILD_SIGNATURE_VERIFIES_WITH_PARENT_SPKI_LAST_IS_"
+                        "THE_EXACT_REVIEWED_SELF_SIGNED_ANCHOR_ALL_CERTIFICATES_"
+                        "ARE_UNIQUE_AND_EVERY_CERTIFICATE_INTERVAL_COVERS_"
+                        "INPUT_QUALIFIED_AT_THROUGH_RELEASE_CONTEXT_EXPIRES_AT"
+                    ),
+                    "qualification_lock_code_signing_eku_encoding": (
+                        "LOWERCASE_DOTTED_DECIMAL_OID_UTF8_LEXICOGRAPHIC_"
+                        "ASCENDING_UNIQUE_INCLUDING_1_3_6_1_5_5_7_3_3"
+                    ),
+                    "qualification_lock_bundle_id_formula": (
+                        "ASCII_bg.openwallet.synthetic.DOT_r_PLUS_LOWERCASE_"
+                        "HEX_OF_DECODED_RUN_ID_DOT_wallet"
+                    ),
+                    "qualification_lock_team_and_prefix_extraction": (
+                        "MOBILEPROVISION_TEAMIDENTIFIER_AND_"
+                        "APPLICATIONIDENTIFIERPREFIX_MUST_EACH_BE_AN_ARRAY_WITH_"
+                        "EXACTLY_ONE_EQUAL_ASCII_UPPERCASE_ALPHANUMERIC_TEN_"
+                        "CHARACTER_VALUE_AND_EFFECTIVE_ENTITLEMENTS_TEAM_AND_"
+                        "APPLICATION_IDENTIFIER_PREFIX_MUST_EQUAL_IT"
+                    ),
+                    "qualification_lock_provisioning_profile_type_rule": (
+                        "DEVELOPMENT_IFF_GET_TASK_ALLOW_TRUE_AND_NONEMPTY_"
+                        "PROVISIONED_DEVICES_AND_PROVISIONS_ALL_DEVICES_ABSENT_"
+                        "OR_FALSE_OTHERWISE_AD_HOC_IFF_GET_TASK_ALLOW_FALSE_"
+                        "AND_NONEMPTY_PROVISIONED_DEVICES_AND_PROVISIONS_ALL_"
+                        "DEVICES_ABSENT_OR_FALSE"
+                    ),
+                    "qualification_lock_device_scope_digest_object_exact_fields": [
+                        "domain",
+                        "run_id",
+                        "device_ids_sha256",
+                    ],
+                    "qualification_lock_device_scope_device_ids_sha256_type": (
+                        "ARRAY_OF_BARE_LOWERCASE_HEX_EXACTLY_64"
+                    ),
+                    "qualification_lock_provisioned_devices_rule": (
+                        "PROVISIONED_DEVICES_MUST_BE_A_NONEMPTY_DUPLICATE_FREE_"
+                        "ARRAY_OF_ONE_TO_ONE_HUNDRED_UTF8_NFC_NONEMPTY_NO_"
+                        "CONTROL_IDENTIFIERS_DEVICE_IDS_SHA256_MUST_EQUAL_THE_"
+                        "SORTED_ONE_TO_ONE_RUN_SCOPED_HASH_PROJECTION_OF_EVERY_"
+                        "EXACT_SIGNED_PROFILE_VALUE_WITH_NO_OMISSION_OR_ADDITION"
+                    ),
+                    "qualification_lock_qualified_device_rule": (
+                        "QUALIFIED_DEVICE_ID_SHA256_IS_THE_RUN_SCOPED_HASH_OF_"
+                        "THE_SINGLE_TRANSIENT_PHYSICAL_DEVICE_IDENTIFIER_USED_"
+                        "FOR_INSTALL_TEST_AND_MUST_BE_EXACTLY_ONE_MEMBER_OF_"
+                        "DEVICE_IDS_SHA256"
+                    ),
+                    "qualification_lock_device_scope_digest_formula": (
+                        "SHA256_EXACT_RFC8785_JCS_DEVICE_SCOPE_OBJECT_OCTETS"
+                    ),
+                    "qualification_lock_profile_entitlements_digest_object_exact_fields": [
+                        "domain",
+                        "entitlements",
+                    ],
+                    "qualification_lock_code_object_entitlements_digest_object_exact_fields": [
+                        "domain",
+                        "relative_path",
+                        "entitlements",
+                    ],
+                    "qualification_lock_provisioning_profile_entitlements_digest_formula": (
+                        "SHA256_EXACT_RFC8785_JCS_UTF8_OBJECT_WITH_DOMAIN_AND_"
+                        "PROJECTED_PROFILE_ENTITLEMENTS"
+                    ),
+                    "qualification_lock_expected_entitlements_digest_formula": (
+                        "SHA256_EXACT_RFC8785_JCS_UTF8_OBJECT_WITH_DOMAIN_"
+                        "RELATIVE_PATH_AND_PROJECTED_FINAL_CODESIGN_ENTITLEMENTS"
+                    ),
+                    "qualification_lock_expected_code_object_row_exact_fields": [
+                        "relative_path",
+                        "bundle_id",
+                        "expected_entitlements_sha256",
+                    ],
+                    "qualification_lock_archive_to_ipa_path_projection": (
+                        "REQUIRE_EXACTLY_ONE_MAIN_DOT_APP_BENEATH_PRODUCTS_"
+                        "SLASH_APPLICATIONS_THEN_REPLACE_ONLY_THE_LEADING_"
+                        "PRODUCTS_SLASH_APPLICATIONS_SLASH_WITH_PAYLOAD_SLASH_"
+                        "FOR_EVERY_MAIN_OR_NESTED_CODE_OBJECT_PRESERVE_THE_"
+                        "REMAINDER_BYTE_FOR_BYTE_AFTER_UTF8_NFC_AND_REJECT_"
+                        "BACKSLASH_ABSOLUTE_DOT_DOT_EMPTY_NON_NFC_CASE_"
+                        "MISMATCH_SYMLINK_DUPLICATE_OR_UNMAPPED_PATH"
+                    ),
+                    "qualification_lock_export_options_digest_formula": (
+                        "SHA256_EXACT_IMMUTABLE_EXPORT_OPTIONS_PLIST_FILE_OCTETS"
+                    ),
+                    "qualification_lock_profile_authorization_rule": (
+                        "MAIN_EFFECTIVE_ENTITLEMENTS_MUST_EQUAL_THE_LOCKED_"
+                        "EXPECTED_MAIN_DIGEST_AND_PASS_EVERY_EXACT_APPLICATION_"
+                        "TEAM_DEBUG_KEYCHAIN_ASSOCIATED_DOMAIN_RULE_NESTED_CODE_"
+                        "ROWS_MUST_EQUAL_THEIR_LOCKED_EXPECTED_DIGEST_AND_EMPTY_"
+                        "ENTITLEMENT_RULE"
+                    ),
+                    "qualification_lock_mobileprovision_cms_rule": (
+                        "VERIFY_EXACT_CMS_STRUCTURE_SIGNATURE_SIGNED_ATTRIBUTES_"
+                        "SIGNER_INFO_SIGNER_CERTIFICATE_AND_ORDERED_CHAIN_TO_ONE_"
+                        "LOCKED_APPLE_TRUST_ANCHOR_WITHOUT_RUNNER_LOCAL_OR_"
+                        "CUSTOM_ROOT_AND_REQUIRE_THE_PARSED_PLIST_BYTES_TO_BE_"
+                        "THE_EXACT_SIGNED_ENCAPSULATED_CONTENT"
+                    ),
+                    "qualification_lock_mobileprovision_cms_chain_validation": (
+                        "EXACTLY_ONE_ORDERED_PATH_IS_ACCEPTED_EVERY_ROW_DIGEST_"
+                        "MATCHES_THE_EXACT_CMS_CERTIFICATE_DER_FIRST_IS_THE_"
+                        "SIGNER_NON_CA_WITH_DIGITAL_SIGNATURE_KEY_USAGE_EVERY_"
+                        "NON_ANCHOR_PARENT_HAS_CA_TRUE_KEY_CERT_SIGN_AND_VALID_"
+                        "PATH_LENGTH_CHILD_ISSUER_MATCHES_PARENT_SUBJECT_AND_"
+                        "CHILD_SIGNATURE_VERIFIES_WITH_PARENT_SPKI_LAST_IS_THE_"
+                        "EXACT_REVIEWED_SELF_SIGNED_ANCHOR_ALL_CERTIFICATES_ARE_"
+                        "UNIQUE_AND_EVERY_CERTIFICATE_INTERVAL_COVERS_INPUT_"
+                        "QUALIFIED_AT_THROUGH_RELEASE_CONTEXT_EXPIRES_AT"
+                    ),
+                    "qualification_lock_validity_rule": (
+                        "LEAF_NOT_BEFORE_AND_PROVISIONING_PROFILE_CREATED_AT_"
+                        "MUST_BE_LESS_THAN_OR_EQUAL_INPUT_QUALIFIED_AT_"
+                        "AND_RELEASE_CONTEXT_EXPIRES_AT_MUST_BE_LESS_THAN_OR_"
+                        "EQUAL_LEAF_NOT_AFTER_PROVISIONING_PROFILE_EXPIRES_AT_"
+                        "AND_EVERY_CODE_SIGNING_OR_CMS_PATH_CERTIFICATE_NOT_"
+                        "AFTER_SO_THE_COMPLETE_POST_PROVISIONING_ACCEPTED_RUN_"
+                        "INTERVAL_IS_COVERED"
+                    ),
+                    "qualification_lock_unknown_duplicate_null_float_empty_placeholder_wrong_order_or_formula_mismatch": (
+                        "REJECT"
+                    ),
+                    "qualification_lock_private_key_pkcs12_password_profile_bytes_or_raw_device_ids": (
+                        "PROHIBITED"
+                    ),
+                    "qualification_lock_stable_pre_sign_inputs_only": (
+                        "APK_IPA_ARCHIVE_SIGNATURE_SIGNING_TIME_SOURCE_COMMIT_"
+                        "PROVENANCE_ASSESSMENT_RESULT_INSTALL_TEST_CLEANUP_OR_"
+                        "OTHER_OUTPUT_DIGEST_IS_PROHIBITED"
+                    ),
+                    "post_sign_qualification_result": {
+                        "producer_task": "BGOW-001.45",
+                        "schema_path": (
+                            "packages/contracts/generated/evidence/"
+                            "ios-qualification-result-v1.schema.json"
+                        ),
+                        "payload_exact_fields": [
+                            "schema_version",
+                            "profile_id",
+                            "execution_overlay",
+                            "run_id",
+                            "release_run_context_lock_sha256",
+                            "input_lock_sha256",
+                            "source_commit",
+                            "unsigned_archive_sha256",
+                            "exported_ipa_sha256",
+                            "qualified_device_id_sha256",
+                            "trusted_time_proof_jws_sha256",
+                            "qualified_at",
+                            "code_objects",
+                            "static_assessment_result_sha256",
+                            "install_test_evidence_sha256",
+                            "cleanup_evidence_sha256",
+                            "outcome",
+                        ],
+                        "code_object_row_exact_fields": [
+                            "relative_path",
+                            "code_directory_sha256",
+                            "code_signature_superblob_sha256",
+                            "leaf_certificate_der_sha256",
+                            "effective_entitlements_sha256",
+                        ],
+                        "outcome": "PASS",
+                        "artifact_native_evidence_binding": (
+                            "EXACT_QUALIFICATION_RESULT_DSSE_DIGEST_REQUIRED"
+                        ),
+                    },
+                }
+            },
             "supply_chain_tool_signing": {
                 "artefact_id": "RELEASE_SUPPLY_CHAIN_TOOL_IMAGE",
                 "key_id": "supply-chain-tool-signer",
@@ -3567,6 +4132,7 @@ def validate_synthetic_implementation_profile(
                     "profile_id",
                     "execution_overlay",
                     "run_id",
+                    "release_run_context_lock_sha256",
                     "tool_id",
                     "source_commit",
                     "image_digest",
@@ -3574,6 +4140,8 @@ def validate_synthetic_implementation_profile(
                     "rebuild_recipe_digest",
                     "source_diff_digest",
                     "review_evidence_digest",
+                    "vulnerability_feed_bundle_digest",
+                    "vulnerability_feed_snapshot_at",
                     "activated_at",
                 ],
                 "predicate_schema_version": (
@@ -3583,6 +4151,10 @@ def validate_synthetic_implementation_profile(
                 "predicate_execution_overlay": "SYNTHETIC_E2E_V1",
                 "predicate_run_id_encoding": (
                     "BASE64URL_NO_PADDING_EXACTLY_16_OS_CSPRNG_OCTETS"
+                ),
+                "predicate_release_run_context_lock_sha256": (
+                    "SHA256_EXACT_ACCEPTED_RELEASE_RUN_CONTEXT_LOCK_FILE_"
+                    "OCTETS_LOWERCASE_HEX"
                 ),
                 "predicate_tool_id": "TRIVY",
                 "predicate_and_lock_digest_encoding": (
@@ -3595,35 +4167,225 @@ def validate_synthetic_implementation_profile(
                 "activated_at_encoding": "RFC3339_UTC_SECONDS_Z",
                 "preactivation_digest_formula": (
                     "SHA256_COLON_LOWERCASE_HEX_OF_RFC8785_JCS_EXACT_"
-                    "PREACTIVATION_OBJECT"
+                    "PREACTIVATION_OBJECT_DEFINED_BELOW"
                 ),
                 "signature_bundle_digest_formula": (
                     "SHA256_COLON_LOWERCASE_HEX_OF_EXACT_STORED_COSIGN_"
                     "BUNDLE_BYTES"
                 ),
-                "final_lock_activation_exact_fields": [
-                    "status",
+                "vulnerability_feed_bundle": {
+                    "exact_fields": [
+                        "schema_version",
+                        "generated_at",
+                        "generated_at_time_proof_jws_sha256",
+                        "feeds",
+                    ],
+                    "feed_row_exact_fields": [
+                        "feed_id",
+                        "source_uri",
+                        "fetched_at",
+                        "fetched_at_time_proof_jws_sha256",
+                        "object_sha256",
+                    ],
+                    "feed_ids_ordered_exact": [
+                        "OSV",
+                        "TRIVY_DB",
+                        "TRIVY_JAVA_DB",
+                    ],
+                    "trusted_source_contracts": {
+                        "OSV": {
+                            "source_uri": (
+                                "https://storage.googleapis.com/"
+                                "osv-vulnerabilities/all.zip"
+                            ),
+                            "admitted_object": (
+                                "EXACT_RESPONSE_BODY_ZIP_AT_MOST_4_GIB_WITH_NO_"
+                                "ENCRYPTED_SYMLINK_DEVICE_ABSOLUTE_DOT_DOT_"
+                                "DUPLICATE_OR_NON_UTF8_ENTRY_NO_MORE_THAN_"
+                                "2000000_ENTRIES_NO_ENTRY_OVER_64_MIB_NO_"
+                                "TOTAL_UNCOMPRESSED_BYTES_OVER_16_GIB_AND_"
+                                "EVERY_REGULAR_ENTRY_IS_ONE_JSON_DOCUMENT_"
+                                "VALIDATED_AGAINST_THE_EXACT_PINNED_OSV_SCHEMA"
+                            ),
+                            "validation_schema": {
+                                "source_repository": (
+                                    "https://github.com/ossf/osv-schema"
+                                ),
+                                "source_tag": "v1.8.0",
+                                "source_commit": (
+                                    "b4f3e11785fd0e13636bcff3884766866d6dc8c6"
+                                ),
+                                "source_path": "validation/schema.json",
+                                "exact_bytes": 16751,
+                                "sha256": (
+                                    "c57d4dbbed4351e44b70c9dc959d4234e3806a710"
+                                    "0bdec24fabeb0aaf74a8531"
+                                ),
+                            },
+                        },
+                        "TRIVY_DB": {
+                            "source_uri": (
+                                "oci://ghcr.io/aquasecurity/trivy-db:2"
+                            ),
+                            "required_layer_media_type": (
+                                "application/vnd.aquasec.trivy.db.layer."
+                                "v1.tar+gzip"
+                            ),
+                            "required_layer_title": "db.tar.gz",
+                            "required_database_filename": "trivy.db",
+                        },
+                        "TRIVY_JAVA_DB": {
+                            "source_uri": (
+                                "oci://ghcr.io/aquasecurity/"
+                                "trivy-java-db:1"
+                            ),
+                            "required_layer_media_type": (
+                                "application/vnd.aquasec.trivy.javadb.layer."
+                                "v1.tar+gzip"
+                            ),
+                            "required_layer_title": "javadb.tar.gz",
+                            "required_database_filename": "trivy-java.db",
+                        },
+                    },
+                    "oci_manifest_contract": {
+                        "applicable_feed_ids": [
+                            "TRIVY_DB",
+                            "TRIVY_JAVA_DB",
+                        ],
+                        "schema_version": 2,
+                        "media_type": (
+                            "application/vnd.oci.image.manifest.v1+json"
+                        ),
+                        "artifact_type": (
+                            "application/vnd.aquasec.trivy.config.v1+json"
+                        ),
+                        "config_media_type": (
+                            "application/vnd.oci.empty.v1+json"
+                        ),
+                        "config_digest": (
+                            "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc"
+                            "21fe77e8310c060f61caaff8a"
+                        ),
+                        "config_size": 2,
+                        "config_data_base64": "e30=",
+                        "layer_cardinality": "EXACTLY_ONE",
+                    },
+                    "acquisition_window": (
+                        "MAXIMUM_FETCHED_AT_MINUS_MINIMUM_FETCHED_AT_MUST_BE_"
+                        "LESS_THAN_OR_EQUAL_FIFTEEN_MINUTES"
+                    ),
+                    "candidate_freshness": (
+                        "FOR_EVERY_FEED_ROW_EXACT_BGOW_001_45_CANDIDATE_CUT_"
+                        "TRUSTED_TIME_AND_RELEASE_MANIFEST_ISSUED_AT_MUST_"
+                        "BOTH_BE_GREATER_THAN_OR_EQUAL_FETCHED_AT_AND_"
+                        "STRICTLY_BEFORE_FETCHED_AT_PLUS_24_HOURS"
+                    ),
+                },
+                "transition_stable_lock_exact_fields": [
+                    "schema_version",
                     "profile_id",
                     "execution_overlay",
-                    "run_id",
+                    "owner_task",
+                    "baseline_versions_lock_sha256",
+                    "tool_id",
+                    "source_commit",
                     "image_digest",
                     "preactivation_digest",
+                    "rebuild_recipe_digest",
+                    "source_diff_digest",
+                    "review_evidence_digest",
+                    "vulnerability_feed_bundle_digest",
+                    "vulnerability_feed_snapshot_at",
+                ],
+                "preactivation_object": {
+                    "media_type": (
+                        "application/vnd.bg-open-wallet."
+                        "trivy-preactivation.v1+jcs"
+                    ),
+                    "exact_fields": [
+                        "schema_version",
+                        "profile_id",
+                        "execution_overlay",
+                        "owner_task",
+                        "baseline_versions_lock_sha256",
+                        "tool_id",
+                        "source_commit",
+                        "image_digest",
+                        "rebuild_recipe_digest",
+                        "source_diff_digest",
+                        "review_evidence_digest",
+                        "vulnerability_feed_bundle_digest",
+                        "vulnerability_feed_snapshot_at",
+                    ],
+                    "derivation": (
+                        "COPY_THE_EXACT_SAME_NAMED_VALUES_FROM_THE_FINAL_"
+                        "PENDING_LOCK_AND_EXCLUDE_STATUS_PREACTIVATION_DIGEST_"
+                        "AND_EVERY_ACCEPTED_ONLY_FIELD"
+                    ),
+                },
+                "pending_lock_exact_fields": [
+                    "schema_version",
+                    "profile_id",
+                    "execution_overlay",
+                    "owner_task",
+                    "status",
+                    "baseline_versions_lock_sha256",
+                    "tool_id",
+                    "source_commit",
+                    "image_digest",
+                    "preactivation_digest",
+                    "rebuild_recipe_digest",
+                    "source_diff_digest",
+                    "review_evidence_digest",
+                    "vulnerability_feed_bundle_digest",
+                    "vulnerability_feed_snapshot_at",
+                ],
+                "accepted_lock_exact_fields": [
+                    "schema_version",
+                    "profile_id",
+                    "execution_overlay",
+                    "owner_task",
+                    "status",
+                    "baseline_versions_lock_sha256",
+                    "tool_id",
+                    "source_commit",
+                    "image_digest",
+                    "preactivation_digest",
+                    "rebuild_recipe_digest",
+                    "source_diff_digest",
+                    "review_evidence_digest",
+                    "vulnerability_feed_bundle_digest",
+                    "vulnerability_feed_snapshot_at",
+                    "run_id",
+                    "release_run_context_lock_sha256",
                     "signature_bundle_digest",
                     "key_version_id",
                     "activated_at",
                 ],
-                "final_lock_status": "ACTIVE_PROJECT_SIGNATURE",
+                "final_lock_status": "ACCEPTED_RELEASE_TRUST_INPUT",
+                "pending_lock_status": "PENDING_PROJECT_SIGNATURE",
+                "pending_to_accepted_transition": (
+                    "BGOW_001_44_MAY_REFRESH_THE_FEED_REBUILD_AND_"
+                    "INDEPENDENTLY_REVIEW_A_FINAL_PENDING_CANDIDATE_THEN_"
+                    "CHANGES_ONLY_STATUS_AND_ADDS_RUN_RELEASE_CONTEXT_"
+                    "SIGNATURE_BUNDLE_KEY_VERSION_AND_ACTIVATED_AT_EVERY_"
+                    "TRANSITION_STABLE_FIELD_VALUE_AND_THE_DIGEST_ADDRESSED_"
+                    "PREACTIVATION_BYTES_REMAIN_BYTE_IDENTICAL"
+                ),
                 "final_lock_binding": (
-                    "UNCHANGED_PREACTIVATION_OBJECT_AND_EXACT_VERIFIED_"
-                    "ATTESTATION_BUNDLE_WITH_MATCHING_PROFILE_EXECUTION_"
-                    "OVERLAY_RUN_IMAGE_DIGEST_EQUAL_TO_PREDICATE_AND_SHA256_"
-                    "COLON_SUBJECT_PLUS_MATCHING_PREACTIVATION_KEY_VERSION_"
-                    "ACTIVATED_AT_AND_EXACT_BUNDLE_DIGEST"
+                    "UNCHANGED_FINAL_PENDING_TRANSITION_STABLE_FIELDS_AND_"
+                    "EXACT_RECOMPUTED_PREACTIVATION_OBJECT_PLUS_EXACT_"
+                    "VERIFIED_ATTESTATION_BUNDLE_WITH_MATCHING_PROFILE_"
+                    "EXECUTION_OVERLAY_RUN_RELEASE_CONTEXT_IMAGE_"
+                    "PREACTIVATION_REBUILD_RECIPE_SOURCE_DIFF_REVIEW_EVIDENCE_"
+                    "VULNERABILITY_FEED_BUNDLE_AND_SNAPSHOT_TIME_DIGESTS_KEY_"
+                    "VERSION_ACTIVATED_AT_EXACT_BUNDLE_DIGEST_AND_SHA256_"
+                    "COLON_SUBJECT"
                 ),
                 "signature_approval": (
                     "TWO_DISTINCT_ROLES_THROUGH_TYPED_OPS_KEYS"
                 ),
-                "fixture_state": "PENDING_PROJECT_SIGNATURE",
+                "fixture_state": "PENDING_PROJECT_SIGNATURE_ONLY",
                 "fixture_key_signature_digest_or_allowlist_activation": (
                     "PROHIBITED"
                 ),
@@ -4233,12 +4995,569 @@ def validate_synthetic_implementation_profile(
                     "final_task_exact_modified_files": [
                         (
                             "docs/evidence/artifacts/synthetic-e2e-v1/"
+                            "real-teardown-observation.json"
+                        ),
+                        (
+                            "docs/evidence/artifacts/synthetic-e2e-v1/"
                             "final-review-request.json"
-                        )
+                        ),
                     ],
                     "source_or_nonlisted_file_change_after_release_candidate": (
                         "PROHIBITED"
                     ),
+                    "task_order": [
+                        "RELEASE_BINDING_AFTER_ACCEPTED_RC",
+                        "FRESH_INDEX_CANDIDATE_REVIEW_AND_INDEX_DONE",
+                        (
+                            "WAIT_FOR_THE_IMMUTABLY_SCHEDULED_EXACT_TEARDOWN_"
+                            "WITHOUT_EXTENDING_OR_BACKDATING_THE_RUN"
+                        ),
+                        (
+                            "FRESH_ISOLATED_POST_TEARDOWN_STATIC_GONE_"
+                            "CONTROLLER_PURGE_AND_ARCHIVE_OBSERVATION"
+                        ),
+                        (
+                            "FINAL_REVIEW_REQUEST_BINDING_THE_EXACT_TEARDOWN_"
+                            "OBSERVATION"
+                        ),
+                        (
+                            "FRESH_PRIVACY_SECURITY_AND_TECHNICAL_VERDICTS_"
+                            "BOUND_TO_EXACT_FINAL_CANDIDATE"
+                        ),
+                        "FINAL_DONE",
+                        "EXTERNAL_CAMPAIGN_COMPLETION_REVIEW",
+                        "CAMPAIGN_STATE_ONLY_DONE",
+                    ],
+                },
+                "real_teardown_observation": {
+                    "filename": (
+                        "docs/evidence/artifacts/synthetic-e2e-v1/"
+                        "real-teardown-observation.json"
+                    ),
+                    "schema_path": (
+                        "packages/contracts/generated/evidence/"
+                        "release-real-teardown-observation-v1.schema.json"
+                    ),
+                    "media_type": (
+                        "application/vnd.bg-open-wallet."
+                        "release-real-teardown-observation.v1+jcs"
+                    ),
+                    "serialization": (
+                        "RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS"
+                    ),
+                    "maximum_bytes": 4194304,
+                    "exact_fields": [
+                        "schema_version",
+                        "profile_id",
+                        "execution_overlay",
+                        "run_id",
+                        "source_commit",
+                        "release_run_context_lock_sha256",
+                        "release_manifest_digest",
+                        "evidence_index_payload_digest",
+                        "evidence_index_dsse_digest",
+                        "release_binding_dsse_digest",
+                        "planned_environment_teardown_at",
+                        "final_trust_projection_jws_sha256",
+                        "static_route_probe_set_sha256",
+                        "dynamic_gone_probe_set_sha256",
+                        "application_identity_purge_receipt_set_sha256",
+                        "release_history_archive_reverification_sha256",
+                        "observed_at",
+                        "outcome",
+                    ],
+                    "schema_version": 1,
+                    "profile_id": "onboarding-synthetic-v1",
+                    "execution_overlay": "SYNTHETIC_E2E_V1",
+                    "runtime_signature_or_post_teardown_trusted_time_proof": (
+                        "PROHIBITED"
+                    ),
+                    "outcome": "PASS",
+                    "teardown_controller_closure_manifest": {
+                        "owner_task": "BGOW-001.36",
+                        "path": (
+                            "integration/presentation/lifecycle/"
+                            "teardown-controller-closure-v1.jcs.json"
+                        ),
+                        "schema_path": (
+                            "packages/contracts/generated/evidence/"
+                            "release-teardown-controller-closure-v1.schema.json"
+                        ),
+                        "exact_fields": [
+                            "schema_version",
+                            "profile_id",
+                            "execution_overlay",
+                            "controller_id",
+                            "executable_files",
+                            "controller_adapters",
+                        ],
+                        "controller_id": (
+                            "BGOW_SYNTHETIC_AUTOMATIC_TEARDOWN_CONTROLLER_V1"
+                        ),
+                        "executable_file_row_exact_fields": [
+                            "path",
+                            "sha256",
+                            "size",
+                            "executable",
+                        ],
+                        "executable_file_path_rule": (
+                            "REPOSITORY_RELATIVE_NORMALIZED_UTF8_PATH_UNDER_"
+                            "INTEGRATION_PRESENTATION_LIFECYCLE_NO_SYMLINK_"
+                            "HARDLINK_DIRECTORY_TRAVERSAL_DUPLICATE_OR_"
+                            "UNLISTED_RUNTIME_FILE"
+                        ),
+                        "executable_file_digest_rule": (
+                            "SHA256_EXACT_REGULAR_FILE_OCTETS_LOWERCASE_HEX"
+                        ),
+                        "executable_file_order": (
+                            "PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE"
+                        ),
+                        "controller_adapter_row_exact_fields": [
+                            "controller_adapter_id",
+                            "supported_surface_kinds",
+                            "operations",
+                            "entrypoint_path",
+                            "entrypoint_sha256",
+                        ],
+                        "operations": [
+                            "DELETE",
+                            "INSPECT_ABSENCE",
+                            "RESTART_PROBE",
+                            "RESTORE_PROBE",
+                        ],
+                        "entrypoint_rule": (
+                            "PATH_AND_SHA256_RESOLVE_EXACTLY_ONE_EXECUTABLE_"
+                            "FILE_ROW_WITH_EXECUTABLE_TRUE"
+                        ),
+                        "controller_adapter_order": (
+                            "CONTROLLER_ADAPTER_ID_UTF8_LEXICOGRAPHIC_"
+                            "ASCENDING_UNIQUE"
+                        ),
+                        "digest_formula": (
+                            "SHA256_EXACT_MANIFEST_JCS_OCTETS_LOWERCASE_HEX"
+                        ),
+                        "closure_rule": (
+                            "EVERY_RUNTIME_EXECUTABLE_FILE_AND_ADAPTER_IS_"
+                            "LISTED_EXACTLY_ONCE_AND_EVERY_LISTED_PATH_DIGEST_"
+                            "SIZE_MODE_ENTRYPOINT_SURFACE_KIND_AND_OPERATION_"
+                            "REVERIFIES_BYTE_FOR_BYTE_IN_THE_ACCEPTED_CANDIDATE"
+                        ),
+                    },
+                    "teardown_inventory": {
+                        "path": (
+                            "infra/platform/release/"
+                            "synthetic-e2e-v1-teardown-inventory.jcs.json"
+                        ),
+                        "schema_path": (
+                            "packages/contracts/generated/evidence/"
+                            "release-teardown-inventory-v1.schema.json"
+                        ),
+                        "exact_fields": [
+                            "schema_version",
+                            "profile_id",
+                            "execution_overlay",
+                            "teardown_controller_artifact_sha256",
+                            "static_routes",
+                            "dynamic_route_cases",
+                            "purge_surfaces",
+                        ],
+                        "teardown_controller_artifact_sha256_rule": (
+                            "EXACT_ACCEPTED_RELEASE_RUN_CONTEXT_VALUE_AND_"
+                            "SHA256_EXACT_CANDIDATE_INTEGRATED_IMMUTABLE_"
+                            "AUTOMATIC_TEARDOWN_CONTROLLER_EXECUTABLE_CLOSURE_"
+                            "LOWERCASE_HEX"
+                        ),
+                        "activation_binding": (
+                            "BGOW_001_44_ONE_WAY_CAS_SEALS_SHA256_EXACT_"
+                            "INVENTORY_JCS_OCTETS_TO_THE_BGOW_001_50_SCHEDULER_"
+                            "BEFORE_CANDIDATE_FREEZE_WITH_THE_SAME_CONTEXT_AND_"
+                            "CONTROLLER_DIGEST_NO_REPLACEMENT_OR_UNSEAL"
+                        ),
+                        "static_route_source_bijection": (
+                            "EXACT_UNION_OF_G1_ACTIVE_HTTP_CONTRACTS_AND_"
+                            "FINAL_DEPLOYED_EDGE_ROUTE_CONFIGURATION_"
+                            "CLASSIFIED_STATIC_AFTER_TEARDOWN_WITH_NO_MISSING_"
+                            "EXTRA_OR_DUPLICATE_AUTHORITY_PATH"
+                        ),
+                        "dynamic_route_source_bijection": (
+                            "EXACT_ONE_SAFE_CONCRETE_CASE_FOR_EVERY_G1_ACTIVE_"
+                            "HTTP_CONTRACT_AND_FINAL_DEPLOYED_EDGE_ROUTE_METHOD_"
+                            "CLASSIFIED_GONE_PLUS_ONE_FIXED_CASE_FOR_EACH_"
+                            "NONALLOWLISTED_KIND_WITH_NO_MISSING_EXTRA_OR_"
+                            "DUPLICATE_ROUTE_METHOD"
+                        ),
+                        "purge_surface_source_bijection": (
+                            "EXACT_UNION_OF_ACTIVE_COMPONENT_DATA_INVENTORY_"
+                            "TEARDOWN_SCOPED_APPLICATION_OR_IDENTITY_ROWS_AND_"
+                            "FINAL_DEPLOYED_COMPOSE_STATE_PERSISTENCE_QUEUE_"
+                            "CACHE_VOLUME_BACKUP_AND_RESTORE_RESOURCES_WITH_NO_"
+                            "MISSING_EXTRA_OR_DUPLICATE_SURFACE"
+                        ),
+                        "purge_surface_row_exact_fields": [
+                            "surface_id",
+                            "component_id",
+                            "surface_kind",
+                            "controller_adapter_id",
+                            "target_delete_seconds",
+                            "hard_delete_seconds",
+                            "restore_probe_required",
+                        ],
+                        "controller_adapter_rule": (
+                            "RESOLVES_EXACTLY_ONE_ACCEPTED_CONTROLLER_CLOSURE_"
+                            "MANIFEST_ROW_SUPPORTING_THE_SURFACE_KIND_AND_EXACT_"
+                            "DELETE_INSPECT_ABSENCE_RESTART_PROBE_RESTORE_PROBE_"
+                            "OPERATION_SET"
+                        ),
+                        "source_commit_rule": (
+                            "FILE_MUST_EXIST_BYTE_IDENTICALLY_IN_THE_EXACT_"
+                            "RELEASE_CANDIDATE_COMMIT_AND_ITS_SHA256_IS_BOUND_"
+                            "BY_EVERY_REAL_PROBE_OR_RECEIPT_OBJECT"
+                        ),
+                    },
+                    "evidence_object_common_contract": {
+                        "storage": (
+                            "EXTERNAL_POST_TEARDOWN_CONTENT_ADDRESSED_EVIDENCE_"
+                            "OUTSIDE_THE_RUN_COMPOSE_PROJECT_AND_OPS_EVIDENCE_"
+                            "RUNTIME"
+                        ),
+                        "uri_template": (
+                            "https://final-evidence.external.bg-open-wallet."
+                            "test/objects/sha256/{lowercase_sha256}"
+                        ),
+                        "delivery_authority_boundary": (
+                            "CALLER_CONTROLLED_EXTERNAL_HANDOFF_PROJECT_WITH_"
+                            "SEPARATE_DNS_TLS_ROOT_AND_STORAGE_NEVER_AN_EXACT_"
+                            "RUN_AUTHORITY_RUN_TRANSPORT_ROUTE_OR_OPS_EVIDENCE_"
+                            "ENDPOINT"
+                        ),
+                        "delivery_transport_trust": (
+                            "UNTRUSTED_BYTE_TRANSPORT_ONLY_CALLER_AND_"
+                            "REVIEWERS_REQUIRE_THE_COMMITTED_OR_TASK_EVIDENCE_"
+                            "SHA256_BEFORE_PARSE"
+                        ),
+                        "uri_digest_rule": (
+                            "PATH_DIGEST_EQUALS_SHA256_EXACT_STORED_RFC8785_"
+                            "JCS_UTF8_OCTETS_BEFORE_PARSE"
+                        ),
+                        "retention": (
+                            "D0_NON_IDENTITY_MINIMUM_180_DAYS_FROM_OBSERVED_AT_"
+                            "NO_EARLY_DELETE_OVERWRITE_OR_RETENTION_EXTENSION_"
+                            "BY_RUN_STATE"
+                        ),
+                    },
+                    "external_handoff_readiness": {
+                        "owner_task": "BGOW-001.50",
+                        "exact_fields": [
+                            "schema_version",
+                            "profile_id",
+                            "execution_overlay",
+                            "run_id",
+                            "authority",
+                            "transport_root_spki_sha256",
+                            "storage_configuration_sha256",
+                            "readiness_object_sha256",
+                            "controller_capability_policy_sha256",
+                            "final_observer_capability_policy_sha256",
+                            "verified_at",
+                            "outcome",
+                        ],
+                        "authority": (
+                            "final-evidence.external.bg-open-wallet.test"
+                        ),
+                        "check": (
+                            "BEFORE_BOOTSTRAP_SIGNATURE_CREATE_IF_ABSENT_ONE_"
+                            "NON_IDENTITY_RUN_BOUND_READINESS_OBJECT_AT_ITS_"
+                            "DIGEST_PATH_READ_BACK_THROUGH_PUBLIC_GET_VERIFY_"
+                            "EXACT_BYTES_HEADERS_SEPARATE_DNS_TLS_ROOT_MINIMUM_"
+                            "180_DAY_IMMUTABILITY_AND_REJECT_OVERWRITE_DELETE_"
+                            "LIST_OR_RETENTION_MUTATION"
+                        ),
+                        "capability_readiness": (
+                            "PREPROVISION_ONE_CONTROLLER_ONLY_PURGE_ROOT_"
+                            "CAPABILITY_TO_THE_EXTERNAL_SCHEDULER_AND_VERIFY_"
+                            "CALLER_CAN_LATER_ISSUE_ONE_FINAL_OBSERVER_THREE_"
+                            "TYPE_CAPABILITY_WITHOUT_PERSISTING_EITHER_SECRET_"
+                            "IN_REPOSITORY_COMPOSE_MANAGER_RUNTIME_OPS_KEYS_OR_"
+                            "RUN_HISTORY"
+                        ),
+                        "verified_at_rule": (
+                            "RFC3339_UTC_SECONDS_Z_BEFORE_BOOTSTRAP_SIGNATURE_"
+                            "AND_EVERY_KEYHOLDER_PROOF_EXPIRES_AT"
+                        ),
+                        "outcome": "PASS",
+                    },
+                    "automatic_teardown_receipt_export": {
+                        "owner_task": "BGOW-001.50",
+                        "producer": (
+                            "BGOW_001_50_AUTOMATIC_TEARDOWN_CONTROLLER"
+                        ),
+                        "controller_binding": (
+                            "EXACT_TEARDOWN_INVENTORY_TEARDOWN_CONTROLLER_"
+                            "ARTIFACT_SHA256_AND_ACCEPTED_RELEASE_CANDIDATE_"
+                            "SOURCE_COMMIT"
+                        ),
+                        "access_window": (
+                            "EXACT_PLANNED_TEARDOWN_THROUGH_PLANNED_TEARDOWN_"
+                            "PLUS_24_HOURS_WITH_EARLY_DESTRUCTION_AFTER_"
+                            "COMPLETE_EXPORT"
+                        ),
+                        "access_scope": (
+                            "ONE_SHOT_PURPOSE_BOUND_DELETE_INSPECT_ABSENCE_AND_"
+                            "DISPOSABLE_RESTART_RESTORE_NONRESURRECTION_"
+                            "CONTROLLER_ADAPTERS_FOR_THE_EXACT_SEALED_PURGE_"
+                            "INVENTORY_ONLY"
+                        ),
+                        "unsealed_fail_safe_access": (
+                            "DISTINCT_ONE_SHOT_NON_READABLE_EXACT_RUN_COMPOSE_"
+                            "PROJECT_NAMESPACE_STOP_AND_DELETE_PRIMITIVE_"
+                            "PREBOUND_AT_ACTIVATION_TO_CONTAINERS_NETWORKS_NON_"
+                            "STATIC_VOLUMES_AND_TRANSIENT_SECRETS_WITHOUT_LIST_"
+                            "INSPECT_COPY_EXEC_OR_ACCESS_OUTSIDE_THAT_PROJECT"
+                        ),
+                        "export_order": [
+                            (
+                                "AT_CUTOVER_FREEZE_DYNAMIC_ROUTING_AND_START_"
+                                "THE_PRECOMMITTED_CONTROLLER_CLOSURE"
+                            ),
+                            (
+                                "DELETE_EVERY_INVENTORY_SURFACE_AND_CAPTURE_"
+                                "NON_IDENTITY_ABSENCE_RECEIPT"
+                            ),
+                            (
+                                "RUN_EVERY_REQUIRED_RESTART_AND_RESTORE_"
+                                "NONRESURRECTION_ADAPTER"
+                            ),
+                            (
+                                "DESTROY_EVERY_INTERNAL_DELETE_INSPECT_AND_"
+                                "RESTORE_CAPABILITY_AND_RECORD_ONE_SHOT_"
+                                "INTERNAL_ACCESS_DESTROYED_AT"
+                            ),
+                            (
+                                "WRITE_THE_COMPLETE_PURGE_RECEIPT_SET_BY_"
+                                "DIGEST_THROUGH_ONE_SEPARATE_WRITE_ONCE_"
+                                "EXTERNAL_HANDOFF_CAPABILITY"
+                            ),
+                            (
+                                "DESTROY_THE_EXTERNAL_UPLOAD_CAPABILITY_AND_"
+                                "RECORD_ITS_RECEIPT_IN_TASK_EVIDENCE"
+                            ),
+                        ],
+                        "verifier_boundary": (
+                            "BGOW_001_47_HAS_NO_INTERNAL_OR_CONTROLLER_ACCESS_"
+                            "AND_OFFLINE_VERIFIES_THE_EXPORTED_OBJECT_CONTROLLER_"
+                            "BINDING_COMPLETE_INVENTORY_RECEIPTS_DEADLINES_"
+                            "NONRESURRECTION_AND_DESTROYED_ACCESS"
+                        ),
+                    },
+                    "final_observer_receipt_export": {
+                        "owner_task": "BGOW-001.47",
+                        "producer": "FRESH_ISOLATED_FINAL_OBSERVER",
+                        "access_window": (
+                            "NOT_BEFORE_PLANNED_TEARDOWN_AND_STRICTLY_BEFORE_"
+                            "PLANNED_TEARDOWN_PLUS_24_HOURS_WITH_EARLY_"
+                            "DESTRUCTION_AFTER_THREE_DURABLE_EXPORTS"
+                        ),
+                        "capability_binding": (
+                            "EXACT_RUN_ID_STATIC_ROUTE_PROBE_SET_DYNAMIC_GONE_"
+                            "PROBE_SET_AND_RELEASE_HISTORY_ARCHIVE_"
+                            "REVERIFICATION_MEDIA_TYPES_AND_MAXIMUM_BYTES"
+                        ),
+                        "access_scope": (
+                            "CREATE_IF_ABSENT_ONLY_AT_THE_SHA256_EXACT_BODY_"
+                            "PATH_FOR_EXACTLY_ONE_OBJECT_OF_EACH_BOUND_MEDIA_"
+                            "TYPE_NO_OVERWRITE_DELETE_LIST_RETENTION_OR_"
+                            "METADATA_MUTATION"
+                        ),
+                        "forbidden_access": (
+                            "RUN_PRIVATE_KEY_WORKLOAD_MTLS_DYNAMIC_UPSTREAM_"
+                            "CONTROL_PLANE_APPLICATION_IDENTITY_STORE_"
+                            "CONTROLLER_INTERNAL_ADAPTER_OR_OPS_EVIDENCE"
+                        ),
+                        "export_order": [
+                            (
+                                "GENERATE_AND_VERIFY_THE_STATIC_AND_GONE_ROOT_"
+                                "OBJECTS_FROM_FRESH_PUBLIC_EDGE_PROBES_AND_THE_"
+                                "ARCHIVE_ROOT_OBJECT_FROM_FULLY_OFFLINE_REPLAY"
+                            ),
+                            (
+                                "CANONICALIZE_DIGEST_AND_CREATE_IF_ABSENT_EACH_"
+                                "EXACT_OBJECT_AT_ITS_DIGEST_PATH"
+                            ),
+                            (
+                                "READ_BACK_EVERY_OBJECT_THROUGH_THE_UNTRUSTED_"
+                                "PUBLIC_GET_PATH_AND_REVERIFY_DIGEST_AND_SCHEMA"
+                            ),
+                            (
+                                "DESTROY_THE_WRITE_ONCE_CAPABILITY_AND_RECORD_"
+                                "ITS_RECEIPT_IN_TASK_EVIDENCE"
+                            ),
+                        ],
+                    },
+                    "evidence_objects": {
+                        "static_route_probe_set": {
+                            "schema_path": (
+                                "packages/contracts/generated/evidence/"
+                                "release-static-route-probe-set-v1.schema.json"
+                            ),
+                            "cardinality_and_order": (
+                                "EXACTLY_TWO_ROWS_GET_THEN_HEAD_FOR_EVERY_"
+                                "STATIC_INVENTORY_ROW_ORDERED_BY_ROUTE_ID_"
+                                "AUTHORITY_PATH_THEN_METHOD_UTF8_"
+                                "LEXICOGRAPHIC_ASCENDING_UNIQUE"
+                            ),
+                            "access_boundary": (
+                                "FRESH_PUBLIC_CLIENT_WITH_THE_CALLER_PINNED_"
+                                "BOOTSTRAP_TRANSPORT_ROOT_AND_FROZEN_RUN_DNS_"
+                                "TLS_STATIC_EDGE_ONLY_NO_RUN_PRIVATE_KEY_"
+                                "WORKLOAD_MTLS_DYNAMIC_UPSTREAM_OR_CONTROL_"
+                                "PLANE_ACCESS"
+                            ),
+                        },
+                        "dynamic_gone_probe_set": {
+                            "schema_path": (
+                                "packages/contracts/generated/evidence/"
+                                "release-dynamic-gone-probe-set-v1.schema.json"
+                            ),
+                            "fixed_gone_status": 410,
+                            "exact_fields": [
+                                "schema_version",
+                                "profile_id",
+                                "execution_overlay",
+                                "run_id",
+                                "source_commit",
+                                "planned_environment_teardown_at",
+                                "teardown_inventory_sha256",
+                                (
+                                    "application_identity_purge_receipt_set_"
+                                    "sha256"
+                                ),
+                                "observed_at",
+                                "rows",
+                                "outcome",
+                            ],
+                            "cardinality_and_order": (
+                                "EXACTLY_ONE_ROW_FOR_EVERY_DYNAMIC_ROUTE_CASE_"
+                                "INVENTORY_ROW_IN_THE_SAME_ORDER_WITH_NO_OTHER_"
+                                "ROW"
+                            ),
+                            "purge_binding_rule": (
+                                "APPLICATION_IDENTITY_PURGE_RECEIPT_SET_SHA256_"
+                                "EQUALS_THE_EXACT_OFFLINE_VERIFIED_COMPLETE_"
+                                "BGOW_001_50_CONTROLLER_EXPORT_BOUND_BY_THE_"
+                                "PARENT_OBSERVATION"
+                            ),
+                            "no_mutation_rule": (
+                                "FROZEN_STATIC_EDGE_CONFIGURATION_TERMINATES_"
+                                "EVERY_CASE_WITHOUT_DYNAMIC_UPSTREAM_AND_THE_"
+                                "MATCHING_COMPLETE_PURGE_RECEIPT_SET_PROVES_NO_"
+                                "APPLICATION_OR_IDENTITY_SURFACE_REMAINS"
+                            ),
+                        },
+                        "application_identity_purge_receipt_set": {
+                            "schema_path": (
+                                "packages/contracts/generated/evidence/release-"
+                                "application-identity-purge-receipt-set-v1."
+                                "schema.json"
+                            ),
+                            "cardinality_and_order": (
+                                "EXACTLY_ONE_ROW_FOR_EVERY_PURGE_INVENTORY_"
+                                "SURFACE_ROW_IN_THE_SAME_ORDER_WITH_NO_OTHER_ROW"
+                            ),
+                            "exact_fields": [
+                                "schema_version",
+                                "profile_id",
+                                "execution_overlay",
+                                "run_id",
+                                "source_commit",
+                                "producer",
+                                "teardown_controller_artifact_sha256",
+                                "planned_environment_teardown_at",
+                                "teardown_inventory_sha256",
+                                "observed_at",
+                                "rows",
+                                "one_shot_internal_access_destroyed_at",
+                                "outcome",
+                            ],
+                            "row_exact_fields": [
+                                "surface_id",
+                                "component_id",
+                                "surface_kind",
+                                "target_delete_by",
+                                "hard_delete_by",
+                                "completed_at",
+                                "absent_verified_at",
+                                "absence_receipt",
+                                "restart_restore_probe",
+                                "outcome",
+                            ],
+                            "producer": (
+                                "BGOW_001_50_AUTOMATIC_TEARDOWN_CONTROLLER"
+                            ),
+                            "embedded_receipt_serialization": (
+                                "EACH_NESTED_OBJECT_IS_EXACT_RFC8785_JCS_DATA_"
+                                "INSIDE_THE_PARENT_OBJECT_WITH_NO_EXTERNAL_OR_"
+                                "UNRESOLVED_RECEIPT_DIGEST"
+                            ),
+                            "absence_receipt_exact_fields": [
+                                "controller_adapter_id",
+                                "adapter_artifact_sha256",
+                                "surface_descriptor_sha256",
+                                "probe_kind",
+                                "resource_present",
+                                "application_or_identity_value_observed",
+                                "checked_at",
+                                "outcome",
+                            ],
+                            "absence_receipt_rule": (
+                                "CONTROLLER_ADAPTER_ID_EQUALS_THE_INVENTORY_ROW_"
+                                "ADAPTER_ADAPTER_ARTIFACT_SHA256_BINDS_THE_"
+                                "EXACT_CANDIDATE_CONTROLLER_ADAPTER_ENTRYPOINT_"
+                                "SURFACE_DESCRIPTOR_SHA256_BINDS_THE_EXACT_"
+                                "INVENTORY_ROW_PROBE_KIND_MATCHES_SURFACE_KIND_"
+                                "RESOURCE_PRESENT_AND_APPLICATION_OR_IDENTITY_"
+                                "VALUE_OBSERVED_ARE_FALSE_CHECKED_AT_EQUALS_"
+                                "ABSENT_VERIFIED_AT_AND_OUTCOME_IS_PASS"
+                            ),
+                            "restart_restore_probe_exact_fields": [
+                                "controller_adapter_id",
+                                "adapter_artifact_sha256",
+                                "surface_descriptor_sha256",
+                                "restart_probe_executed",
+                                "restore_probe_executed",
+                                "resurrection_detected",
+                                "checked_at",
+                                "outcome",
+                            ],
+                            "restart_restore_probe_rule": (
+                                "CONTROLLER_ADAPTER_ID_SURFACE_DESCRIPTOR_AND_"
+                                "ADAPTER_ARTIFACT_EQUAL_THE_MATCHING_ABSENCE_"
+                                "RECEIPT_RESTART_PROBE_EXECUTED_AND_RESTORE_"
+                                "PROBE_EXECUTED_ARE_TRUE_RESURRECTION_DETECTED_"
+                                "IS_FALSE_CHECKED_AT_IS_NOT_BEFORE_ABSENT_"
+                                "VERIFIED_AT_AND_NOT_AFTER_HARD_DELETE_BY_AND_"
+                                "OUTCOME_IS_PASS"
+                            ),
+                            "one_shot_internal_access_destroyed_at_rule": (
+                                "RFC3339_UTC_SECONDS_Z_NOT_BEFORE_EVERY_ROW_"
+                                "ABSENT_VERIFIED_AT_STRICTLY_BEFORE_OR_EQUAL_"
+                                "PLANNED_TEARDOWN_PLUS_24_HOURS_AFTER_WHICH_"
+                                "EVERY_INTERNAL_DELETE_INSPECT_AND_RESTORE_"
+                                "CAPABILITY_REJECTS"
+                            ),
+                        },
+                        "release_history_archive_reverification": {
+                            "schema_path": (
+                                "packages/contracts/generated/evidence/release-"
+                                "history-archive-reverification-v1.schema.json"
+                            ),
+                            "access_boundary": (
+                                "FRESH_FULLY_OFFLINE_VERIFIER_WITH_ONLY_THE_"
+                                "CALLER_HELD_EXTERNAL_ANCHOR_AND_BYTE_"
+                                "PRESERVING_ARCHIVE_COPY_NO_RUN_DNS_TLS_EDGE_"
+                                "PRIVATE_KEY_OR_CONTROL_PLANE_ACCESS"
+                            ),
+                        },
+                    },
                 },
                 "final_review_request": {
                     "filename": (
@@ -4250,6 +5569,22 @@ def validate_synthetic_implementation_profile(
                         "v1+jcs"
                     ),
                     "serialization": "RFC8785_JCS_UTF8_NO_BOM",
+                    "exact_fields": [
+                        "schema_version",
+                        "domain",
+                        "profile_id",
+                        "execution_overlay",
+                        "run_id",
+                        "source_commit",
+                        "release_manifest_digest",
+                        "evidence_index_payload_digest",
+                        "evidence_index_dsse_digest",
+                        "release_binding_dsse_digest",
+                        "real_teardown_observation_digest",
+                        "final_reviewer_trust_set_sha256",
+                        "requested_at",
+                        "review_scopes",
+                    ],
                     "schema_version": 1,
                     "domain": "BGOW_FINAL_REVIEW_REQUEST_V1",
                     "profile_id": "onboarding-synthetic-v1",
@@ -4262,15 +5597,37 @@ def validate_synthetic_implementation_profile(
                         "EXACT_RELEASE_MANIFEST_SOURCE_COMMIT"
                     ),
                     "source_commit_encoding": "LOWERCASE_HEX_40_GIT_SHA1",
+                    "real_teardown_observation_digest_formula": (
+                        "SHA256_EXACT_STORED_REAL_TEARDOWN_OBSERVATION_JCS_"
+                        "OCTETS_LOWERCASE_HEX"
+                    ),
+                    "final_reviewer_trust_set_sha256_formula": (
+                        "SHA256_EXACT_ACCEPTED_FINAL_REVIEWER_TRUST_SET_JCS_"
+                        "OCTETS_EQUAL_TO_RELEASE_CONTEXT_AND_CALLER_HELD_OUT_"
+                        "OF_BAND_PIN_LOWERCASE_HEX"
+                    ),
                     "review_scopes": ["PRIVACY", "SECURITY", "TECHNICAL"],
                     "candidate_commit_or_verdict_field": "PROHIBITED",
                     "external_verdict_contract": {
-                        "envelope": "SYNTHETIC_EVIDENCE_RESULT_DSSE",
+                        "envelope": "FINAL_REVIEW_VERDICT_DSSE_V1",
+                        "payload_type": (
+                            "application/vnd.bg-open-wallet."
+                            "final-review-verdict.v1+jcs"
+                        ),
                         "storage": (
                             "EXTERNAL_POST_FINAL_CANDIDATE_IMMUTABLE_EVIDENCE"
                         ),
                         "cardinality": (
                             "EXACTLY_ONE_CURRENT_VERDICT_PER_REQUESTED_SCOPE"
+                        ),
+                        "signature_cardinality": "EXACTLY_ONE",
+                        "signature_algorithm": "Ed25519",
+                        "runtime_or_run_key_use": (
+                            "PROHIBITED_EVIDENCE_DSSE_SIGNER_AUDIT_SIGNER_"
+                            "RELEASE_SIGNERS_AND_EVERY_OPS_KEYS_KEY_REJECT"
+                        ),
+                        "producer_identity_cardinality": (
+                            "THREE_DISTINCT_REVIEWER_IDS_KEY_IDS_AND_SPKIS"
                         ),
                         "done_prerequisite": (
                             "ALL_THREE_CURRENT_VERDICTS_PASS"
@@ -4288,6 +5645,24 @@ def validate_synthetic_implementation_profile(
                     "key_id": "evidence-dsse-signer",
                     "content_address_formula": (
                         "SHA256_CANONICAL_DSSE_PAYLOAD_LOWERCASE_HEX"
+                    ),
+                },
+                "final_review_verdict": {
+                    "artifact_id": "EVIDENCE_FINAL_REVIEW_VERDICT_DSSE",
+                    "schema_path": (
+                        "packages/contracts/generated/evidence/"
+                        "final-review-verdict-v1.schema.json"
+                    ),
+                    "payload_type": (
+                        "application/vnd.bg-open-wallet."
+                        "final-review-verdict.v1+jcs"
+                    ),
+                    "signature_cardinality": "EXACTLY_ONE",
+                    "signature_algorithm": "Ed25519",
+                    "private_key_custody": (
+                        "THREE_EXTERNAL_SCOPE_SPECIFIC_REVIEWER_KEYS_NEVER_"
+                        "ENTER_REPOSITORY_COMPOSE_MANAGER_RUNTIME_OPS_KEYS_OR_"
+                        "RUN_KEY_HISTORY"
                     ),
                 },
                 "operational_audit_batch": {
@@ -4642,6 +6017,11 @@ def validate_synthetic_implementation_profile(
             != "SHA256_ASCII_PREVIOUS_COMPACT_JWS_OR_64_ZEROES"
             or manifest_artifact.get("artifact_set_digest_formula")
             != "SHA256_EXACT_RFC8785_RELEASE_ARTIFACT_SET_FILE_OCTETS_LOWERCASE_HEX"
+            or manifest_artifact.get("implementation_lock_index_digest_formula")
+            != (
+                "SHA256_EXACT_STORED_RFC8785_RELEASE_LOCK_INDEX_OCTETS_"
+                "LOWERCASE_HEX"
+            )
             or manifest_artifact.get("blocked_versions_order")
             != "SEMVER_NUMERIC_MAJOR_MINOR_PATCH_ASCENDING_UNIQUE"
             or manifest_artifact.get("compatible_rollback_versions_order")
@@ -4810,7 +6190,9 @@ def validate_synthetic_implementation_profile(
             "channel": "QUALIFIED_MACOS_RUNNER",
             "media_type": "application/octet-stream",
             "signature_scheme": "APPLE_DEVELOPMENT_OR_AD_HOC",
-            "signature_identity_source": "SHA256_EXACT_APPLE_SIGNING_CERTIFICATE_DER",
+            "signature_identity_source": (
+                "BGOW_001_49_QUALIFICATION_LOCK_CERTIFICATE_DER_SHA256"
+            ),
         } and artifact_templates.get("ios-wallet-simulator-app-tar") == {
             "artifact_id": "ios-wallet-simulator-app-tar",
             "artifact_family_id": "ios-wallet",
@@ -4857,12 +6239,106 @@ def validate_synthetic_implementation_profile(
             or artifact_set["provenance_profile"].get("subject_cardinality") != 1
             or artifact_set["provenance_profile"].get("subject_digest")
             != "EXACTLY_SHA256_EQUAL_ARTIFACT_DIGEST"
+            or artifact_set["provenance_profile"].get(
+                "resolved_dependencies_cardinality"
+            )
+            != 2
+            or artifact_set["provenance_profile"].get(
+                "resolved_dependency_order"
+            )
+            != ["SOURCE_COMMIT", "IMPLEMENTATION_LOCK_INDEX"]
+            or artifact_set["provenance_profile"].get(
+                "resolved_dependency_resource_descriptor_exact_fields"
+            )
+            != ["uri", "digest"]
+            or artifact_set["provenance_profile"].get(
+                "resolved_dependency_source_commit_uri"
+            )
+            != (
+                "git+https://github.com/todorkolev/bg-open-wallet.git@"
+                "{lowercase_source_commit}"
+            )
+            or artifact_set["provenance_profile"].get(
+                "resolved_dependency_source_commit_digest_exact_fields"
+            )
+            != ["gitCommit"]
+            or artifact_set["provenance_profile"].get(
+                "resolved_dependency_lock_index_uri"
+            )
+            != (
+                "https://updates.bg-open-wallet.test/objects/sha256/"
+                "{lowercase_implementation_lock_index_digest}"
+            )
+            or artifact_set["provenance_profile"].get(
+                "resolved_dependency_lock_index_digest_exact_fields"
+            )
+            != ["sha256"]
+            or artifact_set["provenance_profile"].get(
+                "resolved_dependency_name_content_download_location_media_type_or_annotations"
+            )
+            != "PROHIBITED"
             or artifact_set["provenance_profile"].get("signature_logical_key_id")
             != "release-provenance-signer"
         ):
             errors.append(
                 f"{location}: one exact 21-row/20-family release artifact set "
                 "must be digest-bound by the signed release manifest"
+            )
+        ios_byte_contracts = (
+            artifact_set.get("ios_artifact_byte_contracts")
+            if isinstance(artifact_set, dict)
+            else None
+        )
+        ios_physical_contract = (
+            ios_byte_contracts.get("physical")
+            if isinstance(ios_byte_contracts, dict)
+            else None
+        )
+        signature_evidence = (
+            artifact_set.get("signature_evidence_profile")
+            if isinstance(artifact_set, dict)
+            else None
+        )
+        native_signature_evidence = (
+            signature_evidence.get("android_or_apple_native")
+            if isinstance(signature_evidence, dict)
+            else None
+        )
+        apple_binding = (
+            native_signature_evidence.get("signer_binding_by_scheme")
+            if isinstance(native_signature_evidence, dict)
+            else None
+        )
+        if (
+            not isinstance(ios_physical_contract, dict)
+            or ios_physical_contract.get("post_digest_verification_order")
+            != [
+                "VERIFY_ZIP_STRUCTURE_AND_SAFE_PATHS_WITHOUT_EXTRACTION",
+                "EXTRACT_IN_NEW_EMPTY_DIRECTORY_WITH_NO_LINK_FOLLOWING",
+                "VERIFY_EXACT_BUNDLE_ID_VERSION_BUILD_AND_EXECUTABLE_FROM_SIGNED_RELEASE_MANIFEST",
+                "VERIFY_APPLE_CERTIFICATE_CHAIN_VALIDITY_CODE_SIGNING_EKU_AND_CERTIFICATE_DER_SHA256_EQUAL_BGOW_001_49_QUALIFICATION_LOCK",
+                "VERIFY_TEAM_ID_PROVISIONING_PROFILE_DEVICE_SCOPE_AND_FINAL_ENTITLEMENTS_EQUAL_BGOW_001_49_QUALIFICATION_LOCK",
+                "VERIFY_CODESIGN_STRICT_FOR_APP_AND_EVERY_NESTED_CODE_OBJECT",
+                "INSTALL_EXACT_VERIFIED_IPA_ON_QUALIFIED_RUNNER_DEVICE",
+            ]
+            or not isinstance(native_signature_evidence, dict)
+            or native_signature_evidence.get("verifier_tool_id")
+            != "EXACT_ACCEPTED_SLICE_OWNED_QUALIFICATION_LOCK_TOOL_ID"
+            or native_signature_evidence.get("verifier_tool_digest")
+            != (
+                "SHA256_EXACT_ACCEPTED_SLICE_OWNED_LOCKED_VERIFIER_"
+                "EXECUTABLE_OR_CONTAINER_OCTETS_LOWERCASE_HEX"
+            )
+            or not isinstance(apple_binding, dict)
+            or apple_binding.get("APPLE_DEVELOPMENT_OR_AD_HOC")
+            != (
+                "ARTIFACT_ROW_SIGNATURE_IDENTITY_MUST_EQUAL_EVIDENCE_"
+                "CERTIFICATE_DER_SHA256_AND_BGOW_001_49_QUALIFICATION_LOCK"
+            )
+        ):
+            errors.append(
+                f"{location}: native qualification tools and Apple physical "
+                "signing evidence must bind accepted BGOW-001.48/.49 locks"
             )
         embedded_resource_contract = (
             local_manifest.get("embedded_resource_contract")
@@ -4958,6 +6434,52 @@ def validate_synthetic_implementation_profile(
             errors.append(
                 f"{location}: evidence DSSE payload schema, subject digest input "
                 "and content address must remain exact"
+            )
+
+        final_verdict_payload = (
+            dsse_payloads.get("final_review_verdict")
+            if isinstance(dsse_payloads, dict)
+            else None
+        )
+        expected_final_verdict_fields = [
+            "schema_version",
+            "domain",
+            "profile_id",
+            "execution_overlay",
+            "run_id",
+            "review_scope",
+            "reviewer_id",
+            "final_review_request_sha256",
+            "final_candidate_commit",
+            "created_at",
+            "outcome",
+            "supersedes_digest",
+            "retention_until",
+            "privacy_classification",
+        ]
+        if (
+            not isinstance(final_verdict_payload, dict)
+            or final_verdict_payload.get("artifact_id")
+            != "EVIDENCE_FINAL_REVIEW_VERDICT_DSSE"
+            or final_verdict_payload.get("schema_path")
+            != (
+                "packages/contracts/generated/evidence/"
+                "final-review-verdict-v1.schema.json"
+            )
+            or final_verdict_payload.get("payload_fields")
+            != expected_final_verdict_fields
+            or final_verdict_payload.get("signature_cardinality")
+            != "EXACTLY_ONE"
+            or final_verdict_payload.get("signature_algorithm") != "Ed25519"
+            or final_verdict_payload.get("private_key_custody")
+            != (
+                "THREE_EXTERNAL_SCOPE_SPECIFIC_REVIEWER_KEYS_NEVER_ENTER_"
+                "REPOSITORY_COMPOSE_MANAGER_RUNTIME_OPS_KEYS_OR_RUN_KEY_HISTORY"
+            )
+        ):
+            errors.append(
+                f"{location}: final review verdict DSSE must use the exact "
+                "caller-pinned out-of-run three-key contract"
             )
 
         evidence_index = project_wire_formats.get("implementation_evidence_index")
@@ -5111,6 +6633,31 @@ def validate_synthetic_implementation_profile(
             if isinstance(evidence_index, dict)
             else None
         )
+        real_teardown_observation = (
+            evidence_index.get("real_teardown_observation")
+            if isinstance(evidence_index, dict)
+            else None
+        )
+        expected_real_teardown_observation_fields = [
+            "schema_version",
+            "profile_id",
+            "execution_overlay",
+            "run_id",
+            "source_commit",
+            "release_run_context_lock_sha256",
+            "release_manifest_digest",
+            "evidence_index_payload_digest",
+            "evidence_index_dsse_digest",
+            "release_binding_dsse_digest",
+            "planned_environment_teardown_at",
+            "final_trust_projection_jws_sha256",
+            "static_route_probe_set_sha256",
+            "dynamic_gone_probe_set_sha256",
+            "application_identity_purge_receipt_set_sha256",
+            "release_history_archive_reverification_sha256",
+            "observed_at",
+            "outcome",
+        ]
         expected_final_fields = [
             "schema_version",
             "domain",
@@ -5122,13 +6669,25 @@ def validate_synthetic_implementation_profile(
             "evidence_index_payload_digest",
             "evidence_index_dsse_digest",
             "release_binding_dsse_digest",
+            "real_teardown_observation_digest",
+            "final_reviewer_trust_set_sha256",
             "requested_at",
             "review_scopes",
         ]
         expected_post_rc_order = [
             "RELEASE_BINDING_AFTER_ACCEPTED_RC",
             "FRESH_INDEX_CANDIDATE_REVIEW_AND_INDEX_DONE",
-            "FINAL_REVIEW_REQUEST",
+            (
+                "WAIT_FOR_THE_IMMUTABLY_SCHEDULED_EXACT_TEARDOWN_WITHOUT_"
+                "EXTENDING_OR_BACKDATING_THE_RUN"
+            ),
+            (
+                "FRESH_ISOLATED_POST_TEARDOWN_STATIC_GONE_CONTROLLER_PURGE_"
+                "AND_ARCHIVE_OBSERVATION"
+            ),
+            (
+                "FINAL_REVIEW_REQUEST_BINDING_THE_EXACT_TEARDOWN_OBSERVATION"
+            ),
             (
                 "FRESH_PRIVACY_SECURITY_AND_TECHNICAL_VERDICTS_BOUND_TO_"
                 "EXACT_FINAL_CANDIDATE"
@@ -5142,24 +6701,147 @@ def validate_synthetic_implementation_profile(
             if isinstance(final_request, dict)
             else None
         )
+        teardown_inventory = (
+            real_teardown_observation.get("teardown_inventory")
+            if isinstance(real_teardown_observation, dict)
+            else None
+        )
+        teardown_common = (
+            real_teardown_observation.get("evidence_object_common_contract")
+            if isinstance(real_teardown_observation, dict)
+            else None
+        )
+        teardown_objects = (
+            real_teardown_observation.get("evidence_objects")
+            if isinstance(real_teardown_observation, dict)
+            else None
+        )
+        teardown_controller_closure = (
+            real_teardown_observation.get(
+                "teardown_controller_closure_manifest"
+            )
+            if isinstance(real_teardown_observation, dict)
+            else None
+        )
+        external_handoff_readiness = (
+            real_teardown_observation.get("external_handoff_readiness")
+            if isinstance(real_teardown_observation, dict)
+            else None
+        )
+        automatic_teardown_export = (
+            real_teardown_observation.get(
+                "automatic_teardown_receipt_export"
+            )
+            if isinstance(real_teardown_observation, dict)
+            else None
+        )
+        final_observer_export = (
+            real_teardown_observation.get("final_observer_receipt_export")
+            if isinstance(real_teardown_observation, dict)
+            else None
+        )
+        static_route_probe_set = (
+            teardown_objects.get("static_route_probe_set")
+            if isinstance(teardown_objects, dict)
+            else None
+        )
+        dynamic_gone_probe_set = (
+            teardown_objects.get("dynamic_gone_probe_set")
+            if isinstance(teardown_objects, dict)
+            else None
+        )
+        purge_receipt_set = (
+            teardown_objects.get("application_identity_purge_receipt_set")
+            if isinstance(teardown_objects, dict)
+            else None
+        )
+        archive_reverification = (
+            teardown_objects.get("release_history_archive_reverification")
+            if isinstance(teardown_objects, dict)
+            else None
+        )
+        expected_dynamic_gone_fields = [
+            "schema_version",
+            "profile_id",
+            "execution_overlay",
+            "run_id",
+            "source_commit",
+            "planned_environment_teardown_at",
+            "teardown_inventory_sha256",
+            "application_identity_purge_receipt_set_sha256",
+            "observed_at",
+            "rows",
+            "outcome",
+        ]
+        expected_purge_receipt_fields = [
+            "schema_version",
+            "profile_id",
+            "execution_overlay",
+            "run_id",
+            "source_commit",
+            "producer",
+            "teardown_controller_artifact_sha256",
+            "planned_environment_teardown_at",
+            "teardown_inventory_sha256",
+            "observed_at",
+            "rows",
+            "one_shot_internal_access_destroyed_at",
+            "outcome",
+        ]
+        expected_purge_row_fields = [
+            "surface_id",
+            "component_id",
+            "surface_kind",
+            "target_delete_by",
+            "hard_delete_by",
+            "completed_at",
+            "absent_verified_at",
+            "absence_receipt",
+            "restart_restore_probe",
+            "outcome",
+        ]
+        expected_absence_receipt_fields = [
+            "controller_adapter_id",
+            "adapter_artifact_sha256",
+            "surface_descriptor_sha256",
+            "probe_kind",
+            "resource_present",
+            "application_or_identity_value_observed",
+            "checked_at",
+            "outcome",
+        ]
+        expected_restart_restore_probe_fields = [
+            "controller_adapter_id",
+            "adapter_artifact_sha256",
+            "surface_descriptor_sha256",
+            "restart_probe_executed",
+            "restore_probe_executed",
+            "resurrection_detected",
+            "checked_at",
+            "outcome",
+        ]
         expected_verdict_payload_constraints = {
             "schema_version": "INTEGER_1",
+            "domain": "BGOW_FINAL_REVIEW_VERDICT_V1",
             "profile_id": "EXACT_REQUEST_PROFILE_ID",
-            "evidence_id": (
-                "ASCII_final_review_HYPHEN_LOWERCASE_SCOPE_HYPHEN_BASE64URL_"
-                "NO_PADDING_EXACTLY_16_OS_CSPRNG_OCTETS"
-            ),
+            "execution_overlay": "EXACT_REQUEST_EXECUTION_OVERLAY",
             "run_id": "EXACT_REQUEST_RUN_ID",
-            "created_at": "RFC3339_UTC_SECONDS_Z_NOT_BEFORE_REQUESTED_AT",
-            "producer": "EXACT_SCOPE_SPECIFIC_INDEPENDENT_REVIEWER_ID",
-            "evidence_type": "EXACT_EVIDENCE_TYPE_BY_SCOPE",
-            "subject_media_type": "EXACT_FINAL_REVIEW_REQUEST_MEDIA_TYPE",
-            "subject_digest_input": "LITERAL_EXACT_RAW_SUBJECT_OCTETS",
-            "subject_digest": (
+            "review_scope": (
+                "EXACT_ONE_REQUESTED_SCOPE_AND_MATCHING_TRUST_SET_ROW"
+            ),
+            "reviewer_id": "EXACT_MATCHING_TRUST_SET_ROW_REVIEWER_ID",
+            "final_review_request_sha256": (
                 "SHA256_EXACT_FINAL_REVIEW_REQUEST_FILE_OCTETS_LOWERCASE_HEX"
             ),
+            "final_candidate_commit": (
+                "EXACT_FINAL_CANDIDATE_COMMIT_CONTAINING_REQUEST"
+            ),
+            "created_at": (
+                "RFC3339_UTC_SECONDS_Z_NOT_BEFORE_REQUESTED_AT_AND_INSIDE_"
+                "MATCHING_TRUST_SET_ROW_INCLUSIVE_VALID_FROM_EXCLUSIVE_VALID_"
+                "UNTIL_INTERVAL"
+            ),
             "outcome": "PASS_OR_FAIL",
-            "source_commit": "EXACT_FINAL_CANDIDATE_COMMIT_CONTAINING_REQUEST",
             "supersedes_digest": (
                 "SIXTY_FOUR_ASCII_ZEROES_OR_EXACT_PRIOR_SAME_REQUEST_SCOPE_"
                 "DSSE_DIGEST"
@@ -5176,6 +6858,236 @@ def validate_synthetic_implementation_profile(
                 "source_or_nonlisted_file_change_after_release_candidate"
             )
             != "PROHIBITED"
+            or not isinstance(real_teardown_observation, dict)
+            or real_teardown_observation.get("exact_fields")
+            != expected_real_teardown_observation_fields
+            or real_teardown_observation.get("schema_version") != 1
+            or real_teardown_observation.get("profile_id")
+            != "onboarding-synthetic-v1"
+            or real_teardown_observation.get("execution_overlay")
+            != "SYNTHETIC_E2E_V1"
+            or real_teardown_observation.get(
+                "runtime_signature_or_post_teardown_trusted_time_proof"
+            )
+            != "PROHIBITED"
+            or real_teardown_observation.get("outcome") != "PASS"
+            or not isinstance(teardown_controller_closure, dict)
+            or teardown_controller_closure.get("owner_task") != "BGOW-001.36"
+            or teardown_controller_closure.get("path")
+            != (
+                "integration/presentation/lifecycle/"
+                "teardown-controller-closure-v1.jcs.json"
+            )
+            or teardown_controller_closure.get("executable_file_row_exact_fields")
+            != ["path", "sha256", "size", "executable"]
+            or teardown_controller_closure.get(
+                "controller_adapter_row_exact_fields"
+            )
+            != [
+                "controller_adapter_id",
+                "supported_surface_kinds",
+                "operations",
+                "entrypoint_path",
+                "entrypoint_sha256",
+            ]
+            or teardown_controller_closure.get("operations")
+            != [
+                "DELETE",
+                "INSPECT_ABSENCE",
+                "RESTART_PROBE",
+                "RESTORE_PROBE",
+            ]
+            or teardown_controller_closure.get("entrypoint_rule")
+            != (
+                "PATH_AND_SHA256_RESOLVE_EXACTLY_ONE_EXECUTABLE_FILE_ROW_WITH_"
+                "EXECUTABLE_TRUE"
+            )
+            or teardown_controller_closure.get("closure_rule")
+            != (
+                "EVERY_RUNTIME_EXECUTABLE_FILE_AND_ADAPTER_IS_LISTED_EXACTLY_"
+                "ONCE_AND_EVERY_LISTED_PATH_DIGEST_SIZE_MODE_ENTRYPOINT_"
+                "SURFACE_KIND_AND_OPERATION_REVERIFIES_BYTE_FOR_BYTE_IN_THE_"
+                "ACCEPTED_CANDIDATE"
+            )
+            or not isinstance(teardown_inventory, dict)
+            or teardown_inventory.get("schema_path")
+            != (
+                "packages/contracts/generated/evidence/"
+                "release-teardown-inventory-v1.schema.json"
+            )
+            or teardown_inventory.get("exact_fields")
+            != [
+                "schema_version",
+                "profile_id",
+                "execution_overlay",
+                "teardown_controller_artifact_sha256",
+                "static_routes",
+                "dynamic_route_cases",
+                "purge_surfaces",
+            ]
+            or teardown_inventory.get("purge_surface_row_exact_fields")
+            != [
+                "surface_id",
+                "component_id",
+                "surface_kind",
+                "controller_adapter_id",
+                "target_delete_seconds",
+                "hard_delete_seconds",
+                "restore_probe_required",
+            ]
+            or teardown_inventory.get("controller_adapter_rule")
+            != (
+                "RESOLVES_EXACTLY_ONE_ACCEPTED_CONTROLLER_CLOSURE_MANIFEST_ROW_"
+                "SUPPORTING_THE_SURFACE_KIND_AND_EXACT_DELETE_INSPECT_ABSENCE_"
+                "RESTART_PROBE_RESTORE_PROBE_OPERATION_SET"
+            )
+            or teardown_inventory.get("activation_binding")
+            != (
+                "BGOW_001_44_ONE_WAY_CAS_SEALS_SHA256_EXACT_INVENTORY_JCS_"
+                "OCTETS_TO_THE_BGOW_001_50_SCHEDULER_BEFORE_CANDIDATE_FREEZE_"
+                "WITH_THE_SAME_CONTEXT_AND_CONTROLLER_DIGEST_NO_REPLACEMENT_"
+                "OR_UNSEAL"
+            )
+            or teardown_inventory.get("unknown_extra_unclassified_nonconcrete_sensitive_or_nondeterministic_row")
+            != "REJECT_RELEASE_BEFORE_RC"
+            or not isinstance(teardown_common, dict)
+            or teardown_common.get("storage")
+            != (
+                "EXTERNAL_POST_TEARDOWN_CONTENT_ADDRESSED_EVIDENCE_OUTSIDE_"
+                "THE_RUN_COMPOSE_PROJECT_AND_OPS_EVIDENCE_RUNTIME"
+            )
+            or teardown_common.get("uri_template")
+            != (
+                "https://final-evidence.external.bg-open-wallet.test/objects/"
+                "sha256/{lowercase_sha256}"
+            )
+            or teardown_common.get("delivery_authority_boundary")
+            != (
+                "CALLER_CONTROLLED_EXTERNAL_HANDOFF_PROJECT_WITH_SEPARATE_DNS_"
+                "TLS_ROOT_AND_STORAGE_NEVER_AN_EXACT_RUN_AUTHORITY_RUN_"
+                "TRANSPORT_ROUTE_OR_OPS_EVIDENCE_ENDPOINT"
+            )
+            or teardown_common.get("delivery_transport_trust")
+            != (
+                "UNTRUSTED_BYTE_TRANSPORT_ONLY_CALLER_AND_REVIEWERS_REQUIRE_"
+                "THE_COMMITTED_OR_TASK_EVIDENCE_SHA256_BEFORE_PARSE"
+            )
+            or teardown_common.get("uri_digest_rule")
+            != (
+                "PATH_DIGEST_EQUALS_SHA256_EXACT_STORED_RFC8785_JCS_UTF8_"
+                "OCTETS_BEFORE_PARSE"
+            )
+            or teardown_common.get("retention")
+            != (
+                "D0_NON_IDENTITY_MINIMUM_180_DAYS_FROM_OBSERVED_AT_NO_EARLY_"
+                "DELETE_OVERWRITE_OR_RETENTION_EXTENSION_BY_RUN_STATE"
+            )
+            or not isinstance(external_handoff_readiness, dict)
+            or external_handoff_readiness.get("owner_task") != "BGOW-001.50"
+            or external_handoff_readiness.get("authority")
+            != "final-evidence.external.bg-open-wallet.test"
+            or external_handoff_readiness.get("outcome") != "PASS"
+            or not isinstance(automatic_teardown_export, dict)
+            or automatic_teardown_export.get("owner_task") != "BGOW-001.50"
+            or automatic_teardown_export.get("producer")
+            != "BGOW_001_50_AUTOMATIC_TEARDOWN_CONTROLLER"
+            or automatic_teardown_export.get("verifier_boundary")
+            != (
+                "BGOW_001_47_HAS_NO_INTERNAL_OR_CONTROLLER_ACCESS_AND_OFFLINE_"
+                "VERIFIES_THE_EXPORTED_OBJECT_CONTROLLER_BINDING_COMPLETE_"
+                "INVENTORY_RECEIPTS_DEADLINES_NONRESURRECTION_AND_DESTROYED_"
+                "ACCESS"
+            )
+            or not isinstance(final_observer_export, dict)
+            or final_observer_export.get("owner_task") != "BGOW-001.47"
+            or final_observer_export.get("producer")
+            != "FRESH_ISOLATED_FINAL_OBSERVER"
+            or final_observer_export.get("forbidden_access")
+            != (
+                "RUN_PRIVATE_KEY_WORKLOAD_MTLS_DYNAMIC_UPSTREAM_CONTROL_PLANE_"
+                "APPLICATION_IDENTITY_STORE_CONTROLLER_INTERNAL_ADAPTER_OR_"
+                "OPS_EVIDENCE"
+            )
+            or not isinstance(teardown_objects, dict)
+            or set(teardown_objects)
+            != {
+                "static_route_probe_set",
+                "dynamic_gone_probe_set",
+                "application_identity_purge_receipt_set",
+                "release_history_archive_reverification",
+            }
+            or not isinstance(static_route_probe_set, dict)
+            or static_route_probe_set.get("schema_path")
+            != (
+                "packages/contracts/generated/evidence/"
+                "release-static-route-probe-set-v1.schema.json"
+            )
+            or static_route_probe_set.get("access_boundary")
+            != (
+                "FRESH_PUBLIC_CLIENT_WITH_THE_CALLER_PINNED_BOOTSTRAP_"
+                "TRANSPORT_ROOT_AND_FROZEN_RUN_DNS_TLS_STATIC_EDGE_ONLY_NO_"
+                "RUN_PRIVATE_KEY_WORKLOAD_MTLS_DYNAMIC_UPSTREAM_OR_CONTROL_"
+                "PLANE_ACCESS"
+            )
+            or not isinstance(dynamic_gone_probe_set, dict)
+            or dynamic_gone_probe_set.get("fixed_gone_status") != 410
+            or dynamic_gone_probe_set.get("exact_fields")
+            != expected_dynamic_gone_fields
+            or dynamic_gone_probe_set.get("purge_binding_rule")
+            != (
+                "APPLICATION_IDENTITY_PURGE_RECEIPT_SET_SHA256_EQUALS_THE_"
+                "EXACT_OFFLINE_VERIFIED_COMPLETE_BGOW_001_50_CONTROLLER_EXPORT_"
+                "BOUND_BY_THE_PARENT_OBSERVATION"
+            )
+            or dynamic_gone_probe_set.get("no_mutation_rule")
+            != (
+                "FROZEN_STATIC_EDGE_CONFIGURATION_TERMINATES_EVERY_CASE_"
+                "WITHOUT_DYNAMIC_UPSTREAM_AND_THE_MATCHING_COMPLETE_PURGE_"
+                "RECEIPT_SET_PROVES_NO_APPLICATION_OR_IDENTITY_SURFACE_REMAINS"
+            )
+            or not isinstance(purge_receipt_set, dict)
+            or purge_receipt_set.get("schema_path")
+            != (
+                "packages/contracts/generated/evidence/"
+                "release-application-identity-purge-receipt-set-v1.schema.json"
+            )
+            or purge_receipt_set.get("exact_fields")
+            != expected_purge_receipt_fields
+            or purge_receipt_set.get("row_exact_fields")
+            != expected_purge_row_fields
+            or purge_receipt_set.get("absence_receipt_exact_fields")
+            != expected_absence_receipt_fields
+            or purge_receipt_set.get("restart_restore_probe_exact_fields")
+            != expected_restart_restore_probe_fields
+            or purge_receipt_set.get("embedded_receipt_serialization")
+            != (
+                "EACH_NESTED_OBJECT_IS_EXACT_RFC8785_JCS_DATA_INSIDE_THE_"
+                "PARENT_OBJECT_WITH_NO_EXTERNAL_OR_UNRESOLVED_RECEIPT_DIGEST"
+            )
+            or purge_receipt_set.get("absence_receipt_rule")
+            != (
+                "CONTROLLER_ADAPTER_ID_EQUALS_THE_INVENTORY_ROW_ADAPTER_"
+                "ADAPTER_ARTIFACT_SHA256_BINDS_THE_EXACT_CANDIDATE_CONTROLLER_"
+                "ADAPTER_ENTRYPOINT_SURFACE_DESCRIPTOR_SHA256_BINDS_THE_EXACT_"
+                "INVENTORY_ROW_PROBE_KIND_MATCHES_SURFACE_KIND_RESOURCE_"
+                "PRESENT_AND_APPLICATION_OR_IDENTITY_VALUE_OBSERVED_ARE_FALSE_"
+                "CHECKED_AT_EQUALS_ABSENT_VERIFIED_AT_AND_OUTCOME_IS_PASS"
+            )
+            or purge_receipt_set.get("restart_restore_probe_rule")
+            != (
+                "CONTROLLER_ADAPTER_ID_SURFACE_DESCRIPTOR_AND_ADAPTER_ARTIFACT_"
+                "EQUAL_THE_MATCHING_ABSENCE_RECEIPT_RESTART_PROBE_EXECUTED_AND_"
+                "RESTORE_PROBE_EXECUTED_ARE_TRUE_RESURRECTION_DETECTED_IS_"
+                "FALSE_CHECKED_AT_IS_NOT_BEFORE_ABSENT_VERIFIED_AT_AND_NOT_"
+                "AFTER_HARD_DELETE_BY_AND_OUTCOME_IS_PASS"
+            )
+            or not isinstance(archive_reverification, dict)
+            or archive_reverification.get("access_boundary")
+            != (
+                "FRESH_FULLY_OFFLINE_VERIFIER_WITH_ONLY_THE_CALLER_HELD_"
+                "EXTERNAL_ANCHOR_AND_BYTE_PRESERVING_ARCHIVE_COPY_NO_RUN_DNS_"
+                "TLS_EDGE_PRIVATE_KEY_OR_CONTROL_PLANE_ACCESS"
+            )
             or not isinstance(final_request, dict)
             or final_request.get("exact_fields") != expected_final_fields
             or final_request.get("schema_version") != 1
@@ -5185,6 +7097,19 @@ def validate_synthetic_implementation_profile(
             or final_request.get("unknown_or_extra_fields") != "REJECT"
             or final_request.get("source_commit_encoding")
             != "LOWERCASE_HEX_40_GIT_SHA1"
+            or final_request.get(
+                "real_teardown_observation_digest_formula"
+            )
+            != (
+                "SHA256_EXACT_STORED_REAL_TEARDOWN_OBSERVATION_JCS_OCTETS_"
+                "LOWERCASE_HEX"
+            )
+            or final_request.get("final_reviewer_trust_set_sha256_formula")
+            != (
+                "SHA256_EXACT_ACCEPTED_FINAL_REVIEWER_TRUST_SET_JCS_OCTETS_"
+                "EQUAL_TO_RELEASE_CONTEXT_AND_CALLER_HELD_OUT_OF_BAND_PIN_"
+                "LOWERCASE_HEX"
+            )
             or final_request.get("review_scopes")
             != ["PRIVACY", "SECURITY", "TECHNICAL"]
             or final_request.get("review_scope_order")
@@ -5192,25 +7117,33 @@ def validate_synthetic_implementation_profile(
             or final_request.get("candidate_commit_or_verdict_field")
             != "PROHIBITED"
             or not isinstance(verdict_contract, dict)
-            or verdict_contract.get("evidence_type_by_scope")
-            != {
-                "PRIVACY": "FINAL_REVIEW_PRIVACY",
-                "SECURITY": "FINAL_REVIEW_SECURITY",
-                "TECHNICAL": "FINAL_REVIEW_TECHNICAL",
-            }
-            or verdict_contract.get("subject_digest_input_value")
-            != "EXACT_RAW_SUBJECT_OCTETS"
-            or verdict_contract.get("source_commit")
-            != "EXACT_FINAL_CANDIDATE_COMMIT_CONTAINING_REQUEST"
+            or verdict_contract.get("envelope")
+            != "FINAL_REVIEW_VERDICT_DSSE_V1"
+            or verdict_contract.get("signature_cardinality") != "EXACTLY_ONE"
+            or verdict_contract.get("signature_algorithm") != "Ed25519"
+            or verdict_contract.get("trust_set_binding")
+            != (
+                "EXACT_REQUEST_FINAL_REVIEWER_TRUST_SET_SHA256_MATCHING_"
+                "RELEASE_CONTEXT_AND_CALLER_HELD_OUT_OF_BAND_PIN"
+            )
+            or verdict_contract.get("key_resolution")
+            != (
+                "DSSE_KEYID_EQUALS_SHA256_EXACT_SCOPE_ROW_SPKI_DER_AND_"
+                "SIGNATURE_VERIFIES_ONLY_WITH_THAT_ROW"
+            )
+            or verdict_contract.get("runtime_or_run_key_use")
+            != (
+                "PROHIBITED_EVIDENCE_DSSE_SIGNER_AUDIT_SIGNER_RELEASE_SIGNERS_"
+                "AND_EVERY_OPS_KEYS_KEY_REJECT"
+            )
             or verdict_contract.get("allowed_outcomes") != ["PASS", "FAIL"]
-            or verdict_contract.get("producer_by_scope")
-            != {
-                "PRIVACY": "INDEPENDENT_REVIEWER_PRIVACY",
-                "SECURITY": "INDEPENDENT_REVIEWER_SECURITY",
-                "TECHNICAL": "INDEPENDENT_REVIEWER_TECHNICAL",
-            }
             or verdict_contract.get("producer_identity_cardinality")
-            != "THREE_DISTINCT_VERIFIED_IDENTITIES"
+            != "THREE_DISTINCT_REVIEWER_IDS_KEY_IDS_AND_SPKIS"
+            or verdict_contract.get("current_definition")
+            != (
+                "LATEST_NON_SUPERSEDED_VALID_ENVELOPE_FOR_THE_EXACT_REQUEST_"
+                "SCOPE_AND_FINAL_CANDIDATE_UNDER_THE_CALLER_PINNED_TRUST_SET"
+            )
             or verdict_contract.get("payload_field_constraints")
             != expected_verdict_payload_constraints
             or verdict_contract.get("missing_extra_duplicate_or_wrong_typed_payload_field")
@@ -7189,6 +9122,15 @@ def validate_synthetic_implementation_profile(
             },
             "component_runtime": {
                 "owner": "BGOW-001.22",
+                "implementation_lock_path": (
+                    "infra/key-management/locks/"
+                    "synthetic-key-provider-v1.lock.json"
+                ),
+                "required_read_only_transport_lock_path": (
+                    "infra/platform/local/locks/"
+                    "synthetic-run-transport-v1.lock.json"
+                ),
+                "baseline_implementation_pin_write": "PROHIBITED",
                 "obligation": (
                     "RESOLVE_AND_CONSUME_EXACT_RUNTIME_PINS_AND_EXECUTE_REAL_"
                     "PROVIDER_BROKER_BOOTSTRAP_EDGE_AND_PARTITION_TESTS"
@@ -7208,9 +9150,16 @@ def validate_synthetic_implementation_profile(
             or key_profile.get("secret_and_seal_custody")
             != "OPENBAO_2_6_X_WITH_PINNED_PKCS11_PLUGIN"
             or key_profile.get("provider_and_plugin_pins")
-            != "EXACT_NON_PLACEHOLDER_IMAGE_MODULE_AND_PLUGIN_DIGESTS_REQUIRED_BEFORE_BGOW_001_22_ACTIVE_RUNTIME"
+            != (
+                "EXACT_NON_PLACEHOLDER_IMAGE_MODULE_AND_PLUGIN_DIGESTS_"
+                "REQUIRED_IN_OWNER_LOCAL_LOCKS_BEFORE_BGOW_001_22_ACTIVE_RUNTIME"
+            )
             or key_profile.get("unresolved_runtime_pin_admission")
             != "REJECT_WITH_UNPINNED_ACTIVE_EXECUTION_INPUT"
+            or key_profile.get("canonical_baseline_path")
+            != "baseline/versions.lock"
+            or key_profile.get("canonical_baseline_candidate_mutation")
+            != "PROHIBITED"
             or key_profile.get("verification_staging")
             != expected_key_verification_staging
             or key_profile.get("operation_boundary")
@@ -8966,7 +10915,7 @@ def validate_synthetic_implementation_profile(
                 "WEB_NVDA_FIREFOX",
                 "WEB_VOICEOVER_SAFARI",
             ],
-            "automated_ruleset": "AXE_CORE_EXACT_LOCK_AT_G1",
+            "automated_ruleset": "AXE_CORE_EXACT_TASK_LOCAL_IMPLEMENTATION_LOCK",
             "legal_conformance_claim": "PROHIBITED",
             "human_subject_or_pilot_testing": "PROHIBITED",
             "web_keyboard_only": "REQUIRED",
@@ -8997,6 +10946,1281 @@ def validate_synthetic_implementation_profile(
         "distribution",
         {
             "profile_id": "synthetic-release-manifest-v1",
+            "implementation_lock_closure": {
+                "canonical_baseline_path": "baseline/versions.lock",
+                "canonical_baseline_role": (
+                    "IMMUTABLE_PRODUCT_FAMILY_SOURCE_PROTOCOL_AND_PROFILE_INPUT"
+                ),
+                "canonical_baseline_candidate_mutation": "PROHIBITED",
+                "owner_lock_serialization": (
+                    "RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS"
+                ),
+                "owner_lock_common_required_fields": [
+                    "schema_version",
+                    "profile_id",
+                    "execution_overlay",
+                    "owner_task",
+                    "status",
+                    "baseline_versions_lock_sha256",
+                ],
+                "owner_lock_common_schema_version": 1,
+                "owner_lock_common_profile_id": "onboarding-synthetic-v1",
+                "owner_lock_common_execution_overlay": "SYNTHETIC_E2E_V1",
+                "owner_lock_digest_encoding": (
+                    "BARE_LOWERCASE_HEX_EXACTLY_64"
+                ),
+                "required_owner_lock_row_exact_fields": [
+                    "path",
+                    "schema_path",
+                    "producer_task",
+                    "release_acceptance_task",
+                    "lock_kind",
+                    "accepted_status",
+                ],
+                "required_owner_locks": [
+                    {
+                        "path": (
+                            "infra/key-management/locks/"
+                            "synthetic-key-provider-v1.lock.json"
+                        ),
+                        "schema_path": (
+                            "packages/contracts/generated/implementation-locks/"
+                            "synthetic-key-provider-v1.schema.json"
+                        ),
+                        "producer_task": "BGOW-001.22",
+                        "release_acceptance_task": "BGOW-001.22",
+                        "lock_kind": "OWNER_IMPLEMENTATION_LOCK",
+                        "accepted_status": "ACCEPTED_KEY_PROVIDER_INPUT",
+                    },
+                    {
+                        "path": (
+                            "infra/platform/local/locks/"
+                            "synthetic-release-run-context-v1.lock.json"
+                        ),
+                        "schema_path": (
+                            "packages/contracts/generated/implementation-locks/"
+                            "synthetic-release-run-context-v1.schema.json"
+                        ),
+                        "producer_task": "BGOW-001.50",
+                        "release_acceptance_task": "BGOW-001.50",
+                        "lock_kind": "OWNER_IMPLEMENTATION_LOCK",
+                        "accepted_status": "ACCEPTED_RELEASE_RUN_CONTEXT",
+                    },
+                    {
+                        "path": (
+                            "infra/platform/local/locks/"
+                            "synthetic-run-transport-v1.lock.json"
+                        ),
+                        "schema_path": (
+                            "packages/contracts/generated/implementation-locks/"
+                            "synthetic-run-transport-v1.schema.json"
+                        ),
+                        "producer_task": "BGOW-001.05",
+                        "release_acceptance_task": "BGOW-001.05",
+                        "lock_kind": "OWNER_IMPLEMENTATION_LOCK",
+                        "accepted_status": "ACCEPTED_TRANSPORT_INPUT",
+                    },
+                    {
+                        "path": (
+                            "integration/mobile/android-qualification/locks/"
+                            "android-qualification-v1.lock.json"
+                        ),
+                        "schema_path": (
+                            "packages/contracts/generated/implementation-locks/"
+                            "android-qualification-v1.schema.json"
+                        ),
+                        "producer_task": "BGOW-001.48",
+                        "release_acceptance_task": "BGOW-001.48",
+                        "lock_kind": "OWNER_IMPLEMENTATION_LOCK",
+                        "accepted_status": "ACCEPTED_QUALIFICATION_INPUT",
+                    },
+                    {
+                        "path": (
+                            "integration/mobile/ios-qualification/locks/"
+                            "apple-development-signing-v1.lock.json"
+                        ),
+                        "schema_path": (
+                            "packages/contracts/generated/implementation-locks/"
+                            "apple-development-signing-v1.schema.json"
+                        ),
+                        "producer_task": "BGOW-001.49",
+                        "release_acceptance_task": "BGOW-001.49",
+                        "lock_kind": "OWNER_IMPLEMENTATION_LOCK",
+                        "accepted_status": "ACCEPTED_QUALIFICATION_INPUT",
+                    },
+                    {
+                        "path": "scripts/build/toolchains.lock.json",
+                        "schema_path": (
+                            "packages/contracts/generated/implementation-locks/"
+                            "toolchains.schema.json"
+                        ),
+                        "producer_task": "BGOW-001.02",
+                        "release_acceptance_task": "BGOW-001.02",
+                        "lock_kind": "OWNER_IMPLEMENTATION_LOCK",
+                        "accepted_status": "ACCEPTED_FOUNDATION_INPUT",
+                    },
+                    {
+                        "path": (
+                            "scripts/release/supply-chain/"
+                            "trivy-trust-lock.json"
+                        ),
+                        "schema_path": (
+                            "packages/contracts/generated/implementation-locks/"
+                            "trivy-trust-lock.schema.json"
+                        ),
+                        "producer_task": "BGOW-001.04",
+                        "release_acceptance_task": "BGOW-001.44",
+                        "lock_kind": "OWNER_IMPLEMENTATION_LOCK",
+                        "accepted_status": "ACCEPTED_RELEASE_TRUST_INPUT",
+                    },
+                ],
+                "required_owner_lock_order": (
+                    "PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE"
+                ),
+                "owner_lock_schema_serialization": (
+                    "RFC8785_JCS_JSON_SCHEMA_DRAFT_2020_12_NO_REMOTE_REFERENCE"
+                ),
+                "owner_lock_schema_index_kind": "OWNER_LOCK_SCHEMA",
+                "component_manifest_filename": "COMPONENT.yaml",
+                "component_manifest_registry_row_exact_fields": [
+                    "component_id",
+                    "path",
+                    "activation",
+                ],
+                "component_manifest_registry_order": (
+                    "COMPONENT_ID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE"
+                ),
+                "component_manifest_registry": [
+                    {
+                        "component_id": "ADP-IDPROOF",
+                        "path": "adapters/identity-proofing/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "ADP-INCIDENT-NOTIF",
+                        "path": "adapters/incident-notifications/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "ADP-MATCH",
+                        "path": "adapters/identity-matching/COMPONENT.yaml",
+                        "activation": "INACTIVE",
+                    },
+                    {
+                        "component_id": "ADP-NOTIF",
+                        "path": "adapters/notifications/COMPONENT.yaml",
+                        "activation": "INACTIVE",
+                    },
+                    {
+                        "component_id": "ADP-PROVIDER-NOTIF",
+                        "path": "adapters/provider-notifications/COMPONENT.yaml",
+                        "activation": "INACTIVE",
+                    },
+                    {
+                        "component_id": "ADP-QTSP",
+                        "path": "adapters/qtsp/COMPONENT.yaml",
+                        "activation": "INACTIVE",
+                    },
+                    {
+                        "component_id": "ADP-REG",
+                        "path": "adapters/authentic-sources/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "ADP-RP-ACCESS-CA",
+                        "path": "adapters/rp-access-ca/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "ADP-RP-REGCERT-CA",
+                        "path": "adapters/rp-registration-ca/COMPONENT.yaml",
+                        "activation": "INACTIVE",
+                    },
+                    {
+                        "component_id": "ADP-SCA",
+                        "path": "adapters/payment-sca/COMPONENT.yaml",
+                        "activation": "INACTIVE",
+                    },
+                    {
+                        "component_id": "ADP-SUPPORT",
+                        "path": "adapters/support-reporting/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "APP-AND",
+                        "path": "apps/android-wallet/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "APP-IOS",
+                        "path": "apps/ios-wallet/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "APP-SELFCARE",
+                        "path": "apps/selfcare-portal/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "APP-VERIFIER",
+                        "path": "apps/verifier/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "OPS-EVIDENCE",
+                        "path": "infra/evidence/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "OPS-IAM",
+                        "path": "infra/iam/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "OPS-KEYS",
+                        "path": "infra/key-management/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "OPS-OBS",
+                        "path": "infra/observability/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "OPS-PLATFORM",
+                        "path": "infra/platform/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "PKG-CONTRACTS",
+                        "path": "packages/contracts/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "PKG-POLICY",
+                        "path": "packages/policy-model/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "PKG-RP-SDK",
+                        "path": "packages/rp-sdk/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "PKG-TESTKIT",
+                        "path": "packages/testkit/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "SVC-ATTEST",
+                        "path": "services/attestation-provider/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "SVC-CATALOG",
+                        "path": "services/catalogue/COMPONENT.yaml",
+                        "activation": "INACTIVE",
+                    },
+                    {
+                        "component_id": "SVC-INCIDENT",
+                        "path": "services/incident-orchestration/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "SVC-PID",
+                        "path": "services/pid-provider/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "SVC-PREG",
+                        "path": "services/provider-registry/COMPONENT.yaml",
+                        "activation": "INACTIVE",
+                    },
+                    {
+                        "component_id": "SVC-RPREG",
+                        "path": "services/rp-registry/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "SVC-STATUS",
+                        "path": "services/status-service/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "SVC-TLOG",
+                        "path": "services/transparency-service/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "SVC-TRUST",
+                        "path": "services/trust-publication/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "SVC-VAL",
+                        "path": "services/validation-service/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "SVC-VERIFIER",
+                        "path": "services/verifier/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "SVC-WIT",
+                        "path": "services/witness-service/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "SVC-WP",
+                        "path": "services/wallet-provider/COMPONENT.yaml",
+                        "activation": "ACTIVE",
+                    },
+                    {
+                        "component_id": "SVC-WUS",
+                        "path": "services/wallet-unit-services/COMPONENT.yaml",
+                        "activation": "INACTIVE",
+                    },
+                ],
+                "component_manifest_exact_fields": [
+                    "schema_version",
+                    "component_id",
+                    "profile_id",
+                    "execution_overlays",
+                    "implementation_locks",
+                ],
+                "component_manifest_schema_path": (
+                    "packages/contracts/generated/implementation-locks/"
+                    "component-manifest-v1.schema.json"
+                ),
+                "component_manifest_schema_kind": "COMPONENT_MANIFEST_SCHEMA",
+                "component_manifest_instance_kind": "COMPONENT_MANIFEST",
+                "component_manifest_active_rule": (
+                    "REGISTRY_ACTIVATION_ACTIVE_AND_EXECUTION_OVERLAYS_EXACTLY_"
+                    "CONTAINS_SYNTHETIC_E2E_V1"
+                ),
+                "component_manifest_inactive_rule": (
+                    "REGISTRY_ACTIVATION_INACTIVE_AND_EXECUTION_OVERLAYS_EMPTY_"
+                    "AND_IMPLEMENTATION_LOCKS_EMPTY"
+                ),
+                "component_manifest_lock_field": "implementation_locks",
+                "component_manifest_lock_row_exact_fields": [
+                    "path",
+                    "lock_kind",
+                ],
+                "component_manifest_lock_kind": "NATIVE_LOCK",
+                "component_manifest_lock_order": (
+                    "PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE"
+                ),
+                "tracked_native_lock_discovery_roots": [
+                    "REPOSITORY_ROOT_DIRECT_CHILDREN_ONLY",
+                    "adapters",
+                    "apps",
+                    "build-logic",
+                    "gradle",
+                    "infra",
+                    "integration",
+                    "packages",
+                    "scripts/build",
+                    "scripts/release",
+                    "services",
+                ],
+                "tracked_native_lock_excluded_prefixes": [
+                    ".git",
+                    "automation",
+                    "backlog",
+                    "baseline",
+                    "docs",
+                    "upstream",
+                ],
+                "tracked_native_lock_required_owner_path_precedence": (
+                    "REQUIRED_OWNER_LOCK_PATH_IS_CLASSIFIED_ONLY_AS_OWNER_"
+                    "IMPLEMENTATION_LOCK_AND_EXCLUDED_FROM_NATIVE_DISCOVERY"
+                ),
+                "tracked_input_source": (
+                    "EXACT_CANDIDATE_GIT_INDEX_REGULAR_FILES"
+                ),
+                "tracked_input_path_encoding": (
+                    "UTF8_NFC_REPOSITORY_RELATIVE_POSIX_NO_EMPTY_DOT_DOT_"
+                    "BACKSLASH_OR_NUL"
+                ),
+                "required_lock_set": (
+                    "EXACT_UNION_OF_REQUIRED_OWNER_LOCK_PATHS_THEIR_REQUIRED_"
+                    "SCHEMA_PATHS_THE_ONE_COMPONENT_MANIFEST_SCHEMA_PATH_EVERY_"
+                    "ONE_OF_THE_38_ACTIVE_AND_INACTIVE_COMPONENT_DECLARATIONS_"
+                    "AND_EVERY_RECOGNIZED_TRACKED_NATIVE_LOCK"
+                ),
+                "required_fixed_index_row_count_before_native_lock_deduplication": 53,
+                "required_fixed_index_row_formula": (
+                    "SEVEN_OWNER_IMPLEMENTATION_LOCKS_PLUS_SEVEN_OWNER_LOCK_"
+                    "SCHEMAS_PLUS_ONE_COMPONENT_MANIFEST_SCHEMA_PLUS_THIRTY_"
+                    "EIGHT_COMPONENT_MANIFESTS"
+                ),
+                "index_classification_precedence": [
+                    "OWNER_IMPLEMENTATION_LOCK",
+                    "OWNER_LOCK_SCHEMA",
+                    "COMPONENT_MANIFEST_SCHEMA",
+                    "COMPONENT_MANIFEST",
+                    "NATIVE_LOCK",
+                ],
+                "recognized_native_lock_registration": (
+                    "REQUIRED_IN_AT_LEAST_ONE_ACTIVE_COMPONENT_MANIFEST_UNLESS_"
+                    "PATH_IS_IN_REQUIRED_OWNER_LOCKS"
+                ),
+                "release_lock_index_path": (
+                    "infra/platform/release/"
+                    "synthetic-e2e-v1-lock-index.json"
+                ),
+                "release_lock_index_owner": "BGOW-001.44",
+                "release_lock_index_serialization": (
+                    "RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS"
+                ),
+                "release_lock_index_exact_fields": [
+                    "schema_version",
+                    "profile_id",
+                    "execution_overlay",
+                    "versions_lock_sha256",
+                    "locks",
+                ],
+                "release_lock_index_schema_version": 1,
+                "release_lock_index_profile_id": "onboarding-synthetic-v1",
+                "release_lock_index_execution_overlay": "SYNTHETIC_E2E_V1",
+                "release_lock_index_row_exact_fields": [
+                    "path",
+                    "sha256",
+                    "lock_kind",
+                ],
+                "release_lock_index_digest_encoding": (
+                    "BARE_LOWERCASE_HEX_EXACTLY_64"
+                ),
+                "release_lock_index_lock_kind_allowlist": [
+                    "OWNER_IMPLEMENTATION_LOCK",
+                    "OWNER_LOCK_SCHEMA",
+                    "COMPONENT_MANIFEST_SCHEMA",
+                    "COMPONENT_MANIFEST",
+                    "NATIVE_LOCK",
+                ],
+                "release_lock_index_contents": (
+                    "EXACT_CURRENT_BASELINE_VERSIONS_LOCK_DIGEST_AND_REQUIRED_"
+                    "LOCK_SET_PATH_EXACT_FILE_SHA256_AND_KIND"
+                ),
+                "release_lock_index_order": (
+                    "LOCK_PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE"
+                ),
+                "release_lock_index_source_commit_or_self_reference": (
+                    "PROHIBITED"
+                ),
+                "release_lock_index_self_path_excluded_from_discovery": (
+                    "REQUIRED"
+                ),
+                "indexed_input_publication": (
+                    "BASELINE_VERSIONS_LOCK_EVERY_INDEXED_OWNER_SCHEMA_AND_"
+                    "EVERY_INDEXED_LOCK_EXACT_BYTES_ARE_CONTENT_ADDRESSED_"
+                    "OBJECTS_IN_THE_RELEASE_CLOSURE"
+                ),
+                "final_external_binding_owner": "BGOW-001.45",
+                "final_binding": (
+                    "EVERY_ARTIFACT_SLSA_PROVENANCE_RESOLVED_DEPENDENCIES_"
+                    "CONTAINS_EXACTLY_ONE_CONTENT_ADDRESSED_RELEASE_LOCK_INDEX_"
+                    "URI_AND_DIGEST_MATCHING_THE_SIGNED_MANIFEST"
+                ),
+                "missing_unresolved_placeholder_stale_unregistered_or_post_index_mutated_lock": (
+                    "REJECT"
+                ),
+            },
+            "release_run_context": {
+                "owner_task": "BGOW-001.50",
+                "implementation_lock_path": (
+                    "infra/platform/local/locks/"
+                    "synthetic-release-run-context-v1.lock.json"
+                ),
+                "implementation_lock_schema_path": (
+                    "packages/contracts/generated/implementation-locks/"
+                    "synthetic-release-run-context-v1.schema.json"
+                ),
+                "exact_fields": [
+                    "schema_version",
+                    "profile_id",
+                    "execution_overlay",
+                    "owner_task",
+                    "status",
+                    "baseline_versions_lock_sha256",
+                    "run_id",
+                    "bootstrap_compact_jws_sha256",
+                    "bootstrap_signer_spki_sha256",
+                    "initial_trust_projection_jws_sha256",
+                    "transport_tls_root_der_sha256",
+                    "key_provider_lock_sha256",
+                    "transport_lock_sha256",
+                    "final_reviewer_trust_set_sha256",
+                    "external_handoff_readiness_sha256",
+                    "teardown_controller_artifact_sha256",
+                    "teardown_trigger_installation_sha256",
+                    "run_start",
+                    "expires_at",
+                ],
+                "status": "ACCEPTED_RELEASE_RUN_CONTEXT",
+                "preactivation_sequence": [
+                    (
+                        "RESERVE_FRESH_RUN_ID_RUN_START_AND_EXPIRES_AT_WITHOUT_"
+                        "SIGNING_OR_ACTIVATION"
+                    ),
+                    (
+                        "MATERIALIZE_AND_CALLER_PIN_THE_RUN_BOUND_THREE_ROW_"
+                        "FINAL_REVIEWER_TRUST_SET"
+                    ),
+                    (
+                        "VERIFY_EXACTLY_THREE_CURRENT_SCOPE_SPECIFIC_KEYHOLDER_"
+                        "CHALLENGE_PASS_PROOFS_INSIDE_KEY_INTERVALS"
+                    ),
+                    (
+                        "VERIFY_THE_SEPARATE_EXTERNAL_HANDOFF_STORE_AND_"
+                        "CONTROLLER_AND_FINAL_OBSERVER_CAPABILITY_POLICIES"
+                    ),
+                    (
+                        "GENERATE_AND_SIGN_BOOTSTRAP_AND_SEQUENCE_ZERO_FOR_THE_"
+                        "SAME_RUN_ID_AND_HORIZON"
+                    ),
+                    (
+                        "INSTALL_THE_IMMUTABLE_TRIGGER_WITH_THE_CONTROLLER_"
+                        "CLOSURE_EMPTY_ONE_WAY_INVENTORY_SLOT_AND_PREBOUND_"
+                        "FAIL_SAFE_PROJECT_DESTROY_PRIMITIVE"
+                    ),
+                    (
+                        "ATOMICALLY_CONSUME_CHALLENGE_NONCES_ACTIVATE_THE_RUN_"
+                        "AND_WRITE_THE_CONTEXT_LOCK_BINDING_THE_INSTALLATION_"
+                        "RECEIPT"
+                    ),
+                ],
+                "final_reviewer_trust_set": {
+                    "path": (
+                        "integration/release/run-context/"
+                        "final-reviewer-trust-set-v1.jcs.json"
+                    ),
+                    "schema_path": (
+                        "packages/contracts/generated/evidence/"
+                        "final-reviewer-trust-set-v1.schema.json"
+                    ),
+                    "reviewer_rows": [
+                        "PRIVACY",
+                        "SECURITY",
+                        "TECHNICAL",
+                    ],
+                    "distinctness": (
+                        "REVIEWER_ID_KEY_ID_AND_DECODED_SPKI_DER_ARE_PAIRWISE_"
+                        "DISTINCT_ACROSS_ALL_THREE_ROWS"
+                    ),
+                    "caller_authentication": (
+                        "CALLER_RETAINS_THE_EXPECTED_SHA256_OUT_OF_BAND_NEITHER_"
+                        "THIS_FILE_CONTEXT_REQUEST_ARCHIVE_NOR_VERDICT_MAY_SELF_"
+                        "ASSERT_THE_TRUST_ANCHOR"
+                    ),
+                    "keyholder_challenge_proof": {
+                        "schema_path": (
+                            "packages/contracts/generated/evidence/final-review-"
+                            "keyholder-challenge-proof-v1.schema.json"
+                        ),
+                        "cardinality": (
+                            "EXACTLY_ONE_CURRENT_PASS_PROOF_FOR_EACH_PRIVACY_"
+                            "SECURITY_AND_TECHNICAL_ROW_BEFORE_BOTH_BOOTSTRAP_"
+                            "SIGNATURE_AND_RUN_ACTIVATION"
+                        ),
+                        "exact_fields": [
+                            "schema_version",
+                            "domain",
+                            "profile_id",
+                            "execution_overlay",
+                            "run_id",
+                            "reserved_run_start",
+                            "reserved_expires_at",
+                            "final_reviewer_trust_set_sha256",
+                            "review_scope",
+                            "reviewer_id",
+                            "key_id",
+                            "nonce",
+                            "issued_at",
+                            "expires_at",
+                            "signature_b64",
+                            "verified_at",
+                            "outcome",
+                        ],
+                        "signed_projection_exact_fields": [
+                            "schema_version",
+                            "domain",
+                            "profile_id",
+                            "execution_overlay",
+                            "run_id",
+                            "reserved_run_start",
+                            "reserved_expires_at",
+                            "final_reviewer_trust_set_sha256",
+                            "review_scope",
+                            "reviewer_id",
+                            "key_id",
+                            "nonce",
+                            "issued_at",
+                            "expires_at",
+                        ],
+                        "domain": (
+                            "BGOW_FINAL_REVIEW_KEYHOLDER_CHALLENGE_V1"
+                        ),
+                        "run_horizon_binding": (
+                            "RESERVED_RUN_START_AND_RESERVED_EXPIRES_AT_EQUAL_"
+                            "THE_EXACT_RESERVED_VALUES_LATER_SIGNED_AS_RUN_START_"
+                            "AND_EXPIRES_AT_IN_THE_BOOTSTRAP_AND_STORED_IN_THE_"
+                            "ACCEPTED_RELEASE_RUN_CONTEXT"
+                        ),
+                        "nonce_encoding": (
+                            "BASE64URL_NO_PADDING_EXACTLY_32_OS_CSPRNG_OCTETS_"
+                            "ONE_USE_PER_RUN_TRUST_SET_AND_SCOPE"
+                        ),
+                        "expires_at_rule": (
+                            "EXACT_ISSUED_AT_PLUS_300_SECONDS_AND_NOT_AFTER_"
+                            "MATCHING_ROW_EXCLUSIVE_VALID_UNTIL"
+                        ),
+                        "verified_at_rule": (
+                            "RFC3339_UTC_SECONDS_Z_NOT_BEFORE_ISSUED_AT_"
+                            "STRICTLY_BEFORE_EXPIRES_AT_INSIDE_MATCHING_ROW_"
+                            "VALIDITY_AND_BEFORE_BOTH_BOOTSTRAP_SIGNATURE_AND_"
+                            "ACTIVATION"
+                        ),
+                        "activation_deadline_rule": (
+                            "BOOTSTRAP_SIGNATURE_AND_ATOMIC_NONCE_CONSUMPTION_"
+                            "RUN_ACTIVATION_AND_CONTEXT_LOCK_WRITE_ARE_STRICTLY_"
+                            "BEFORE_EVERY_PROOF_EXPIRES_AT"
+                        ),
+                        "signature_input": (
+                            "ED25519_OVER_EXACT_RFC8785_JCS_UTF8_SIGNED_"
+                            "PROJECTION_OCTETS_WITH_NO_PREFIX_OR_HASH_"
+                            "PREPROCESSING"
+                        ),
+                        "outcome": "PASS",
+                    },
+                },
+                "teardown_trigger_installation": {
+                    "schema_path": (
+                        "packages/contracts/generated/evidence/"
+                        "release-teardown-trigger-installation-v1.schema.json"
+                    ),
+                    "exact_fields": [
+                        "schema_version",
+                        "profile_id",
+                        "execution_overlay",
+                        "run_id",
+                        "run_start",
+                        "expires_at",
+                        "teardown_controller_artifact_sha256",
+                        "trigger_id",
+                        "inventory_seal_slot_state",
+                        "fail_safe_project_scope_sha256",
+                        "installed_at",
+                        "outcome",
+                    ],
+                    "run_horizon_and_controller_binding": (
+                        "EXACT_RESERVED_VALUES_LATER_SIGNED_IN_THE_BOOTSTRAP_"
+                        "AND_EXACT_ACCEPTED_BGOW_001_36_CONTROLLER_CLOSURE_"
+                        "MANIFEST_DIGEST"
+                    ),
+                    "inventory_seal_slot_state": (
+                        "EMPTY_ONE_WAY_COMPARE_AND_SET"
+                    ),
+                    "fail_safe_project_scope_sha256_formula": (
+                        "SHA256_RFC8785_JCS_OF_EXACT_RUN_ID_COMPOSE_PROJECT_"
+                        "NAME_STATIC_EDGE_EXCLUSIONS_AND_STOP_DELETE_ONLY_"
+                        "RESOURCE_KIND_ALLOWLIST_LOWERCASE_HEX"
+                    ),
+                    "installed_at_rule": (
+                        "RFC3339_UTC_SECONDS_Z_NOT_BEFORE_BOOTSTRAP_SIGNATURE_"
+                        "AND_STRICTLY_BEFORE_EVERY_KEYHOLDER_PROOF_EXPIRES_AT_"
+                        "RUN_ACTIVATION_AND_RUN_START"
+                    ),
+                    "scheduler_rule": (
+                        "DURABLE_EXTERNAL_TO_THE_RUN_COMPOSE_PROJECT_FIRES_"
+                        "ONCE_AT_EXACT_EXPIRES_AT_CANNOT_DELAY_BACKDATE_"
+                        "DISABLE_OR_REPLACE_CONTROLLER_AND_RETAINS_ONLY_NON_"
+                        "SECRET_INSTALLATION_AND_EXECUTION_RECEIPTS"
+                    ),
+                    "unsealed_failure_rule": (
+                        "AT_EXPIRES_AT_INVOKE_ONLY_THE_PREBOUND_NON_READABLE_"
+                        "EXACT_RUN_PROJECT_STOP_DELETE_PRIMITIVE_PRODUCE_NO_"
+                        "ACCEPTABLE_FINAL_PURGE_RECEIPT_AND_REJECT_THE_RUN_"
+                        "WITHOUT_DELAY"
+                    ),
+                    "outcome": "INSTALLED",
+                },
+                "consumer_tasks": [
+                    "BGOW-001.48",
+                    "BGOW-001.49",
+                    "BGOW-001.44",
+                    "BGOW-001.45",
+                    "BGOW-001.46",
+                    "BGOW-001.47",
+                ],
+                "consumer_binding": (
+                    "RUN_ID_BOOTSTRAP_DIGEST_CONTEXT_LOCK_DIGEST_FINAL_"
+                    "REVIEWER_TRUST_SET_DIGEST_EXTERNAL_HANDOFF_READINESS_"
+                    "DIGEST_TEARDOWN_CONTROLLER_DIGEST_TEARDOWN_TRIGGER_"
+                    "INSTALLATION_DIGEST_AND_HORIZON_MUST_MATCH_BYTE_FOR_BYTE"
+                ),
+                "immutable_runtime_scope": (
+                    "RUN_ID_BOOTSTRAP_HORIZON_INITIAL_TRUST_PROJECTION_KEY_"
+                    "PROVIDER_TRANSPORT_ROOT_FINAL_REVIEWER_TRUST_SET_EXTERNAL_"
+                    "HANDOFF_READINESS_AND_CAPABILITY_POLICIES_TEARDOWN_"
+                    "CONTROLLER_EXECUTABLE_CLOSURE_TRIGGER_INSTALLATION_EMPTY_"
+                    "ONE_WAY_INVENTORY_SLOT_FAIL_SAFE_PROJECT_SCOPE_AND_"
+                    "ACCEPTED_OWNER_LOCK_BYTES"
+                ),
+                "accepted_run_lifetime": (
+                    "KEEP_CONTROL_PLANE_TRANSPORT_REQUIRED_SIGNERS_STATIC_"
+                    "PUBLICATION_AND_CONTENT_ADDRESSED_EVIDENCE_LIVE_THROUGH_"
+                    "BGOW_001_45_RELEASE_CANDIDATE_AND_BGOW_001_46_EVIDENCE_"
+                    "INDEX_BINDING_AND_ANY_BGOW_001_47_PRETEARDOWN_PREPARATION_"
+                    "THEN_EXECUTE_THE_IMMUTABLY_SCHEDULED_EXACT_TEARDOWN"
+                ),
+                "teardown_suite_isolation": (
+                    "BGOW_001_44_TEARDOWN_TESTS_USE_DISPOSABLE_CLONED_PROJECTS_"
+                    "AND_NEVER_TEARDOWN_OR_MUTATE_THE_ACCEPTED_RELEASE_RUN"
+                ),
+                "teardown_inventory_seal": {
+                    "owner_task": "BGOW-001.44",
+                    "operation": (
+                        "ONE_WAY_COMPARE_AND_SET_FROM_EMPTY_TO_SHA256_EXACT_"
+                        "CANDIDATE_TEARDOWN_INVENTORY_JCS_OCTETS"
+                    ),
+                    "required_bindings": (
+                        "EXACT_RUN_ID_RELEASE_RUN_CONTEXT_LOCK_SHA256_"
+                        "TEARDOWN_CONTROLLER_ARTIFACT_SHA256_INVENTORY_SHA256_"
+                        "AND_CANDIDATE_SOURCE_COMMIT"
+                    ),
+                    "deadline": (
+                        "STRICTLY_BEFORE_RELEASE_CANDIDATE_FREEZE_AND_EXPIRES_AT"
+                    ),
+                    "immutability": (
+                        "REPLACEMENT_UNSEAL_SECOND_VALUE_OR_POST_SEAL_"
+                        "CONTROLLER_INVENTORY_ROUTE_SURFACE_OR_ADAPTER_CHANGE_"
+                        "REJECTS_THE_RUN"
+                    ),
+                    "task_evidence": (
+                        "BGOW_001_44_RECORDS_THE_IMMUTABLE_SEAL_RECEIPT_URI_"
+                        "AND_SHA256_AND_BGOW_001_45_REVERIFIES_IT_BEFORE_BUILD_"
+                        "SIGN_OR_PUBLICATION"
+                    ),
+                    "unsealed_at_trigger": (
+                        "CONTROLLER_PERFORMS_RUN_SCOPED_FAIL_SAFE_SHUTDOWN_AND_"
+                        "PURGE_WITHOUT_ACCEPTABLE_FINAL_RECEIPTS_AND_THE_RUN_IS_"
+                        "REJECTED_WITHOUT_DELAY_BACKDATE_OR_EXTENSION"
+                    ),
+                },
+                "real_teardown_authority": (
+                    "BGOW_001_50_IMMUTABLE_AUTOMATIC_TRIGGER_AT_EXACT_EXPIRES_"
+                    "AT_WITH_BGOW_001_47_AS_THE_SOLE_TERMINAL_OBSERVATION_AND_"
+                    "ACCEPTANCE_OWNER_AFTER_BGOW_001_45_AND_BGOW_001_46_ARE_DONE"
+                ),
+                "real_teardown_order": {
+                    "preteardown_release_candidate": (
+                        "BGOW_001_45_COMPLETES_MANIFEST_TRANSPARENCY_WITNESS_"
+                        "ACC_014_PROTECTED_IPA_DELETION_SCHEDULE_AND_D0_ARCHIVE_"
+                        "EXPORT_PLUS_SECOND_FULL_READ_WHILE_THE_RUN_AND_SIGNERS_"
+                        "ARE_LIVE"
+                    ),
+                    "preteardown_evidence_index": (
+                        "BGOW_001_46_SIGNS_THE_COMPLETE_PRETEARDOWN_"
+                        "IMPLEMENTATION_EVIDENCE_INDEX_AND_RELEASE_BINDING_"
+                        "WHILE_THE_RUN_SIGNERS_ARE_CURRENT"
+                    ),
+                    "scheduled_cutover": (
+                        "AT_EXACT_EXPIRES_AT_FREEZE_EVERY_DYNAMIC_ADMISSION_"
+                        "MUTATION_AND_ISSUANCE_OPERATION_PREPARE_DURABLE_FINAL_"
+                        "STATUS_PID_SNAPSHOT_TRUSTED_TIME_AND_TRUST_OBJECTS_"
+                        "COMMIT_THE_EXACT_PREDECESSOR_HEAD_ATOMICALLY_AND_"
+                        "REPLACE_THE_EDGE_WITH_STATIC_GET_HEAD_ONLY"
+                    ),
+                    "post_teardown_observation": (
+                        "BGOW_001_47_USES_ONLY_FROZEN_PUBLIC_DNS_TLS_STATIC_"
+                        "EDGE_ACCESS_WITHOUT_RUN_PRIVATE_KEY_WORKLOAD_MTLS_"
+                        "DYNAMIC_UPSTREAM_OR_CONTROL_PLANE_FOR_STATIC_AND_GONE_"
+                        "PROBES_OFFLINE_VERIFIES_THE_BGOW_001_50_CONTROLLER_"
+                        "EXPORTED_PURGE_RECEIPTS_AND_SEPARATELY_FULLY_OFFLINE_"
+                        "REPLAYS_THE_CALLER_ANCHORED_ARCHIVE_THEN_BINDS_ALL_"
+                        "FOUR_EXACT_OBJECT_DIGESTS_IN_THE_FINAL_EXTERNAL_"
+                        "SPECIALIST_REVIEW_REQUEST"
+                    ),
+                    "final_horizon": (
+                        "DO_NOT_WAIT_THIRTY_ONE_DAYS_REAL_LISTENER_DNS_AND_"
+                        "REMAINING_PRIVATE_CUSTODY_DESTRUCTION_STAY_SCHEDULED_"
+                        "AT_THE_SIGNED_HORIZON_AND_A_DISPOSABLE_ACCELERATED_"
+                        "CLONE_PROVES_THE_EXACT_TERMINATION"
+                    ),
+                },
+                "preteardown_deadline_failure": (
+                    "IF_BGOW_001_45_BGOW_001_46_OR_REQUIRED_BGOW_001_47_"
+                    "PREPARATION_IS_NOT_COMPLETE_BEFORE_EXPIRES_AT_THE_"
+                    "AUTOMATIC_TEARDOWN_IS_NEVER_DELAYED_BACKDATED_OR_EXTENDED_"
+                    "AND_THE_RUN_CANNOT_BE_ACCEPTED"
+                ),
+                "post_teardown_signing_or_trusted_time_refresh": (
+                    "PROHIBITED_EXTERNAL_SPECIALIST_VERDICTS_USE_ONLY_THE_"
+                    "THREE_CALLER_PINNED_OUT_OF_RUN_REVIEWER_KEYS_AND_NEVER_A_"
+                    "RUNTIME_RUN_OR_OPS_KEYS_SIGNER"
+                ),
+                "expiry_or_runtime_signer_transport_or_context_loss": (
+                    "INVALIDATE_CONTEXT_AND_REOPEN_IN_REVERSE_TOPOLOGICAL_ORDER_"
+                    "ANY_STARTED_BGOW_001_47_BGOW_001_46_BGOW_001_45_BGOW_001_"
+                    "44_BGOW_001_49_BGOW_001_48_THEN_REPEAT_BGOW_001_50_BGOW_"
+                    "001_48_BGOW_001_49_BGOW_001_44_BGOW_001_45_BGOW_001_46_"
+                    "AND_BGOW_001_47_AS_APPLICABLE_WITH_A_NEW_RUN_NEW_TRIVY_"
+                    "LOCK_NEW_INDEX_NEW_BUILDS_AND_NEW_EVIDENCE_NO_STALE_DONE_"
+                    "STATE"
+                ),
+            },
+            "release_candidate_cut_record": {
+                "owner_task": "BGOW-001.45",
+                "schema_path": (
+                    "packages/contracts/generated/release/"
+                    "release-candidate-cut-record-v1.schema.json"
+                ),
+                "media_type": (
+                    "application/vnd.bg-open-wallet."
+                    "release-candidate-cut-record.v1+jcs"
+                ),
+                "serialization": (
+                    "RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS"
+                ),
+                "maximum_bytes": 262144,
+                "exact_fields": [
+                    "schema_version",
+                    "profile_id",
+                    "execution_overlay",
+                    "run_id",
+                    "source_commit",
+                    "release_run_context_lock_sha256",
+                    "implementation_lock_index_digest",
+                    "vulnerability_feed_bundle_digest",
+                    "candidate_cut_at",
+                    "candidate_cut_time_proof_jws_sha256",
+                ],
+                "creation_order": [
+                    (
+                        "FREEZE_AND_REVERIFY_THE_ACCEPTED_CONTEXT_FEED_BUNDLE_"
+                        "OWNER_LOCKS_AND_COMPLETE_IMPLEMENTATION_LOCK_INDEX"
+                    ),
+                    (
+                        "CREATE_EXACT_CANDIDATE_COMMIT_C_WITH_NO_GENERATED_"
+                        "RECORD_MANIFEST_SIGNATURE_OR_NATIVE_OUTPUT_BYTES_IN_C"
+                    ),
+                    (
+                        "OBTAIN_AND_VERIFY_ONE_FRESH_TRUSTED_TIME_PROOF_AFTER_"
+                        "C_EXISTS"
+                    ),
+                    (
+                        "CREATE_AND_CANONICALIZE_THE_RECORD_BEFORE_THE_PROOF_"
+                        "EXPIRES_BINDING_EXACT_C_CONTEXT_INDEX_FEED_AND_PROOF"
+                    ),
+                    (
+                        "STORE_RECORD_AND_PROOF_AS_SEPARATE_CONTENT_ADDRESSED_"
+                        "OBJECTS_BEFORE_ANY_FINAL_C_BUILD_SIGN_OR_MANIFEST_STEP"
+                    ),
+                ],
+                "manifest_binding": (
+                    "SEQUENCE_ZERO_OR_EVERY_ARTIFACT_CHANGING_RELEASE_MANIFEST_"
+                    "BINDS_THE_EXACT_RECORD_DIGEST_AND_REPEATS_THE_SAME_SOURCE_"
+                    "COMMIT_IMPLEMENTATION_LOCK_INDEX_AND_RUN"
+                ),
+                "policy_only_successor_binding": (
+                    "REUSES_THE_EXACT_PRIOR_CANDIDATE_CUT_RECORD_DIGEST_AS_PART_"
+                    "OF_THE_UNCHANGED_ARTIFACT_IDENTITY_TUPLE"
+                ),
+            },
+            "mobile_static_assessment": {
+                "authoritative_producer_task": "BGOW-001.02",
+                "authoritative_owner_lock_path": (
+                    "scripts/build/toolchains.lock.json"
+                ),
+                "tool_id": "MOBSF",
+                "qualification_lock_field": "static_assessment_tool",
+                "row_exact_fields": [
+                    "tool_id",
+                    "version",
+                    "container_manifest_sha256",
+                    "policy_path",
+                    "policy_sha256",
+                    "config_path",
+                    "config_sha256",
+                    "command_path",
+                    "command_sha256",
+                    "rule_data_path",
+                    "rule_data_sha256",
+                    "assessment_request_schema_path",
+                    "assessment_request_schema_sha256",
+                    "normalized_result_schema_path",
+                    "normalized_result_schema_sha256",
+                ],
+                "fixed_paths": {
+                    "policy_path": (
+                        "scripts/build/mobile-static-assessment/"
+                        "mobsf-policy-v1.jcs.json"
+                    ),
+                    "config_path": (
+                        "scripts/build/mobile-static-assessment/"
+                        "mobsf-config-v1.jcs.json"
+                    ),
+                    "command_path": (
+                        "scripts/build/mobile-static-assessment/"
+                        "mobsf-command-v1.jcs.json"
+                    ),
+                    "rule_data_path": (
+                        "scripts/build/mobile-static-assessment/"
+                        "mobsf-rule-data-v1.jcs.json"
+                    ),
+                    "assessment_request_schema_path": (
+                        "packages/contracts/generated/evidence/"
+                        "mobile-static-assessment-request-v1.schema.json"
+                    ),
+                    "normalized_result_schema_path": (
+                        "packages/contracts/generated/evidence/"
+                        "mobile-static-assessment-result-v1.schema.json"
+                    ),
+                },
+                "assessment_request": {
+                    "schema_path": (
+                        "packages/contracts/generated/evidence/"
+                        "mobile-static-assessment-request-v1.schema.json"
+                    ),
+                    "schema_dialect": (
+                        "https://json-schema.org/draft/2020-12/schema"
+                    ),
+                    "media_type": (
+                        "application/vnd.bg-open-wallet."
+                        "mobile-static-assessment-request.v1+jcs"
+                    ),
+                    "serialization": (
+                        "RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS"
+                    ),
+                    "maximum_bytes": 262144,
+                    "exact_fields": [
+                        "schema_version",
+                        "profile_id",
+                        "execution_overlay",
+                        "run_id",
+                        "platform",
+                        "artifact_id",
+                        "artifact_filename",
+                        "artifact_sha256",
+                        "qualification_lock_sha256",
+                        "toolchains_lock_sha256",
+                        "assessed_at",
+                        "trusted_time_proof_jws_sha256",
+                    ],
+                    "schema_version": 1,
+                    "profile_id": "onboarding-synthetic-v1",
+                    "execution_overlay": "SYNTHETIC_E2E_V1",
+                    "missing_mismatch_unverified_time_wrong_extension_or_cycle": (
+                        "REJECT_BEFORE_MOBSF_START"
+                    ),
+                },
+                "android_and_ios_lock_rows": (
+                    "STATIC_ASSESSMENT_TOOL_OBJECT_MUST_BE_JCS_BYTE_IDENTICAL_"
+                    "TO_THE_ACCEPTED_TOOLCHAINS_LOCK_ROW"
+                ),
+                "policy_contract": {
+                    "fail_thresholds": {
+                        "CRITICAL": 0,
+                        "HIGH": 0,
+                        "MEDIUM": 0,
+                        "UNKNOWN": 0,
+                    },
+                    "allowlist_maximum_rows": 0,
+                    "allowlist_rule": (
+                        "EXACT_EMPTY_ARRAY_FOR_SYNTHETIC_E2E_V1_NO_FALSE_"
+                        "POSITIVE_OR_ACCEPTED_LIMITATION_BYPASS"
+                    ),
+                    "unredacted_report_retention": "PROHIBITED",
+                    "redaction_violation": "FAIL_AND_DELETE_OUTPUT",
+                },
+                "config_contract": {
+                    "exact_fields": [
+                        "schema_version",
+                        "config_id",
+                        "platform_artifacts",
+                        "severity_mapping",
+                        "enabled_check_ids",
+                        "disabled_check_ids",
+                        "limits",
+                    ],
+                    "config_id": "SYNTHETIC_MOBSF_OFFLINE_V1",
+                    "disabled_check_ids": "EXACT_EMPTY_ARRAY",
+                    "limits": {
+                        "maximum_artifact_bytes": 4294967296,
+                        "maximum_raw_report_bytes": 67108864,
+                        "maximum_normalized_result_bytes": 4194304,
+                        "maximum_findings": 100000,
+                        "timeout_seconds": 1800,
+                    },
+                },
+                "command_contract": {
+                    "exact_fields": [
+                        "schema_version",
+                        "command_id",
+                        "argv",
+                        "environment",
+                        "network",
+                        "read_only_rootfs",
+                        "mounts",
+                        "tmpfs",
+                        "timeout_seconds",
+                        "output_path",
+                    ],
+                    "schema_version": 1,
+                    "command_id": "SYNTHETIC_MOBSF_OFFLINE_ASSESS_V1",
+                    "argv": [
+                        "/opt/bgow/bin/mobsf-offline-assess",
+                        "--config",
+                        "/policy/config.json",
+                        "--policy",
+                        "/policy/policy.json",
+                        "--rules",
+                        "/policy/rules.json",
+                        "--input",
+                        "/input/artifact",
+                        "--request",
+                        "/input/assessment-request.json",
+                        "--qualification-lock",
+                        "/input/qualification-lock.json",
+                        "--toolchains-lock",
+                        "/input/toolchains.lock.json",
+                        "--trusted-time-proof",
+                        "/input/trusted-time-proof.jws",
+                        "--output",
+                        "/output/result.json",
+                    ],
+                    "environment": "EMPTY_MAPPING",
+                    "network": "NONE_LOOPBACK_ONLY",
+                    "read_only_rootfs": True,
+                    "mounts": [
+                        {
+                            "source_role": "ARTIFACT",
+                            "target": "/input/artifact",
+                            "access": "READ_ONLY_REGULAR_FILE",
+                        },
+                        {
+                            "source_role": "ASSESSMENT_REQUEST",
+                            "target": "/input/assessment-request.json",
+                            "access": "READ_ONLY_REGULAR_FILE",
+                        },
+                        {
+                            "source_role": "QUALIFICATION_LOCK",
+                            "target": "/input/qualification-lock.json",
+                            "access": "READ_ONLY_REGULAR_FILE",
+                        },
+                        {
+                            "source_role": "TOOLCHAINS_LOCK",
+                            "target": "/input/toolchains.lock.json",
+                            "access": "READ_ONLY_REGULAR_FILE",
+                        },
+                        {
+                            "source_role": "TRUSTED_TIME_PROOF",
+                            "target": "/input/trusted-time-proof.jws",
+                            "access": "READ_ONLY_REGULAR_FILE",
+                        },
+                        {
+                            "source_role": "RESULT_DIRECTORY",
+                            "target": "/output",
+                            "access": "WRITE_ONLY_EMPTY_DIRECTORY",
+                        },
+                        {
+                            "source_role": "CONFIG",
+                            "target": "/policy/config.json",
+                            "access": "READ_ONLY_REGULAR_FILE",
+                        },
+                        {
+                            "source_role": "POLICY",
+                            "target": "/policy/policy.json",
+                            "access": "READ_ONLY_REGULAR_FILE",
+                        },
+                        {
+                            "source_role": "RULE_DATA",
+                            "target": "/policy/rules.json",
+                            "access": "READ_ONLY_REGULAR_FILE",
+                        },
+                    ],
+                    "tmpfs": ["/tmp", "/work"],
+                    "timeout_seconds": 1800,
+                    "output_path": "/output/result.json",
+                },
+                "rule_data_contract": {
+                    "exact_fields": [
+                        "schema_version",
+                        "rule_data_id",
+                        "files",
+                        "rules",
+                    ],
+                    "rule_data_id": "MOBSF_PINNED_RULE_INVENTORY_V1",
+                },
+                "container_image_closure": {
+                    "required_objects": (
+                        "MANIFEST_CONFIG_AND_EVERY_LAYER_DESCRIPTOR_BYTE_OBJECT"
+                    ),
+                    "retention": "INDEFINITE_RELEASE_HISTORY",
+                },
+                "normalized_result": {
+                    "schema_path": (
+                        "packages/contracts/generated/evidence/"
+                        "mobile-static-assessment-result-v1.schema.json"
+                    ),
+                    "exact_fields": [
+                        "schema_version",
+                        "profile_id",
+                        "execution_overlay",
+                        "run_id",
+                        "platform",
+                        "artifact_id",
+                        "artifact_sha256",
+                        "assessment_request_sha256",
+                        "qualification_lock_sha256",
+                        "toolchains_lock_sha256",
+                        "static_assessment_tool",
+                        "assessed_at",
+                        "trusted_time_proof_jws_sha256",
+                        "redaction_evidence_sha256",
+                        "findings",
+                        "counts",
+                        "allowlist_matches",
+                        "outcome",
+                    ],
+                    "finding_row_exact_fields": [
+                        "finding_id",
+                        "rule_id",
+                        "severity",
+                        "location",
+                        "message_sha256",
+                        "evidence_sha256",
+                        "disposition",
+                    ],
+                    "assessed_at_rule": (
+                        "EXACT_VERIFIED_TRUSTED_TIME_PROOF_SERVER_TIME_INSIDE_"
+                        "RELEASE_CONTEXT"
+                    ),
+                    "assessment_request_sha256_rule": (
+                        "SHA256_EXACT_ACCEPTED_ASSESSMENT_REQUEST_JCS_OCTETS_"
+                        "LOWERCASE_HEX_AND_EVERY_DUPLICATED_RESULT_FIELD_MUST_"
+                        "EQUAL_THE_REQUEST"
+                    ),
+                    "allowlist_matches": "EXACT_EMPTY_ARRAY",
+                    "finding_id_domain": "BGOW_MOBSF_FINDING_V1",
+                    "static_assessment_tool_rule": (
+                        "EXACT_JCS_BYTE_IDENTICAL_AUTHORITATIVE_MOBSF_ROW_FROM_"
+                        "BOTH_THE_ACCEPTED_PLATFORM_QUALIFICATION_LOCK_AND_"
+                        "TOOLCHAINS_LOCK"
+                    ),
+                    "outcome": "PASS",
+                    "wrong_static_assessment_tool_or_nonpass_outcome": (
+                        "REJECT_BEFORE_PLATFORM_DSSE_RESULT_OR_NATIVE_EVIDENCE"
+                    ),
+                },
+                "runtime_assessment_closure": {
+                    "cardinality": (
+                        "EXACTLY_ONE_COMPLETE_CLOSURE_FOR_EACH_OF_ANDROID_"
+                        "VERIFIER_APK_ANDROID_WALLET_APK_AND_IOS_WALLET_"
+                        "PHYSICAL_IPA"
+                    ),
+                    "required_public_objects": [
+                        "ASSESSMENT_REQUEST",
+                        "ASSESSMENT_REQUEST_TRUSTED_TIME_PROOF",
+                        "NORMALIZED_RESULT",
+                        "REDACTION_EVIDENCE",
+                    ],
+                    "publication_and_retention": (
+                        "REQUIRED_PUBLIC_OBJECTS_ARE_CONTENT_ADDRESSED_D0_NON_"
+                        "IDENTITY_RELEASE_HISTORY_RETAINED_INDEFINITELY"
+                    ),
+                    "missing_wrong_digest_orphan_request_result_redaction_or_time_proof_raw_report_BYTES_or_public_physical_ipa": (
+                        "REJECT_RELEASE"
+                    ),
+                },
+            },
+            "android_qualification": {
+                "owner_task": "BGOW-001.48",
+                "phase": "PRE_BUILD_IMMUTABLE_INPUT_ONLY",
+                "exact_fields": [
+                    "schema_version",
+                    "profile_id",
+                    "execution_overlay",
+                    "owner_task",
+                    "status",
+                    "baseline_versions_lock_sha256",
+                    "run_id",
+                    "release_run_context_lock_sha256",
+                    "toolchains_lock_sha256",
+                    "source_inputs",
+                    "native_locks",
+                    "android_toolchain",
+                    "android_sdk",
+                    "verifier_tools",
+                    "static_assessment_tool",
+                    "runner",
+                    "signer",
+                ],
+                "run_id_rule": "EXACT_ACCEPTED_RELEASE_RUN_CONTEXT_RUN_ID",
+                "status": "ACCEPTED_QUALIFICATION_INPUT",
+                "source_input_roots": {
+                    "ANDROID_VERIFIER": "apps/verifier",
+                    "ANDROID_WALLET": "apps/android-wallet",
+                },
+                "source_tree_object": {
+                    "domain": "BGOW_ANDROID_QUALIFICATION_SOURCE_TREE_V1",
+                    "exact_fields": [
+                        "domain",
+                        "source_id",
+                        "root_path",
+                        "entries",
+                    ],
+                    "entry_exact_fields": ["path", "mode", "sha256"],
+                    "entry_mode_allowlist": ["100644", "100755"],
+                },
+                "android_toolchain_values": {
+                    "kotlin_version": "2.4.0",
+                    "android_gradle_plugin_version": "9.2.1",
+                    "gradle_version": "9.5.0",
+                    "jdk_vendor": "ECLIPSE_TEMURIN",
+                    "jdk_version": "21",
+                    "jvm_target": "17",
+                },
+                "verifier_tool_ids": ["ADB", "APKSIGNER", "BUNDLETOOL"],
+                "runner_qualification_harness_path": (
+                    "integration/mobile/android-qualification/"
+                    "qualification-harness-v1"
+                ),
+                "runner_device_policy_path": (
+                    "integration/mobile/android-qualification/"
+                    "device-policy-v1.jcs.json"
+                ),
+                "forbidden_post_build_fields": [
+                    "artifacts",
+                    "evidence",
+                    "findings",
+                    "outcome",
+                    "qualification_lock_sha256",
+                    "source_commit",
+                ],
+                "post_build_qualification_result": {
+                    "producer_task": "BGOW-001.45",
+                    "artifact_ids": [
+                        "android-verifier-apk",
+                        "android-wallet-apk",
+                    ],
+                    "outcome": "PASS",
+                    "artifact_native_evidence_binding": (
+                        "EXACT_QUALIFICATION_RESULT_DSSE_DIGEST_REQUIRED"
+                    ),
+                },
+                "apksigner_verification_report": {
+                    "schema_path": (
+                        "packages/contracts/generated/evidence/"
+                        "android-apksigner-verification-report-v1.schema.json"
+                    ),
+                    "verifier_tool_id": "APKSIGNER",
+                    "outcome": "PASS",
+                },
+            },
             "update_endpoint": "https://updates.bg-open-wallet.test",
             "retrieval_contract": {
                 "manifest_method": "GET",
@@ -9009,7 +12233,59 @@ def validate_synthetic_implementation_profile(
                 "object_addressing": (
                     "SHA256_EXACT_RESPONSE_OCTETS_MUST_EQUAL_PATH_DIGEST"
                 ),
-                "authentication_cookies_or_business_identifier": "PROHIBITED",
+                "implementation_lock_index": {
+                    "method": "GET",
+                    "path_template": "/objects/sha256/{lowercase_sha256}",
+                    "path_digest_formula": (
+                        "SHA256_EXACT_RFC8785_IMPLEMENTATION_LOCK_INDEX_"
+                        "OCTETS_LOWERCASE_HEX"
+                    ),
+                    "media_type": (
+                        "application/vnd.bg-open-wallet."
+                        "implementation-lock-index.v1+jcs"
+                    ),
+                    "cache_control": "public,max-age=31536000,immutable",
+                    "maximum_response_bytes": 1048576,
+                    "required_manifest_binding": (
+                        "implementation_lock_index_digest"
+                    ),
+                },
+                "implementation_lock_input": {
+                    "method": "GET",
+                    "path_template": "/objects/sha256/{lowercase_sha256}",
+                    "path_digest_formula": (
+                        "SHA256_EXACT_IMPLEMENTATION_LOCK_INPUT_OCTETS_"
+                        "LOWERCASE_HEX"
+                    ),
+                    "media_type": "application/octet-stream",
+                    "cache_control": "public,max-age=31536000,immutable",
+                    "maximum_response_bytes": 33554432,
+                    "required_index_binding": (
+                        "EXACT_PATH_SHA256_AND_LOCK_KIND_ROW_OR_BASELINE_"
+                        "VERSIONS_LOCK_SHA256"
+                    ),
+                },
+                "release_candidate_cut_record": {
+                    "method": "GET",
+                    "path_template": "/objects/sha256/{lowercase_sha256}",
+                    "path_digest_formula": (
+                        "SHA256_EXACT_RFC8785_RELEASE_CANDIDATE_CUT_RECORD_"
+                        "OCTETS_LOWERCASE_HEX"
+                    ),
+                    "media_type": (
+                        "application/vnd.bg-open-wallet."
+                        "release-candidate-cut-record.v1+jcs"
+                    ),
+                    "maximum_response_bytes": 262144,
+                    "required_manifest_binding": "candidate_cut_record_digest",
+                },
+                "public_authentication_cookies_or_business_identifier": (
+                    "PROHIBITED"
+                ),
+                "protected_ipa_authentication": (
+                    "EXACT_SPIFFE_MTLS_WORKLOAD_IDENTITY_ONLY_NO_COOKIE_BEARER_"
+                    "QUERY_BUSINESS_OR_HUMAN_IDENTIFIER"
+                ),
                 "query_fragment_or_redirect": "PROHIBITED",
                 "redirect_count": 0,
                 "transport": "TLS_1_3_NORMAL_HOSTNAME_VALIDATION",
@@ -9028,6 +12304,8 @@ def validate_synthetic_implementation_profile(
                 "trust_bootstrap_digest",
                 "initial_trust_projection_digest",
                 "release_verification_trust_capsule_digest",
+                "implementation_lock_index_digest",
+                "candidate_cut_record_digest",
                 "device_signing_lane",
                 "build_id",
                 "version",
@@ -9044,6 +12322,10 @@ def validate_synthetic_implementation_profile(
             "bound_profile_id": "onboarding-synthetic-v1",
             "bound_release_profile_id": "V1-A_SYNTHETIC_SIGNING_ONLY",
             "bound_execution_overlay": "SYNTHETIC_E2E_V1",
+            "implementation_lock_index_digest": (
+                "SHA256_EXACT_STORED_RFC8785_RELEASE_LOCK_INDEX_OCTETS_"
+                "LOWERCASE_HEX"
+            ),
             "device_signing_lane_allowed_values": [
                 "PHYSICAL_DEVICE",
                 "SYNTHETIC_ADAPTER",
@@ -9051,6 +12333,66 @@ def validate_synthetic_implementation_profile(
             "device_signing_lane_cardinality": "EXACTLY_ONE",
             "unknown_multiple_or_runtime_changed_lane": "REJECT",
             "monotonic_sequence": "REQUIRED",
+            "platform_application_identity_and_version": {
+                "artifact_identity_tuple_fields": [
+                    "version",
+                    "build_id",
+                    "source_commit",
+                    "artifact_set_digest",
+                    "implementation_lock_index_digest",
+                    "candidate_cut_record_digest",
+                ],
+                "policy_only_successor": (
+                    "IF_AND_ONLY_IF_THE_COMPLETE_ARTIFACT_IDENTITY_TUPLE_IS_"
+                    "BYTE_FOR_BYTE_EQUAL_TO_PRIOR"
+                ),
+                "partial_successor_tuple_change": (
+                    "SOURCE_COMMIT_OR_IMPLEMENTATION_LOCK_INDEX_DIGEST_OR_"
+                    "CANDIDATE_CUT_RECORD_DIGEST_CHANGE_WITHOUT_ARTIFACT_CHANGE_"
+                    "VERSION_OR_BUILD_CHANGE_WITH_UNCHANGED_ARTIFACT_SET_OR_"
+                    "ARTIFACT_CHANGE_WITHOUT_BOTH_STRICT_INCREMENTS_IS_REJECTED"
+                ),
+                "artifact_tuple_origin_sequence": (
+                    "LOWEST_ACCEPTED_SEQUENCE_WITH_THE_EXACT_COMPLETE_ARTIFACT_"
+                    "IDENTITY_TUPLE_AND_IT_MUST_BE_SEQUENCE_ZERO_OR_AN_"
+                    "ARTIFACT_CHANGING_SUCCESSOR"
+                ),
+            },
+            "content_addressed_closure_retention": {
+                "closure": (
+                    "EXACT_CANDIDATE_CUT_RECORD_AND_PROOF_IMPLEMENTATION_LOCK_"
+                    "INDEX_BASELINE_VERSIONS_LOCK_EVERY_INDEXED_OWNER_SCHEMA_"
+                    "EVERY_INDEXED_IMPLEMENTATION_LOCK_INPUT_RELEASE_ARTIFACT_"
+                    "SET_AND_EVERY_TRANSITIVELY_REFERENCED_ARTIFACT_SBOM_"
+                    "PROVENANCE_SIGNATURE_EVIDENCE_OCI_CONFIG_AND_OCI_LAYER_"
+                    "OBJECT"
+                ),
+                "trivy_activation_closure": {
+                    "required_direct_digest_fields": [
+                        "image_digest",
+                        "preactivation_digest",
+                        "rebuild_recipe_digest",
+                        "source_diff_digest",
+                        "review_evidence_digest",
+                        "vulnerability_feed_bundle_digest",
+                        "signature_bundle_digest",
+                    ],
+                    "image_transitive_closure": (
+                        "EXACT_OCI_MANIFEST_CONFIG_AND_EVERY_LAYER_DESCRIPTOR_"
+                        "OBJECT"
+                    ),
+                    "vulnerability_feed_transitive_closure": (
+                        "EXACT_BUNDLE_EVERY_FETCH_AND_GENERATED_TIME_PROOF_JWS_"
+                        "EVERY_FEED_ROW_OBJECT_THE_EXACT_PINNED_OSV_VALIDATION_"
+                        "SCHEMA_AND_EVERY_OCI_MANIFEST_CONFIG_AND_LAYER_"
+                        "DESCRIPTOR_OBJECT"
+                    ),
+                    "maximum_bytes_by_role": {
+                        "vulnerability_feed_object": 4294967296,
+                    },
+                    "retention": "INDEFINITE_RELEASE_HISTORY",
+                },
+            },
             "rollback": "ONLY_EXPLICIT_COMPATIBLE_NON_BLOCKED_VERSION",
             "blocked_or_below_minimum_version": "REJECT",
             "unsigned_invalid_stale_or_chain_break": "REJECT",
@@ -12085,6 +15427,205 @@ def validate_qtsp_release_plan(errors: list[str]) -> None:
             )
 
 
+def validate_implementation_lock_staging(errors: list[str]) -> None:
+    """Keep canonical inputs immutable and executable pins slice-owned."""
+
+    required_markers: dict[str, tuple[str, ...]] = {
+        "baseline/test-profiles/onboarding-synthetic-v1.yaml": (
+            "scripts/build/toolchains.lock.json",
+            "infra/platform/local/locks/synthetic-run-transport-v1.lock.json",
+            "infra/key-management/locks/synthetic-key-provider-v1.lock.json",
+            "integration/mobile/android-qualification/locks/android-qualification-v1.lock.json",
+            "integration/mobile/ios-qualification/locks/apple-development-signing-v1.lock.json",
+            "infra/platform/local/locks/synthetic-release-run-context-v1.lock.json",
+            "infra/platform/release/synthetic-e2e-v1-lock-index.json",
+            "implementation_lock_index_digest",
+            "required_lock_set: EXACT_UNION_OF_REQUIRED_OWNER_LOCK_PATHS",
+            "component_manifest_registry:",
+            "REPOSITORY_ROOT_DIRECT_CHILDREN_ONLY",
+            "OWNER_LOCK_SCHEMA",
+            "tracked_input_source: EXACT_CANDIDATE_GIT_INDEX_REGULAR_FILES",
+            "resolved_dependencies_cardinality: 2",
+            "canonical_baseline_candidate_mutation: PROHIBITED",
+        ),
+        "baseline/conformance-profile.md": (
+            "seven fixed owner locks, their seven indexed path-specific schemas",
+            "all 29-active/9-inactive manifests",
+            (
+                "all 29-active/9-inactive manifests and every recognized "
+                "Git-tracked native lock"
+            ),
+            (
+                "source_commit, artifact_set_digest, "
+                "implementation_lock_index_digest, candidate_cut_record_digest"
+            ),
+        ),
+        "docs/architecture/implementation-technology-stack.md": (
+            "task никога не изисква implementation pin да бъде добавен в canonical",
+            "integration/mobile/ios-qualification/locks/apple-development-signing-v1.lock.json",
+            "implementation_lock_index_digest",
+            "Release-grade completeness is machine-derived",
+            "`codesign`, `otool`, `plutil`, `security`, `xcodebuild`, `xcrun` verifier rows",
+        ),
+        "docs/architecture/deployment.md": (
+            "exact `implementation_locks` path/kind rows",
+        ),
+        "docs/delivery/work-packages.md": (
+            "Feature/foundation candidate не редактира и не",
+            "infra/platform/release/synthetic-e2e-v1-lock-index.json",
+            "implementation-evidence-index.json",
+            "exact 38 tracked `COMPONENT.yaml` файла",
+            "exact two ordered provenance",
+        ),
+        "docs/requirements/acceptance-criteria.md": (
+            "task-local `package-lock.json` axe-core entry accepted by `BGOW-001.27`",
+        ),
+        "docs/requirements/cross-cutting.md": (
+            "There is no implementation-defined “relevant row” subset",
+            (
+                "implementation_lock_index_digest, "
+                "candidate_cut_record_digest)` byte-for-byte"
+            ),
+        ),
+        "backlog/tasks/bgow-001.01 - Materialize-G1-semantic-foundation-and-executable-contract-locks.md": (
+            "common owner envelope",
+            "29-active/9-inactive component registry",
+            "exact Trivy pending/accepted",
+            "Apple trusted-time/path/device/CMS/entitlement contracts",
+        ),
+        "backlog/tasks/bgow-001.02 - Establish-B10-reproducible-polyglot-build-and-CI-foundation.md": (
+            "all 38 registry COMPONENT.yaml files",
+            "sole authoritative MobSF row",
+            "root-direct/exact-prefix Git-index native locks",
+        ),
+        "backlog/tasks/bgow-001.04 - Implement-release-artifacts-SBOM-provenance-and-manifest-tooling.md": (
+            (
+                "seven-owner/seven-schema/common-component-schema/"
+                "all-38-manifest/native index"
+            ),
+            "two ordered {uri,digest} provenance descriptors",
+            "exact three-row vulnerability-feed bundle",
+        ),
+        "backlog/tasks/bgow-001.05 - Implement-isolated-synthetic-runtime-transport-and-admission-plane.md": (
+            "ACCEPTED_TRANSPORT_INPUT",
+            "owner BGOW-001.05",
+        ),
+        "backlog/tasks/bgow-001.22 - Implement-typed-non-exporting-key-custody-and-lifecycle-catalogue.md": (
+            "infra/key-management/locks/synthetic-key-provider-v1.lock.json",
+            "consumes .05 transport lock read-only",
+            "baseline digest",
+            "ACCEPTED_KEY_PROVIDER_INPUT",
+        ),
+        "backlog/tasks/bgow-001.27 - Implement-reference-verifier-application-and-verifier-local-integration.md": (
+            "task-native root package.json",
+            "do not treat G1",
+        ),
+        "backlog/tasks/bgow-001.40 - Implement-independent-WebAuthn-self-care-portal.md": (
+            "accepted exact axe-core package-lock entry established by BGOW-001.27",
+        ),
+        "backlog/tasks/bgow-001.44 - Finalize-complete-synthetic-runtime-topology-and-reproducible-release-pipeline.md": (
+            "seven owner locks/schemas",
+            "complete MobSF static/request/result/redaction/time-proof replay closure",
+            "Mobile owner locks are stable inputs",
+        ),
+        "backlog/tasks/bgow-001.45 - Materialize-and-verify-the-exact-SYNTHETIC_E2E_V1-release-candidate.md": (
+            "no later source or implementation-lock mutation",
+            (
+                "exactly two ordered descriptors: source-C first and the "
+                "complete-index descriptor second"
+            ),
+            "six-field successor/rollback/retention",
+            "Android/iOS DSSE qualification results",
+        ),
+        "backlog/tasks/bgow-001.48 - Qualify-Android-APK-managed-device-and-hardware-key-boundaries.md": (
+            "ACCEPTED_QUALIFICATION_INPUT",
+            "common owner header, BGOW-001.48",
+            (
+                "Final requests/APKs/signatures/install/results/evidence are "
+                "regenerated by .45 from exact C"
+            ),
+        ),
+        "backlog/tasks/bgow-001.49 - Qualify-iOS-builds-archives-signing-and-platform-boundaries.md": (
+            "integration/mobile/ios-qualification/locks/apple-development-signing-v1.lock.json",
+            "TBS/outer signature AlgorithmIdentifier",
+            "embedded CMS data eContentType, exactly one SignerInfo",
+            "complete one-to-one Products/Applications to Payload path projection",
+            (
+                "Final archive/IPA/signature/time/MobSF/install/cleanup bytes "
+                "are regenerated by .45 from exact C"
+            ),
+            "private key, PKCS12/password, profile bytes and raw device IDs never enter the lock",
+        ),
+        "backlog/tasks/bgow-001.50 - Activate-the-immutable-release-qualification-run-context.md": (
+            "synthetic-release-run-context-v1.lock.json",
+            "ACCEPTED_RELEASE_RUN_CONTEXT",
+            "Reopen any started .47/.46/.45/.44/.49/.48 in reverse order",
+            "registry-only and never a component native-lock row",
+        ),
+    }
+    for relative, markers in required_markers.items():
+        path = ROOT / relative
+        text_value = required_text(path, errors, f"{relative} lock staging")
+        if text_value is None:
+            continue
+        for marker in markers:
+            if marker not in text_value:
+                errors.append(
+                    f"{relative}: implementation-lock staging is missing "
+                    f"{marker!r}"
+                )
+
+    forbidden_literals = (
+        "COREDNS_1_14_6_OFFICIAL_BINARY_OR_OCI_BY_EXACT_SHA256_LOCKED_AT_G1",
+        "AXE_CORE_EXACT_LOCK_AT_G1",
+        "exact G1 axe lock",
+        "axe-core exact G1 lock",
+        "EXACT_G1_VERSIONS_LOCK_TOOL_ID",
+        "ARTIFACT_ROW_SIGNATURE_IDENTITY_MUST_EQUAL_EVIDENCE_CERTIFICATE_DER_SHA256_AND_G1_PIN",
+        "EXACT_APPLE_ISSUED_CODE_SIGNING_CERTIFICATE_PUBLIC_KEY_AND_SIGNATURE_ALGORITHM_PINNED_AT_G1",
+        "Before active-runtime admission, the current baseline contains",
+        "require the manager-reviewed current baseline to contain exact",
+        "verified pins in `baseline/versions.lock` and native",
+        "independently verified записи в `baseline/versions.lock` и native",
+    )
+    staged_inputs = [
+        path
+        for path in (ROOT / "docs").rglob("*.md")
+        if path.relative_to(ROOT).parts[:2]
+        not in {("docs", "drafts"), ("docs", "audits")}
+    ]
+    staged_inputs += list((ROOT / "baseline").rglob("*.md"))
+    staged_inputs += list((ROOT / "baseline").rglob("*.yaml"))
+    staged_inputs += list((ROOT / "backlog/tasks").glob("*.md"))
+    for path in staged_inputs:
+        try:
+            text_value = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            errors.append(
+                f"{path.relative_to(ROOT)}: cannot inspect lock staging: {exc}"
+            )
+            continue
+        if path.parent == ROOT / "backlog/tasks":
+            current_sections: list[str] = []
+            for begin, end in (
+                ("<!-- AC:BEGIN -->", "<!-- AC:END -->"),
+                ("<!-- SECTION:PLAN:BEGIN -->", "<!-- SECTION:PLAN:END -->"),
+            ):
+                start = text_value.find(begin)
+                stop = text_value.find(end, start + len(begin))
+                if start >= 0 and stop >= 0:
+                    current_sections.append(
+                        text_value[start : stop + len(end)]
+                    )
+            text_value = "\n".join(current_sections)
+        for literal in forbidden_literals:
+            if literal in text_value:
+                errors.append(
+                    f"{path.relative_to(ROOT)}: forbidden obsolete "
+                    f"implementation-pin staging {literal!r}"
+                )
+
+
 def main() -> int:
     errors: list[str] = []
     for relative in EXPECTED_BASELINE:
@@ -12103,6 +15644,7 @@ def main() -> int:
     validate_document_model(errors)
     validate_technology_governance(errors)
     validate_qtsp_release_plan(errors)
+    validate_implementation_lock_staging(errors)
     validate_traceability(errors)
 
     shell_check = subprocess.run(

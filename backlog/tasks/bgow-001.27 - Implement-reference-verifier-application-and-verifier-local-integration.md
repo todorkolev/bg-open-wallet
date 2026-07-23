@@ -4,7 +4,7 @@ title: Implement reference verifier application and verifier-local integration
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:35'
+updated_date: '2026-07-23 18:21'
 labels:
   - feature
   - implementation
@@ -27,6 +27,7 @@ references:
 modified_files:
   - apps/verifier
   - integration/verifier
+  - package.json
   - package-lock.json
 parent_task_id: BGOW-001
 type: task
@@ -53,7 +54,7 @@ risk_ids: R-03; R-04; R-14; R-17; R-19
 - [ ] #1 Render registered request, disclosure purpose and typed result states accessibly for both exact RP fixtures without persisting raw response/result or a stable cross-session identifier
 - [ ] #2 The Android verifier fork always supplies a non-exportable ES256 ReaderAuth signer instead of null/unset and the iOS adapter accepts only validated ReaderAuth
 - [ ] #3 synthetic-assisted-web-v1 provides an accessible decline-capable route for both fixtures with equivalent purpose and disclosure information
-- [ ] #4 All disabled channels reject before request/state and local Docker browser/API integration tests cover expiry, cancellation, replay, malformed input and privacy leakage
+- [ ] #4 Before the first browser accessibility execution, package.json declares and package-lock.json resolves the exact axe-core version and integrity selected for the active profile; runtime selection or floating install rejects. All disabled channels reject before request/state and local Docker browser/API integration tests cover accessibility, expiry, cancellation, replay, malformed input and privacy leakage
 <!-- AC:END -->
 
 ## Definition of Done
@@ -66,5 +67,5 @@ risk_ids: R-03; R-04; R-14; R-17; R-19
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Build the TypeScript verifier UI/BFF integration, exact two RP journeys, accessible assisted-web flow and platform ReaderAuth adapters. Add unit, browser accessibility, API contract and disabled-route tests using only generated synthetic fixtures.
+Build the TypeScript verifier UI/BFF integration, exact two RP journeys, accessible assisted-web flow and platform ReaderAuth adapters. Add axe-core once to the task-native root package.json and resolve its exact version/integrity into package-lock.json before browser execution; fail closed on absent, floating or mismatched declaration/lock and do not treat G1 or baseline/versions.lock as the executable tool pin. Register the shared native lock in the active component manifest. Add unit, browser accessibility, API contract and disabled-route tests using only generated synthetic fixtures.
 <!-- SECTION:PLAN:END -->

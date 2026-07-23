@@ -4,7 +4,7 @@ title: Verify coordinated teardown and post-run static publication
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:12'
+updated_date: '2026-07-23 22:42'
 labels:
   - feature
   - implementation
@@ -50,10 +50,12 @@ risk_ids: R-04; R-17; R-19; R-21; R-24–R-26
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Exact-teardown all-invalid lists, PID snapshot, trusted-time anchor and final trust successor become current atomically only after every referenced byte is durable and fetchable
-- [ ] #2 Crash matrices around prepare, outbox and head CAS either recover the same complete candidate or retain the prior complete unexpired snapshot without partial visibility
-- [ ] #3 Dynamic routes and identity state disappear at teardown while byte-identical anonymous GET/HEAD final/history material remains only through the signed teardown-plus-31-day horizon
-- [ ] #4 Backdating, resigning, a nonidentical successor, post-teardown allocation/reactivation and retained listener/key custody after expiry all fail
+- [ ] #1 Exact-teardown all-invalid lists, PID snapshot, trusted-time anchor and final trust successor become current atomically only after every referenced byte is durable and fetchable.
+- [ ] #2 Crash matrices around prepare, outbox and head CAS either recover the same complete candidate or retain the prior complete unexpired snapshot without partial visibility.
+- [ ] #3 Dynamic routes and identity state disappear at teardown while byte-identical anonymous GET/HEAD final/history material remains only through the signed teardown-plus-31-day horizon.
+- [ ] #4 Backdating, resigning, a nonidentical successor, post-teardown allocation/reactivation and retained listener/key custody after expiry all fail.
+- [ ] #5 Implement the immutable automatic teardown controller and canonical release-teardown-controller-closure-v1 JCS manifest under the declared task path. The manifest bijectively binds every executable file and surface-specific controller adapter, exact DELETE/INSPECT_ABSENCE/RESTART_PROBE/RESTORE_PROBE operation set, entrypoint digest, ordering and candidate byte closure. The trigger is immutable and automatic at accepted bootstrap expires_at: task progress, operator delay, restart or clock/backdating attempt cannot postpone it. Disposable cloned projects exercise the exact one-shot inventory seal, controller/export and capability-destruction lifecycle plus the unsealed exact-project fail-safe path, but all clone bytes are fixture-only and never accepted by .47.
+- [ ] #6 Build generator/verifier tooling for the exact release teardown inventory, controller closure and four post-teardown evidence schemas. Fixture inventories are finite and bijective with fixture routes/data surfaces and controller adapters; tests enforce exact order/cardinality, fixed 410 body/headers, no state mutation, embedded non-identity absence/restart/restore receipts, internal-access destruction, separate external create-if-absent upload capabilities, offline purge/archive verification, content addressing and 180-day retention. Accelerated clone evidence alone proves the separate plus-31-day listener/key termination without touching the accepted run.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -66,5 +68,5 @@ risk_ids: R-04; R-17; R-19; R-21; R-24–R-26
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Build virtual-clock teardown integration, pre-stage exact immutable bytes, inject crash/restart at every transaction/CAS edge and verify atomic publication, static edge routing, identity deletion, stored-byte replay and final listener/key termination.
+Build virtual-clock teardown integration with an immutable exact-expires_at scheduler, pre-stage exact final bytes, inject crash/restart at every transaction/CAS edge and verify atomic final status/trust/time publication, static-only edge routing, identity deletion, stored-byte replay and final-horizon listener/key termination. Implement the controller executable and its canonical JCS closure manifest with exact file and adapter registry, plus reusable inventory and static/GONE/purge/archive object generators/validators. Exercise one-way inventory sealing, every surface-specific controller operation, self-contained purge receipts, internal and upload capability destruction, the unsealed exact-project fail-safe path and all negatives only in clearly marked disposable clones. .47 must freshly capture public static/GONE and offline archive evidence for the accepted real run and offline-verify the purge root exported automatically by .50; it may never reuse clone bytes or gain controller/internal access.
 <!-- SECTION:PLAN:END -->

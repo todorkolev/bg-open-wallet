@@ -396,12 +396,15 @@ revocation command и CA-side CRL outbox.
   distinct project/external keys, exact C2SP note/cosignature bytes and
   origin/tree/root/timestamp bindings, signed-time order/key intervals/run
   horizon and durable-by-15m bundle before accepting the head. A policy-only
-  successor keeps the exact version/build/artifact-set tuple; an artifact change
-  must strictly increment both version and build ID. Partial tuple changes fail.
-  Rollback selects that tuple's earliest accepted genesis/artifact-changing
+  successor keeps the exact version/build/source-commit/artifact-set/
+  implementation-lock-index/candidate-cut-record tuple; an artifact change must
+  strictly increment both version and build ID and bind exact source/index/cut
+  record. Source-only, lock-only, cut-record-only and other partial tuple
+  changes fail. Rollback selects that complete tuple's
+  earliest accepted genesis/artifact-changing
   origin and original bundle, never a later same-tuple heartbeat, and fetches
-  the full transitive digest closure; missing/changed/early-collected content
-  rejects the rollback.
+  the full transitive digest closure including index/baseline/every indexed
+  lock; missing/changed/early-collected content rejects the rollback.
   Valid policy-head acceptance is separate from whether its artifact is
   admissible: an explicit signed policy-only kill is accepted but moves the app
   to `KILLED`, blocking install/update/run until a later valid signed restore or
@@ -416,6 +419,18 @@ revocation command и CA-side CRL outbox.
   authorization, `assurance_claim: NONE` и production reject; signed manifest
   избира точно една lane без runtime fallback. Certified WSCA/WSCD и production
   attestation evidence остават promotion gates.
+- BGOW-001.48 freeze-ва pre-build lock преди първия APK build. Той bind-ва
+  exact domain-separated Git-index trees
+  `ANDROID_WALLET→apps/android-wallet` и
+  `ANDROID_VERIFIER→apps/verifier`, decided
+  Kotlin/AGP/Gradle/Temurin/JVM/SDK stack, complete native locks, fixed
+  retrievable qualification harness/device policy, current non-exportable
+  signer и byte-identical authoritative MobSF row. Output digests не се
+  backfill-ват. `.45` rebuild-ва exact C, за двата APK-а издава separate
+  request-и, които bind-ват artifact/qualification/toolchains/time-proof,
+  independent raw apksigner reports и MobSF results, после DSSE qualification
+  result; native evidence сочи result-а, без обратна digest връзка. Request,
+  time proof, result и redaction evidence се пазят content-addressed за replay.
 
 ## Deployment and operations
 

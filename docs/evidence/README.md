@@ -245,18 +245,22 @@ accepted implementation-task ancestor преди index generation, а
 `release_candidate_commit` е exact `source_commit` на вече accepted
 release-manifest candidate и strict ancestor на index-generating candidate-а.
 Release candidate commit C трябва първо да съществува. Едва след това се
-генерират external/content-addressed distributables, SBOM, provenance и compact
-release-manifest JWS с `source_commit=C`; те не могат да са bytes в tree C,
-защото това би било Git self-reference. Върху manifest-а се изпълняват
+получава fresh trusted-time proof и се генерира external candidate-cut record,
+който bind-ва exact C/run/context/index/feed. След него се генерират
+external/content-addressed distributables, SBOM, provenance и compact
+release-manifest JWS с `source_commit=C` и cut-record digest; те не могат да са
+bytes в tree C, защото това би било Git self-reference. Върху manifest-а се изпълняват
 transparency/inclusion/checkpoint/witness gates и се създава immutable
 `ACC-014` evidence. Fresh RC review и Done checkpoint bind-ват C към exact
 external digests и това evidence.
 
 Generation order-ът е непроменим: `prior accepted non-release task evidence →
-exact RC commit C → external source-bound distributables/SBOM/provenance/
-manifest → post-manifest transparency/witness result evidence → fresh RC
+exact RC commit C → external candidate-cut record/proof → source-bound
+distributables/SBOM/provenance/manifest → post-manifest transparency/witness
+result evidence → pre-teardown archive verification → fresh RC
 review and Done checkpoint → unsigned index → detached index DSSE →
-release-binding DSSE`. Index-ът не съдържа собствения си бъдещ candidate SHA.
+release-binding DSSE → automatic exact-horizon teardown → teardown observation
+and final-review request`. Index-ът не съдържа собствения си бъдещ candidate SHA.
 Неговият task review, final review,
 `implementation-evidence-index.dsse.json` и
 `implementation-evidence-release-binding.dsse.json` са external campaign
@@ -277,27 +281,93 @@ digest и provenance digest-ът му не сочи binding-а.
 `implementation-evidence-index.json`,
 `implementation-evidence-index.dsse.json` и
 `implementation-evidence-release-binding.dsse.json`; fresh review и INDEX Done
-се извършват върху този exact candidate. След това FINAL candidate-ът променя
-точно `final-review-request.json` и нищо друго. Request-ът е RFC 8785 JCS без
-BOM и има точно integer `schema_version=1`, domain
+се извършват върху този exact candidate и преди immutable horizon-а. След
+автоматичния exact-`expires_at` cutover fresh isolated verifier с достъп само
+като public client през frozen run DNS/TLS static edge-а, но без run private
+keys, workload mTLS, dynamic upstream или control-plane access, записва exact
+static/GONE резултатите. Precommitted automatic teardown controller-ът
+използва само exact inventory-bounded delete/inspect/restart/restore adapters,
+изнася complete purge/non-resurrection receipts към отделния caller-controlled
+external handoff store, унищожава internal access-а си и `.47` проверява
+receipt bytes offline. Отделният archive replay verifier също е fully offline
+и няма run DNS/TLS/edge access. FINAL candidate-ът променя точно
+`real-teardown-observation.json` и `final-review-request.json`. Request-ът е RFC
+8785 JCS без BOM и има точно integer `schema_version=1`, domain
 `BGOW_FINAL_REVIEW_REQUEST_V1`, exact profile/overlay, 16-octet CSPRNG `run_id`,
 release-manifest `source_commit`, digests на exact manifest JWS, canonical index,
-stored index DSSE и stored release-binding DSSE, RFC 3339 UTC `requested_at` и
-sorted unique scopes `PRIVACY`, `SECURITY`, `TECHNICAL`. Не съдържа candidate
+stored index DSSE, stored release-binding DSSE, exact teardown observation и
+caller-pinned final-reviewer trust set, RFC 3339 UTC `requested_at` и sorted
+unique scopes `PRIVACY`, `SECURITY`, `TECHNICAL`. Observation-ът bind-ва final
+trust head, static/dynamic probe sets,
+≤24h purge receipts и isolated D0 archive replay; runtime signature и
+post-teardown trusted-time refresh са забранени. Request-ът не съдържа candidate
 commit или verdict, защото собственото му commit SHA още не съществува.
 
+Exact candidate file
+`infra/platform/release/synthetic-e2e-v1-teardown-inventory.jcs.json` е
+bijective union на final deployed route config + G1 active HTTP contracts и на
+active `data-inventory.yaml` teardown surfaces + deployed Compose state
+resources. Той разделя static GET/HEAD routes, concrete dynamic/unknown `GONE`
+cases и application/identity store/queue/DLQ/cache/volume/backup-restore
+surfaces и сочи `controller_adapter_id` към exact операция/entrypoint в
+canonical `.36` controller-closure JCS manifest. `.50` инсталира immutable
+scheduler с този closure digest, empty one-way inventory slot и тесен
+non-readable exact-project fail-safe destroy primitive. Преди candidate freeze
+`.44` CAS-seal-ва inventory digest-а точно веднъж; unsealed slot пак teardown-ва
+неприемливия run навреме, но не може да произведе accepted purge evidence.
+
+`.47` създава fresh real-run `release-static-route-probe-set-v1` и
+`release-dynamic-gone-probe-set-v1` само през frozen public edge, както и
+`release-history-archive-reverification-v1` чрез fully offline replay.
+`release-application-identity-purge-receipt-set-v1` се създава автоматично от
+`.50` controller-а, съдържа embedded bounded non-identity absence и
+restart/restore receipts плюс часа на унищожаване на internal access-а, а
+`.47` проверява root bytes offline спрямо sealed inventory и closure manifest.
+Всеки от четирите root object-а има exact rows в inventory order и без
+missing/extra/duplicate редове. Всеки object е RFC 8785 JCS,
+digest-before-parse, unsigned, immutable external D0 content-addressed evidence
+на отделния untrusted delivery authority
+`https://final-evidence.external.bg-open-wallet.test/objects/sha256/{digest}`
+за минимум 180 дни. Този caller-controlled handoff има отделни DNS/TLS root и
+storage и никога не е run authority, run transport route или `OPS-EVIDENCE`
+endpoint; task evidence записва URI+digest, а committed observation-ът съдържа
+само четирите SHA-256 стойности. Преди activation `.50` доказва storage/root/
+retention и capability-policy readiness. Controller-ът има отделна purge-only
+write-once capability; `.47` има друга capability само за static/GONE/archive,
+с create-if-absent по body digest. И двете се унищожават след verified
+read-back, а destruction receipts остават task evidence извън self-reference.
+
+Като първа pre-activation фаза вътре в `.50` manager-ът резервира fresh
+`run_id` и immutable horizon, материализира exact
+`final-reviewer-trust-set-v1`, а caller-ът пази out-of-band expected SHA-256:
+три sorted реда за `PRIVACY`, `SECURITY` и `TECHNICAL`, с pairwise-distinct
+public non-personal institutional role ID, Ed25519 `key_id`/RFC 8410 SPKI и
+inclusive/exclusive validity, която продължава strictly след `expires_at+24h`.
+Преди bootstrap signing/activation всеки keyholder връща exact one-use
+`BGOW_FINAL_REVIEW_KEYHOLDER_CHALLENGE_V1` proof за същите
+`run_id`/`reserved_run_start`/`reserved_expires_at`/trust-set/scope bytes;
+proof `expires_at` е отделният край на петминутния interval. Има 32-byte CSPRNG
+nonce и
+direct Ed25519 signature върху canonical JCS projection. Трите private keys са
+при external keyholders, никога в Git, Compose, manager runtime, `OPS-KEYS`
+или run key history. Missing, replayed, expired, shared или mismatched proof
+блокира activation; едва след три `PASS` същият `run_id` се bootstrap-sign-ва.
+Handoff readiness, trigger installation, atomic nonce consumption, activation
+и context-lock write завършват strictly преди `expires_at` на всеки proof, а
+trust-set/controller/installation/readiness digest-ите влизат в lock-а. Самите
+bytes/context/request/archive не са trust anchor без caller pin-а.
+
 След FINAL candidate commit се създават извън candidate tree точно три current
-`synthetic-evidence-v1` DSSE verdict-а — по един от три distinct verified
-scope-specific reviewer identities. `evidence_type` е съответно
-`FINAL_REVIEW_PRIVACY`, `FINAL_REVIEW_SECURITY` или
-`FINAL_REVIEW_TECHNICAL`; `subject_media_type` е media type-ът на request-а,
-`subject_digest_input` е literal `EXACT_RAW_SUBJECT_OCTETS`, а
-`subject_digest` е lowercase SHA-256 на exact stored request-file bytes.
-`source_commit` е exact FINAL candidate SHA, `run_id` е exact request run,
-outcome е само `PASS`/`FAIL`, first verdict използва 64 нули в
-`supersedes_digest`, а replacement сочи exact prior same-request/scope DSSE
-digest. Metadata е D0 и retention е точно 180 дни. Missing, extra, duplicate,
-stale, superseded или different-candidate verdict не се приема; само три
+`FINAL_REVIEW_VERDICT_DSSE_V1` envelope-а — по един за всеки scope. Всеки има
+exactly one Ed25519 signature, чийто `keyid` е SHA-256 на exact matching trust-
+set SPKI. Exact JCS payload-ът съдържа domain, profile/overlay/run, scope,
+matching institutional `reviewer_id`, SHA-256 на request bytes, exact FINAL
+candidate commit, signed `created_at`, `PASS`/`FAIL`, supersession digest,
+180-day retention и D0 classification. Current означава latest non-superseded
+valid envelope за exact request/scope/candidate under caller-pinned set, не
+post-teardown runtime time refresh. Missing, extra, shared/cross-scope key,
+runtime/run/`evidence-dsse-signer` key, wrong pin/interval/signature/request/
+candidate, duplicate, stale или superseded verdict не се приема; само три
 current `PASS` разрешават FINAL Done, а `FAIL` връща Rework. Final Summary
 записва immutable evidence URI и SHA-256 на exact stored DSSE envelope за всеки
 scope; external campaign completion review предхожда campaign state-only Done.

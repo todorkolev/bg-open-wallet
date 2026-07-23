@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "automation"))
 
 from backlog_state import (  # noqa: E402
-    FINAL_REVIEW_REQUEST_PATHS,
+    FINAL_REVIEW_ARTIFACT_PATHS,
     IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
     Backlog,
     BacklogError,
@@ -582,7 +582,7 @@ class BacklogStateTests(unittest.TestCase):
             work_package="WP-99",
             release_gate="FINAL",
             dependencies=("BGOW-001.08",),
-            modified_files=FINAL_REVIEW_REQUEST_PATHS,
+            modified_files=FINAL_REVIEW_ARTIFACT_PATHS,
         )
         self.assertEqual(load_backlog(self.root).tasks["BGOW-001.08"].dependencies, (
             "BGOW-001.07",
@@ -655,7 +655,7 @@ class BacklogStateTests(unittest.TestCase):
             work_package="WP-99",
             release_gate="FINAL",
             dependencies=("BGOW-001.08",),
-            modified_files=FINAL_REVIEW_REQUEST_PATHS,
+            modified_files=FINAL_REVIEW_ARTIFACT_PATHS,
         )
         with self.assertRaisesRegex(BacklogError, "intrinsically unexecutable"):
             load_backlog(self.root)
@@ -667,9 +667,11 @@ class BacklogStateTests(unittest.TestCase):
             work_package="WP-99",
             release_gate="FINAL",
             dependencies=("BGOW-001.08",),
-            modified_files=FINAL_REVIEW_REQUEST_PATHS + ("integration/release",),
+            modified_files=FINAL_REVIEW_ARTIFACT_PATHS + ("integration/release",),
         )
-        with self.assertRaisesRegex(BacklogError, "exact post-RC final-review request"):
+        with self.assertRaisesRegex(
+            BacklogError, "exact post-RC teardown-observation"
+        ):
             load_backlog(self.root)
         write_task(
             self.root,
@@ -679,7 +681,21 @@ class BacklogStateTests(unittest.TestCase):
             work_package="WP-99",
             release_gate="FINAL",
             dependencies=("BGOW-001.08",),
-            modified_files=FINAL_REVIEW_REQUEST_PATHS,
+            modified_files=tuple(reversed(FINAL_REVIEW_ARTIFACT_PATHS)),
+        )
+        with self.assertRaisesRegex(
+            BacklogError, "exact post-RC teardown-observation"
+        ):
+            load_backlog(self.root)
+        write_task(
+            self.root,
+            "BGOW-001.09",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-99",
+            release_gate="FINAL",
+            dependencies=("BGOW-001.08",),
+            modified_files=FINAL_REVIEW_ARTIFACT_PATHS,
         )
 
         write_task(
@@ -732,7 +748,7 @@ class BacklogStateTests(unittest.TestCase):
             work_package="WP-99",
             release_gate="FINAL",
             dependencies=("BGOW-001.07",),
-            modified_files=FINAL_REVIEW_REQUEST_PATHS,
+            modified_files=FINAL_REVIEW_ARTIFACT_PATHS,
         )
         with self.assertRaisesRegex(BacklogError, "FINAL must depend"):
             load_backlog(self.root)

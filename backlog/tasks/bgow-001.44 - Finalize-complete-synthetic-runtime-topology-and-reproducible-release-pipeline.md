@@ -4,7 +4,7 @@ title: Finalize complete synthetic runtime topology and reproducible release pip
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-23 13:22'
+updated_date: '2026-07-23 22:43'
 labels:
   - implementation
   - integration
@@ -21,6 +21,7 @@ dependencies:
   - BGOW-001.43
   - BGOW-001.48
   - BGOW-001.49
+  - BGOW-001.50
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
@@ -65,10 +66,13 @@ risk_ids: R-01–R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Build every active service, adapter, package, web app and mobile artifact reproducibly from pinned inputs; after a fresh clean independent Trivy rebuild/review, use two-distinct-role OPS-KEYS approval to sign RELEASE_SUPPLY_CHAIN_TOOL_IMAGE with supply-chain-tool-signer, activate only its exact internal digest with a feed no older than 24 hours, reject every fixture and FOUNDATION_DIAGNOSTIC release use, and verify the exact 21-row/20-family source-bound artifact set, SBOM, provenance, signatures and digest closure
-- [ ] #2 Start the isolated run with verified one-use bootstrap, exact signed horizons, no workload Docker socket, unique networks/volumes/projects and admission rejection for wrong profile/run/material
-- [ ] #3 Run contract, smoke, integration, security, privacy, retention, teardown, upgrade/rollback, pinned ZAP web/API DAST and disabled-route suites through repository-owned Docker Engine 29.6.2 Compose profiles; Apple-only evidence remains bound to exact qualified runner outputs
-- [ ] #4 Prove no future/disabled component, production provider, real data, credential, external egress, backup or runtime mock fallback enters the topology or artifact set, and make verify plus diff checks pass cleanly
+- [ ] #1 After index freeze, build and test every active target from exact inputs and exercise exact provenance, mobile-result producer, contract, smoke, integration, security, privacy, retention, upgrade/rollback, ZAP and disabled-route paths. Teardown/destructive suites run only in disposable cloned projects, never the accepted release run. Mobile owner locks are stable inputs; Android raw apksigner reports, final-C APK/IPA/native-signature/MobSF/install results and qualification results are regenerated externally by .45 and are not inserted into or used to mutate the index.
+- [ ] #2 Integrated publication and retention tests prove the exact physical IPA is never present on the public object endpoint, CDN/cache or D0 archive; only authorized runner/reviewer mTLS can stream digest-verified decrypted bytes until the exact later-of boundary, after which ciphertext/metadata/DEK and restore copies are absent. They also prove Apple public approval evidence has fresh non-linkable refs and no stable workforce-derived value, with protected mapping expiry at 180 days.
+- [ ] #3 Before index freeze fetch only OSV all.zip, Trivy DB and Trivy Java DB within one trusted at-most-15-minute window. Validate the exact pinned OSV v1.8.0 schema bytes and literal one-layer OCI/config/media/title plus safe two-file archive contracts; retain every proof, schema, manifest, config and layer byte. Repeat clean Trivy rebuild/review, recompute exact preactivation and transition PENDING to ACCEPTED by changing only status/declared additions. Generate the bounded JCS index with seven owner locks/schemas, common component schema, all 38 manifests and native locks, rejecting every source/schema/state/discovery/path/kind/status/digest/mutation defect.
+- [ ] #4 Continue exact BGOW-001.50 context without allocating another. Keep control plane, transport, required signers, static publication and evidence live through .45 and .46, while .44 may only controlled-deploy/restart candidate workloads and run destructive/teardown suites in disposable clones. The immutable automatic exact-horizon trigger is never delayed; if required downstream work cannot finish before it, the context and affected stages reopen.
+- [ ] #5 Publish and verify exact baseline/indexed schemas/locks, all component manifests, complete Trivy activation/image/feed/OSV-schema/time-proof closure and authoritative zero-allowlist MobSF image/static-input plus request/result/redaction/time-proof replay mechanics as candidate inputs. Prove six-field identity including candidate-cut-record binding, successor/rollback/retention, 21-row/20-family set, SBOM/provenance/signatures and closure. No real accepted-run teardown, inactive runtime, real data, external scan egress, backup/fallback, stale feed or post-index mutation enters; make verify and diff checks pass.
+- [ ] #6 OSV ingestion is a streaming bounded safe-ZIP verifier: compressed response at most 4 GiB, at most 2,000,000 entries, each entry at most 64 MiB and total uncompressed bytes at most 16 GiB, with all existing path/type/duplicate/UTF-8/JSON/schema rejects. Tests include a feed larger than the obsolete 4-GiB uncompressed limit and reject every cap+1 case without unbounded memory or disk extraction.
+- [ ] #7 Before final index/candidate freeze, materialize infra/platform/release/synthetic-e2e-v1-teardown-inventory.jcs.json and validate exact bidirectional equality against final G1 active HTTP contracts plus deployed edge route configuration and active component data inventories plus deployed Compose state resources. Classify every static route, every dynamic route/method plus fixed unknown cases and every purge surface exactly once. Require teardown_controller_artifact_sha256 to equal the accepted .50 context and canonical .36 closure manifest, resolve every controller_adapter_id to the exact surface-kind/operation/entrypoint row, then one-way CAS-seal the exact inventory SHA-256 plus run/context/controller/source binding into the .50 scheduler before candidate freeze. Record and read-back-verify the immutable seal receipt. Missing/extra/duplicate/nonconcrete/sensitive rows, closure mismatch, second seal, post-seal mutation or unsealed candidate reject and require a new run; no accepted-run teardown occurs here.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -81,5 +85,5 @@ risk_ids: R-01–R-29
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Finalize root targets, Compose topology, release-controller scripts and CI workflow around the already implemented components. Before any release-grade scan, repeat the exact clean Trivy source rebuild/review, obtain the brokered two-distinct-role RELEASE_SUPPLY_CHAIN_TOOL_IMAGE signature from supply-chain-tool-signer, finalize the trust lock for only that internal digest and a fresh offline feed, and prove fixture/B10 diagnostic material is rejected. Build/test all Docker-capable targets, run pinned ZAP against the active web/API surface, consume exact Android and qualified iOS outputs, run full synthetic integration and negative gates, and emit external content-addressed candidate inputs without committing source-bound release bytes.
+Continue exact .50 context while freezing identity/horizon/key/transport and accepted locks; deploy/restart only controlled candidate workloads and isolate teardown tests in disposable clones. Fetch/validate the pinned OSV schema and literal Trivy DB/Java DB OCI archives, rebuild/review Trivy, preserve pending fields and perform only the accepted transition. Validate all 38 manifests, five-kind component/native discovery and complete MobSF static/request/result/redaction/time-proof replay closure. Materialize the exact teardown inventory by bijectively reconciling final G1 HTTP contracts/deployed edge routes and active data inventories/deployed state resources; require its controller digest and every adapter mapping to reverify against the accepted .50 context and canonical .36 closure. Before candidate freeze perform the scheduler's one-way CAS from empty to exact inventory/run/context/controller/source binding, record and read-back-verify the immutable seal receipt, then prohibit topology, inventory, controller or adapter changes. Exercise all targets with non-final clone evidence, publish every baseline/schema/lock/Trivy/feed/MobSF closure input, and leave exact-C native outputs/cut record to .45, evidence-index signing to .46 and fresh real automatic-controller/public/offline teardown evidence to .47.
 <!-- SECTION:PLAN:END -->

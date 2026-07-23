@@ -60,12 +60,88 @@ active profile has no Play Store, App Store or TestFlight dependency or claim.
   SLSA Provenance v1 with one matching subject and exact source commit/locks.
 - Signature evidence is scheme-specific, never a generic boolean. Android and
   Apple native rows carry exact RFC 8785 JCS evidence bound to artifact/run/
-  scheme, pinned verifier-tool digest, signer certificate DER/SPKI, required
-  checks, verification time and `PASS`; Android binds the current run signer
-  version and Apple binds the exact issued certificate/algorithm pinned at G1.
+  scheme, verifier-tool ID/digest from the accepted BGOW-001.48/.49
+  task-owned qualification lock, signer certificate DER/SPKI, required checks,
+  verification time, exact final-C DSSE qualification-result digest and `PASS`;
+  Android binds the current run signer version
+  and `integration/mobile/android-qualification/locks/android-qualification-v1.lock.json`.
+  G1 fixes the Apple qualification schema and rejection semantics only;
+  Apple binds the real issued certificate/algorithm and exact
+  certificate/profile/entitlement evidence resolved by BGOW-001.49 in
+  `integration/mobile/ios-qualification/locks/apple-development-signing-v1.lock.json`.
+  Both mobile owner locks are immutable stable pre-build/pre-sign inputs and
+  never contain final APK/IPA/archive/signature/time/finding/test/provenance/
+  source-commit/self digests. The iOS lock is bounded exact RFC 8785 JCS with fixed
+  run/release-context/profile/owner/status, lowercase SHA-256 and UTC-second
+  encodings, exact six Apple verifier-tool rows plus the byte-identical
+  authoritative `.02` MobSF image/policy/config/command/rule/request-schema/
+  result-schema row. It binds
+  identical inner/outer DER AlgorithmIdentifier parameters, a retrievable
+  official-source bundle containing exact Apple root DER bytes plus separate
+  two-role DSSE review. Public DSSE approvals use fresh bundle-scoped random
+  references plus a signed distinct-approver outcome; actual workforce
+  issuer/subject mapping is protected for exactly 180 days and no stable
+  workforce hash enters indefinite history. The lock also binds exact
+  embedded/single-SignerInfo mobileprovision CMS
+  contents, trusted post-provisioning `input_qualified_at`, and exactly one
+  fully verified code-signing/CMS certificate path whose every certificate
+  covers through context expiry. It also binds run-derived bundle/team/prefix,
+  the one-to-one run-scoped hash projection of all signed
+  `ProvisionedDevices` with the exercised device as member, separate profile
+  entitlement object and complete xcarchive→IPA
+  `{domain,relative_path,entitlements}` code-object projection. Runner-local
+  roots, unknown values or any secret/profile/raw-device material reject.
+  `.45` regenerates final-C APK/IPA bytes, creates one exact assessment request
+  per artefact and separate DSSE results carrying trusted-time, native
+  signature/code-object, redacted MobSF, install/test and cleanup evidence;
+  Android first emits a separate raw apksigner report, so the
+  request→result→qualification→native-evidence graph is acyclic. Exact request,
+  time proof, result and redaction evidence remain replayable by digest. Native
+  evidence binds those result digests. Because the physical IPA embeds raw
+  signed device identifiers, its exact plaintext bytes are available only
+  through the protected `/protected/objects/sha256/{digest}` runner/reviewer
+  mTLS path with run/digest/purpose authorization, encrypted storage,
+  `private,no-store`, no cache/temp/backup/export/hold, and bounded
+  delete+crypto-erasure. The public object endpoint and indefinite history
+  retain only digest/SBOM/provenance/redacted evidence and never the IPA bytes.
   Every Cosign row uses the exact same DSSE envelope as provenance and therefore
   equal evidence/provenance digests. Simulator evidence is absent and its row
   contains the literal `NONE`.
+- BGOW-001.50 first reserves the fresh run ID/horizon, validates the
+  caller-pinned three-row reviewer trust set and one exact challenge proof per
+  scope, then bootstrap-signs and activates that same run and emits the accepted
+  release-run-context owner lock; Android, iOS and Trivy must bind its exact
+  run/bootstrap/context digest. Immutable context/key/transport primitives stay
+  live through `.45` and `.46`; `.44` may deploy candidate workloads, but its
+  teardown suite uses disposable clones. `.50` fixes automatic exact-horizon
+  teardown and `.47` owns isolated post-teardown observation/final review with
+  no runtime signing. BGOW-001.44 then deterministically aggregates the
+  immutable `baseline/versions.lock` digest and the exact union of seven fixed
+  owner locks, their seven path-specific schemas, one common component-manifest
+  schema, all exact 29-active/9-inactive `COMPONENT.yaml` files and every
+  recognized Git-tracked native lock into
+  `infra/platform/release/synthetic-e2e-v1-lock-index.json`; the index excludes
+  itself, has 53 fixed rows before native de-duplication, exactly five
+  classification kinds and unique UTF-8 path ordering with exact
+  `path`,`sha256`,`lock_kind` rows. The Trivy lock exact pending/accepted state
+  machine preserves every
+  non-status pending field, recomputes an exact acyclic preactivation projection
+  and binds only the three official-source OSV/Trivy rows with authenticated
+  fetch proofs; candidate cut plus manifest must remain inside each row's strict
+  24-hour window. BGOW-001.45 publishes the index,
+  baseline, schemas, every indexed lock and complete digest-referenced Trivy
+  activation/image/feed/time-proof and complete MobSF manifest/config/layer
+  input closure as
+  content-addressed objects, binds the index digest in the signed release
+  manifest, and requires two ordered exact `{uri,digest}` provenance
+  descriptors: source commit, then the one matching complete index. Missing
+  declaration/schema, unregistered recognized lock, path/symlink violation,
+  unresolved/non-accepted/placeholder lock, stale index or post-index mutation
+  rejects the candidate. Repository completeness is proven before publication;
+  remote retrievers validate exact published schemas/bytes and do not pretend
+  to rediscover an unavailable Git tree.
+  Context/material loss or stale feed reopens all affected downstream tasks in
+  reverse dependency order and requires a new run/locks/index/build/evidence.
 - Retrieval is exact TLS 1.3 GET: manifest only at
   `/synthetic-e2e-v1/{run_id}/manifest.jws`, every content object only at
   `/objects/sha256/{lowercase_sha256}`. Authentication, cookies, business IDs,

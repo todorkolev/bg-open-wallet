@@ -11,7 +11,7 @@ from pathlib import Path
 from backlog_state import (
     ACTIVE_PATTERNS,
     EVIDENCE_GATE_RE,
-    FINAL_REVIEW_REQUEST_PATHS,
+    FINAL_REVIEW_ARTIFACT_PATHS,
     IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
     RELEASE_GATE_RE,
     CONTROLLED_CHANGE_ALLOWED_SCOPES,
@@ -228,10 +228,16 @@ def _validate_post_rc_candidate_paths(task: Task, paths: list[str]) -> None:
         expected = IMPLEMENTATION_EVIDENCE_INDEX_PATHS
         label = "Evidence gate: INDEX"
     elif release_markers == ["FINAL"]:
-        expected = FINAL_REVIEW_REQUEST_PATHS
+        expected = FINAL_REVIEW_ARTIFACT_PATHS
         label = "Release gate: FINAL"
     if expected is None:
         return
+    if task.modified_files != expected:
+        raise BacklogError(
+            f"{label} task modified_files must preserve the exact evidence "
+            "artifact order; expected: "
+            + ", ".join(expected)
+        )
     if sorted(paths) != sorted(expected):
         raise BacklogError(
             f"{label} candidate must change exactly its post-RC evidence artifacts; "

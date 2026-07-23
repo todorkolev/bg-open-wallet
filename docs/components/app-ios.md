@@ -380,12 +380,19 @@ order, concatenated aggregate и implicit challenge binding са забране�
   recovery yields predecessor-only before commit or successor-only after, with
   zero selectable-handle/private-operation overlap.
 
+BGOW-001.49 копира byte-identically authoritative `.02` MobSF row с двата G1
+request/result schema path/digest чифта. Final-C physical IPA scan-ът създава
+exact request, който bind-ва artifact filename/digest, iOS
+qualification/toolchains locks и trusted-time proof. Request, proof, normalized
+result и redaction evidence са content-addressed replay closure, докато IPA
+bytes остават само на protected mTLS path.
+
 ## Deployment and operations
 
 | Deployment unit | Exposure | Scale/HA | Health/SLO | Backup/upgrade |
 |---|---|---|---|---|
 | deterministic synthetic iOS simulator `.app.tar` | content-addressed exact uncompressed POSIX ustar bytes; verified app root is passed to manager-triggered qualified-runner `simctl` | bundle `bg.openwallet.synthetic.r<all-32-run-hex>.wallet`; no store/TestFlight | exact digest; UTF-8 name≤100/prefix≤155 unique longest slash split, path≤256/component≤100, normalized header/order/mode, no PAX/GNU, exactly two final 512-byte zero blocks/no trailing bytes; safe tree/bundle/version/build/architecture/entitlement checks | safe extract in a new empty directory with no link following; partial/invalid bytes are deleted. `.test` manifest is policy only, not self-update. |
-| exact synthetic physical iOS `.ipa` | declared device through qualified macOS runner | Apple development/ad-hoc signed in an ephemeral non-synchronizing Keychain; no App Store/TestFlight | exact stored IPA digest; one safe `Payload/*.app`; pinned issued certificate chain/DER digest/algorithm, profile/device scope, bundle/version/build, entitlement and nested-code verification before install/replace | signing identity and provisioning bytes are cleaned after the bounded runner job; wallet data remains excluded from device/cloud backup |
+| exact synthetic physical iOS `.ipa` | exact signed-profile device through qualified macOS runner | Apple development/ad-hoc signed in an ephemeral non-synchronizing Keychain; no App Store/TestFlight | exact stored IPA digest; one safe `Payload/*.app`; immutable BGOW-001.49 pre-sign lock binds context/toolchain, authoritative MobSF inputs, trusted `input_qualified_at`, issued AlgorithmIdentifiers, retrievable reviewed official Apple root-DER bundle, exact single-signer mobileprovision CMS, unique fully verified code/CMS certificate paths covering `[input_qualified_at, context.expires_at]`, a one-to-one run-scoped hash projection of all signed `ProvisionedDevices` with the exercised device as member, and the complete xcarchive→IPA projected code-object/entitlement set. Final-C native evidence binds a separate DSSE result with trusted time, matching qualified-device hash, archive/IPA digests, every CodeDirectory/SuperBlob/leaf/entitlement row, MobSF/install/cleanup PASS | embedded profile прави plaintext IPA protected personal-security artefact: той никога не е на public object/history path, а само per-object encrypted в `OPS-EVIDENCE`, exact runner/reviewer SPIFFE mTLS + run/digest/purpose, `private,no-store`, без cache/temp/backup/export/hold, до по-късния от teardown+31d и last manifest expiry, после delete+crypto-erasure. Public/indefinite остават digest/SBOM/provenance/redacted DSSE evidence. Runner-local roots, output/signing-time/source/result digests, signing identity, profile bytes и raw device IDs never enter the owner lock; all signing/provisioning bytes are cleaned after the bounded runner job and wallet data remains excluded from device/cloud backup |
 | future production iOS application | approved production distribution channel | promotion-only | App Store/device matrix and production signing evidence required | no claim from simulator or development/ad-hoc lanes |
 
 ## Verification and traceability
@@ -403,8 +410,10 @@ tamper and post-delete filesystem/share/cache inspection.
 Distribution evidence additionally records the exact simulator `.app.tar`
 digest and deterministic/safe-archive verification, extracted tree/bundle/
 version, `simctl` clean install and replacement, blocked/below-minimum and
-allowlisted/non-allowlisted rollback. The physical lane records exact `.ipa`
-bytes plus development/ad-hoc certificate chain, issued public-key/signature
+allowlisted/non-allowlisted rollback. The physical lane verifies exact
+protected-stream `.ipa` bytes before install and records only their digest in
+public/general evidence; it never copies the bytes into public release history.
+It also records development/ad-hoc certificate chain, issued public-key/signature
 algorithm and DER digest, profile/device scope, entitlement, nested-code and
 cleanup evidence. It explicitly
 asserts no App Store, TestFlight or production-distribution claim.

@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "automation"))
 
 from backlog_state import (  # noqa: E402
-    FINAL_REVIEW_REQUEST_PATHS,
+    FINAL_REVIEW_ARTIFACT_PATHS,
     IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
     BacklogError,
     load_backlog,
@@ -179,7 +179,7 @@ class CandidateVerificationTests(unittest.TestCase):
             work_package="WP-99",
             release_gate="FINAL",
             dependencies=("BGOW-001.06",),
-            modified_files=FINAL_REVIEW_REQUEST_PATHS,
+            modified_files=FINAL_REVIEW_ARTIFACT_PATHS,
             plan="Record the exact external-review request.",
         )
         commit_all(self.repo, "chore: plan post-RC gates")
@@ -210,7 +210,7 @@ class CandidateVerificationTests(unittest.TestCase):
                 work_package="WP-99",
                 release_gate="FINAL",
                 dependencies=("BGOW-001.06",),
-                modified_files=FINAL_REVIEW_REQUEST_PATHS,
+                modified_files=FINAL_REVIEW_ARTIFACT_PATHS,
                 plan="Record the exact external-review request.",
                 notes=active_notes(branch="manager/BGOW-001.07/attempt-1"),
             )
@@ -239,14 +239,14 @@ class CandidateVerificationTests(unittest.TestCase):
             verify(self.repo, task_id, checkpoint, missing_index_candidate)
 
         task_id, checkpoint = self.prepare_post_rc_task("FINAL")
-        final_candidate = self.candidate_paths(FINAL_REVIEW_REQUEST_PATHS)
+        final_candidate = self.candidate_paths(FINAL_REVIEW_ARTIFACT_PATHS)
         self.assertEqual(
             verify(self.repo, task_id, checkpoint, final_candidate)["changed_paths"],
-            list(FINAL_REVIEW_REQUEST_PATHS),
+            sorted(FINAL_REVIEW_ARTIFACT_PATHS),
         )
 
         extra_path_candidate = self.candidate_paths(
-            FINAL_REVIEW_REQUEST_PATHS + ("automation/post-rc-source.py",)
+            FINAL_REVIEW_ARTIFACT_PATHS + ("automation/post-rc-source.py",)
         )
         with self.assertRaisesRegex(BacklogError, "must change exactly"):
             verify(self.repo, task_id, checkpoint, extra_path_candidate)

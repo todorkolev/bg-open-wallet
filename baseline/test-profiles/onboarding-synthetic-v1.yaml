@@ -109,7 +109,7 @@ synthetic_transport:
   san_inventory_source: EXACT_HTTPS_DNS_AUTHORITIES_NO_OTHER_DNS_IP_URI_EMAIL_OR_WILDCARD_SAN
   edge_certificate_subject_cn: BGOW_SYNTHETIC_RUN_EDGE_NON_AUTHORITATIVE_NAME_ONLY
   dns:
-    implementation: COREDNS_1_14_6_OFFICIAL_BINARY_OR_OCI_BY_EXACT_SHA256_LOCKED_AT_G1
+    implementation: COREDNS_1_14_6_OFFICIAL_BINARY_OR_OCI_BY_EXACT_SHA256_IN_BGOW_001_05_TRANSPORT_LOCK
     authoritative_zone: bg-open-wallet.test
     zone_input: MANAGER_GENERATED_IMMUTABLE_EXACT_A_AND_OPTIONAL_AAAA_RECORD_FOR_EVERY_EXACT_HTTPS_AUTHORITY_POINTING_TO_THE_ONE_RUN_SCOPED_EDGE_ADDRESS
     zone_input_digest: SHA256_EXACT_CANONICAL_LOWERCASE_FQDN_SORTED_ZONE_BYTES_RECORDED_IN_THE_RUN_MANIFEST
@@ -194,10 +194,11 @@ post_run_public_history_delivery:
     index_authentication: UNTRUSTED_INVENTORY_ONLY_EVERY_RELEASE_ROW_AND_OBJECT_IS_ACCEPTED_SOLELY_THROUGH_EXTERNAL_EXPECTED_ANCHORS_DIGESTS_AND_INTERNAL_SIGNATURE_CHAINS
   closure_per_release:
     - EXACT_SIGNED_RELEASE_MANIFEST_AND_PAYLOAD
+    - EXACT_RELEASE_CANDIDATE_CUT_RECORD_AND_ITS_BOUND_TRUSTED_TIME_PROOF
     - EXACT_RELEASE_TRANSPARENCY_BUNDLE_CHECKPOINT_NOTE_AND_REQUIRED_PROJECT_AND_EXTERNAL_WITNESS_SIGNATURES
     - EXACT_RELEASE_VERIFICATION_TRUST_CAPSULE
     - EVERY_CONTENT_ADDRESSED_TRUST_PROJECTION_OBJECT_REQUIRED_TO_TRAVERSE_FROM_THE_CAPSULE_REQUIRED_HEAD_TO_SEQUENCE_ZERO
-    - EVERY_INDEFINITELY_RETAINED_RELEASE_SBOM_PROVENANCE_EVIDENCE_BINDING_AND_RELEASE_ARTIFACT_DIGEST_OBJECT_REQUIRED_BY_THE_MANIFEST
+    - EVERY_INDEFINITELY_RETAINED_PUBLIC_NON_IDENTITY_RELEASE_SBOM_PROVENANCE_EVIDENCE_BINDING_AND_RELEASE_ARTIFACT_DIGEST_OBJECT_REQUIRED_BY_THE_MANIFEST_BUT_NEVER_THE_PROTECTED_PLAINTEXT_IOS_IPA_PROVISIONING_PROFILE_RAW_DEVICE_IDENTIFIER_OR_PROTECTED_WORKFORCE_APPROVAL_MAPPING
   external_anchor_record:
     custody: CALLER_CONTROLLED_DURABLE_RECORD_SEPARATE_FROM_THE_ARCHIVE
     exact_fields:
@@ -215,10 +216,11 @@ post_run_public_history_delivery:
     transport_authenticity: NOT_TRUSTED_CALLER_VERIFIES_EXTERNAL_ANCHOR_DIGESTS_SIGNATURES_WITNESS_QUORUM_AND_COMPLETE_TRUST_CHAIN
     mutable_LATEST_ALIAS_DELETE_OR_OVERWRITE: PROHIBITED
     retention: INDEFINITE
+    protected_object_exclusion: THE_EXACT_IOS_PHYSICAL_IPA_AND_PROTECTED_WORKFORCE_APPROVAL_MAPPING_ARE_NEVER_EXPORTED_COPIED_OR_RECONSTRUCTED_IN_THIS_PUBLIC_ARCHIVE_ONLY_THEIR_NON_IDENTITY_DIGEST_BINDINGS_AND_REDACTED_SIGNED_RESULTS_ARE_ALLOWED
   status_trust_time_tombstone_delivery: SEPARATE_EXACT_31_DAY_STATIC_RUN_PUBLICATION_PLANE_NOT_PART_OF_INDEFINITE_RELEASE_HISTORY_UNLESS_REFERENCED_BY_A_RELEASE_MANIFEST
   failure: MARK_RELEASE_OR_RUN_HISTORY_INCOMPLETE_BLOCK_COMPLETE_EVIDENCE_AND_NEVER_CLAIM_POST_RUN_AUDITABILITY
   conformance_tests:
-    - DESTROY_THE_RUN_TLS_DNS_AND_ALL_PRIVATE_KEYS_THEN_REVERIFY_EVERY_RELEASE_FROM_A_FRESH_COPY_USING_ONLY_THE_EXTERNAL_ANCHOR_RECORD_AND_ARCHIVE_BYTES
+    - FROM_A_FRESH_ISOLATED_VERIFIER_WITHOUT_ACCESS_TO_RUN_PRIVATE_KEYS_DYNAMIC_DNS_TLS_ROUTES_OR_CONTROL_PLANE_REVERIFY_EVERY_RELEASE_FROM_A_FRESH_COPY_USING_ONLY_THE_EXTERNAL_ANCHOR_RECORD_AND_ARCHIVE_BYTES_WITHOUT_WAITING_FOR_THE_SEPARATE_PLUS_31_DAY_DESTRUCTION_HORIZON
     - MISSING_REWRITTEN_TRUNCATED_OVERSIZE_WRONG_PATH_OR_UNREFERENCED_OBJECT_IS_REJECTED
     - ARCHIVE_SUPPLIED_BOOTSTRAP_PIN_WITHOUT_THE_CALLER_EXTERNAL_RECORD_IS_INDETERMINATE
     - TWO_INDEPENDENT_FULL_EXPORT_READS_HAVE_THE_SAME_INDEX_AND_OBJECT_DIGEST_SET
@@ -2878,6 +2880,8 @@ project_wire_formats:
         - trust_bootstrap_digest
         - initial_trust_projection_digest
         - release_verification_trust_capsule_digest
+        - implementation_lock_index_digest
+        - candidate_cut_record_digest
         - device_signing_lane
         - build_id
         - version
@@ -2893,6 +2897,8 @@ project_wire_formats:
       previous_digest_formula: SHA256_ASCII_PREVIOUS_COMPACT_JWS_OR_64_ZEROES
       artifact_set_digest_formula: SHA256_EXACT_RFC8785_RELEASE_ARTIFACT_SET_FILE_OCTETS_LOWERCASE_HEX
       release_verification_trust_capsule_digest_formula: SHA256_EXACT_RFC8785_RELEASE_VERIFICATION_TRUST_CAPSULE_FILE_OCTETS_LOWERCASE_HEX
+      implementation_lock_index_digest_formula: SHA256_EXACT_STORED_RFC8785_RELEASE_LOCK_INDEX_OCTETS_LOWERCASE_HEX
+      candidate_cut_record_digest_formula: SHA256_EXACT_STORED_RFC8785_RELEASE_CANDIDATE_CUT_RECORD_OCTETS_LOWERCASE_HEX
       source_commit_encoding: LOWERCASE_HEX_40_GIT_SHA1
       blocked_versions_order: SEMVER_NUMERIC_MAJOR_MINOR_PATCH_ASCENDING_UNIQUE
       compatible_rollback_versions_order: SEMVER_NUMERIC_MAJOR_MINOR_PATCH_ASCENDING_UNIQUE
@@ -3131,18 +3137,411 @@ project_wire_formats:
         - docs/evidence/artifacts/synthetic-e2e-v1/implementation-evidence-index.dsse.json
         - docs/evidence/artifacts/synthetic-e2e-v1/implementation-evidence-release-binding.dsse.json
       final_task_exact_modified_files:
+        - docs/evidence/artifacts/synthetic-e2e-v1/real-teardown-observation.json
         - docs/evidence/artifacts/synthetic-e2e-v1/final-review-request.json
       source_or_nonlisted_file_change_after_release_candidate: PROHIBITED
       task_order:
         - RELEASE_BINDING_AFTER_ACCEPTED_RC
         - FRESH_INDEX_CANDIDATE_REVIEW_AND_INDEX_DONE
-        - FINAL_REVIEW_REQUEST
+        - WAIT_FOR_THE_IMMUTABLY_SCHEDULED_EXACT_TEARDOWN_WITHOUT_EXTENDING_OR_BACKDATING_THE_RUN
+        - FRESH_ISOLATED_POST_TEARDOWN_STATIC_GONE_CONTROLLER_PURGE_AND_ARCHIVE_OBSERVATION
+        - FINAL_REVIEW_REQUEST_BINDING_THE_EXACT_TEARDOWN_OBSERVATION
         - FRESH_PRIVACY_SECURITY_AND_TECHNICAL_VERDICTS_BOUND_TO_EXACT_FINAL_CANDIDATE
         - FINAL_DONE
         - EXTERNAL_CAMPAIGN_COMPLETION_REVIEW
         - CAMPAIGN_STATE_ONLY_DONE
+    real_teardown_observation:
+      filename: docs/evidence/artifacts/synthetic-e2e-v1/real-teardown-observation.json
+      schema_path: packages/contracts/generated/evidence/release-real-teardown-observation-v1.schema.json
+      media_type: application/vnd.bg-open-wallet.release-real-teardown-observation.v1+jcs
+      serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+      maximum_bytes: 4194304
+      exact_fields:
+        - schema_version
+        - profile_id
+        - execution_overlay
+        - run_id
+        - source_commit
+        - release_run_context_lock_sha256
+        - release_manifest_digest
+        - evidence_index_payload_digest
+        - evidence_index_dsse_digest
+        - release_binding_dsse_digest
+        - planned_environment_teardown_at
+        - final_trust_projection_jws_sha256
+        - static_route_probe_set_sha256
+        - dynamic_gone_probe_set_sha256
+        - application_identity_purge_receipt_set_sha256
+        - release_history_archive_reverification_sha256
+        - observed_at
+        - outcome
+      schema_version: 1
+      profile_id: onboarding-synthetic-v1
+      execution_overlay: SYNTHETIC_E2E_V1
+      run_source_context_release_and_index_binding: EXACT_ACCEPTED_BGOW_001_50_BGOW_001_45_AND_BGOW_001_46_BYTES_AND_DIGESTS
+      planned_environment_teardown_at_rule: EXACT_ACCEPTED_RELEASE_CONTEXT_EXPIRES_AT
+      final_trust_projection_rule: EXACT_STATIC_CURRENT_HEAD_ISSUED_AT_PLANNED_TEARDOWN_EXPIRING_PLUS_31_DAYS_AND_TRANSITIVELY_BINDING_THE_FINAL_STATUS_LISTS_PID_SNAPSHOT_AND_TRUSTED_TIME_ANCHOR
+      teardown_controller_closure_manifest:
+        owner_task: BGOW-001.36
+        path: integration/presentation/lifecycle/teardown-controller-closure-v1.jcs.json
+        schema_path: packages/contracts/generated/evidence/release-teardown-controller-closure-v1.schema.json
+        media_type: application/vnd.bg-open-wallet.release-teardown-controller-closure.v1+jcs
+        serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+        maximum_bytes: 4194304
+        exact_fields:
+          - schema_version
+          - profile_id
+          - execution_overlay
+          - controller_id
+          - executable_files
+          - controller_adapters
+        schema_version: 1
+        profile_id: onboarding-synthetic-v1
+        execution_overlay: SYNTHETIC_E2E_V1
+        controller_id: BGOW_SYNTHETIC_AUTOMATIC_TEARDOWN_CONTROLLER_V1
+        executable_file_row_exact_fields:
+          - path
+          - sha256
+          - size
+          - executable
+        executable_file_path_rule: REPOSITORY_RELATIVE_NORMALIZED_UTF8_PATH_UNDER_INTEGRATION_PRESENTATION_LIFECYCLE_NO_SYMLINK_HARDLINK_DIRECTORY_TRAVERSAL_DUPLICATE_OR_UNLISTED_RUNTIME_FILE
+        executable_file_digest_rule: SHA256_EXACT_REGULAR_FILE_OCTETS_LOWERCASE_HEX
+        executable_file_size_rule: SAFE_NONNEGATIVE_INTEGER_EQUAL_EXACT_REGULAR_FILE_OCTET_LENGTH
+        executable_file_order: PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+        controller_adapter_row_exact_fields:
+          - controller_adapter_id
+          - supported_surface_kinds
+          - operations
+          - entrypoint_path
+          - entrypoint_sha256
+        controller_adapter_id_encoding: NONEMPTY_ASCII_UPPERCASE_UNDERSCORE_DIGIT_MAXIMUM_128_UNIQUE
+        supported_surface_kinds_rule: NONEMPTY_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_SUBSET_OF_THE_PURGE_SURFACE_KIND_ALLOWLIST
+        operations:
+          - DELETE
+          - INSPECT_ABSENCE
+          - RESTART_PROBE
+          - RESTORE_PROBE
+        entrypoint_rule: PATH_AND_SHA256_RESOLVE_EXACTLY_ONE_EXECUTABLE_FILE_ROW_WITH_EXECUTABLE_TRUE
+        controller_adapter_order: CONTROLLER_ADAPTER_ID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+        digest_formula: SHA256_EXACT_MANIFEST_JCS_OCTETS_LOWERCASE_HEX
+        closure_rule: EVERY_RUNTIME_EXECUTABLE_FILE_AND_ADAPTER_IS_LISTED_EXACTLY_ONCE_AND_EVERY_LISTED_PATH_DIGEST_SIZE_MODE_ENTRYPOINT_SURFACE_KIND_AND_OPERATION_REVERIFIES_BYTE_FOR_BYTE_IN_THE_ACCEPTED_CANDIDATE
+        mutation_missing_extra_ambiguous_unsupported_operation_or_unlisted_runtime_dependency: REJECT_RELEASE_AND_REQUIRE_A_NEW_RUN_CONTEXT
+      teardown_inventory:
+        path: infra/platform/release/synthetic-e2e-v1-teardown-inventory.jcs.json
+        schema_path: packages/contracts/generated/evidence/release-teardown-inventory-v1.schema.json
+        media_type: application/vnd.bg-open-wallet.release-teardown-inventory.v1+jcs
+        serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+        maximum_bytes: 4194304
+        exact_fields:
+          - schema_version
+          - profile_id
+          - execution_overlay
+          - teardown_controller_artifact_sha256
+          - static_routes
+          - dynamic_route_cases
+          - purge_surfaces
+        schema_version: 1
+        profile_id: onboarding-synthetic-v1
+        execution_overlay: SYNTHETIC_E2E_V1
+        teardown_controller_artifact_sha256_rule: EXACT_ACCEPTED_RELEASE_RUN_CONTEXT_VALUE_AND_SHA256_EXACT_CANDIDATE_INTEGRATED_IMMUTABLE_AUTOMATIC_TEARDOWN_CONTROLLER_EXECUTABLE_CLOSURE_LOWERCASE_HEX
+        activation_binding: BGOW_001_44_ONE_WAY_CAS_SEALS_SHA256_EXACT_INVENTORY_JCS_OCTETS_TO_THE_BGOW_001_50_SCHEDULER_BEFORE_CANDIDATE_FREEZE_WITH_THE_SAME_CONTEXT_AND_CONTROLLER_DIGEST_NO_REPLACEMENT_OR_UNSEAL
+        static_route_row_exact_fields:
+          - route_id
+          - authority
+          - path
+          - get_status
+          - get_body_sha256
+          - response_headers_sha256
+        static_route_source_bijection: EXACT_UNION_OF_G1_ACTIVE_HTTP_CONTRACTS_AND_FINAL_DEPLOYED_EDGE_ROUTE_CONFIGURATION_CLASSIFIED_STATIC_AFTER_TEARDOWN_WITH_NO_MISSING_EXTRA_OR_DUPLICATE_AUTHORITY_PATH
+        static_route_order: ROUTE_ID_THEN_AUTHORITY_THEN_PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+        dynamic_route_case_row_exact_fields:
+          - case_id
+          - route_id
+          - case_kind
+          - authority
+          - path
+          - method
+          - request_body_sha256
+        dynamic_route_case_kinds:
+          - DECLARED_DYNAMIC_ROUTE
+          - NONALLOWLISTED_AUTHORITY
+          - NONALLOWLISTED_PATH
+          - NONALLOWLISTED_METHOD
+        dynamic_route_source_bijection: EXACT_ONE_SAFE_CONCRETE_CASE_FOR_EVERY_G1_ACTIVE_HTTP_CONTRACT_AND_FINAL_DEPLOYED_EDGE_ROUTE_METHOD_CLASSIFIED_GONE_PLUS_ONE_FIXED_CASE_FOR_EACH_NONALLOWLISTED_KIND_WITH_NO_MISSING_EXTRA_OR_DUPLICATE_ROUTE_METHOD
+        dynamic_route_case_order: CASE_ID_THEN_ROUTE_ID_THEN_AUTHORITY_THEN_PATH_THEN_METHOD_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+        purge_surface_row_exact_fields:
+          - surface_id
+          - component_id
+          - surface_kind
+          - controller_adapter_id
+          - target_delete_seconds
+          - hard_delete_seconds
+          - restore_probe_required
+        purge_surface_kinds:
+          - APPLICATION_STORE
+          - IDENTITY_STORE
+          - QUEUE
+          - DEAD_LETTER_QUEUE
+          - CACHE
+          - PERSISTENT_VOLUME
+          - BACKUP_OR_RESTORE_SURFACE
+        purge_surface_source_bijection: EXACT_UNION_OF_ACTIVE_COMPONENT_DATA_INVENTORY_TEARDOWN_SCOPED_APPLICATION_OR_IDENTITY_ROWS_AND_FINAL_DEPLOYED_COMPOSE_STATE_PERSISTENCE_QUEUE_CACHE_VOLUME_BACKUP_AND_RESTORE_RESOURCES_WITH_NO_MISSING_EXTRA_OR_DUPLICATE_SURFACE
+        purge_surface_order: SURFACE_ID_THEN_COMPONENT_ID_THEN_SURFACE_KIND_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+        controller_adapter_rule: RESOLVES_EXACTLY_ONE_ACCEPTED_CONTROLLER_CLOSURE_MANIFEST_ROW_SUPPORTING_THE_SURFACE_KIND_AND_EXACT_DELETE_INSPECT_ABSENCE_RESTART_PROBE_RESTORE_PROBE_OPERATION_SET
+        target_delete_seconds: INTEGER_ZERO_TO_900
+        hard_delete_seconds: INTEGER_EQUAL_TO_86400
+        restore_probe_required: true
+        source_commit_rule: FILE_MUST_EXIST_BYTE_IDENTICALLY_IN_THE_EXACT_RELEASE_CANDIDATE_COMMIT_AND_ITS_SHA256_IS_BOUND_BY_EVERY_REAL_PROBE_OR_RECEIPT_OBJECT
+        unknown_extra_unclassified_nonconcrete_sensitive_or_nondeterministic_row: REJECT_RELEASE_BEFORE_RC
+      evidence_object_common_contract:
+        storage: EXTERNAL_POST_TEARDOWN_CONTENT_ADDRESSED_EVIDENCE_OUTSIDE_THE_RUN_COMPOSE_PROJECT_AND_OPS_EVIDENCE_RUNTIME
+        uri_template: https://final-evidence.external.bg-open-wallet.test/objects/sha256/{lowercase_sha256}
+        delivery_authority_boundary: CALLER_CONTROLLED_EXTERNAL_HANDOFF_PROJECT_WITH_SEPARATE_DNS_TLS_ROOT_AND_STORAGE_NEVER_AN_EXACT_RUN_AUTHORITY_RUN_TRANSPORT_ROUTE_OR_OPS_EVIDENCE_ENDPOINT
+        delivery_transport_trust: UNTRUSTED_BYTE_TRANSPORT_ONLY_CALLER_AND_REVIEWERS_REQUIRE_THE_COMMITTED_OR_TASK_EVIDENCE_SHA256_BEFORE_PARSE
+        uri_digest_rule: PATH_DIGEST_EQUALS_SHA256_EXACT_STORED_RFC8785_JCS_UTF8_OCTETS_BEFORE_PARSE
+        access: IMMUTABLE_UNAUTHENTICATED_GET_AND_HEAD_FOR_FINAL_VERIFIER_AND_ALL_THREE_EXTERNAL_REVIEWERS
+        retention: D0_NON_IDENTITY_MINIMUM_180_DAYS_FROM_OBSERVED_AT_NO_EARLY_DELETE_OVERWRITE_OR_RETENTION_EXTENSION_BY_RUN_STATE
+        task_evidence_binding: BGOW_001_47_RECORDS_THE_IMMUTABLE_URI_AND_SHA256_FOR_EACH_OBJECT_WHILE_THE_COMMITTED_OBSERVATION_CONTAINS_ONLY_THE_FOUR_EXACT_SHA256_VALUES
+        maximum_bytes: 4194304
+        forbidden_values: SECRET_TOKEN_PERSON_DEVICE_PROFILE_RAW_IPA_WORKFORCE_MAPPING_APPLICATION_OR_IDENTITY_VALUE_STABLE_SUBJECT_IDENTIFIER_OR_SECRET_BEARING_REQUEST
+        signature: NONE_DIGEST_BOUND_BY_THE_COMMITTED_OBSERVATION_AND_EXTERNAL_FINAL_REVIEW_VERDICTS
+      external_handoff_readiness:
+        owner_task: BGOW-001.50
+        schema_path: packages/contracts/generated/evidence/release-final-evidence-handoff-readiness-v1.schema.json
+        media_type: application/vnd.bg-open-wallet.release-final-evidence-handoff-readiness.v1+jcs
+        serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+        maximum_bytes: 65536
+        exact_fields:
+          - schema_version
+          - profile_id
+          - execution_overlay
+          - run_id
+          - authority
+          - transport_root_spki_sha256
+          - storage_configuration_sha256
+          - readiness_object_sha256
+          - controller_capability_policy_sha256
+          - final_observer_capability_policy_sha256
+          - verified_at
+          - outcome
+        schema_version: 1
+        profile_id: onboarding-synthetic-v1
+        execution_overlay: SYNTHETIC_E2E_V1
+        authority: final-evidence.external.bg-open-wallet.test
+        check: BEFORE_BOOTSTRAP_SIGNATURE_CREATE_IF_ABSENT_ONE_NON_IDENTITY_RUN_BOUND_READINESS_OBJECT_AT_ITS_DIGEST_PATH_READ_BACK_THROUGH_PUBLIC_GET_VERIFY_EXACT_BYTES_HEADERS_SEPARATE_DNS_TLS_ROOT_MINIMUM_180_DAY_IMMUTABILITY_AND_REJECT_OVERWRITE_DELETE_LIST_OR_RETENTION_MUTATION
+        capability_readiness: PREPROVISION_ONE_CONTROLLER_ONLY_PURGE_ROOT_CAPABILITY_TO_THE_EXTERNAL_SCHEDULER_AND_VERIFY_CALLER_CAN_LATER_ISSUE_ONE_FINAL_OBSERVER_THREE_TYPE_CAPABILITY_WITHOUT_PERSISTING_EITHER_SECRET_IN_REPOSITORY_COMPOSE_MANAGER_RUNTIME_OPS_KEYS_OR_RUN_HISTORY
+        digest_fields: BARE_LOWERCASE_SHA256_OF_EXACT_REFERENCED_PUBLIC_NON_SECRET_CONFIGURATION_POLICY_OR_OBJECT_BYTES
+        verified_at_rule: RFC3339_UTC_SECONDS_Z_BEFORE_BOOTSTRAP_SIGNATURE_AND_EVERY_KEYHOLDER_PROOF_EXPIRES_AT
+        outcome: PASS
+        failure: UNREACHABLE_MUTABLE_WRONG_ROOT_WRONG_DIGEST_WRONG_RETENTION_OVERBROAD_MISSING_OR_SECRET_PERSISTING_CAPABILITY_BLOCKS_RUN_ACTIVATION
+      automatic_teardown_receipt_export:
+        owner_task: BGOW-001.50
+        producer: BGOW_001_50_AUTOMATIC_TEARDOWN_CONTROLLER
+        controller_binding: EXACT_TEARDOWN_INVENTORY_TEARDOWN_CONTROLLER_ARTIFACT_SHA256_AND_ACCEPTED_RELEASE_CANDIDATE_SOURCE_COMMIT
+        access_window: EXACT_PLANNED_TEARDOWN_THROUGH_PLANNED_TEARDOWN_PLUS_24_HOURS_WITH_EARLY_DESTRUCTION_AFTER_COMPLETE_EXPORT
+        access_scope: ONE_SHOT_PURPOSE_BOUND_DELETE_INSPECT_ABSENCE_AND_DISPOSABLE_RESTART_RESTORE_NONRESURRECTION_CONTROLLER_ADAPTERS_FOR_THE_EXACT_SEALED_PURGE_INVENTORY_ONLY
+        unsealed_fail_safe_access: DISTINCT_ONE_SHOT_NON_READABLE_EXACT_RUN_COMPOSE_PROJECT_NAMESPACE_STOP_AND_DELETE_PRIMITIVE_PREBOUND_AT_ACTIVATION_TO_CONTAINERS_NETWORKS_NON_STATIC_VOLUMES_AND_TRANSIENT_SECRETS_WITHOUT_LIST_INSPECT_COPY_EXEC_OR_ACCESS_OUTSIDE_THAT_PROJECT
+        forbidden_access: APPLICATION_API_IDENTITY_VALUE_SECRET_PRIVATE_KEY_GENERAL_DOCKER_CONTROL_OUTSIDE_THE_EXACT_RUN_PROJECT_RUN_SIGNER_TRUSTED_TIME_OR_DYNAMIC_ROUTE_OPERATION
+        export_order:
+          - AT_CUTOVER_FREEZE_DYNAMIC_ROUTING_AND_START_THE_PRECOMMITTED_CONTROLLER_CLOSURE
+          - DELETE_EVERY_INVENTORY_SURFACE_AND_CAPTURE_NON_IDENTITY_ABSENCE_RECEIPT
+          - RUN_EVERY_REQUIRED_RESTART_AND_RESTORE_NONRESURRECTION_ADAPTER
+          - DESTROY_EVERY_INTERNAL_DELETE_INSPECT_AND_RESTORE_CAPABILITY_AND_RECORD_ONE_SHOT_INTERNAL_ACCESS_DESTROYED_AT
+          - WRITE_THE_COMPLETE_PURGE_RECEIPT_SET_BY_DIGEST_THROUGH_ONE_SEPARATE_WRITE_ONCE_EXTERNAL_HANDOFF_CAPABILITY
+          - DESTROY_THE_EXTERNAL_UPLOAD_CAPABILITY_AND_RECORD_ITS_RECEIPT_IN_TASK_EVIDENCE
+        verifier_boundary: BGOW_001_47_HAS_NO_INTERNAL_OR_CONTROLLER_ACCESS_AND_OFFLINE_VERIFIES_THE_EXPORTED_OBJECT_CONTROLLER_BINDING_COMPLETE_INVENTORY_RECEIPTS_DEADLINES_NONRESURRECTION_AND_DESTROYED_ACCESS
+        failure: MISSING_PARTIAL_LATE_RESIDUAL_RESTORABLE_UNBOUND_OR_UNDESTROYED_ACCESS_REJECTS_FINAL_AND_REQUIRES_A_NEW_RUN
+      final_observer_receipt_export:
+        owner_task: BGOW-001.47
+        producer: FRESH_ISOLATED_FINAL_OBSERVER
+        capability_issuer: CALLER_CONTROLLED_EXTERNAL_HANDOFF_PROJECT
+        capability_binding: EXACT_RUN_ID_STATIC_ROUTE_PROBE_SET_DYNAMIC_GONE_PROBE_SET_AND_RELEASE_HISTORY_ARCHIVE_REVERIFICATION_MEDIA_TYPES_AND_MAXIMUM_BYTES
+        access_window: NOT_BEFORE_PLANNED_TEARDOWN_AND_STRICTLY_BEFORE_PLANNED_TEARDOWN_PLUS_24_HOURS_WITH_EARLY_DESTRUCTION_AFTER_THREE_DURABLE_EXPORTS
+        access_scope: CREATE_IF_ABSENT_ONLY_AT_THE_SHA256_EXACT_BODY_PATH_FOR_EXACTLY_ONE_OBJECT_OF_EACH_BOUND_MEDIA_TYPE_NO_OVERWRITE_DELETE_LIST_RETENTION_OR_METADATA_MUTATION
+        forbidden_access: RUN_PRIVATE_KEY_WORKLOAD_MTLS_DYNAMIC_UPSTREAM_CONTROL_PLANE_APPLICATION_IDENTITY_STORE_CONTROLLER_INTERNAL_ADAPTER_OR_OPS_EVIDENCE
+        export_order:
+          - GENERATE_AND_VERIFY_THE_STATIC_AND_GONE_ROOT_OBJECTS_FROM_FRESH_PUBLIC_EDGE_PROBES_AND_THE_ARCHIVE_ROOT_OBJECT_FROM_FULLY_OFFLINE_REPLAY
+          - CANONICALIZE_DIGEST_AND_CREATE_IF_ABSENT_EACH_EXACT_OBJECT_AT_ITS_DIGEST_PATH
+          - READ_BACK_EVERY_OBJECT_THROUGH_THE_UNTRUSTED_PUBLIC_GET_PATH_AND_REVERIFY_DIGEST_AND_SCHEMA
+          - DESTROY_THE_WRITE_ONCE_CAPABILITY_AND_RECORD_ITS_RECEIPT_IN_TASK_EVIDENCE
+        failure: MISSING_EXTRA_WRONG_TYPE_WRONG_DIGEST_OVERWRITE_PARTIAL_LATE_OR_UNDESTROYED_CAPABILITY_REJECTS_FINAL_AND_REQUIRES_A_NEW_RUN
+      evidence_objects:
+        static_route_probe_set:
+          schema_path: packages/contracts/generated/evidence/release-static-route-probe-set-v1.schema.json
+          media_type: application/vnd.bg-open-wallet.release-static-route-probe-set.v1+jcs
+          exact_fields:
+            - schema_version
+            - profile_id
+            - execution_overlay
+            - run_id
+            - source_commit
+            - planned_environment_teardown_at
+            - teardown_inventory_sha256
+            - observed_at
+            - rows
+            - outcome
+          row_exact_fields:
+            - route_id
+            - authority
+            - path
+            - method
+            - expected_status
+            - actual_status
+            - expected_body_sha256
+            - actual_body_sha256
+            - expected_headers_sha256
+            - actual_headers_sha256
+            - observed_at
+            - outcome
+          cardinality_and_order: EXACTLY_TWO_ROWS_GET_THEN_HEAD_FOR_EVERY_STATIC_INVENTORY_ROW_ORDERED_BY_ROUTE_ID_AUTHORITY_PATH_THEN_METHOD_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+          access_boundary: FRESH_PUBLIC_CLIENT_WITH_THE_CALLER_PINNED_BOOTSTRAP_TRANSPORT_ROOT_AND_FROZEN_RUN_DNS_TLS_STATIC_EDGE_ONLY_NO_RUN_PRIVATE_KEY_WORKLOAD_MTLS_DYNAMIC_UPSTREAM_OR_CONTROL_PLANE_ACCESS
+          expected_status_rule: EXACT_INVENTORY_GET_STATUS_FOR_BOTH_GET_AND_HEAD
+          body_rule: GET_EXPECTED_AND_ACTUAL_SHA256_EQUAL_INVENTORY_GET_BODY_SHA256_HEAD_EXPECTED_AND_ACTUAL_SHA256_EQUAL_SHA256_EMPTY_OCTETS
+          header_digest_input: RFC8785_JCS_OBJECT_WITH_EXACT_LOWERCASE_CONTENT_TYPE_CONTENT_LENGTH_CACHE_CONTROL_ETAG_AND_X_CONTENT_TYPE_OPTIONS_MEMBERS_NO_DUPLICATE_OR_COMBINED_AMBIGUITY
+          header_rule: EXPECTED_AND_ACTUAL_HEADER_DIGESTS_EQUAL_THE_INVENTORY_RESPONSE_HEADERS_SHA256_AND_HEAD_CONTENT_LENGTH_EQUALS_GET_REPRESENTATION_LENGTH
+          observed_at_rule: EACH_ROW_AND_TOP_LEVEL_ARE_RFC3339_UTC_SECONDS_Z_NOT_BEFORE_PLANNED_TEARDOWN_AND_NOT_AFTER_PLUS_24_HOURS
+          row_and_top_level_outcome: PASS
+          missing_extra_duplicate_wrong_byte_status_header_method_time_or_live_dynamic_dependency: REJECT_FINAL
+        dynamic_gone_probe_set:
+          schema_path: packages/contracts/generated/evidence/release-dynamic-gone-probe-set-v1.schema.json
+          media_type: application/vnd.bg-open-wallet.release-dynamic-gone-probe-set.v1+jcs
+          exact_fields:
+            - schema_version
+            - profile_id
+            - execution_overlay
+            - run_id
+            - source_commit
+            - planned_environment_teardown_at
+            - teardown_inventory_sha256
+            - application_identity_purge_receipt_set_sha256
+            - observed_at
+            - rows
+            - outcome
+          row_exact_fields:
+            - case_id
+            - route_id
+            - case_kind
+            - authority
+            - path
+            - method
+            - request_body_sha256
+            - expected_status
+            - actual_status
+            - expected_body_sha256
+            - actual_body_sha256
+            - expected_headers_sha256
+            - actual_headers_sha256
+            - observed_at
+            - outcome
+          cardinality_and_order: EXACTLY_ONE_ROW_FOR_EVERY_DYNAMIC_ROUTE_CASE_INVENTORY_ROW_IN_THE_SAME_ORDER_WITH_NO_OTHER_ROW
+          fixed_gone_status: 410
+          fixed_gone_body_jcs: '{"code":"GONE","schema_version":1}'
+          fixed_gone_body_sha256_formula: SHA256_UTF8_EXACT_FIXED_GONE_BODY_JCS_OCTETS_LOWERCASE_HEX
+          fixed_gone_header_digest_input: RFC8785_JCS_OBJECT_EXACTLY_CONTENT_TYPE_APPLICATION_PROBLEM_PLUS_JSON_CACHE_CONTROL_NO_STORE_CONTENT_LENGTH_FOR_THE_FIXED_BODY_AND_X_CONTENT_TYPE_OPTIONS_NOSNIFF
+          purge_binding_rule: APPLICATION_IDENTITY_PURGE_RECEIPT_SET_SHA256_EQUALS_THE_EXACT_OFFLINE_VERIFIED_COMPLETE_BGOW_001_50_CONTROLLER_EXPORT_BOUND_BY_THE_PARENT_OBSERVATION
+          no_mutation_rule: FROZEN_STATIC_EDGE_CONFIGURATION_TERMINATES_EVERY_CASE_WITHOUT_DYNAMIC_UPSTREAM_AND_THE_MATCHING_COMPLETE_PURGE_RECEIPT_SET_PROVES_NO_APPLICATION_OR_IDENTITY_SURFACE_REMAINS
+          observed_at_rule: EACH_ROW_AND_TOP_LEVEL_ARE_RFC3339_UTC_SECONDS_Z_NOT_BEFORE_PLANNED_TEARDOWN_AND_NOT_AFTER_PLUS_24_HOURS
+          row_and_top_level_outcome: PASS
+          missing_extra_duplicate_non410_wrong_body_header_state_change_private_operation_or_time: REJECT_FINAL
+        application_identity_purge_receipt_set:
+          schema_path: packages/contracts/generated/evidence/release-application-identity-purge-receipt-set-v1.schema.json
+          media_type: application/vnd.bg-open-wallet.release-application-identity-purge-receipt-set.v1+jcs
+          exact_fields:
+            - schema_version
+            - profile_id
+            - execution_overlay
+            - run_id
+            - source_commit
+            - producer
+            - teardown_controller_artifact_sha256
+            - planned_environment_teardown_at
+            - teardown_inventory_sha256
+            - observed_at
+            - rows
+            - one_shot_internal_access_destroyed_at
+            - outcome
+          row_exact_fields:
+            - surface_id
+            - component_id
+            - surface_kind
+            - target_delete_by
+            - hard_delete_by
+            - completed_at
+            - absent_verified_at
+            - absence_receipt
+            - restart_restore_probe
+            - outcome
+          cardinality_and_order: EXACTLY_ONE_ROW_FOR_EVERY_PURGE_INVENTORY_SURFACE_ROW_IN_THE_SAME_ORDER_WITH_NO_OTHER_ROW
+          producer: BGOW_001_50_AUTOMATIC_TEARDOWN_CONTROLLER
+          teardown_controller_artifact_sha256_rule: EXACT_TEARDOWN_INVENTORY_VALUE_AND_EXACT_CANDIDATE_INTEGRATED_CONTROLLER_EXECUTABLE_CLOSURE
+          deadline_rule: TARGET_DELETE_BY_EQUALS_PLANNED_TEARDOWN_PLUS_INVENTORY_TARGET_DELETE_SECONDS_HARD_DELETE_BY_EQUALS_PLANNED_TEARDOWN_PLUS_86400_SECONDS_AND_COMPLETED_AT_AND_ABSENT_VERIFIED_AT_ARE_NOT_AFTER_HARD_DELETE_BY
+          embedded_receipt_serialization: EACH_NESTED_OBJECT_IS_EXACT_RFC8785_JCS_DATA_INSIDE_THE_PARENT_OBJECT_WITH_NO_EXTERNAL_OR_UNRESOLVED_RECEIPT_DIGEST
+          absence_receipt_exact_fields:
+            - controller_adapter_id
+            - adapter_artifact_sha256
+            - surface_descriptor_sha256
+            - probe_kind
+            - resource_present
+            - application_or_identity_value_observed
+            - checked_at
+            - outcome
+          absence_receipt_rule: CONTROLLER_ADAPTER_ID_EQUALS_THE_INVENTORY_ROW_ADAPTER_ADAPTER_ARTIFACT_SHA256_BINDS_THE_EXACT_CANDIDATE_CONTROLLER_ADAPTER_ENTRYPOINT_SURFACE_DESCRIPTOR_SHA256_BINDS_THE_EXACT_INVENTORY_ROW_PROBE_KIND_MATCHES_SURFACE_KIND_RESOURCE_PRESENT_AND_APPLICATION_OR_IDENTITY_VALUE_OBSERVED_ARE_FALSE_CHECKED_AT_EQUALS_ABSENT_VERIFIED_AT_AND_OUTCOME_IS_PASS
+          restart_restore_probe_exact_fields:
+            - controller_adapter_id
+            - adapter_artifact_sha256
+            - surface_descriptor_sha256
+            - restart_probe_executed
+            - restore_probe_executed
+            - resurrection_detected
+            - checked_at
+            - outcome
+          restart_restore_probe_rule: CONTROLLER_ADAPTER_ID_SURFACE_DESCRIPTOR_AND_ADAPTER_ARTIFACT_EQUAL_THE_MATCHING_ABSENCE_RECEIPT_RESTART_PROBE_EXECUTED_AND_RESTORE_PROBE_EXECUTED_ARE_TRUE_RESURRECTION_DETECTED_IS_FALSE_CHECKED_AT_IS_NOT_BEFORE_ABSENT_VERIFIED_AT_AND_NOT_AFTER_HARD_DELETE_BY_AND_OUTCOME_IS_PASS
+          one_shot_internal_access_destroyed_at_rule: RFC3339_UTC_SECONDS_Z_NOT_BEFORE_EVERY_ROW_ABSENT_VERIFIED_AT_STRICTLY_BEFORE_OR_EQUAL_PLANNED_TEARDOWN_PLUS_24_HOURS_AFTER_WHICH_EVERY_INTERNAL_DELETE_INSPECT_AND_RESTORE_CAPABILITY_REJECTS
+          observed_at_rule: TOP_LEVEL_IS_NOT_BEFORE_ONE_SHOT_INTERNAL_ACCESS_DESTROYED_AT_AND_NOT_AFTER_PLANNED_TEARDOWN_PLUS_24_HOURS
+          row_and_top_level_outcome: PASS
+          missing_extra_duplicate_late_partial_residual_backup_restore_resurrection_or_identity_value: REJECT_FINAL
+        release_history_archive_reverification:
+          schema_path: packages/contracts/generated/evidence/release-history-archive-reverification-v1.schema.json
+          media_type: application/vnd.bg-open-wallet.release-history-archive-reverification.v1+jcs
+          exact_fields:
+            - schema_version
+            - profile_id
+            - execution_overlay
+            - run_id
+            - source_commit
+            - planned_environment_teardown_at
+            - release_history_anchor_sha256
+            - release_history_index_sha256
+            - release_count
+            - object_count
+            - total_object_bytes
+            - object_digest_set_sha256
+            - pre_teardown_second_full_read_sha256
+            - post_teardown_full_read_sha256
+            - verified_at
+            - outcome
+          access_boundary: FRESH_FULLY_OFFLINE_VERIFIER_WITH_ONLY_THE_CALLER_HELD_EXTERNAL_ANCHOR_AND_BYTE_PRESERVING_ARCHIVE_COPY_NO_RUN_DNS_TLS_EDGE_PRIVATE_KEY_OR_CONTROL_PLANE_ACCESS
+          anchor_and_index_rule: EXACT_ACCEPTED_EXTERNAL_ANCHOR_AND_RELEASE_HISTORY_INDEX_FOR_THE_RUN
+          count_bounds: RELEASE_COUNT_ZERO_TO_10000_OBJECT_COUNT_ZERO_TO_1000000_TOTAL_OBJECT_BYTES_SAFE_NONNEGATIVE_INTEGER
+          object_digest_set_formula: SHA256_RFC8785_JCS_ARRAY_OF_EVERY_INDEX_REFERENCED_LOWERCASE_SHA256_IN_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_ORDER
+          full_read_formula: SHA256_RFC8785_JCS_OBJECT_BINDING_ANCHOR_INDEX_ORDERED_OBJECT_DIGEST_SIZE_ROWS_AND_EVERY_SIGNATURE_WITNESS_QUORUM_TRUST_CAPSULE_AND_COMPLETE_PROJECTION_CHAIN_VERDICT
+          read_rule: PRETEARDOWN_SECOND_AND_POSTTEARDOWN_FULL_READ_SHA256_ARE_EQUAL_AND_EVERY_INDEX_MEMBER_DIGEST_SIGNATURE_WITNESS_QUORUM_TRUST_CHAIN_AND_EXTERNAL_ANCHOR_REVERIFIES
+          verified_at_rule: RFC3339_UTC_SECONDS_Z_NOT_BEFORE_PLANNED_TEARDOWN_AND_NOT_AFTER_PLUS_24_HOURS
+          outcome: PASS
+          missing_extra_partial_network_dependent_mutated_unanchored_wrong_digest_signature_quorum_chain_count_or_time: REJECT_FINAL
+      static_route_rule: EVERY_ALLOWLISTED_FINAL_GET_AND_HEAD_RETURNS_THE_EXACT_PRECOMMITTED_BYTE_DIGEST_AND_METHOD_HEADER_CONTRACT
+      dynamic_gone_rule: EVERY_DYNAMIC_MUTATING_ISSUANCE_IDENTITY_AND_NONALLOWLISTED_ROUTE_METHOD_RETURNS_THE_FIXED_GONE_CONTRACT_WITHOUT_STATE_CHANGE
+      purge_rule: EVERY_SYNTHETIC_APPLICATION_IDENTITY_MAPPING_QUEUE_CACHE_AND_ACTIVE_STORE_IS_ABSENT_TARGET_WITHIN_15_MINUTES_HARD_MAXIMUM_24_HOURS_NO_BACKUP_OR_RESTORE_COPY
+      archive_reverification_rule: FRESH_FULLY_OFFLINE_VERIFIER_WITHOUT_RUN_DNS_TLS_EDGE_PRIVATE_KEY_OR_CONTROL_PLANE_ACCESS_REVERIFIES_THE_D0_ARCHIVE_FROM_ONLY_EXTERNAL_ANCHOR_AND_ARCHIVE_BYTES_WHILE_STATIC_AND_GONE_PROBES_USE_ONLY_THE_FROZEN_PUBLIC_DNS_TLS_STATIC_EDGE
+      observed_at_encoding: RFC3339_UTC_SECONDS_Z_NOT_BEFORE_PLANNED_ENVIRONMENT_TEARDOWN_AT_AND_NOT_AFTER_PLUS_24_HOURS
+      outcome: PASS
+      runtime_signature_or_post_teardown_trusted_time_proof: PROHIBITED
+      trust_binding: THE_COMMITTED_FINAL_REVIEW_REQUEST_BINDS_THIS_EXACT_FILE_DIGEST_AND_THREE_DISTINCT_EXTERNAL_SPECIALIST_DSSE_VERDICTS_BIND_THE_REQUEST_AND_EXACT_FINAL_CANDIDATE
+      scheduled_horizon_destruction: REAL_PLUS_31_DAY_DESTRUCTION_IS_NOT_A_COMPLETION_WAIT_ACCELERATED_DISPOSABLE_CLONE_EVIDENCE_AND_THE_IMMUTABLE_REAL_SCHEDULE_ARE_REQUIRED
+      missing_partial_late_mismatched_resigned_dynamic_route_live_identity_archive_failure_or_post_teardown_private_operation: FAIL_FINAL_REVIEW_AND_CAMPAIGN_NO_STALE_DONE
     final_review_request:
       filename: docs/evidence/artifacts/synthetic-e2e-v1/final-review-request.json
+      schema_path: packages/contracts/generated/evidence/final-review-request-v1.schema.json
       media_type: application/vnd.bg-open-wallet.final-review-request.v1+jcs
       serialization: RFC8785_JCS_UTF8_NO_BOM
       exact_fields:
@@ -3156,6 +3555,8 @@ project_wire_formats:
         - evidence_index_payload_digest
         - evidence_index_dsse_digest
         - release_binding_dsse_digest
+        - real_teardown_observation_digest
+        - final_reviewer_trust_set_sha256
         - requested_at
         - review_scopes
       schema_version: 1
@@ -3171,6 +3572,8 @@ project_wire_formats:
       evidence_index_payload_digest_formula: SHA256_EXACT_CANONICAL_INDEX_FILE_OCTETS_LOWERCASE_HEX
       evidence_index_dsse_digest_formula: SHA256_EXACT_STORED_DSSE_ENVELOPE_OCTETS_LOWERCASE_HEX
       release_binding_dsse_digest_formula: SHA256_EXACT_STORED_DSSE_ENVELOPE_OCTETS_LOWERCASE_HEX
+      real_teardown_observation_digest_formula: SHA256_EXACT_STORED_REAL_TEARDOWN_OBSERVATION_JCS_OCTETS_LOWERCASE_HEX
+      final_reviewer_trust_set_sha256_formula: SHA256_EXACT_ACCEPTED_FINAL_REVIEWER_TRUST_SET_JCS_OCTETS_EQUAL_TO_RELEASE_CONTEXT_AND_CALLER_HELD_OUT_OF_BAND_PIN_LOWERCASE_HEX
       requested_at_encoding: RFC3339_UTC_SECONDS_Z
       review_scopes:
         - PRIVACY
@@ -3180,38 +3583,32 @@ project_wire_formats:
       candidate_commit_or_verdict_field: PROHIBITED
       verdict_binding: EXTERNAL_REVIEW_EVIDENCE_BINDS_EXACT_FINAL_CANDIDATE_COMMIT_AND_REQUEST_DIGEST
       external_verdict_contract:
-        envelope: SYNTHETIC_EVIDENCE_RESULT_DSSE
+        envelope: FINAL_REVIEW_VERDICT_DSSE_V1
+        payload_type: application/vnd.bg-open-wallet.final-review-verdict.v1+jcs
         storage: EXTERNAL_POST_FINAL_CANDIDATE_IMMUTABLE_EVIDENCE
         cardinality: EXACTLY_ONE_CURRENT_VERDICT_PER_REQUESTED_SCOPE
-        evidence_type_by_scope:
-          PRIVACY: FINAL_REVIEW_PRIVACY
-          SECURITY: FINAL_REVIEW_SECURITY
-          TECHNICAL: FINAL_REVIEW_TECHNICAL
+        signature_cardinality: EXACTLY_ONE
+        signature_algorithm: Ed25519
+        trust_set_binding: EXACT_REQUEST_FINAL_REVIEWER_TRUST_SET_SHA256_MATCHING_RELEASE_CONTEXT_AND_CALLER_HELD_OUT_OF_BAND_PIN
+        key_resolution: DSSE_KEYID_EQUALS_SHA256_EXACT_SCOPE_ROW_SPKI_DER_AND_SIGNATURE_VERIFIES_ONLY_WITH_THAT_ROW
+        runtime_or_run_key_use: PROHIBITED_EVIDENCE_DSSE_SIGNER_AUDIT_SIGNER_RELEASE_SIGNERS_AND_EVERY_OPS_KEYS_KEY_REJECT
         payload_field_constraints:
           schema_version: INTEGER_1
+          domain: BGOW_FINAL_REVIEW_VERDICT_V1
           profile_id: EXACT_REQUEST_PROFILE_ID
-          evidence_id: ASCII_final_review_HYPHEN_LOWERCASE_SCOPE_HYPHEN_BASE64URL_NO_PADDING_EXACTLY_16_OS_CSPRNG_OCTETS
+          execution_overlay: EXACT_REQUEST_EXECUTION_OVERLAY
           run_id: EXACT_REQUEST_RUN_ID
-          created_at: RFC3339_UTC_SECONDS_Z_NOT_BEFORE_REQUESTED_AT
-          producer: EXACT_SCOPE_SPECIFIC_INDEPENDENT_REVIEWER_ID
-          evidence_type: EXACT_EVIDENCE_TYPE_BY_SCOPE
-          subject_media_type: EXACT_FINAL_REVIEW_REQUEST_MEDIA_TYPE
-          subject_digest_input: LITERAL_EXACT_RAW_SUBJECT_OCTETS
-          subject_digest: SHA256_EXACT_FINAL_REVIEW_REQUEST_FILE_OCTETS_LOWERCASE_HEX
+          review_scope: EXACT_ONE_REQUESTED_SCOPE_AND_MATCHING_TRUST_SET_ROW
+          reviewer_id: EXACT_MATCHING_TRUST_SET_ROW_REVIEWER_ID
+          final_review_request_sha256: SHA256_EXACT_FINAL_REVIEW_REQUEST_FILE_OCTETS_LOWERCASE_HEX
+          final_candidate_commit: EXACT_FINAL_CANDIDATE_COMMIT_CONTAINING_REQUEST
+          created_at: RFC3339_UTC_SECONDS_Z_NOT_BEFORE_REQUESTED_AT_AND_INSIDE_MATCHING_TRUST_SET_ROW_INCLUSIVE_VALID_FROM_EXCLUSIVE_VALID_UNTIL_INTERVAL
           outcome: PASS_OR_FAIL
-          source_commit: EXACT_FINAL_CANDIDATE_COMMIT_CONTAINING_REQUEST
           supersedes_digest: SIXTY_FOUR_ASCII_ZEROES_OR_EXACT_PRIOR_SAME_REQUEST_SCOPE_DSSE_DIGEST
           retention_until: CREATED_AT_PLUS_180_DAYS_RFC3339_UTC_SECONDS_Z
           privacy_classification: D0_NON_IDENTITY_REVIEW_METADATA
-        producer_by_scope:
-          PRIVACY: INDEPENDENT_REVIEWER_PRIVACY
-          SECURITY: INDEPENDENT_REVIEWER_SECURITY
-          TECHNICAL: INDEPENDENT_REVIEWER_TECHNICAL
-        producer_identity_cardinality: THREE_DISTINCT_VERIFIED_IDENTITIES
-        subject_media_type: application/vnd.bg-open-wallet.final-review-request.v1+jcs
-        subject_digest_input_value: EXACT_RAW_SUBJECT_OCTETS
-        subject_digest_formula: SHA256_EXACT_FINAL_REVIEW_REQUEST_FILE_OCTETS_LOWERCASE_HEX
-        source_commit: EXACT_FINAL_CANDIDATE_COMMIT_CONTAINING_REQUEST
+        producer_identity_cardinality: THREE_DISTINCT_REVIEWER_IDS_KEY_IDS_AND_SPKIS
+        current_definition: LATEST_NON_SUPERSEDED_VALID_ENVELOPE_FOR_THE_EXACT_REQUEST_SCOPE_AND_FINAL_CANDIDATE_UNDER_THE_CALLER_PINNED_TRUST_SET
         allowed_outcomes:
           - PASS
           - FAIL
@@ -3247,6 +3644,33 @@ project_wire_formats:
       content_address_formula: SHA256_CANONICAL_DSSE_PAYLOAD_LOWERCASE_HEX
       subject_digest_input_value: EXACT_RAW_SUBJECT_OCTETS
       no_superseded_object: SIXTY_FOUR_ASCII_ZEROES
+    final_review_verdict:
+      artifact_id: EVIDENCE_FINAL_REVIEW_VERDICT_DSSE
+      schema_path: packages/contracts/generated/evidence/final-review-verdict-v1.schema.json
+      key_id_resolution: SHA256_EXACT_SCOPE_SPECIFIC_EXTERNAL_REVIEWER_SPKI_DER_LOWERCASE_HEX_FROM_THE_CALLER_PINNED_FINAL_REVIEWER_TRUST_SET
+      payload_type: application/vnd.bg-open-wallet.final-review-verdict.v1+jcs
+      payload_fields:
+        - schema_version
+        - domain
+        - profile_id
+        - execution_overlay
+        - run_id
+        - review_scope
+        - reviewer_id
+        - final_review_request_sha256
+        - final_candidate_commit
+        - created_at
+        - outcome
+        - supersedes_digest
+        - retention_until
+        - privacy_classification
+      signature_cardinality: EXACTLY_ONE
+      signature_algorithm: Ed25519
+      payload_serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+      content_address_formula: SHA256_EXACT_STORED_DSSE_ENVELOPE_OCTETS_LOWERCASE_HEX
+      private_key_custody: THREE_EXTERNAL_SCOPE_SPECIFIC_REVIEWER_KEYS_NEVER_ENTER_REPOSITORY_COMPOSE_MANAGER_RUNTIME_OPS_KEYS_OR_RUN_KEY_HISTORY
+      forbidden_key_ids: EVERY_RUNTIME_RUN_EVIDENCE_AUDIT_RELEASE_TRANSPARENCY_WITNESS_AND_PLATFORM_SIGNER
+      offline_verification_inputs: EXACT_REQUEST_BYTES_FINAL_CANDIDATE_COMMIT_TRUST_SET_BYTES_CALLER_HELD_OUT_OF_BAND_TRUST_SET_SHA256_AND_ONE_SCOPE_ENVELOPE
     operational_audit_batch:
       artifact_id: EVIDENCE_OPERATIONAL_AUDIT_DSSE
       key_id: audit-dsse-signer
@@ -4768,7 +5192,7 @@ accessibility:
     - IOS_VOICEOVER
     - WEB_NVDA_FIREFOX
     - WEB_VOICEOVER_SAFARI
-  automated_ruleset: AXE_CORE_EXACT_LOCK_AT_G1
+  automated_ruleset: AXE_CORE_EXACT_TASK_LOCAL_IMPLEMENTATION_LOCK
   legal_conformance_claim: PROHIBITED
   human_subject_or_pilot_testing: PROHIBITED
   web_keyboard_only: REQUIRED
@@ -4793,6 +5217,1194 @@ accessibility:
 
 distribution:
   profile_id: synthetic-release-manifest-v1
+  implementation_lock_closure:
+    canonical_baseline_path: baseline/versions.lock
+    canonical_baseline_role: IMMUTABLE_PRODUCT_FAMILY_SOURCE_PROTOCOL_AND_PROFILE_INPUT
+    canonical_baseline_candidate_mutation: PROHIBITED
+    owner_lock_serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+    owner_lock_maximum_bytes: 33554432
+    owner_lock_common_required_fields:
+      - schema_version
+      - profile_id
+      - execution_overlay
+      - owner_task
+      - status
+      - baseline_versions_lock_sha256
+    owner_lock_common_schema_version: 1
+    owner_lock_common_profile_id: onboarding-synthetic-v1
+    owner_lock_common_execution_overlay: SYNTHETIC_E2E_V1
+    owner_lock_owner_task_encoding: ASCII_BGOW_DDD_DOT_DD
+    owner_lock_digest_encoding: BARE_LOWERCASE_HEX_EXACTLY_64
+    owner_lock_baseline_digest_rule: SHA256_EXACT_BASELINE_VERSIONS_LOCK_FILE_OCTETS
+    owner_lock_unknown_duplicate_null_float_placeholder_or_noncanonical_value: REJECT_BY_EXACT_PATH_SPECIFIC_SCHEMA
+    required_owner_lock_row_exact_fields:
+      - path
+      - schema_path
+      - producer_task
+      - release_acceptance_task
+      - lock_kind
+      - accepted_status
+    required_owner_locks:
+      - path: infra/key-management/locks/synthetic-key-provider-v1.lock.json
+        schema_path: packages/contracts/generated/implementation-locks/synthetic-key-provider-v1.schema.json
+        producer_task: BGOW-001.22
+        release_acceptance_task: BGOW-001.22
+        lock_kind: OWNER_IMPLEMENTATION_LOCK
+        accepted_status: ACCEPTED_KEY_PROVIDER_INPUT
+      - path: infra/platform/local/locks/synthetic-release-run-context-v1.lock.json
+        schema_path: packages/contracts/generated/implementation-locks/synthetic-release-run-context-v1.schema.json
+        producer_task: BGOW-001.50
+        release_acceptance_task: BGOW-001.50
+        lock_kind: OWNER_IMPLEMENTATION_LOCK
+        accepted_status: ACCEPTED_RELEASE_RUN_CONTEXT
+      - path: infra/platform/local/locks/synthetic-run-transport-v1.lock.json
+        schema_path: packages/contracts/generated/implementation-locks/synthetic-run-transport-v1.schema.json
+        producer_task: BGOW-001.05
+        release_acceptance_task: BGOW-001.05
+        lock_kind: OWNER_IMPLEMENTATION_LOCK
+        accepted_status: ACCEPTED_TRANSPORT_INPUT
+      - path: integration/mobile/android-qualification/locks/android-qualification-v1.lock.json
+        schema_path: packages/contracts/generated/implementation-locks/android-qualification-v1.schema.json
+        producer_task: BGOW-001.48
+        release_acceptance_task: BGOW-001.48
+        lock_kind: OWNER_IMPLEMENTATION_LOCK
+        accepted_status: ACCEPTED_QUALIFICATION_INPUT
+      - path: integration/mobile/ios-qualification/locks/apple-development-signing-v1.lock.json
+        schema_path: packages/contracts/generated/implementation-locks/apple-development-signing-v1.schema.json
+        producer_task: BGOW-001.49
+        release_acceptance_task: BGOW-001.49
+        lock_kind: OWNER_IMPLEMENTATION_LOCK
+        accepted_status: ACCEPTED_QUALIFICATION_INPUT
+      - path: scripts/build/toolchains.lock.json
+        schema_path: packages/contracts/generated/implementation-locks/toolchains.schema.json
+        producer_task: BGOW-001.02
+        release_acceptance_task: BGOW-001.02
+        lock_kind: OWNER_IMPLEMENTATION_LOCK
+        accepted_status: ACCEPTED_FOUNDATION_INPUT
+      - path: scripts/release/supply-chain/trivy-trust-lock.json
+        schema_path: packages/contracts/generated/implementation-locks/trivy-trust-lock.schema.json
+        producer_task: BGOW-001.04
+        release_acceptance_task: BGOW-001.44
+        lock_kind: OWNER_IMPLEMENTATION_LOCK
+        accepted_status: ACCEPTED_RELEASE_TRUST_INPUT
+    required_owner_lock_order: PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+    owner_lock_schema_serialization: RFC8785_JCS_JSON_SCHEMA_DRAFT_2020_12_NO_REMOTE_REFERENCE
+    owner_lock_schema_index_kind: OWNER_LOCK_SCHEMA
+    owner_lock_schema_rule: EVERY_REQUIRED_SCHEMA_PATH_IS_A_TRACKED_REGULAR_FILE_INDEXED_ONCE_AS_OWNER_LOCK_SCHEMA_AND_VALIDATES_ONLY_ITS_PAIRED_OWNER_LOCK
+    component_manifest_filename: COMPONENT.yaml
+    component_manifest_registry_row_exact_fields:
+      - component_id
+      - path
+      - activation
+    component_manifest_registry_order: COMPONENT_ID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+    component_manifest_registry:
+      - component_id: ADP-IDPROOF
+        path: adapters/identity-proofing/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: ADP-INCIDENT-NOTIF
+        path: adapters/incident-notifications/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: ADP-MATCH
+        path: adapters/identity-matching/COMPONENT.yaml
+        activation: INACTIVE
+      - component_id: ADP-NOTIF
+        path: adapters/notifications/COMPONENT.yaml
+        activation: INACTIVE
+      - component_id: ADP-PROVIDER-NOTIF
+        path: adapters/provider-notifications/COMPONENT.yaml
+        activation: INACTIVE
+      - component_id: ADP-QTSP
+        path: adapters/qtsp/COMPONENT.yaml
+        activation: INACTIVE
+      - component_id: ADP-REG
+        path: adapters/authentic-sources/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: ADP-RP-ACCESS-CA
+        path: adapters/rp-access-ca/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: ADP-RP-REGCERT-CA
+        path: adapters/rp-registration-ca/COMPONENT.yaml
+        activation: INACTIVE
+      - component_id: ADP-SCA
+        path: adapters/payment-sca/COMPONENT.yaml
+        activation: INACTIVE
+      - component_id: ADP-SUPPORT
+        path: adapters/support-reporting/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: APP-AND
+        path: apps/android-wallet/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: APP-IOS
+        path: apps/ios-wallet/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: APP-SELFCARE
+        path: apps/selfcare-portal/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: APP-VERIFIER
+        path: apps/verifier/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: OPS-EVIDENCE
+        path: infra/evidence/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: OPS-IAM
+        path: infra/iam/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: OPS-KEYS
+        path: infra/key-management/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: OPS-OBS
+        path: infra/observability/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: OPS-PLATFORM
+        path: infra/platform/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: PKG-CONTRACTS
+        path: packages/contracts/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: PKG-POLICY
+        path: packages/policy-model/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: PKG-RP-SDK
+        path: packages/rp-sdk/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: PKG-TESTKIT
+        path: packages/testkit/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: SVC-ATTEST
+        path: services/attestation-provider/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: SVC-CATALOG
+        path: services/catalogue/COMPONENT.yaml
+        activation: INACTIVE
+      - component_id: SVC-INCIDENT
+        path: services/incident-orchestration/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: SVC-PID
+        path: services/pid-provider/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: SVC-PREG
+        path: services/provider-registry/COMPONENT.yaml
+        activation: INACTIVE
+      - component_id: SVC-RPREG
+        path: services/rp-registry/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: SVC-STATUS
+        path: services/status-service/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: SVC-TLOG
+        path: services/transparency-service/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: SVC-TRUST
+        path: services/trust-publication/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: SVC-VAL
+        path: services/validation-service/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: SVC-VERIFIER
+        path: services/verifier/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: SVC-WIT
+        path: services/witness-service/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: SVC-WP
+        path: services/wallet-provider/COMPONENT.yaml
+        activation: ACTIVE
+      - component_id: SVC-WUS
+        path: services/wallet-unit-services/COMPONENT.yaml
+        activation: INACTIVE
+    component_manifest_exact_fields:
+      - schema_version
+      - component_id
+      - profile_id
+      - execution_overlays
+      - implementation_locks
+    component_manifest_schema_path: packages/contracts/generated/implementation-locks/component-manifest-v1.schema.json
+    component_manifest_schema_kind: COMPONENT_MANIFEST_SCHEMA
+    component_manifest_schema_dialect: https://json-schema.org/draft/2020-12/schema
+    component_manifest_schema_remote_references: PROHIBITED
+    component_manifest_schema_unknown_properties: PROHIBITED
+    component_manifest_instance_serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS_STORED_AS_THE_YAML_1_2_JSON_SUBSET_WITHOUT_TAG_ALIAS_ANCHOR_MERGE_OR_DUPLICATE_MEMBER
+    component_manifest_instance_kind: COMPONENT_MANIFEST
+    component_manifest_schema_version: 1
+    component_manifest_profile_id: onboarding-synthetic-v1
+    component_manifest_active_execution_overlay: SYNTHETIC_E2E_V1
+    component_manifest_active_rule: REGISTRY_ACTIVATION_ACTIVE_AND_EXECUTION_OVERLAYS_EXACTLY_CONTAINS_SYNTHETIC_E2E_V1
+    component_manifest_inactive_rule: REGISTRY_ACTIVATION_INACTIVE_AND_EXECUTION_OVERLAYS_EMPTY_AND_IMPLEMENTATION_LOCKS_EMPTY
+    component_manifest_set_equality: EXACTLY_ONE_TRACKED_REGULAR_RFC8785_MANIFEST_AT_EVERY_ONE_OF_THE_38_REGISTRY_PATHS_WITH_MATCHING_COMPONENT_ID_PATH_ACTIVATION_AND_NO_UNKNOWN_MANIFEST
+    component_manifest_lock_field: implementation_locks
+    component_manifest_lock_row_exact_fields:
+      - path
+      - lock_kind
+    component_manifest_lock_kind: NATIVE_LOCK
+    component_manifest_lock_order: PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+    component_manifest_lock_cardinality: AT_LEAST_ONE_PER_ACTIVE_COMPONENT_SHARED_PATHS_MAY_REPEAT_IDENTICALLY
+    tracked_native_lock_discovery_roots:
+      - REPOSITORY_ROOT_DIRECT_CHILDREN_ONLY
+      - adapters
+      - apps
+      - build-logic
+      - gradle
+      - infra
+      - integration
+      - packages
+      - scripts/build
+      - scripts/release
+      - services
+    tracked_native_lock_basename_allowlist:
+      - Package.resolved
+      - go.sum
+      - go.work.sum
+      - gradle.lockfile
+      - package-lock.json
+      - requirements.lock
+      - verification-metadata.xml
+    tracked_native_lock_additional_name_rules:
+      - BASENAME_ENDS_DOT_LOCK
+      - BASENAME_ENDS_DOT_LOCK_DOT_HCL
+      - BASENAME_ENDS_DOT_LOCK_DOT_JSON
+      - BASENAME_ENDS_DOT_LOCK_DOT_YAML
+      - BASENAME_ENDS_DOT_LOCK_DOT_YML
+      - BASENAME_ENDS_HYPHEN_LOCK_DOT_YAML
+      - BASENAME_ENDS_HYPHEN_LOCK_DOT_YML
+      - PATH_CONTAINS_GRADLE_DEPENDENCY_LOCKS_AND_BASENAME_ENDS_DOT_LOCKFILE
+    tracked_native_lock_excluded_prefixes:
+      - .git
+      - automation
+      - backlog
+      - baseline
+      - docs
+      - upstream
+    tracked_native_lock_required_owner_path_precedence: REQUIRED_OWNER_LOCK_PATH_IS_CLASSIFIED_ONLY_AS_OWNER_IMPLEMENTATION_LOCK_AND_EXCLUDED_FROM_NATIVE_DISCOVERY
+    tracked_input_source: EXACT_CANDIDATE_GIT_INDEX_REGULAR_FILES
+    tracked_input_path_encoding: UTF8_NFC_REPOSITORY_RELATIVE_POSIX_NO_EMPTY_DOT_DOT_BACKSLASH_OR_NUL
+    tracked_input_symlink_submodule_unmerged_or_path_escape: REJECT
+    required_lock_set: EXACT_UNION_OF_REQUIRED_OWNER_LOCK_PATHS_THEIR_REQUIRED_SCHEMA_PATHS_THE_ONE_COMPONENT_MANIFEST_SCHEMA_PATH_EVERY_ONE_OF_THE_38_ACTIVE_AND_INACTIVE_COMPONENT_DECLARATIONS_AND_EVERY_RECOGNIZED_TRACKED_NATIVE_LOCK
+    required_fixed_index_row_count_before_native_lock_deduplication: 53
+    required_fixed_index_row_formula: SEVEN_OWNER_IMPLEMENTATION_LOCKS_PLUS_SEVEN_OWNER_LOCK_SCHEMAS_PLUS_ONE_COMPONENT_MANIFEST_SCHEMA_PLUS_THIRTY_EIGHT_COMPONENT_MANIFESTS
+    index_classification_precedence:
+      - OWNER_IMPLEMENTATION_LOCK
+      - OWNER_LOCK_SCHEMA
+      - COMPONENT_MANIFEST_SCHEMA
+      - COMPONENT_MANIFEST
+      - NATIVE_LOCK
+    index_classification_overlap_or_kind_conflict: REJECT
+    recognized_native_lock_registration: REQUIRED_IN_AT_LEAST_ONE_ACTIVE_COMPONENT_MANIFEST_UNLESS_PATH_IS_IN_REQUIRED_OWNER_LOCKS
+    undeclared_component_lock_unregistered_recognized_native_lock_or_conflicting_kind: REJECT
+    release_lock_index_path: infra/platform/release/synthetic-e2e-v1-lock-index.json
+    release_lock_index_owner: BGOW-001.44
+    release_lock_index_serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+    release_lock_index_maximum_bytes: 1048576
+    release_lock_index_exact_fields:
+      - schema_version
+      - profile_id
+      - execution_overlay
+      - versions_lock_sha256
+      - locks
+    release_lock_index_schema_version: 1
+    release_lock_index_profile_id: onboarding-synthetic-v1
+    release_lock_index_execution_overlay: SYNTHETIC_E2E_V1
+    release_lock_index_row_exact_fields:
+      - path
+      - sha256
+      - lock_kind
+    release_lock_index_digest_encoding: BARE_LOWERCASE_HEX_EXACTLY_64
+    release_lock_index_lock_kind_allowlist:
+      - OWNER_IMPLEMENTATION_LOCK
+      - OWNER_LOCK_SCHEMA
+      - COMPONENT_MANIFEST_SCHEMA
+      - COMPONENT_MANIFEST
+      - NATIVE_LOCK
+    release_lock_index_contents: EXACT_CURRENT_BASELINE_VERSIONS_LOCK_DIGEST_AND_REQUIRED_LOCK_SET_PATH_EXACT_FILE_SHA256_AND_KIND
+    release_lock_index_order: LOCK_PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+    release_lock_index_source_commit_or_self_reference: PROHIBITED
+    release_lock_index_self_path_excluded_from_discovery: REQUIRED
+    indexed_input_publication: BASELINE_VERSIONS_LOCK_EVERY_INDEXED_OWNER_SCHEMA_AND_EVERY_INDEXED_LOCK_EXACT_BYTES_ARE_CONTENT_ADDRESSED_OBJECTS_IN_THE_RELEASE_CLOSURE
+    post_index_recheck: RECOMPUTE_DISCOVERY_REGISTRATION_STATUS_BASELINE_AND_EVERY_EXACT_FILE_DIGEST_BEFORE_EACH_BUILD_SIGN_PUBLISH_AND_ADMISSION_STEP
+    final_external_binding_owner: BGOW-001.45
+    final_binding: EVERY_ARTIFACT_SLSA_PROVENANCE_RESOLVED_DEPENDENCIES_CONTAINS_EXACTLY_ONE_CONTENT_ADDRESSED_RELEASE_LOCK_INDEX_URI_AND_DIGEST_MATCHING_THE_SIGNED_MANIFEST
+    missing_unresolved_placeholder_stale_unregistered_or_post_index_mutated_lock: REJECT
+    repository_release_admission_verification_order:
+      - LOAD_EXACT_CANDIDATE_GIT_INDEX_AND_VALIDATE_THE_38_ROW_COMPONENT_REGISTRY
+      - VALIDATE_THE_COMMON_COMPONENT_MANIFEST_SCHEMA_THEN_ALL_38_ACTIVE_AND_INACTIVE_MANIFESTS_AS_EXACT_JCS_JSON_SUBSET_BYTES_AND_REQUIRE_53_FIXED_INDEX_ROWS_BEFORE_NATIVE_LOCK_DEDUPLICATION
+      - DISCOVER_THE_EXACT_NATIVE_LOCK_SET_USING_ROOT_DIRECT_ONLY_AND_ALLOWED_RECURSIVE_PREFIXES
+      - APPLY_OWNER_LOCK_OWNER_SCHEMA_COMPONENT_SCHEMA_COMPONENT_MANIFEST_THEN_NATIVE_LOCK_CLASSIFICATION_PRECEDENCE_AND_REJECT_EXCLUDED_PREFIX_OVERLAP_OR_KIND_CONFLICT
+      - VALIDATE_EVERY_OWNER_LOCK_AGAINST_ITS_INDEXED_PATH_SPECIFIC_SCHEMA_AND_ACCEPTED_STATUS
+      - GENERATE_THE_INDEX_THEN_RECOMPUTE_REGISTRY_DISCOVERY_SCHEMA_STATUS_AND_EVERY_INPUT_DIGEST_BEFORE_EACH_BUILD_SIGN_PUBLISH_AND_ADMISSION_STEP
+  release_run_context:
+    owner_task: BGOW-001.50
+    implementation_lock_path: infra/platform/local/locks/synthetic-release-run-context-v1.lock.json
+    implementation_lock_schema_path: packages/contracts/generated/implementation-locks/synthetic-release-run-context-v1.schema.json
+    serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+    maximum_bytes: 1048576
+    exact_fields:
+      - schema_version
+      - profile_id
+      - execution_overlay
+      - owner_task
+      - status
+      - baseline_versions_lock_sha256
+      - run_id
+      - bootstrap_compact_jws_sha256
+      - bootstrap_signer_spki_sha256
+      - initial_trust_projection_jws_sha256
+      - transport_tls_root_der_sha256
+      - key_provider_lock_sha256
+      - transport_lock_sha256
+      - final_reviewer_trust_set_sha256
+      - external_handoff_readiness_sha256
+      - teardown_controller_artifact_sha256
+      - teardown_trigger_installation_sha256
+      - run_start
+      - expires_at
+    schema_version: 1
+    profile_id: onboarding-synthetic-v1
+    execution_overlay: SYNTHETIC_E2E_V1
+    status: ACCEPTED_RELEASE_RUN_CONTEXT
+    run_id_encoding: BASE64URL_NO_PADDING_EXACTLY_16_OS_CSPRNG_OCTETS
+    digest_encoding: BARE_LOWERCASE_HEX_EXACTLY_64
+    bootstrap_compact_jws_sha256_formula: SHA256_ASCII_EXACT_ACCEPTED_TRUST_SYNTHETIC_RUN_BOOTSTRAP_COMPACT_JWS_LOWERCASE_HEX
+    bootstrap_signer_spki_sha256_formula: SHA256_EXACT_BOOTSTRAP_SIGNER_SPKI_DER_LOWERCASE_HEX
+    initial_trust_projection_jws_sha256_formula: SHA256_ASCII_EXACT_SEQUENCE_ZERO_TRUST_PROJECTION_COMPACT_JWS_LOWERCASE_HEX
+    transport_tls_root_der_sha256_formula: SHA256_EXACT_ACCEPTED_RUN_TRANSPORT_ROOT_DER_LOWERCASE_HEX
+    owner_input_digest_formulas: SHA256_EXACT_ACCEPTED_OWNER_LOCK_FILE_OCTETS_LOWERCASE_HEX
+    final_reviewer_trust_set_sha256_formula: SHA256_EXACT_FINAL_REVIEWER_TRUST_SET_JCS_OCTETS_EQUAL_TO_CALLER_HELD_OUT_OF_BAND_EXPECTED_PIN_LOWERCASE_HEX
+    external_handoff_readiness_sha256_formula: SHA256_EXACT_RELEASE_FINAL_EVIDENCE_HANDOFF_READINESS_JCS_OCTETS_LOWERCASE_HEX
+    teardown_controller_artifact_sha256_formula: SHA256_EXACT_ACCEPTED_BGOW_001_36_TEARDOWN_CONTROLLER_CLOSURE_MANIFEST_JCS_OCTETS_WHOSE_COMPLETE_REFERENCED_CLOSURE_REVERIFIES_LOWERCASE_HEX
+    teardown_trigger_installation_sha256_formula: SHA256_EXACT_TEARDOWN_TRIGGER_INSTALLATION_RECEIPT_JCS_OCTETS_LOWERCASE_HEX
+    timestamp_encoding: RFC3339_UTC_SECONDS_Z
+    timestamp_binding: EXACTLY_EQUAL_VERIFIED_BOOTSTRAP_RUN_START_AND_EXPIRES_AT
+    preactivation_sequence:
+      - RESERVE_FRESH_RUN_ID_RUN_START_AND_EXPIRES_AT_WITHOUT_SIGNING_OR_ACTIVATION
+      - MATERIALIZE_AND_CALLER_PIN_THE_RUN_BOUND_THREE_ROW_FINAL_REVIEWER_TRUST_SET
+      - VERIFY_EXACTLY_THREE_CURRENT_SCOPE_SPECIFIC_KEYHOLDER_CHALLENGE_PASS_PROOFS_INSIDE_KEY_INTERVALS
+      - VERIFY_THE_SEPARATE_EXTERNAL_HANDOFF_STORE_AND_CONTROLLER_AND_FINAL_OBSERVER_CAPABILITY_POLICIES
+      - GENERATE_AND_SIGN_BOOTSTRAP_AND_SEQUENCE_ZERO_FOR_THE_SAME_RUN_ID_AND_HORIZON
+      - INSTALL_THE_IMMUTABLE_TRIGGER_WITH_THE_CONTROLLER_CLOSURE_EMPTY_ONE_WAY_INVENTORY_SLOT_AND_PREBOUND_FAIL_SAFE_PROJECT_DESTROY_PRIMITIVE
+      - ATOMICALLY_CONSUME_CHALLENGE_NONCES_ACTIVATE_THE_RUN_AND_WRITE_THE_CONTEXT_LOCK_BINDING_THE_INSTALLATION_RECEIPT
+    final_reviewer_trust_set:
+      path: integration/release/run-context/final-reviewer-trust-set-v1.jcs.json
+      schema_path: packages/contracts/generated/evidence/final-reviewer-trust-set-v1.schema.json
+      serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+      maximum_bytes: 65536
+      exact_fields:
+        - schema_version
+        - profile_id
+        - execution_overlay
+        - run_id
+        - reviewers
+      schema_version: 1
+      profile_id: onboarding-synthetic-v1
+      execution_overlay: SYNTHETIC_E2E_V1
+      run_id_rule: EXACT_ACCEPTED_RELEASE_RUN_CONTEXT_RUN_ID
+      reviewer_row_exact_fields:
+        - scope
+        - reviewer_id
+        - key_id
+        - algorithm
+        - public_key_spki_der_b64
+        - valid_from
+        - valid_until
+      reviewer_rows:
+        - PRIVACY
+        - SECURITY
+        - TECHNICAL
+      reviewer_row_order: SCOPE_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+      reviewer_id_encoding: NONEMPTY_UTF8_NFC_PUBLIC_NON_PERSONAL_INSTITUTIONAL_SCOPE_ROLE_URI_MAXIMUM_256_OCTETS_NO_PERSON_EMAIL_ACCOUNT_OR_WORKFORCE_IDENTIFIER
+      key_id_formula: SHA256_EXACT_DECODED_SPKI_DER_LOWERCASE_HEX
+      algorithm: Ed25519
+      public_key_spki_der_b64_encoding: BASE64URL_NO_PADDING_EXACT_RFC8410_ED25519_SUBJECTPUBLICKEYINFO_DER
+      distinctness: REVIEWER_ID_KEY_ID_AND_DECODED_SPKI_DER_ARE_PAIRWISE_DISTINCT_ACROSS_ALL_THREE_ROWS
+      validity_rule: EACH_VALID_FROM_IS_NOT_AFTER_RUN_START_AND_EACH_EXCLUSIVE_VALID_UNTIL_IS_STRICTLY_AFTER_EXPIRES_AT_PLUS_24_HOURS_AND_NOT_AFTER_RUN_START_PLUS_180_DAYS
+      caller_authentication: CALLER_RETAINS_THE_EXPECTED_SHA256_OUT_OF_BAND_NEITHER_THIS_FILE_CONTEXT_REQUEST_ARCHIVE_NOR_VERDICT_MAY_SELF_ASSERT_THE_TRUST_ANCHOR
+      human_identity_mapping: OUTSIDE_PROJECT_SYSTEM_AND_REPOSITORY_UNDER_THE_APPOINTING_INSTITUTIONS_OWN_GOVERNANCE_NEVER_AN_OPS_EVIDENCE_OR_PUBLIC_RELEASE_OBJECT
+      private_key_boundary: ALL_THREE_PRIVATE_KEYS_ARE_EXTERNAL_SCOPE_SPECIFIC_AND_NEVER_ENTER_REPOSITORY_COMPOSE_MANAGER_RUNTIME_OPS_KEYS_OR_ANY_RUN_KEY_HISTORY
+      replacement_rule: ANY_TRUST_SET_OR_KEY_CHANGE_REQUIRES_A_NEW_RELEASE_RUN_CONTEXT_AND_REQUALIFICATION
+      keyholder_challenge_proof:
+        schema_path: packages/contracts/generated/evidence/final-review-keyholder-challenge-proof-v1.schema.json
+        media_type: application/vnd.bg-open-wallet.final-review-keyholder-challenge-proof.v1+jcs
+        serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+        maximum_bytes: 65536
+        cardinality: EXACTLY_ONE_CURRENT_PASS_PROOF_FOR_EACH_PRIVACY_SECURITY_AND_TECHNICAL_ROW_BEFORE_BOTH_BOOTSTRAP_SIGNATURE_AND_RUN_ACTIVATION
+        exact_fields:
+          - schema_version
+          - domain
+          - profile_id
+          - execution_overlay
+          - run_id
+          - reserved_run_start
+          - reserved_expires_at
+          - final_reviewer_trust_set_sha256
+          - review_scope
+          - reviewer_id
+          - key_id
+          - nonce
+          - issued_at
+          - expires_at
+          - signature_b64
+          - verified_at
+          - outcome
+        signed_projection_exact_fields:
+          - schema_version
+          - domain
+          - profile_id
+          - execution_overlay
+          - run_id
+          - reserved_run_start
+          - reserved_expires_at
+          - final_reviewer_trust_set_sha256
+          - review_scope
+          - reviewer_id
+          - key_id
+          - nonce
+          - issued_at
+          - expires_at
+        schema_version: 1
+        domain: BGOW_FINAL_REVIEW_KEYHOLDER_CHALLENGE_V1
+        run_trust_and_scope_binding: EXACT_RESERVED_RUN_ID_CALLER_PINNED_TRUST_SET_DIGEST_AND_MATCHING_SCOPE_REVIEWER_ID_KEY_ID_ROW
+        run_horizon_binding: RESERVED_RUN_START_AND_RESERVED_EXPIRES_AT_EQUAL_THE_EXACT_RESERVED_VALUES_LATER_SIGNED_AS_RUN_START_AND_EXPIRES_AT_IN_THE_BOOTSTRAP_AND_STORED_IN_THE_ACCEPTED_RELEASE_RUN_CONTEXT
+        nonce_encoding: BASE64URL_NO_PADDING_EXACTLY_32_OS_CSPRNG_OCTETS_ONE_USE_PER_RUN_TRUST_SET_AND_SCOPE
+        issued_at_encoding: RFC3339_UTC_SECONDS_Z_NOT_BEFORE_MATCHING_ROW_VALID_FROM
+        expires_at_rule: EXACT_ISSUED_AT_PLUS_300_SECONDS_AND_NOT_AFTER_MATCHING_ROW_EXCLUSIVE_VALID_UNTIL
+        verified_at_rule: RFC3339_UTC_SECONDS_Z_NOT_BEFORE_ISSUED_AT_STRICTLY_BEFORE_EXPIRES_AT_INSIDE_MATCHING_ROW_VALIDITY_AND_BEFORE_BOTH_BOOTSTRAP_SIGNATURE_AND_ACTIVATION
+        activation_deadline_rule: BOOTSTRAP_SIGNATURE_AND_ATOMIC_NONCE_CONSUMPTION_RUN_ACTIVATION_AND_CONTEXT_LOCK_WRITE_ARE_STRICTLY_BEFORE_EVERY_PROOF_EXPIRES_AT
+        signature_input: ED25519_OVER_EXACT_RFC8785_JCS_UTF8_SIGNED_PROJECTION_OCTETS_WITH_NO_PREFIX_OR_HASH_PREPROCESSING
+        signature_encoding: BASE64URL_NO_PADDING_EXACTLY_64_ED25519_SIGNATURE_OCTETS
+        key_resolution: KEY_ID_EQUALS_SHA256_EXACT_MATCHING_ROW_SPKI_DER_AND_SIGNATURE_VERIFIES_ONLY_WITH_THAT_ROW
+        outcome: PASS
+        ordering: REVIEW_SCOPE_UTF8_LEXICOGRAPHIC_ASCENDING_PRIVACY_SECURITY_TECHNICAL
+        persistence: IMMUTABLE_D0_TASK_EVIDENCE_URI_AND_SHA256_MAY_BE_RETAINED_180_DAYS_PRIVATE_KEY_AND_SIGNING_SERVICE_STATE_NEVER_IMPORTED_OR_PERSISTED_BY_THE_PROJECT
+        replay_rule: NONCE_DIGEST_IS_CONSUMED_ATOMICALLY_WITH_ACTIVATION_AND_ANY_REUSE_SUPERSEDED_PROOF_RUN_HORIZON_OR_TRUST_SET_CHANGE_REJECTS
+        missing_extra_duplicate_shared_cross_scope_wrong_signature_pin_identity_interval_nonce_order_outcome_or_unreachable_handoff: BLOCK_RUN_ACTIVATION
+    teardown_trigger_installation:
+      schema_path: packages/contracts/generated/evidence/release-teardown-trigger-installation-v1.schema.json
+      media_type: application/vnd.bg-open-wallet.release-teardown-trigger-installation.v1+jcs
+      serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+      maximum_bytes: 65536
+      exact_fields:
+        - schema_version
+        - profile_id
+        - execution_overlay
+        - run_id
+        - run_start
+        - expires_at
+        - teardown_controller_artifact_sha256
+        - trigger_id
+        - inventory_seal_slot_state
+        - fail_safe_project_scope_sha256
+        - installed_at
+        - outcome
+      schema_version: 1
+      profile_id: onboarding-synthetic-v1
+      execution_overlay: SYNTHETIC_E2E_V1
+      run_horizon_and_controller_binding: EXACT_RESERVED_VALUES_LATER_SIGNED_IN_THE_BOOTSTRAP_AND_EXACT_ACCEPTED_BGOW_001_36_CONTROLLER_CLOSURE_MANIFEST_DIGEST
+      trigger_id_encoding: BASE64URL_NO_PADDING_EXACTLY_32_OS_CSPRNG_OCTETS_UNIQUE_TO_THE_RUN
+      inventory_seal_slot_state: EMPTY_ONE_WAY_COMPARE_AND_SET
+      fail_safe_project_scope_sha256_formula: SHA256_RFC8785_JCS_OF_EXACT_RUN_ID_COMPOSE_PROJECT_NAME_STATIC_EDGE_EXCLUSIONS_AND_STOP_DELETE_ONLY_RESOURCE_KIND_ALLOWLIST_LOWERCASE_HEX
+      installed_at_rule: RFC3339_UTC_SECONDS_Z_NOT_BEFORE_BOOTSTRAP_SIGNATURE_AND_STRICTLY_BEFORE_EVERY_KEYHOLDER_PROOF_EXPIRES_AT_RUN_ACTIVATION_AND_RUN_START
+      scheduler_rule: DURABLE_EXTERNAL_TO_THE_RUN_COMPOSE_PROJECT_FIRES_ONCE_AT_EXACT_EXPIRES_AT_CANNOT_DELAY_BACKDATE_DISABLE_OR_REPLACE_CONTROLLER_AND_RETAINS_ONLY_NON_SECRET_INSTALLATION_AND_EXECUTION_RECEIPTS
+      unsealed_failure_rule: AT_EXPIRES_AT_INVOKE_ONLY_THE_PREBOUND_NON_READABLE_EXACT_RUN_PROJECT_STOP_DELETE_PRIMITIVE_PRODUCE_NO_ACCEPTABLE_FINAL_PURGE_RECEIPT_AND_REJECT_THE_RUN_WITHOUT_DELAY
+      outcome: INSTALLED
+      retention: IMMUTABLE_CONTENT_ADDRESSED_NON_IDENTITY_TASK_EVIDENCE_MINIMUM_180_DAYS
+    consumer_tasks:
+      - BGOW-001.48
+      - BGOW-001.49
+      - BGOW-001.44
+      - BGOW-001.45
+      - BGOW-001.46
+      - BGOW-001.47
+    consumer_binding: RUN_ID_BOOTSTRAP_DIGEST_CONTEXT_LOCK_DIGEST_FINAL_REVIEWER_TRUST_SET_DIGEST_EXTERNAL_HANDOFF_READINESS_DIGEST_TEARDOWN_CONTROLLER_DIGEST_TEARDOWN_TRIGGER_INSTALLATION_DIGEST_AND_HORIZON_MUST_MATCH_BYTE_FOR_BYTE
+    trivy_final_lock_binding: RUN_ID_AND_RELEASE_RUN_CONTEXT_LOCK_SHA256_MUST_MATCH
+    immutable_runtime_scope: RUN_ID_BOOTSTRAP_HORIZON_INITIAL_TRUST_PROJECTION_KEY_PROVIDER_TRANSPORT_ROOT_FINAL_REVIEWER_TRUST_SET_EXTERNAL_HANDOFF_READINESS_AND_CAPABILITY_POLICIES_TEARDOWN_CONTROLLER_EXECUTABLE_CLOSURE_TRIGGER_INSTALLATION_EMPTY_ONE_WAY_INVENTORY_SLOT_FAIL_SAFE_PROJECT_SCOPE_AND_ACCEPTED_OWNER_LOCK_BYTES
+    controlled_late_workload_scope: BGOW_001_44_MAY_DEPLOY_RESTART_AND_TEST_EXACT_CANDIDATE_WORKLOADS_WITHIN_THE_ACCEPTED_CONTEXT_BUT_MUST_NOT_MUTATE_CONTEXT_KEY_TRANSPORT_ANDROID_IOS_OR_OTHER_ACCEPTED_OWNER_LOCK_BYTES_EXCEPT_THE_DECLARED_TRIVY_PENDING_TO_ACCEPTED_TRANSITION_BEFORE_INDEX_FREEZE
+    accepted_run_lifetime: KEEP_CONTROL_PLANE_TRANSPORT_REQUIRED_SIGNERS_STATIC_PUBLICATION_AND_CONTENT_ADDRESSED_EVIDENCE_LIVE_THROUGH_BGOW_001_45_RELEASE_CANDIDATE_AND_BGOW_001_46_EVIDENCE_INDEX_BINDING_AND_ANY_BGOW_001_47_PRETEARDOWN_PREPARATION_THEN_EXECUTE_THE_IMMUTABLY_SCHEDULED_EXACT_TEARDOWN
+    teardown_suite_isolation: BGOW_001_44_TEARDOWN_TESTS_USE_DISPOSABLE_CLONED_PROJECTS_AND_NEVER_TEARDOWN_OR_MUTATE_THE_ACCEPTED_RELEASE_RUN
+    teardown_inventory_seal:
+      owner_task: BGOW-001.44
+      operation: ONE_WAY_COMPARE_AND_SET_FROM_EMPTY_TO_SHA256_EXACT_CANDIDATE_TEARDOWN_INVENTORY_JCS_OCTETS
+      required_bindings: EXACT_RUN_ID_RELEASE_RUN_CONTEXT_LOCK_SHA256_TEARDOWN_CONTROLLER_ARTIFACT_SHA256_INVENTORY_SHA256_AND_CANDIDATE_SOURCE_COMMIT
+      deadline: STRICTLY_BEFORE_RELEASE_CANDIDATE_FREEZE_AND_EXPIRES_AT
+      immutability: REPLACEMENT_UNSEAL_SECOND_VALUE_OR_POST_SEAL_CONTROLLER_INVENTORY_ROUTE_SURFACE_OR_ADAPTER_CHANGE_REJECTS_THE_RUN
+      task_evidence: BGOW_001_44_RECORDS_THE_IMMUTABLE_SEAL_RECEIPT_URI_AND_SHA256_AND_BGOW_001_45_REVERIFIES_IT_BEFORE_BUILD_SIGN_OR_PUBLICATION
+      unsealed_at_trigger: CONTROLLER_PERFORMS_RUN_SCOPED_FAIL_SAFE_SHUTDOWN_AND_PURGE_WITHOUT_ACCEPTABLE_FINAL_RECEIPTS_AND_THE_RUN_IS_REJECTED_WITHOUT_DELAY_BACKDATE_OR_EXTENSION
+    real_teardown_authority: BGOW_001_50_IMMUTABLE_AUTOMATIC_TRIGGER_AT_EXACT_EXPIRES_AT_WITH_BGOW_001_47_AS_THE_SOLE_TERMINAL_OBSERVATION_AND_ACCEPTANCE_OWNER_AFTER_BGOW_001_45_AND_BGOW_001_46_ARE_DONE
+    real_teardown_order:
+      preteardown_release_candidate: BGOW_001_45_COMPLETES_MANIFEST_TRANSPARENCY_WITNESS_ACC_014_PROTECTED_IPA_DELETION_SCHEDULE_AND_D0_ARCHIVE_EXPORT_PLUS_SECOND_FULL_READ_WHILE_THE_RUN_AND_SIGNERS_ARE_LIVE
+      preteardown_evidence_index: BGOW_001_46_SIGNS_THE_COMPLETE_PRETEARDOWN_IMPLEMENTATION_EVIDENCE_INDEX_AND_RELEASE_BINDING_WHILE_THE_RUN_SIGNERS_ARE_CURRENT
+      scheduled_cutover: AT_EXACT_EXPIRES_AT_FREEZE_EVERY_DYNAMIC_ADMISSION_MUTATION_AND_ISSUANCE_OPERATION_PREPARE_DURABLE_FINAL_STATUS_PID_SNAPSHOT_TRUSTED_TIME_AND_TRUST_OBJECTS_COMMIT_THE_EXACT_PREDECESSOR_HEAD_ATOMICALLY_AND_REPLACE_THE_EDGE_WITH_STATIC_GET_HEAD_ONLY
+      post_teardown_observation: BGOW_001_47_USES_ONLY_FROZEN_PUBLIC_DNS_TLS_STATIC_EDGE_ACCESS_WITHOUT_RUN_PRIVATE_KEY_WORKLOAD_MTLS_DYNAMIC_UPSTREAM_OR_CONTROL_PLANE_FOR_STATIC_AND_GONE_PROBES_OFFLINE_VERIFIES_THE_BGOW_001_50_CONTROLLER_EXPORTED_PURGE_RECEIPTS_AND_SEPARATELY_FULLY_OFFLINE_REPLAYS_THE_CALLER_ANCHORED_ARCHIVE_THEN_BINDS_ALL_FOUR_EXACT_OBJECT_DIGESTS_IN_THE_FINAL_EXTERNAL_SPECIALIST_REVIEW_REQUEST
+      final_horizon: DO_NOT_WAIT_THIRTY_ONE_DAYS_REAL_LISTENER_DNS_AND_REMAINING_PRIVATE_CUSTODY_DESTRUCTION_STAY_SCHEDULED_AT_THE_SIGNED_HORIZON_AND_A_DISPOSABLE_ACCELERATED_CLONE_PROVES_THE_EXACT_TERMINATION
+    preteardown_deadline_failure: IF_BGOW_001_45_BGOW_001_46_OR_REQUIRED_BGOW_001_47_PREPARATION_IS_NOT_COMPLETE_BEFORE_EXPIRES_AT_THE_AUTOMATIC_TEARDOWN_IS_NEVER_DELAYED_BACKDATED_OR_EXTENDED_AND_THE_RUN_CANNOT_BE_ACCEPTED
+    post_teardown_signing_or_trusted_time_refresh: PROHIBITED_EXTERNAL_SPECIALIST_VERDICTS_USE_ONLY_THE_THREE_CALLER_PINNED_OUT_OF_RUN_REVIEWER_KEYS_AND_NEVER_A_RUNTIME_RUN_OR_OPS_KEYS_SIGNER
+    expiry_or_runtime_signer_transport_or_context_loss: INVALIDATE_CONTEXT_AND_REOPEN_IN_REVERSE_TOPOLOGICAL_ORDER_ANY_STARTED_BGOW_001_47_BGOW_001_46_BGOW_001_45_BGOW_001_44_BGOW_001_49_BGOW_001_48_THEN_REPEAT_BGOW_001_50_BGOW_001_48_BGOW_001_49_BGOW_001_44_BGOW_001_45_BGOW_001_46_AND_BGOW_001_47_AS_APPLICABLE_WITH_A_NEW_RUN_NEW_TRIVY_LOCK_NEW_INDEX_NEW_BUILDS_AND_NEW_EVIDENCE_NO_STALE_DONE_STATE
+    cross_run_reuse_mutation_backdating_or_extension: PROHIBITED
+  release_candidate_cut_record:
+    owner_task: BGOW-001.45
+    schema_path: packages/contracts/generated/release/release-candidate-cut-record-v1.schema.json
+    media_type: application/vnd.bg-open-wallet.release-candidate-cut-record.v1+jcs
+    serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+    maximum_bytes: 262144
+    exact_fields:
+      - schema_version
+      - profile_id
+      - execution_overlay
+      - run_id
+      - source_commit
+      - release_run_context_lock_sha256
+      - implementation_lock_index_digest
+      - vulnerability_feed_bundle_digest
+      - candidate_cut_at
+      - candidate_cut_time_proof_jws_sha256
+    schema_version: 1
+    profile_id: onboarding-synthetic-v1
+    execution_overlay: SYNTHETIC_E2E_V1
+    run_id_rule: EXACT_ACCEPTED_RELEASE_RUN_CONTEXT_RUN_ID
+    source_commit_encoding: LOWERCASE_HEX_40_EXACT_CANDIDATE_C
+    release_run_context_lock_sha256_rule: SHA256_EXACT_ACCEPTED_RELEASE_RUN_CONTEXT_LOCK_FILE_OCTETS_LOWERCASE_HEX
+    implementation_lock_index_digest_rule: SHA256_EXACT_FROZEN_RELEASE_LOCK_INDEX_OCTETS_LOWERCASE_HEX
+    vulnerability_feed_bundle_digest_rule: SHA256_COLON_LOWERCASE_HEX_EXACT_ACCEPTED_TRIVY_LOCK_AND_BUNDLE_BYTES
+    candidate_cut_at_rule: EXACT_VERIFIED_TRUSTED_TIME_PROOF_SERVER_TIME_INSIDE_INCLUSIVE_RUN_START_EXCLUSIVE_EXPIRES_AT_GREATER_THAN_OR_EQUAL_EVERY_FEED_ROW_FETCHED_AT_AND_STRICTLY_BEFORE_EVERY_FETCHED_AT_PLUS_24_HOURS
+    candidate_cut_time_proof_rule: SHA256_EXACT_TRUSTED_TIME_REFRESH_PROOF_COMPACT_JWS_ASCII_BYTES_WHOSE_PROFILE_RUN_AND_SERVER_TIME_MATCH_THE_RECORD_LOWERCASE_HEX
+    creation_order:
+      - FREEZE_AND_REVERIFY_THE_ACCEPTED_CONTEXT_FEED_BUNDLE_OWNER_LOCKS_AND_COMPLETE_IMPLEMENTATION_LOCK_INDEX
+      - CREATE_EXACT_CANDIDATE_COMMIT_C_WITH_NO_GENERATED_RECORD_MANIFEST_SIGNATURE_OR_NATIVE_OUTPUT_BYTES_IN_C
+      - OBTAIN_AND_VERIFY_ONE_FRESH_TRUSTED_TIME_PROOF_AFTER_C_EXISTS
+      - CREATE_AND_CANONICALIZE_THE_RECORD_BEFORE_THE_PROOF_EXPIRES_BINDING_EXACT_C_CONTEXT_INDEX_FEED_AND_PROOF
+      - STORE_RECORD_AND_PROOF_AS_SEPARATE_CONTENT_ADDRESSED_OBJECTS_BEFORE_ANY_FINAL_C_BUILD_SIGN_OR_MANIFEST_STEP
+    candidate_repository_rule: C_IS_THE_EXACT_RELEASE_SOURCE_COMMIT_AND_NO_SOURCE_OWNER_LOCK_COMPONENT_MANIFEST_NATIVE_LOCK_OR_INDEX_MUTATION_IS_PERMITTED_AFTER_C
+    digest_formula: SHA256_EXACT_STORED_RECORD_JCS_OCTETS_LOWERCASE_HEX
+    manifest_binding: SEQUENCE_ZERO_OR_EVERY_ARTIFACT_CHANGING_RELEASE_MANIFEST_BINDS_THE_EXACT_RECORD_DIGEST_AND_REPEATS_THE_SAME_SOURCE_COMMIT_IMPLEMENTATION_LOCK_INDEX_AND_RUN
+    policy_only_successor_binding: REUSES_THE_EXACT_PRIOR_CANDIDATE_CUT_RECORD_DIGEST_AS_PART_OF_THE_UNCHANGED_ARTIFACT_IDENTITY_TUPLE
+    publication_and_retention: RECORD_AND_TRUSTED_TIME_PROOF_ARE_PUBLIC_CONTENT_ADDRESSED_D0_NON_IDENTITY_RELEASE_HISTORY_RETAINED_INDEFINITELY
+    missing_stale_wrong_context_feed_index_commit_proof_digest_post_cut_mutation_or_self_reference: REJECT_AND_REOPEN_BGOW_001_44_BEFORE_A_NEW_CANDIDATE_C
+  mobile_static_assessment:
+    authoritative_producer_task: BGOW-001.02
+    authoritative_owner_lock_path: scripts/build/toolchains.lock.json
+    authoritative_row_pointer: /mobile_static_assessment
+    consumer_tasks:
+      - BGOW-001.48
+      - BGOW-001.49
+    tool_id: MOBSF
+    qualification_lock_field: static_assessment_tool
+    row_exact_fields:
+      - tool_id
+      - version
+      - container_manifest_sha256
+      - policy_path
+      - policy_sha256
+      - config_path
+      - config_sha256
+      - command_path
+      - command_sha256
+      - rule_data_path
+      - rule_data_sha256
+      - assessment_request_schema_path
+      - assessment_request_schema_sha256
+      - normalized_result_schema_path
+      - normalized_result_schema_sha256
+    version_encoding: ASCII_CANONICAL_NUMERIC_DOT_VERSION_NO_WHITESPACE
+    digest_encoding: BARE_LOWERCASE_HEX_EXACTLY_64
+    container_manifest_digest_formula: SHA256_EXACT_TOP_LEVEL_OCI_IMAGE_MANIFEST_OCTETS_LOWERCASE_HEX
+    referenced_file_digest_formula: SHA256_EXACT_REFERENCED_REGULAR_FILE_OCTETS_LOWERCASE_HEX
+    fixed_paths:
+      policy_path: scripts/build/mobile-static-assessment/mobsf-policy-v1.jcs.json
+      config_path: scripts/build/mobile-static-assessment/mobsf-config-v1.jcs.json
+      command_path: scripts/build/mobile-static-assessment/mobsf-command-v1.jcs.json
+      rule_data_path: scripts/build/mobile-static-assessment/mobsf-rule-data-v1.jcs.json
+      assessment_request_schema_path: packages/contracts/generated/evidence/mobile-static-assessment-request-v1.schema.json
+      normalized_result_schema_path: packages/contracts/generated/evidence/mobile-static-assessment-result-v1.schema.json
+    android_and_ios_lock_rows: STATIC_ASSESSMENT_TOOL_OBJECT_MUST_BE_JCS_BYTE_IDENTICAL_TO_THE_ACCEPTED_TOOLCHAINS_LOCK_ROW
+    container_image_closure:
+      root: EXACT_TOP_LEVEL_OCI_IMAGE_MANIFEST_BOUND_BY_CONTAINER_MANIFEST_SHA256
+      required_objects: MANIFEST_CONFIG_AND_EVERY_LAYER_DESCRIPTOR_BYTE_OBJECT
+      retrieval: SAME_CONTENT_ADDRESSED_OBJECT_ENDPOINT_BY_LOWERCASE_SHA256_WITH_DESCRIPTOR_SIZE_AND_DIGEST_VERIFIED_BEFORE_PARSE_OR_USE
+      admission: EXACT_OCI_IMAGE_MANIFEST_AND_CONFIG_SCHEMA_NO_INDEX_NESTED_MANIFEST_FOREIGN_NONDISTRIBUTABLE_URL_UNKNOWN_MEDIA_TYPE_DUPLICATE_DESCRIPTOR_OR_EXTERNAL_FETCH
+      retention: INDEFINITE_RELEASE_HISTORY
+    publication: COMPLETE_TOOL_IMAGE_MANIFEST_CONFIG_LAYER_CLOSURE_AND_EVERY_REFERENCED_INPUT_FILE_ARE_CONTENT_ADDRESSED_RELEASE_CLOSURE_OBJECTS_RETAINED_INDEFINITELY
+    runtime_assessment_closure:
+      cardinality: EXACTLY_ONE_COMPLETE_CLOSURE_FOR_EACH_OF_ANDROID_VERIFIER_APK_ANDROID_WALLET_APK_AND_IOS_WALLET_PHYSICAL_IPA
+      required_public_objects:
+        - ASSESSMENT_REQUEST
+        - ASSESSMENT_REQUEST_TRUSTED_TIME_PROOF
+        - NORMALIZED_RESULT
+        - REDACTION_EVIDENCE
+      binding: RESULT_BINDS_REQUEST_REDACTION_EVIDENCE_AND_TIME_PROOF_DIGESTS_REQUEST_BINDS_EXACT_ARTIFACT_PLATFORM_ACCEPTED_QUALIFICATION_AND_TOOLCHAINS_LOCKS_AND_EVERY_DIGEST_MATCHES_THE_STORED_BYTES
+      artifact_retrieval: ANDROID_APKS_USE_THE_PUBLIC_CONTENT_ADDRESSED_PATH_IOS_PHYSICAL_IPA_USES_ONLY_THE_PROTECTED_MTLS_PATH_BUT_ALL_THREE_RESULTS_BIND_THE_EXACT_ARTIFACT_DIGEST
+      raw_report: DIGEST_MAY_APPEAR_ONLY_IN_REDACTION_EVIDENCE_RAW_BYTES_ARE_DELETED_BEFORE_PUBLICATION_AND_ARE_NOT_A_CLOSURE_OBJECT
+      publication_and_retention: REQUIRED_PUBLIC_OBJECTS_ARE_CONTENT_ADDRESSED_D0_NON_IDENTITY_RELEASE_HISTORY_RETAINED_INDEFINITELY
+      missing_wrong_digest_orphan_request_result_redaction_or_time_proof_raw_report_BYTES_or_public_physical_ipa: REJECT_RELEASE
+    substitution_runtime_download_or_floating_tag: REJECT
+    policy_contract:
+      exact_fields:
+        - schema_version
+        - policy_id
+        - profile_id
+        - execution_overlay
+        - fail_thresholds
+        - allowlist
+        - evidence_redaction
+      schema_version: 1
+      policy_id: SYNTHETIC_MOBILE_STATIC_V1
+      profile_id: onboarding-synthetic-v1
+      execution_overlay: SYNTHETIC_E2E_V1
+      fail_threshold_exact_fields:
+        - CRITICAL
+        - HIGH
+        - MEDIUM
+        - UNKNOWN
+      fail_thresholds:
+        CRITICAL: 0
+        HIGH: 0
+        MEDIUM: 0
+        UNKNOWN: 0
+      allowlist_maximum_rows: 0
+      allowlist_rule: EXACT_EMPTY_ARRAY_FOR_SYNTHETIC_E2E_V1_NO_FALSE_POSITIVE_OR_ACCEPTED_LIMITATION_BYPASS
+      evidence_redaction_forbidden_value_classes:
+        - ABSOLUTE_RUNNER_PATH
+        - CREDENTIAL_OR_TOKEN
+        - ENVIRONMENT_DUMP
+        - HOLDER_OR_BUSINESS_IDENTIFIER
+        - PRIVATE_KEY_OR_PROFILE_BYTES
+        - RAW_DEVICE_IDENTIFIER
+      unredacted_report_retention: PROHIBITED
+      redaction_violation: FAIL_AND_DELETE_OUTPUT
+    config_contract:
+      exact_fields:
+        - schema_version
+        - config_id
+        - platform_artifacts
+        - severity_mapping
+        - enabled_check_ids
+        - disabled_check_ids
+        - limits
+      schema_version: 1
+      config_id: SYNTHETIC_MOBSF_OFFLINE_V1
+      platform_artifact_row_exact_fields:
+        - platform
+        - artifact_ids
+        - filename_extension
+      platform_artifact_rows:
+        - platform: ANDROID
+          artifact_ids:
+            - android-verifier-apk
+            - android-wallet-apk
+          filename_extension: .apk
+        - platform: IOS
+          artifact_ids:
+            - ios-wallet-physical-ipa
+          filename_extension: .ipa
+      platform_artifact_order: PLATFORM_UTF8_LEXICOGRAPHIC_ASCENDING_AND_ARTIFACT_ID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_EXACT_ALLOWLIST
+      scanned_release_artifact_set_equality: EXACTLY_ANDROID_VERIFIER_APK_ANDROID_WALLET_APK_AND_IOS_WALLET_PHYSICAL_IPA_WITH_NO_OTHER_OR_MISSING_ROW
+      severity_mapping_row_exact_fields:
+        - raw_severity
+        - normalized_severity
+      severity_mapping_rows:
+        - raw_severity: critical
+          normalized_severity: CRITICAL
+        - raw_severity: high
+          normalized_severity: HIGH
+        - raw_severity: info
+          normalized_severity: INFO
+        - raw_severity: informational
+          normalized_severity: INFO
+        - raw_severity: low
+          normalized_severity: LOW
+        - raw_severity: medium
+          normalized_severity: MEDIUM
+        - raw_severity: secure
+          normalized_severity: INFO
+        - raw_severity: warning
+          normalized_severity: MEDIUM
+      severity_mapping_order: RAW_SEVERITY_ASCII_LOWERCASE_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+      unknown_raw_severity: UNKNOWN
+      enabled_check_ids: EXACT_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_LIST_EQUAL_TO_EVERY_RULE_DATA_RULE_ID
+      disabled_check_ids: EXACT_EMPTY_ARRAY
+      limits_exact_fields:
+        - maximum_artifact_bytes
+        - maximum_raw_report_bytes
+        - maximum_normalized_result_bytes
+        - maximum_findings
+        - timeout_seconds
+      limits:
+        maximum_artifact_bytes: 4294967296
+        maximum_raw_report_bytes: 67108864
+        maximum_normalized_result_bytes: 4194304
+        maximum_findings: 100000
+        timeout_seconds: 1800
+    command_contract:
+      exact_fields:
+        - schema_version
+        - command_id
+        - argv
+        - environment
+        - network
+        - read_only_rootfs
+        - mounts
+        - tmpfs
+        - timeout_seconds
+        - output_path
+      schema_version: 1
+      command_id: SYNTHETIC_MOBSF_OFFLINE_ASSESS_V1
+      argv:
+        - /opt/bgow/bin/mobsf-offline-assess
+        - --config
+        - /policy/config.json
+        - --policy
+        - /policy/policy.json
+        - --rules
+        - /policy/rules.json
+        - --input
+        - /input/artifact
+        - --request
+        - /input/assessment-request.json
+        - --qualification-lock
+        - /input/qualification-lock.json
+        - --toolchains-lock
+        - /input/toolchains.lock.json
+        - --trusted-time-proof
+        - /input/trusted-time-proof.jws
+        - --output
+        - /output/result.json
+      environment: EMPTY_MAPPING
+      network: NONE_LOOPBACK_ONLY
+      read_only_rootfs: true
+      mount_row_exact_fields:
+        - source_role
+        - target
+        - access
+      mounts:
+        - source_role: ARTIFACT
+          target: /input/artifact
+          access: READ_ONLY_REGULAR_FILE
+        - source_role: ASSESSMENT_REQUEST
+          target: /input/assessment-request.json
+          access: READ_ONLY_REGULAR_FILE
+        - source_role: QUALIFICATION_LOCK
+          target: /input/qualification-lock.json
+          access: READ_ONLY_REGULAR_FILE
+        - source_role: TOOLCHAINS_LOCK
+          target: /input/toolchains.lock.json
+          access: READ_ONLY_REGULAR_FILE
+        - source_role: TRUSTED_TIME_PROOF
+          target: /input/trusted-time-proof.jws
+          access: READ_ONLY_REGULAR_FILE
+        - source_role: RESULT_DIRECTORY
+          target: /output
+          access: WRITE_ONLY_EMPTY_DIRECTORY
+        - source_role: CONFIG
+          target: /policy/config.json
+          access: READ_ONLY_REGULAR_FILE
+        - source_role: POLICY
+          target: /policy/policy.json
+          access: READ_ONLY_REGULAR_FILE
+        - source_role: RULE_DATA
+          target: /policy/rules.json
+          access: READ_ONLY_REGULAR_FILE
+      mount_order: TARGET_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+      tmpfs:
+        - /tmp
+        - /work
+      tmpfs_order: UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+      timeout_seconds: 1800
+      output_path: /output/result.json
+      wrapper_contract: EXACT_DIGEST_BOUND_EXECUTABLE_INSIDE_THE_PINNED_IMAGE_FIRST_VALIDATES_REQUEST_SCHEMA_REQUEST_AND_MOUNT_DIGESTS_PLATFORM_ARTIFACT_FILENAME_MAPPING_LOCK_BYTES_AND_TRUSTED_TIME_PROOF_DIGEST_AND_SERVER_TIME_THEN_COPIES_THE_EXACT_HASHED_ARTIFACT_TO_TMPFS_USING_ONLY_THE_ALLOWLISTED_DOT_APK_OR_DOT_IPA_FILENAME_STARTS_ONLY_LOCAL_MOBSF_STATIC_ANALYSIS_WITH_EPHEMERAL_IN_MEMORY_AUTHORIZATION_NORMALIZES_AND_REDACTS_THEN_SHUTS_DOWN_NO_DYNAMIC_ANALYSIS_EXTERNAL_LOOKUP_UPDATE_TELEMETRY_PERSISTENT_CACHE_OR_RAW_REPORT_RETENTION
+    rule_data_contract:
+      exact_fields:
+        - schema_version
+        - rule_data_id
+        - files
+        - rules
+      schema_version: 1
+      rule_data_id: MOBSF_PINNED_RULE_INVENTORY_V1
+      file_row_exact_fields:
+        - path
+        - sha256
+      file_path_rule: UTF8_NFC_RELATIVE_POSIX_PATH_INSIDE_VERIFIED_CONTAINER_ROOTFS_NO_EMPTY_DOT_DOT_BACKSLASH_SYMLINK_OR_DUPLICATE
+      file_order: PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+      rule_row_exact_fields:
+        - rule_id
+        - platforms
+        - source_path
+        - raw_severity
+        - normalized_severity
+      rule_id_rule: ASCII_VISIBLE_1_TO_128_NO_WHITESPACE_UNIQUE
+      rule_platforms: NONEMPTY_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_SUBSET_OF_ANDROID_IOS
+      rule_source_path_rule: EXACT_MEMBER_OF_FILES
+      rule_severity_rule: RAW_AND_NORMALIZED_PAIR_MUST_MATCH_CONFIG_SEVERITY_MAPPING_OR_UNKNOWN_NORMALIZES_TO_UNKNOWN
+      rule_order: RULE_ID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+    assessment_request:
+      schema_path: packages/contracts/generated/evidence/mobile-static-assessment-request-v1.schema.json
+      schema_dialect: https://json-schema.org/draft/2020-12/schema
+      media_type: application/vnd.bg-open-wallet.mobile-static-assessment-request.v1+jcs
+      serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+      maximum_bytes: 262144
+      exact_fields:
+        - schema_version
+        - profile_id
+        - execution_overlay
+        - run_id
+        - platform
+        - artifact_id
+        - artifact_filename
+        - artifact_sha256
+        - qualification_lock_sha256
+        - toolchains_lock_sha256
+        - assessed_at
+        - trusted_time_proof_jws_sha256
+      schema_version: 1
+      profile_id: onboarding-synthetic-v1
+      execution_overlay: SYNTHETIC_E2E_V1
+      run_id_encoding: BASE64URL_NO_PADDING_EXACTLY_16_OS_CSPRNG_OCTETS
+      digest_encoding: BARE_LOWERCASE_HEX_EXACTLY_64
+      platform_artifact_filename_rule: EXACT_CONFIG_PLATFORM_AND_ARTIFACT_ROW_AND_ARTIFACT_FILENAME_EQUALS_ARTIFACT_ID_PLUS_THE_ROWS_LITERAL_DOT_APK_OR_DOT_IPA_EXTENSION
+      artifact_digest_rule: SHA256_EXACT_READ_ONLY_ASSESSED_ARTIFACT_OCTETS_LOWERCASE_HEX
+      lock_digest_rules: SHA256_EXACT_READ_ONLY_ACCEPTED_PLATFORM_QUALIFICATION_LOCK_AND_SCRIPTS_BUILD_TOOLCHAINS_LOCK_OCTETS_LOWERCASE_HEX
+      assessed_at_rule: EXACT_VERIFIED_TRUSTED_TIME_PROOF_SERVER_TIME_INSIDE_THE_ACCEPTED_RELEASE_CONTEXT
+      trusted_time_proof_rule: EXACT_READ_ONLY_JWS_BYTES_DIGEST_PROFILE_RUN_AND_SERVER_TIME_MATCH_REQUEST_AND_ARE_VERIFIED_BY_THE_QUALIFICATION_ORCHESTRATOR_BEFORE_REQUEST_CREATION_AND_AGAIN_BY_THE_FINAL_DSSE_RESULT_PRODUCER
+      producer: EXACT_ANDROID_OR_IOS_QUALIFICATION_ORCHESTRATOR_AFTER_ACCEPTING_THE_PLATFORM_LOCK_ARTIFACT_AND_TIME_PROOF
+      digest_formula: SHA256_EXACT_STORED_REQUEST_JCS_OCTETS_LOWERCASE_HEX
+      dependency_dag: QUALIFICATION_LOCK_TOOLCHAINS_LOCK_ARTIFACT_AND_TRUSTED_TIME_PROOF_TO_ASSESSMENT_REQUEST_TO_NORMALIZED_RESULT_TO_PLATFORM_DSSE_QUALIFICATION_RESULT_TO_NATIVE_EVIDENCE
+      missing_mismatch_unverified_time_wrong_extension_or_cycle: REJECT_BEFORE_MOBSF_START
+    normalized_result:
+      schema_path: packages/contracts/generated/evidence/mobile-static-assessment-result-v1.schema.json
+      media_type: application/vnd.bg-open-wallet.mobile-static-assessment-result.v1+jcs
+      serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+      maximum_bytes: 4194304
+      exact_fields:
+        - schema_version
+        - profile_id
+        - execution_overlay
+        - run_id
+        - platform
+        - artifact_id
+        - artifact_sha256
+        - assessment_request_sha256
+        - qualification_lock_sha256
+        - toolchains_lock_sha256
+        - static_assessment_tool
+        - assessed_at
+        - trusted_time_proof_jws_sha256
+        - redaction_evidence_sha256
+        - findings
+        - counts
+        - allowlist_matches
+        - outcome
+      finding_row_exact_fields:
+        - finding_id
+        - rule_id
+        - severity
+        - location
+        - message_sha256
+        - evidence_sha256
+        - disposition
+      finding_location_exact_fields:
+        - kind
+        - path
+        - line
+        - column
+      finding_location_kinds:
+        - APPLICATION_METADATA
+        - ARCHIVE_ENTRY
+        - BINARY_SYMBOL
+        - FILE
+        - GLOBAL
+      finding_location_path_rule: UTF8_NFC_RELATIVE_POSIX_NO_DOT_DOT_BACKSLASH_NUL_OR_CONTROL_EXCEPT_EXACT_EMPTY_ONLY_FOR_GLOBAL
+      finding_location_line_and_column_rule: SAFE_NONNEGATIVE_INTEGER_ZERO_WHEN_UNAVAILABLE_COLUMN_ZERO_WHEN_LINE_ZERO
+      finding_id_object_exact_fields:
+        - domain
+        - platform
+        - rule_id
+        - location
+        - message_sha256
+      finding_id_domain: BGOW_MOBSF_FINDING_V1
+      finding_id_formula: SHA256_EXACT_RFC8785_JCS_UTF8_FINDING_ID_OBJECT_LOWERCASE_HEX
+      finding_order: FINDING_ID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+      normalized_severities:
+        - CRITICAL
+        - HIGH
+        - MEDIUM
+        - LOW
+        - INFO
+        - UNKNOWN
+      finding_dispositions:
+        - UNALLOWLISTED
+      count_exact_fields:
+        - CRITICAL
+        - HIGH
+        - MEDIUM
+        - LOW
+        - INFO
+        - UNKNOWN
+        - ALLOWLISTED
+      allowlist_matches: EXACT_EMPTY_ARRAY
+      counts_rule: EACH_SEVERITY_COUNT_EQUALS_THE_NUMBER_OF_FINDINGS_WITH_THAT_SEVERITY_ALLOWLISTED_EQUALS_ZERO_AND_THE_SUM_OF_CRITICAL_HIGH_MEDIUM_LOW_INFO_UNKNOWN_EQUALS_FINDINGS_LENGTH
+      static_assessment_tool_rule: EXACT_JCS_BYTE_IDENTICAL_AUTHORITATIVE_MOBSF_ROW_FROM_BOTH_THE_ACCEPTED_PLATFORM_QUALIFICATION_LOCK_AND_TOOLCHAINS_LOCK
+      outcome: PASS
+      redaction_evidence:
+        media_type: application/vnd.bg-open-wallet.mobile-static-assessment-redaction-evidence.v1+jcs
+        exact_fields:
+          - schema_version
+          - profile_id
+          - run_id
+          - artifact_sha256
+          - raw_report_sha256
+          - policy_sha256
+          - applied_rule_ids
+          - removed_value_sha256
+          - outcome
+        schema_version: 1
+        applied_rule_order: UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_COMPLETE_POLICY_RULE_SET
+        removed_value_order: LOWERCASE_HEX_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+        outcome: PASS
+        digest_binding: RESULT_REDACTION_EVIDENCE_SHA256_EQUALS_EXACT_STORED_JCS_EVIDENCE_BYTES_DIGEST_WITH_NO_RESULT_DIGEST_FIELD_OR_CYCLE
+        raw_report_rule: DIGEST_MAY_BE_RETAINED_BUT_RAW_REPORT_BYTES_MUST_BE_DELETED_BEFORE_RESULT_PUBLICATION
+      assessed_at_rule: EXACT_VERIFIED_TRUSTED_TIME_PROOF_SERVER_TIME_INSIDE_RELEASE_CONTEXT
+      assessment_request_sha256_rule: SHA256_EXACT_ACCEPTED_ASSESSMENT_REQUEST_JCS_OCTETS_LOWERCASE_HEX_AND_EVERY_DUPLICATED_RESULT_FIELD_MUST_EQUAL_THE_REQUEST
+      platform_artifact_rule: PLATFORM_ARTIFACT_ID_AND_REQUEST_FILENAME_EXTENSION_MUST_MATCH_THE_EXACT_THREE_RELEASE_ROW_CONFIG_ALLOWLIST_AND_ARTIFACT_SHA256_MUST_MATCH_THE_ASSESSED_INPUT_BYTES
+      pass_rule: REQUEST_QUALIFICATION_TOOLCHAINS_ARTIFACT_AND_TIME_PROOF_DIGESTS_MATCH_PLATFORM_ARTIFACT_MAPPING_STATIC_ASSESSMENT_TOOL_EQUALS_THE_BYTE_IDENTICAL_AUTHORITATIVE_MOBSF_ROW_RULE_INVENTORY_MATCHES_REDACTION_PASSES_ALL_COUNTS_RECOMPUTE_ALLOWLIST_MATCHES_IS_EMPTY_CRITICAL_HIGH_MEDIUM_UNKNOWN_COUNTS_ARE_ZERO_AND_OUTCOME_EQUALS_PASS
+      wrong_static_assessment_tool_or_nonpass_outcome: REJECT_BEFORE_PLATFORM_DSSE_RESULT_OR_NATIVE_EVIDENCE
+    execution: SEPARATE_OFFLINE_NO_SECRET_ASSESSMENT_OVER_EACH_EXACT_APK_OR_IPA_BYTE_ROW
+  android_qualification:
+    phase: PRE_BUILD_IMMUTABLE_INPUT_ONLY
+    owner_task: BGOW-001.48
+    implementation_lock_path: integration/mobile/android-qualification/locks/android-qualification-v1.lock.json
+    implementation_lock_schema_path: packages/contracts/generated/implementation-locks/android-qualification-v1.schema.json
+    result_schema_path: packages/contracts/generated/evidence/android-qualification-result-v1.schema.json
+    serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+    maximum_bytes: 1048576
+    exact_fields:
+      - schema_version
+      - profile_id
+      - execution_overlay
+      - owner_task
+      - status
+      - baseline_versions_lock_sha256
+      - run_id
+      - release_run_context_lock_sha256
+      - toolchains_lock_sha256
+      - source_inputs
+      - native_locks
+      - android_toolchain
+      - android_sdk
+      - verifier_tools
+      - static_assessment_tool
+      - runner
+      - signer
+    schema_version: 1
+    profile_id: onboarding-synthetic-v1
+    execution_overlay: SYNTHETIC_E2E_V1
+    status: ACCEPTED_QUALIFICATION_INPUT
+    digest_encoding: BARE_LOWERCASE_HEX_EXACTLY_64
+    run_id_rule: EXACT_ACCEPTED_RELEASE_RUN_CONTEXT_RUN_ID
+    release_run_context_lock_sha256_rule: SHA256_EXACT_ACCEPTED_RELEASE_RUN_CONTEXT_LOCK_FILE_OCTETS_LOWERCASE_HEX
+    baseline_versions_lock_sha256_rule: SHA256_EXACT_BASELINE_VERSIONS_LOCK_FILE_OCTETS_LOWERCASE_HEX
+    toolchains_lock_sha256_rule: SHA256_EXACT_ACCEPTED_SCRIPTS_BUILD_TOOLCHAINS_LOCK_FILE_OCTETS_LOWERCASE_HEX
+    source_input_row_exact_fields:
+      - source_id
+      - root_path
+      - tree_sha256
+    source_input_ids:
+      - ANDROID_VERIFIER
+      - ANDROID_WALLET
+    source_input_roots:
+      ANDROID_VERIFIER: apps/verifier
+      ANDROID_WALLET: apps/android-wallet
+    source_input_order: SOURCE_ID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_EXACT_ALLOWLIST
+    source_input_root_binding: ROOT_PATH_MUST_EQUAL_THE_EXACT_SOURCE_INPUT_ROOT_FOR_SOURCE_ID
+    source_tree_object:
+      media_type: application/vnd.bg-open-wallet.git-source-tree.v1+jcs
+      serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+      exact_fields:
+        - domain
+        - source_id
+        - root_path
+        - entries
+      domain: BGOW_ANDROID_QUALIFICATION_SOURCE_TREE_V1
+      entry_exact_fields:
+        - path
+        - mode
+        - sha256
+      entry_path_rule: UTF8_NFC_RELATIVE_POSIX_PATH_BELOW_EXACT_ROOT_NO_EMPTY_ABSOLUTE_DOT_DOT_BACKSLASH_NUL_CONTROL_SYMLINK_SUBMODULE_OR_DUPLICATE
+      entry_mode_allowlist:
+        - '100644'
+        - '100755'
+      entry_sha256_rule: SHA256_EXACT_GIT_INDEX_REGULAR_BLOB_BYTES_LOWERCASE_HEX
+      entry_order: PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+      empty_tree: REJECT
+    source_tree_digest_formula: SHA256_EXACT_RFC8785_JCS_SOURCE_TREE_OBJECT_OCTETS_LOWERCASE_HEX
+    source_tree_scope: EXACT_GIT_INDEX_ENTRIES_BELOW_THE_DECLARED_APP_ROOT_ONLY
+    native_lock_row_exact_fields:
+      - path
+      - sha256
+    native_lock_order: PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_ONE_TO_ONE_THOUSAND
+    native_lock_rule: EXACT_REGISTERED_RECOGNIZED_NATIVE_LOCK_UNION_FOR_ANDROID_WALLET_AND_VERIFIER_SOURCE_INPUTS
+    android_toolchain_exact_fields:
+      - kotlin_version
+      - android_gradle_plugin_version
+      - gradle_version
+      - jdk_vendor
+      - jdk_version
+      - jdk_distribution_sha256
+      - jvm_target
+    android_toolchain_values:
+      kotlin_version: 2.4.0
+      android_gradle_plugin_version: 9.2.1
+      gradle_version: 9.5.0
+      jdk_vendor: ECLIPSE_TEMURIN
+      jdk_version: '21'
+      jvm_target: '17'
+    android_toolchain_version_encoding: ASCII_CANONICAL_NUMERIC_DOT_VERSION_NO_WHITESPACE_EXCEPT_JDK_VERSION_AND_JVM_TARGET_ARE_CANONICAL_UNSIGNED_DECIMAL_STRINGS
+    android_toolchain_binding: EVERY_VALUE_AND_JDK_DISTRIBUTION_SHA256_MUST_EQUAL_THE_ACCEPTED_SCRIPTS_BUILD_TOOLCHAINS_LOCK_ANDROID_ROW
+    android_sdk_exact_fields:
+      - compile_sdk
+      - target_sdk
+      - min_sdk
+      - platform_package_sha256
+      - build_tools_version
+      - build_tools_package_sha256
+      - platform_tools_version
+      - platform_tools_package_sha256
+    android_sdk_values:
+      compile_sdk: 37
+      target_sdk: 37
+      min_sdk: 29
+    verifier_tool_row_exact_fields:
+      - tool_id
+      - version
+      - binary_sha256
+    verifier_tool_ids:
+      - ADB
+      - APKSIGNER
+      - BUNDLETOOL
+    verifier_tool_order: TOOL_ID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_EXACT_ALLOWLIST
+    static_assessment_tool_rule: EXACT_JCS_BYTE_IDENTICAL_AUTHORITATIVE_ROW_FROM_ACCEPTED_TOOLCHAINS_LOCK
+    runner_exact_fields:
+      - runner_class
+      - os_id
+      - architecture
+      - runner_image_manifest_sha256
+      - qualification_harness_path
+      - qualification_harness_sha256
+      - device_policy_path
+      - device_policy_sha256
+    runner_class: MANAGED_ANDROID_PHYSICAL_DEVICE
+    runner_os_id_allowlist:
+      - LINUX
+      - MACOS
+    runner_architecture_allowlist:
+      - AMD64
+      - ARM64
+    runner_qualification_harness_path: integration/mobile/android-qualification/qualification-harness-v1
+    runner_device_policy_path: integration/mobile/android-qualification/device-policy-v1.jcs.json
+    runner_path_rule: EXACT_GIT_TRACKED_REGULAR_NON_SYMLINK_FILE_AT_FIXED_PATH
+    runner_digest_rule: SHA256_EXACT_REFERENCED_FILE_OCTETS_LOWERCASE_HEX
+    runner_harness_mode: '100755'
+    runner_device_policy_serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+    runner_image_rule: EXACT_TOP_LEVEL_OCI_IMAGE_MANIFEST_WITH_COMPLETE_CONFIG_AND_LAYER_CLOSURE_CONTENT_ADDRESSED_AND_RETAINED_THROUGH_RELEASE_HISTORY
+    runner_input_binding: RUNNER_IMAGE_HARNESS_AND_DEVICE_POLICY_ARE_RETRIEVABLE_AND_DIGEST_MATCH_BEFORE_DEVICE_OR_SIGNER_ACCESS
+    signer_exact_fields:
+      - logical_key_id
+      - key_version_id
+      - certificate_der_sha256
+      - spki_der_sha256
+      - key_history_entry_sha256
+    signer_rule: EXACT_CURRENT_RUN_ANDROID_SYNTHETIC_APK_SIGNER_VERSION_FROM_ACCEPTED_KEY_HISTORY
+    signer_state_retention: NONEXPORTABLE_SIGNER_AND_PUBLIC_KEY_HISTORY_REMAIN_AVAILABLE_THROUGH_BGOW_001_45_COMPLETION_OR_THE_CONTEXT_AND_EVERY_DEPENDENT_STAGE_INVALIDATES
+    forbidden_post_build_fields:
+      - artifacts
+      - evidence
+      - findings
+      - outcome
+      - qualification_lock_sha256
+      - source_commit
+    acceptance_order:
+      - VALIDATE_ACCEPTED_RELEASE_RUN_CONTEXT
+      - VALIDATE_BASELINE_TOOLCHAINS_SOURCES_NATIVE_LOCKS_RUNNER_AND_SIGNER
+      - COPY_AND_COMPARE_THE_AUTHORITATIVE_MOBSF_ROW
+      - CANONICALIZE_AND_FREEZE_THE_OWNER_LOCK
+      - BUILD_AND_QUALIFY_WITHOUT_REWRITING_THE_OWNER_LOCK
+    post_build_qualification_result:
+      producer_task: BGOW-001.45
+      payload_type: application/vnd.bg-open-wallet.android-qualification-result.v1+jcs
+      payload_serialization: RFC8785_JCS_UTF8_NO_BOM
+      payload_maximum_bytes: 4194304
+      exact_fields:
+        - schema_version
+        - profile_id
+        - execution_overlay
+        - run_id
+        - release_run_context_lock_sha256
+        - qualification_lock_sha256
+        - source_commit
+        - trusted_time_proof_jws_sha256
+        - qualified_at
+        - artifacts
+        - runner_evidence_sha256
+        - device_evidence_sha256
+        - teardown_evidence_sha256
+        - outcome
+      artifact_row_exact_fields:
+        - artifact_id
+        - application_id
+        - version_name
+        - version_code
+        - unsigned_artifact_sha256
+        - artifact_sha256
+        - artifact_size
+        - signer_key_version_id
+        - signer_certificate_der_sha256
+        - apksigner_report_sha256
+        - install_evidence_sha256
+        - journey_evidence_sha256
+        - hardware_boundary_evidence_sha256
+        - mobsf_result_sha256
+      artifact_ids:
+        - android-verifier-apk
+        - android-wallet-apk
+      artifact_order: ARTIFACT_ID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_EXACT_ALLOWLIST
+      source_commit_encoding: LOWERCASE_HEX_40_EXACT_FINAL_C
+      trusted_time_proof: EXACT_VERIFIED_CONTROL_TRUSTED_TIME_REFRESH_PROOF_COMPACT_JWS_CONTENT_ADDRESSED_BY_ITS_ASCII_SHA256
+      qualified_at_rule: EXACT_VERIFIED_PROOF_SERVER_TIME_INSIDE_INCLUSIVE_RUN_START_EXCLUSIVE_EXPIRES_AT_AND_RESULT_DSSE_SIGNED_BEFORE_PROOF_EXPIRY
+      result_binding: EVERY_ARTIFACT_IS_REGENERATED_FROM_EXACT_FINAL_C_AND_MATCHES_THE_INPUT_LOCK_RUN_CONTEXT_TOOLCHAINS_SIGNER_IDENTITY_VERSION_APPLICATION_ID_TWO_SEPARATE_PASS_MOBSF_RESULTS_AND_AN_ACYCLIC_RAW_APKSIGNER_REPORT
+      outcome: PASS
+      envelope: DSSE_V1_SIGNED_BY_CURRENT_EVIDENCE_DSSE_SIGNER_THROUGH_TYPED_OPS_KEYS
+      envelope_digest_formula: SHA256_EXACT_STORED_DSSE_ENVELOPE_OCTETS_LOWERCASE_HEX
+      artifact_native_evidence_binding: EXACT_QUALIFICATION_RESULT_DSSE_DIGEST_REQUIRED
+      retrieval_and_retention: CONTENT_ADDRESSED_INDEFINITE_RELEASE_HISTORY
+    apksigner_verification_report:
+      schema_path: packages/contracts/generated/evidence/android-apksigner-verification-report-v1.schema.json
+      media_type: application/vnd.bg-open-wallet.android-apksigner-verification-report.v1+jcs
+      serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+      maximum_bytes: 1048576
+      exact_fields:
+        - schema_version
+        - profile_id
+        - run_id
+        - artifact_id
+        - artifact_sha256
+        - verifier_tool_id
+        - verifier_tool_sha256
+        - signer_key_version_id
+        - signer_certificate_der_sha256
+        - signer_spki_sha256
+        - verified_checks
+        - verified_at
+        - outcome
+      schema_version: 1
+      profile_id: onboarding-synthetic-v1
+      artifact_ids:
+        - android-verifier-apk
+        - android-wallet-apk
+      verifier_tool_id: APKSIGNER
+      verified_checks_order: UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
+      required_checks:
+        - APK_V2_OR_V3_SIGNATURE_VALID
+        - EXACT_APPLICATION_ID_VERSION_CODE_AND_VERSION_NAME
+        - EXACT_SIGNER_CERTIFICATE_DER_SHA256
+      binding: ARTIFACT_TOOL_SIGNER_AND_TIME_MUST_MATCH_THE_EXACT_INPUT_LOCK_AND_RESULT_ARTIFACT_ROW_BUT_THIS_REPORT_MUST_NOT_CONTAIN_OR_DEPEND_ON_THE_QUALIFICATION_RESULT_OR_NATIVE_SIGNATURE_EVIDENCE_DIGEST
+      verified_at_rule: INSIDE_ACCEPTED_RELEASE_CONTEXT_AND_NOT_AFTER_QUALIFIED_AT
+      outcome: PASS
+      digest_formula: SHA256_EXACT_STORED_JCS_REPORT_OCTETS_LOWERCASE_HEX
+      retrieval_and_retention: CONTENT_ADDRESSED_INDEFINITE_RELEASE_HISTORY
   update_endpoint: "https://updates.bg-open-wallet.test"
   retrieval_contract:
     manifest_method: GET
@@ -4804,6 +6416,60 @@ distribution:
     object_addressing: SHA256_EXACT_RESPONSE_OCTETS_MUST_EQUAL_PATH_DIGEST
     artifact_set_media_type: application/vnd.bg-open-wallet.release-artifact-set.v1+jcs
     object_cache_control: public,max-age=31536000,immutable
+    public_object_scope: EVERY_RELEASE_OBJECT_EXCEPT_THE_EXACT_IOS_WALLET_PHYSICAL_IPA_AND_EVERY_PROTECTED_PERSONAL_SECURITY_AUDIT_MAPPING
+    protected_ios_physical_ipa:
+      artifact_id: ios-wallet-physical-ipa
+      method: GET
+      path_template: "/protected/objects/sha256/{lowercase_sha256}"
+      public_object_path_behavior: CONSTANT_NOT_FOUND_WITHOUT_EXISTENCE_DIGEST_AUTHORIZATION_OR_TIMING_ORACLE
+      addressing: SHA256_EXACT_DECRYPTED_PLAINTEXT_IPA_OCTETS_MUST_EQUAL_PATH_AND_ARTIFACT_SET_DIGEST_BEFORE_ANY_PARSE_INSTALL_OR_REVIEW
+      transport: TLS_1_3_SPIFFE_MTLS_NORMAL_HOSTNAME_VALIDATION
+      allowed_workload_identities_ordered_exact:
+        - "spiffe://bg-open-wallet.test/reviewer/mobile-release"
+        - "spiffe://bg-open-wallet.test/runner/ios-qualification"
+      authorization: EXACT_RUN_ID_ARTIFACT_DIGEST_WORKLOAD_IDENTITY_AND_IOS_PHYSICAL_QUALIFICATION_REVERIFY_PURPOSE_ALL_REQUIRED
+      cache_control: private,no-store
+      cdn_shared_proxy_browser_disk_or_intermediate_cache: PROHIBITED
+      response_content_type: application/octet-stream
+      maximum_response_bytes: 536870912
+      storage_owner: OPS-EVIDENCE
+      storage_boundary: SEPARATE_PROTECTED_CONTENT_ADDRESSED_NAMESPACE_NEVER_THE_PUBLIC_RELEASE_OBJECT_STORE_OR_HISTORY_EXPORT
+      encryption_at_rest: ONE_RANDOM_256_BIT_DATA_ENCRYPTION_KEY_PER_OBJECT_AES_256_GCM_WITH_UNIQUE_96_BIT_NONCE_AND_ARTIFACT_DIGEST_RUN_ID_AND_CLASSIFICATION_AS_AUTHENTICATED_DATA_WRAPPED_ONLY_BY_TYPED_OPS_KEYS
+      plaintext_backup_replica_export_or_temporary_file: PROHIBITED
+      encrypted_replication: ALLOWED_ONLY_INSIDE_THE_SAME_PROTECTED_RETENTION_AND_ACCESS_BOUNDARY
+      access_audit: WORKLOAD_IDENTITY_RUN_ID_DIGEST_PURPOSE_DECISION_AND_TRUSTED_TIME_RECORDED_WITHOUT_PROFILE_BYTES_DEVICE_IDENTIFIER_OR_IPA_CONTENT
+      retention: UNTIL_THE_LATER_OF_PLANNED_ENVIRONMENT_TEARDOWN_PLUS_31_DAYS_AND_MAXIMUM_EXPIRES_AT_OF_EVERY_ACCEPTED_MANIFEST_REFERENCING_THE_IPA_THEN_DELETE_CIPHERTEXT_METADATA_AND_CRYPTO_ERASE_THE_WRAPPED_DATA_KEY
+      legal_hold_or_retention_extension: PROHIBITED_FOR_THIS_SYNTHETIC_DEVICE_SCOPED_ARTIFACT
+      public_release_history_projection: ARTIFACT_DIGEST_SBOM_PROVENANCE_REDACTED_QUALIFICATION_RESULT_AND_NATIVE_SIGNATURE_EVIDENCE_ONLY
+      conformance_tests:
+        - PUBLIC_OBJECT_ENDPOINT_RETURNS_THE_SAME_CONSTANT_NOT_FOUND_FOR_THE_IPA_DIGEST_UNKNOWN_DIGEST_AND_UNAUTHORIZED_CALLER_WITHOUT_A_DIGEST_OR_EXISTENCE_ORACLE
+        - ONLY_THE_TWO_EXACT_MTLS_WORKLOAD_IDENTITIES_WITH_MATCHING_RUN_DIGEST_AND_PURPOSE_CAN_STREAM_THE_DECRYPTED_EXACT_DIGEST_VERIFIED_IPA
+        - NO_CDN_SHARED_CACHE_BROWSER_DISK_CACHE_PLAINTEXT_TEMP_BACKUP_EXPORT_LOG_PROFILE_BYTES_OR_RAW_DEVICE_IDENTIFIER_EXISTS
+        - AFTER_THE_RETENTION_INSTANT_CIPHERTEXT_METADATA_AND_WRAPPED_DATA_KEY_ARE_ABSENT_AND_RESTORE_CANNOT_RESURRECT_THE_IPA
+    implementation_lock_index:
+      method: GET
+      path_template: /objects/sha256/{lowercase_sha256}
+      path_digest_formula: SHA256_EXACT_RFC8785_IMPLEMENTATION_LOCK_INDEX_OCTETS_LOWERCASE_HEX
+      media_type: application/vnd.bg-open-wallet.implementation-lock-index.v1+jcs
+      cache_control: public,max-age=31536000,immutable
+      maximum_response_bytes: 1048576
+      required_manifest_binding: implementation_lock_index_digest
+    release_candidate_cut_record:
+      method: GET
+      path_template: /objects/sha256/{lowercase_sha256}
+      path_digest_formula: SHA256_EXACT_RFC8785_RELEASE_CANDIDATE_CUT_RECORD_OCTETS_LOWERCASE_HEX
+      media_type: application/vnd.bg-open-wallet.release-candidate-cut-record.v1+jcs
+      cache_control: public,max-age=31536000,immutable
+      maximum_response_bytes: 262144
+      required_manifest_binding: candidate_cut_record_digest
+    implementation_lock_input:
+      method: GET
+      path_template: /objects/sha256/{lowercase_sha256}
+      path_digest_formula: SHA256_EXACT_IMPLEMENTATION_LOCK_INPUT_OCTETS_LOWERCASE_HEX
+      media_type: application/octet-stream
+      cache_control: public,max-age=31536000,immutable
+      maximum_response_bytes: 33554432
+      required_index_binding: EXACT_PATH_SHA256_AND_LOCK_KIND_ROW_OR_BASELINE_VERSIONS_LOCK_SHA256
     release_verification_trust_capsule:
       method: GET
       path_template: /objects/sha256/{lowercase_sha256}
@@ -4906,12 +6572,16 @@ distribution:
       conformance_tests:
         - DELAYED_OR_FAILED_BUNDLE_WRITE_NEVER_EXPOSES_THE_SUCCESSOR_AS_CURRENT
         - CRASH_AT_EVERY_PUBLICATION_BOUNDARY_NEVER_CREATES_A_CURRENT_HEAD_WITH_MISSING_MANIFEST_OR_BUNDLE
-    authentication_cookies_or_business_identifier: PROHIBITED
+    public_authentication_cookies_or_business_identifier: PROHIBITED
+    protected_ipa_authentication: EXACT_SPIFFE_MTLS_WORKLOAD_IDENTITY_ONLY_NO_COOKIE_BEARER_QUERY_BUSINESS_OR_HUMAN_IDENTIFIER
     query_fragment_or_redirect: PROHIBITED
     redirect_count: 0
     transport: TLS_1_3_NORMAL_HOSTNAME_VALIDATION
     maximum_response_bytes_by_kind:
       manifest: 262144
+      implementation_lock_index: 1048576
+      implementation_lock_input: 33554432
+      release_candidate_cut_record: 262144
       artifact_set: 262144
       artifact: 2147483648
       sbom: 33554432
@@ -4926,12 +6596,17 @@ distribution:
       - FETCH_CAPSULE_REQUIRED_TRUST_HEAD_AND_EVERY_CONTENT_ADDRESSED_PREVIOUS_PROJECTION_BACK_TO_SEQUENCE_ZERO_THEN_VERIFY_FORWARD
       - VERIFY_CAPSULE_BOOTSTRAP_AND_COMPLETE_TRUST_PROJECTION_CHAIN_THEN_MANIFEST_JWS_CHAIN_PROFILE_RUN_TIME_AND_POLICY
       - FETCH_AND_VERIFY_ONE_EXACT_TRANSPARENCY_BUNDLE_FOR_EVERY_RECOVERED_MANIFEST_SEQUENCE
+      - FETCH_IMPLEMENTATION_LOCK_INDEX_BY_MANIFEST_DIGEST_AND_VALIDATE_EXACT_SCHEMA_ORDER_AND_UNIQUENESS
+      - FETCH_BASELINE_EVERY_INDEXED_OWNER_SCHEMA_AND_EVERY_INDEXED_LOCK_INPUT_BY_DIGEST
+      - VALIDATE_EXACT_BYTES_OWNER_COMMON_ENVELOPE_PATH_SPECIFIC_SCHEMA_ACCEPTED_STATUS_AND_INDEX_ROW_BINDING
+      - FETCH_CANDIDATE_CUT_RECORD_AND_PROOF_BY_MANIFEST_DIGEST_VALIDATE_EXACT_SCHEMA_SIGNATURE_TIME_CONTEXT_SOURCE_INDEX_AND_FEED_BINDINGS
       - FETCH_ARTIFACT_SET_BY_MANIFEST_DIGEST_WITH_SIZE_LIMIT
       - VERIFY_ARTIFACT_SET_DIGEST_BEFORE_JCS_PARSE
       - VALIDATE_EXACT_ARTIFACT_SET_SCHEMA_AND_TEMPLATES
-      - FETCH_EACH_ROW_OBJECT_BY_DIGEST_WITH_KIND_SIZE_LIMIT
+      - FETCH_EACH_PUBLIC_ROW_OBJECT_BY_DIGEST_WITH_KIND_SIZE_LIMIT_AND_FETCH_ONLY_IOS_WALLET_PHYSICAL_IPA_THROUGH_THE_EXACT_PROTECTED_MTLS_PATH_WITH_RUN_DIGEST_PURPOSE_AUTHORIZATION
       - VERIFY_EACH_OBJECT_DIGEST_BEFORE_PARSE_EXECUTE_INSTALL_OR_ADMISSION
       - VALIDATE_SBOM_PROVENANCE_AND_SIGNATURE_BINDINGS
+    repository_completeness_scope: RELEASE_PRODUCER_ADMISSION_ONLY_USING_THE_EXACT_CANDIDATE_GIT_INDEX_NOT_A_REMOTE_RETRIEVER_REQUIREMENT
     partial_digest_mismatch_wrong_media_oversize_redirect_or_auth_challenge: REJECT_AND_DELETE_PARTIAL_BYTES
   channels:
     android:
@@ -4968,12 +6643,19 @@ distribution:
     version_precedence: NUMERIC_MAJOR_THEN_MINOR_THEN_PATCH
     blocked_and_compatible_list_order: SEMVER_NUMERIC_MAJOR_MINOR_PATCH_ASCENDING_UNIQUE
     incomparable_duplicate_or_noncanonical_version: REJECT
-    accepted_history_version_identity: ONE_UNIQUE_ARTIFACT_SET_DIGEST_AND_BUILD_ID_PER_VERSION_ACROSS_THE_MONOTONIC_MANIFEST_CHAIN
-    policy_only_successor: IF_AND_ONLY_IF_VERSION_BUILD_ID_AND_ARTIFACT_SET_DIGEST_TUPLE_IS_BYTE_FOR_BYTE_EQUAL_TO_PRIOR
-    artifact_changing_successor: IF_AND_ONLY_IF_ARTIFACT_SET_DIGEST_CHANGES_AND_VERSION_AND_BUILD_ID_BOTH_STRICTLY_INCREASE_WITH_SAME_APPLICATION_ID_AND_SIGNER
-    partial_successor_tuple_change: VERSION_OR_BUILD_CHANGE_WITH_UNCHANGED_ARTIFACT_SET_OR_ARTIFACT_CHANGE_WITHOUT_BOTH_STRICT_INCREMENTS_IS_REJECTED
-    compatible_rollback_resolution: VERSION_MUST_RESOLVE_TO_EXACTLY_ONE_ACCEPTED_HISTORICAL_BUILD_ID_ARTIFACT_SET_DIGEST_AND_EARLIEST_ARTIFACT_TUPLE_ORIGIN_SEQUENCE
-    artifact_tuple_origin_sequence: LOWEST_ACCEPTED_SEQUENCE_WITH_THE_EXACT_VERSION_BUILD_ID_AND_ARTIFACT_SET_DIGEST_AND_IT_MUST_BE_SEQUENCE_ZERO_OR_AN_ARTIFACT_CHANGING_SUCCESSOR
+    accepted_history_version_identity: ONE_UNIQUE_BUILD_ID_SOURCE_COMMIT_ARTIFACT_SET_DIGEST_IMPLEMENTATION_LOCK_INDEX_DIGEST_AND_CANDIDATE_CUT_RECORD_DIGEST_PER_VERSION_ACROSS_THE_MONOTONIC_MANIFEST_CHAIN
+    artifact_identity_tuple_fields:
+      - version
+      - build_id
+      - source_commit
+      - artifact_set_digest
+      - implementation_lock_index_digest
+      - candidate_cut_record_digest
+    policy_only_successor: IF_AND_ONLY_IF_THE_COMPLETE_ARTIFACT_IDENTITY_TUPLE_IS_BYTE_FOR_BYTE_EQUAL_TO_PRIOR
+    artifact_changing_successor: IF_AND_ONLY_IF_ARTIFACT_SET_DIGEST_CHANGES_AND_VERSION_AND_BUILD_ID_BOTH_STRICTLY_INCREASE_WITH_SAME_APPLICATION_ID_AND_SIGNER_WHILE_SOURCE_COMMIT_IMPLEMENTATION_LOCK_INDEX_DIGEST_AND_CANDIDATE_CUT_RECORD_DIGEST_ARE_EXACTLY_BOUND
+    partial_successor_tuple_change: SOURCE_COMMIT_OR_IMPLEMENTATION_LOCK_INDEX_DIGEST_OR_CANDIDATE_CUT_RECORD_DIGEST_CHANGE_WITHOUT_ARTIFACT_CHANGE_VERSION_OR_BUILD_CHANGE_WITH_UNCHANGED_ARTIFACT_SET_OR_ARTIFACT_CHANGE_WITHOUT_BOTH_STRICT_INCREMENTS_IS_REJECTED
+    compatible_rollback_resolution: VERSION_MUST_RESOLVE_TO_EXACTLY_ONE_ACCEPTED_HISTORICAL_BUILD_ID_SOURCE_COMMIT_ARTIFACT_SET_DIGEST_IMPLEMENTATION_LOCK_INDEX_DIGEST_CANDIDATE_CUT_RECORD_DIGEST_AND_EARLIEST_ARTIFACT_TUPLE_ORIGIN_SEQUENCE
+    artifact_tuple_origin_sequence: LOWEST_ACCEPTED_SEQUENCE_WITH_THE_EXACT_COMPLETE_ARTIFACT_IDENTITY_TUPLE_AND_IT_MUST_BE_SEQUENCE_ZERO_OR_AN_ARTIFACT_CHANGING_SUCCESSOR
     policy_only_same_tuple_sequence_role: CHAIN_AND_POLICY_EVIDENCE_ONLY_NEVER_A_SECOND_ARTIFACT_ORIGIN_OR_ROLLBACK_BUNDLE_SELECTOR
     rollback_transparency_bundle: EXACT_VERIFIED_IMMUTABLE_BUNDLE_OF_THE_ARTIFACT_TUPLE_ORIGIN_SEQUENCE
     same_version_different_build_or_ambiguous_rollback: REJECT
@@ -4988,7 +6670,7 @@ distribution:
       compatible_rollback_versions: STRICT_SUBSET_OF_UNIQUE_ACCEPTED_HISTORICAL_VERSIONS_STRICTLY_LOWER_THAN_HEAD_ARTIFACT_VERSION_GREATER_THAN_OR_EQUAL_MINIMUM_WITH_SAME_APPLICATION_ID_AND_SIGNER
       blocked_and_compatible: DISJOINT
       sequence_zero: MINIMUM_EQUALS_CURRENT_AND_BOTH_LISTS_EMPTY
-      policy_only_successor: MAY_TIGHTEN_RELAX_KILL_OR_RESTORE_MINIMUM_BLOCKED_AND_COMPATIBLE_POLICY_WHILE_KEEPING_THE_EXACT_PRIOR_ARTIFACT_TUPLE_AND_ALL_RELATIONAL_INVARIANTS
+      policy_only_successor: MAY_TIGHTEN_RELAX_KILL_OR_RESTORE_MINIMUM_BLOCKED_AND_COMPATIBLE_POLICY_WHILE_KEEPING_THE_EXACT_PRIOR_COMPLETE_ARTIFACT_IDENTITY_TUPLE_AND_ALL_RELATIONAL_INVARIANTS
       artifact_changing_successor: NEW_HEAD_ARTIFACT_VERSION_MUST_ITSELF_BE_ADMISSIBLE_AT_PUBLICATION_AND_ALL_INVARIANTS_APPLY_TO_COMPLETE_ACCEPTED_HISTORY
       below_minimum_blocked_unlisted_or_not_explicitly_compatible_historical_version: REJECT_ROLLBACK
       unresolved_blocked_or_compatible_ambiguous_duplicate_overlapping_or_head_in_compatible_list: REJECT_MANIFEST
@@ -4998,9 +6680,9 @@ distribution:
         - POLICY_ONLY_HEAD_MAY_BLOCK_ITS_OWN_ARTIFACT_OR_SET_FUTURE_MINIMUM_AND_CLIENT_ENTERS_KILLED_STATE
         - COMPATIBLE_VERSION_BELOW_MINIMUM_BLOCKED_FUTURE_OR_UNRESOLVED_IS_REJECTED
         - POLICY_ONLY_SUCCESSOR_MAY_UNBLOCK_ONLY_BY_NEW_VALID_SIGNED_HEAD
-        - ROLLBACK_RESOLVES_ONE_EXACT_HISTORICAL_BUILD_ARTIFACT_SET_EARLIEST_ORIGIN_SEQUENCE_ORIGINAL_TRANSPARENCY_BUNDLE_APPLICATION_ID_AND_SIGNER
+        - ROLLBACK_RESOLVES_ONE_EXACT_HISTORICAL_BUILD_SOURCE_COMMIT_ARTIFACT_SET_IMPLEMENTATION_LOCK_INDEX_CANDIDATE_CUT_RECORD_EARLIEST_ORIGIN_SEQUENCE_ORIGINAL_TRANSPARENCY_BUNDLE_APPLICATION_ID_AND_SIGNER
         - LATER_POLICY_ONLY_HEARTBEAT_WITH_THE_SAME_TUPLE_CANNOT_REPLACE_THE_ROLLBACK_ARTIFACT_ORIGIN_OR_BUNDLE
-        - VERSION_OR_BUILD_ONLY_CHANGE_AND_ARTIFACT_CHANGE_WITHOUT_BOTH_INCREMENTS_ARE_REJECTED
+        - SOURCE_IMPLEMENTATION_LOCK_INDEX_OR_CANDIDATE_CUT_RECORD_ONLY_CHANGE_VERSION_OR_BUILD_ONLY_CHANGE_AND_ARTIFACT_CHANGE_WITHOUT_BOTH_INCREMENTS_ARE_REJECTED
   release_verification_trust_capsule:
     profile_id: synthetic-release-verification-trust-capsule-v1
     schema_version: 1
@@ -5047,19 +6729,54 @@ distribution:
       - EXPIRED_CAPSULE_MATERIAL_CANNOT_AUTHORIZE_INSTALL_UPDATE_CURRENT_POLICY_OR_RUNTIME_TRUST
       - UNTRUSTED_CAPSULE_PIN_SUBSTITUTION_WITHOUT_CALLER_ANCHOR_IS_INDETERMINATE
   content_addressed_closure_retention:
-    closure: EXACT_RELEASE_ARTIFACT_SET_AND_EVERY_TRANSITIVELY_REFERENCED_ARTIFACT_SBOM_PROVENANCE_SIGNATURE_EVIDENCE_OCI_CONFIG_AND_OCI_LAYER_OBJECT
-    availability: EVERY_OBJECT_IN_THE_COMPLETE_DIGEST_CLOSURE_REMAINS_RETRIEVABLE_AND_BYTE_IDENTICAL_WHILE_ANY_UNEXPIRED_ACCEPTED_MANIFEST_REFERENCES_THE_HEAD_OR_COMPATIBLE_ROLLBACK_TUPLE
+    closure: EXACT_CANDIDATE_CUT_RECORD_AND_PROOF_IMPLEMENTATION_LOCK_INDEX_BASELINE_VERSIONS_LOCK_EVERY_INDEXED_OWNER_SCHEMA_EVERY_INDEXED_IMPLEMENTATION_LOCK_INPUT_RELEASE_ARTIFACT_SET_AND_EVERY_TRANSITIVELY_REFERENCED_ARTIFACT_SBOM_PROVENANCE_SIGNATURE_EVIDENCE_OCI_CONFIG_AND_OCI_LAYER_OBJECT
+    availability: EVERY_OBJECT_IN_THE_COMPLETE_DIGEST_CLOSURE_REMAINS_RETRIEVABLE_AND_BYTE_IDENTICAL_WHILE_ANY_UNEXPIRED_ACCEPTED_MANIFEST_REFERENCES_THE_HEAD_OR_COMPATIBLE_ROLLBACK_TUPLE_USING_THE_PUBLIC_PATH_EXCEPT_THE_EXACT_IOS_PHYSICAL_IPA_WHICH_REMAINS_BYTE_IDENTICAL_ONLY_THROUGH_ITS_PROTECTED_MTLS_PATH
     minimum_delete_after: LATER_OF_PLANNED_ENVIRONMENT_TEARDOWN_PLUS_31_DAYS_AND_MAXIMUM_EXPIRES_AT_OF_EVERY_ACCEPTED_MANIFEST_THAT_REFERENCED_THE_TUPLE
     delete_precondition: NO_CURRENT_MANIFEST_REFERENCES_THE_TUPLE_AS_HEAD_OR_COMPATIBLE_ROLLBACK_AND_THE_MINIMUM_DELETE_AFTER_INSTANT_HAS_PASSED
+    protected_ios_physical_ipa_exception: EXACT_PLAINTEXT_IPA_IS_NEVER_PUBLIC_OR_INDEFINITE_AND_AT_ITS_MINIMUM_DELETE_AFTER_CIPHERTEXT_METADATA_AND_WRAPPED_DATA_KEY_ARE_DELETED_AND_CRYPTO_ERASED_WITH_NO_HOLD_BACKUP_OR_HISTORY_EXPORT_ONLY_ITS_DIGEST_AND_NON_IDENTITY_REDACTED_EVIDENCE_REMAIN
     manifest_checkpoint_proof_cosignature_release_verification_trust_capsule_and_content_addressed_trust_projection_history: INDEFINITE_D0_NON_IDENTITY
+    trivy_activation_closure:
+      root: EXACT_ACCEPTED_SCRIPTS_RELEASE_SUPPLY_CHAIN_TRIVY_TRUST_LOCK
+      required_direct_digest_fields:
+        - image_digest
+        - preactivation_digest
+        - rebuild_recipe_digest
+        - source_diff_digest
+        - review_evidence_digest
+        - vulnerability_feed_bundle_digest
+        - signature_bundle_digest
+      digest_normalization: OPTIONAL_LITERAL_SHA256_COLON_IS_REMOVED_TO_FORM_THE_LOWERCASE_64_HEX_CONTENT_ADDRESS
+      retrieval_path: /objects/sha256/{lowercase_sha256}
+      exact_bytes: EVERY_DIGEST_MUST_MATCH_THE_COMPLETE_STORED_OBJECT_BEFORE_PARSE_OR_USE
+      image_transitive_closure: EXACT_OCI_MANIFEST_CONFIG_AND_EVERY_LAYER_DESCRIPTOR_OBJECT
+      maximum_bytes_by_role:
+        image_manifest: 4194304
+        preactivation_object: 1048576
+        rebuild_recipe: 4194304
+        source_diff: 33554432
+        review_evidence: 33554432
+        vulnerability_feed_bundle: 33554432
+        vulnerability_feed_object: 4294967296
+        osv_validation_schema: 65536
+        signature_bundle: 4194304
+        image_config: 16777216
+        image_layer: 2147483648
+      vulnerability_feed_transitive_closure: EXACT_BUNDLE_EVERY_FETCH_AND_GENERATED_TIME_PROOF_JWS_EVERY_FEED_ROW_OBJECT_THE_EXACT_PINNED_OSV_VALIDATION_SCHEMA_AND_EVERY_OCI_MANIFEST_CONFIG_AND_LAYER_DESCRIPTOR_OBJECT
+      retention: INDEFINITE_RELEASE_HISTORY
+      missing_wrong_digest_oversize_incomplete_oci_OR_FEED_closure_or_unverifiable_binding: REJECT
     cache_control_is_not_retention_authority: true
     partial_or_early_garbage_collection: PROHIBITED
     conformance_tests:
       - EVERY_CURRENTLY_COMPATIBLE_ROLLBACK_FETCHES_AND_REVERIFIES_ITS_COMPLETE_ORIGIN_CLOSURE
+      - EVERY_ORIGIN_CLOSURE_RETAINS_THE_EXACT_BOUND_IMPLEMENTATION_LOCK_INDEX_BASELINE_AND_EVERY_INDEXED_LOCK_INPUT
+      - EVERY_ORIGIN_CLOSURE_RETAINS_THE_EXACT_CANDIDATE_CUT_RECORD_AND_BOUND_TRUSTED_TIME_PROOF
+      - EVERY_RETAINED_RELEASE_REVERIFIES_THE_COMPLETE_TRIVY_ACTIVATION_AND_IMAGE_DESCRIPTOR_CLOSURE
       - REMOVING_ANY_REFERENCED_OBJECT_BEFORE_THE_LAST_REFERENCING_MANIFEST_EXPIRY_FAILS_THE_ORIGIN_AVAILABILITY_GATE
       - REMOVAL_BEFORE_TEARDOWN_PLUS_31_DAYS_IS_REJECTED_EVEN_AFTER_POLICY_DEREFERENCE
       - PUBLIC_MANIFEST_AND_TRANSPARENCY_HISTORY_REMAINS_AFTER_PRIVATE_RUN_CLOSURE_DELETION
       - EVERY_RETAINED_HISTORY_ENTRY_KEEPS_ITS_BOUND_RELEASE_VERIFICATION_TRUST_CAPSULE_BYTE_IDENTICAL_AND_RETRIEVABLE
+      - THE_PUBLIC_OBJECT_ENDPOINT_ARCHIVE_AND_UNTRUSTED_COPY_NEVER_RETURN_OR_CONTAIN_THE_EXACT_IOS_PHYSICAL_IPA_EVEN_WHEN_THE_CALLER_KNOWS_ITS_DIGEST
+      - THE_PROTECTED_IPA_IS_BYTE_IDENTICAL_AND_INSTALLABLE_THROUGH_THE_AUTHORIZED_PATH_UNTIL_ITS_BOUNDARY_THEN_CRYPTO_ERASED_WITHOUT_BREAKING_PUBLIC_DIGEST_EVIDENCE_VERIFICATION
       - EVERY_CAPSULE_REQUIRED_TRUST_HEAD_REMAINS_TRAVERSABLE_BY_BOUNDED_CONTENT_ADDRESSED_PREVIOUS_PROJECTION_OBJECTS_TO_SEQUENCE_ZERO
   release_artifact_set:
     profile_id: synthetic-release-artifact-set-v1
@@ -5160,7 +6877,7 @@ distribution:
         channel: QUALIFIED_MACOS_RUNNER
         media_type: application/octet-stream
         signature_scheme: APPLE_DEVELOPMENT_OR_AD_HOC
-        signature_identity_source: SHA256_EXACT_APPLE_SIGNING_CERTIFICATE_DER
+        signature_identity_source: BGOW_001_49_QUALIFICATION_LOCK_CERTIFICATE_DER_SHA256
       - artifact_id: ios-wallet-simulator-app-tar
         artifact_family_id: ios-wallet
         channel: SIMCTL
@@ -5288,8 +7005,8 @@ distribution:
           - VERIFY_ZIP_STRUCTURE_AND_SAFE_PATHS_WITHOUT_EXTRACTION
           - EXTRACT_IN_NEW_EMPTY_DIRECTORY_WITH_NO_LINK_FOLLOWING
           - VERIFY_EXACT_BUNDLE_ID_VERSION_BUILD_AND_EXECUTABLE_FROM_SIGNED_RELEASE_MANIFEST
-          - VERIFY_APPLE_CERTIFICATE_CHAIN_VALIDITY_CODE_SIGNING_EKU_AND_PINNED_CERTIFICATE_DER_SHA256
-          - VERIFY_TEAM_ID_PROVISIONING_PROFILE_DEVICE_SCOPE_AND_FINAL_ENTITLEMENTS
+          - VERIFY_APPLE_CERTIFICATE_CHAIN_VALIDITY_CODE_SIGNING_EKU_AND_CERTIFICATE_DER_SHA256_EQUAL_BGOW_001_49_QUALIFICATION_LOCK
+          - VERIFY_TEAM_ID_PROVISIONING_PROFILE_DEVICE_SCOPE_AND_FINAL_ENTITLEMENTS_EQUAL_BGOW_001_49_QUALIFICATION_LOCK
           - VERIFY_CODESIGN_STRICT_FOR_APP_AND_EVERY_NESTED_CODE_OBJECT
           - INSTALL_EXACT_VERIFIED_IPA_ON_QUALIFIED_RUNNER_DEVICE
         wrong_structure_limit_header_identity_signature_profile_entitlement_or_extracted_tree: REJECT
@@ -5440,6 +7157,7 @@ distribution:
           - signer_identity
           - signer_certificate_der_sha256
           - signer_spki_sha256
+          - qualification_result_dsse_sha256
           - verified_checks
           - verified_at
           - outcome
@@ -5447,16 +7165,20 @@ distribution:
         profile_id: onboarding-synthetic-v1
         run_id_encoding: BASE64URL_NO_PADDING_EXACTLY_16_OS_CSPRNG_OCTETS
         artifact_binding: EXACT_ARTIFACT_SET_ROW_ID_DIGEST_AND_SIGNATURE_SCHEME
-        verifier_tool_id: EXACT_G1_VERSIONS_LOCK_TOOL_ID
-        verifier_tool_digest: SHA256_EXACT_PINNED_VERIFIER_EXECUTABLE_OR_CONTAINER_OCTETS_LOWERCASE_HEX
+        verifier_tool_id: EXACT_ACCEPTED_SLICE_OWNED_QUALIFICATION_LOCK_TOOL_ID
+        verifier_tool_digest: SHA256_EXACT_ACCEPTED_SLICE_OWNED_LOCKED_VERIFIER_EXECUTABLE_OR_CONTAINER_OCTETS_LOWERCASE_HEX
         signer_identity_by_scheme:
           ANDROID_APK_V2_OR_V3_SYNTHETIC: EXACT_CURRENT_KEY_VERSION_ID_FOR_ANDROID_SYNTHETIC_APK_SIGNER_FROM_ARTIFACT_SET_ROW
           APPLE_DEVELOPMENT_OR_AD_HOC: SHA256_EXACT_APPLE_SIGNING_CERTIFICATE_DER_LOWERCASE_HEX
         signer_certificate_der_sha256: SHA256_EXACT_PLATFORM_SIGNER_CERTIFICATE_DER_LOWERCASE_HEX
         signer_spki_sha256: SHA256_EXACT_SIGNER_CERTIFICATE_SPKI_DER_LOWERCASE_HEX
+        qualification_result_dsse_sha256: SHA256_EXACT_PLATFORM_QUALIFICATION_RESULT_DSSE_ENVELOPE_OCTETS_LOWERCASE_HEX
         signer_binding_by_scheme:
           ANDROID_APK_V2_OR_V3_SYNTHETIC: ARTIFACT_ROW_KEY_VERSION_ID_MUST_EQUAL_LOGICAL_ANDROID_SIGNER_DOT_BASE64URL_SHA256_EVIDENCE_SPKI_AND_KEY_HISTORY_CERTIFICATE_DIGEST
-          APPLE_DEVELOPMENT_OR_AD_HOC: ARTIFACT_ROW_SIGNATURE_IDENTITY_MUST_EQUAL_EVIDENCE_CERTIFICATE_DER_SHA256_AND_G1_PIN
+          APPLE_DEVELOPMENT_OR_AD_HOC: ARTIFACT_ROW_SIGNATURE_IDENTITY_MUST_EQUAL_EVIDENCE_CERTIFICATE_DER_SHA256_AND_BGOW_001_49_QUALIFICATION_LOCK
+        qualification_result_binding_by_scheme:
+          ANDROID_APK_V2_OR_V3_SYNTHETIC: EXACT_ACCEPTED_ANDROID_QUALIFICATION_RESULT_FOR_THE_SAME_ARTIFACT_RUN_SOURCE_CONTEXT_AND_INPUT_LOCK
+          APPLE_DEVELOPMENT_OR_AD_HOC: EXACT_ACCEPTED_IOS_QUALIFICATION_RESULT_FOR_THE_SAME_ARTIFACT_RUN_SOURCE_CONTEXT_AND_INPUT_LOCK
         verified_checks_order: UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE
         required_checks_by_scheme:
           ANDROID_APK_V2_OR_V3_SYNTHETIC:
@@ -5516,8 +7238,22 @@ distribution:
         - release_profile_id
         - execution_overlay
       internal_parameters: NO_SECRET_OR_UNDECLARED_INPUT
-      resolved_dependency_source_commit: EXACT_RELEASE_ARTIFACT_SET_SOURCE_COMMIT
-      resolved_dependency_lock_inputs: ALL_APPLICABLE_EXACT_LOCKFILE_AND_VERSIONS_LOCK_DIGESTS_ORDERED_BY_URI
+      resolved_dependencies_cardinality: 2
+      resolved_dependency_order:
+        - SOURCE_COMMIT
+        - IMPLEMENTATION_LOCK_INDEX
+      resolved_dependency_resource_descriptor_exact_fields:
+        - uri
+        - digest
+      resolved_dependency_source_commit_uri: git+https://github.com/todorkolev/bg-open-wallet.git@{lowercase_source_commit}
+      resolved_dependency_source_commit_digest_exact_fields:
+        - gitCommit
+      resolved_dependency_source_commit_digest: EXACT_RELEASE_ARTIFACT_SET_SOURCE_COMMIT
+      resolved_dependency_lock_index_uri: https://updates.bg-open-wallet.test/objects/sha256/{lowercase_implementation_lock_index_digest}
+      resolved_dependency_lock_index_digest_exact_fields:
+        - sha256
+      resolved_dependency_lock_index_digest: EXACT_SIGNED_MANIFEST_IMPLEMENTATION_LOCK_INDEX_DIGEST
+      resolved_dependency_name_content_download_location_media_type_or_annotations: PROHIBITED
       run_details_metadata_required_fields:
         - invocationId
         - startedOn
@@ -5549,6 +7285,8 @@ distribution:
     - trust_bootstrap_digest
     - initial_trust_projection_digest
     - release_verification_trust_capsule_digest
+    - implementation_lock_index_digest
+    - candidate_cut_record_digest
     - device_signing_lane
     - build_id
     - version
@@ -5564,6 +7302,8 @@ distribution:
   bound_profile_id: onboarding-synthetic-v1
   bound_release_profile_id: V1-A_SYNTHETIC_SIGNING_ONLY
   bound_execution_overlay: SYNTHETIC_E2E_V1
+  implementation_lock_index_digest: SHA256_EXACT_STORED_RFC8785_RELEASE_LOCK_INDEX_OCTETS_LOWERCASE_HEX
+  candidate_cut_record_digest: SHA256_EXACT_STORED_RFC8785_RELEASE_CANDIDATE_CUT_RECORD_OCTETS_LOWERCASE_HEX_WITH_MATCHING_RUN_SOURCE_COMMIT_IMPLEMENTATION_LOCK_INDEX_AND_FRESH_FEED_BUNDLE
   version_and_build_contract: EXACT_PLATFORM_APPLICATION_IDENTITY_AND_VERSION_PROFILE
   minimum_blocked_and_compatible_version_comparison: NUMERIC_MAJOR_MINOR_PATCH_AFTER_STRICT_CANONICAL_GRAMMAR_VALIDATION
   device_signing_lane_allowed_values:
@@ -5722,8 +7462,10 @@ key_management:
   broker: TYPED_MTLS_OPS_KEYS_DIRECT_PKCS11_BROKER
   secret_and_seal_custody: OPENBAO_2_6_X_WITH_PINNED_PKCS11_PLUGIN
   provider: SOFTHSM2_PKCS11_SYNTHETIC_ONLY
-  provider_and_plugin_pins: EXACT_NON_PLACEHOLDER_IMAGE_MODULE_AND_PLUGIN_DIGESTS_REQUIRED_BEFORE_BGOW_001_22_ACTIVE_RUNTIME
+  provider_and_plugin_pins: EXACT_NON_PLACEHOLDER_IMAGE_MODULE_AND_PLUGIN_DIGESTS_REQUIRED_IN_OWNER_LOCAL_LOCKS_BEFORE_BGOW_001_22_ACTIVE_RUNTIME
   unresolved_runtime_pin_admission: REJECT_WITH_UNPINNED_ACTIVE_EXECUTION_INPUT
+  canonical_baseline_path: baseline/versions.lock
+  canonical_baseline_candidate_mutation: PROHIBITED
   verification_staging:
     g1:
       owner: BGOW-001.01
@@ -5733,6 +7475,9 @@ key_management:
       obligation: EXECUTE_PORTABLE_SEMANTIC_AND_MODEL_ORACLES_WITH_NON_DEPLOYABLE_FIXTURES_ONLY
     component_runtime:
       owner: BGOW-001.22
+      implementation_lock_path: infra/key-management/locks/synthetic-key-provider-v1.lock.json
+      required_read_only_transport_lock_path: infra/platform/local/locks/synthetic-run-transport-v1.lock.json
+      baseline_implementation_pin_write: PROHIBITED
       obligation: RESOLVE_AND_CONSUME_EXACT_RUNTIME_PINS_AND_EXECUTE_REAL_PROVIDER_BROKER_BOOTSTRAP_EDGE_AND_PARTITION_TESTS
     integrated_runtime:
       owner: BGOW-001.09
@@ -5945,7 +7690,358 @@ key_management:
       tag_bits: 128
       rotation_or_reuse: PROHIBITED
     native_ios_distribution:
-      algorithm: EXACT_APPLE_ISSUED_CODE_SIGNING_CERTIFICATE_PUBLIC_KEY_AND_SIGNATURE_ALGORITHM_PINNED_AT_G1
+      algorithm: EXACT_APPLE_ISSUED_CODE_SIGNING_CERTIFICATE_PUBLIC_KEY_PARAMETERS_AND_CERTIFICATE_SIGNATURE_ALGORITHM_RESOLVED_BY_BGOW_001_49_QUALIFICATION_LOCK
+      g1_obligation: MATERIALIZE_SCHEMA_OWNER_LOCK_PATH_REQUIRED_FIELDS_AND_FAIL_CLOSED_UNRESOLVED_QUALIFICATION_ORACLES_WITHOUT_ISSUED_ARTIFACT_SIGNING_OR_PASS_CLAIM
+      qualification_owner: BGOW-001.49
+      implementation_lock_path: integration/mobile/ios-qualification/locks/apple-development-signing-v1.lock.json
+      unresolved_qualification_admission: REJECT_PHYSICAL_IPA_SIGNING_VERIFICATION_RELEASE_AGGREGATION_AND_PASS_CLAIM
+      qualification_lock_exact_fields:
+        - schema_version
+        - profile_id
+        - execution_overlay
+        - run_id
+        - release_run_context_lock_sha256
+        - owner_task
+        - status
+        - baseline_versions_lock_sha256
+        - toolchains_lock_sha256
+        - macos_version
+        - xcode_build_id
+        - swift_version
+        - swift_package_tools_version
+        - package_resolved_sha256
+        - verifier_tools
+        - static_assessment_tool
+        - input_qualified_at
+        - input_qualified_at_time_proof_jws_sha256
+        - leaf_certificate_der_sha256
+        - leaf_spki_sha256
+        - leaf_public_key_algorithm
+        - leaf_public_key_parameters
+        - certificate_signature_algorithm
+        - apple_trust_source_bundle_sha256
+        - apple_trust_source_review_dsse_sha256
+        - apple_trust_anchors
+        - leaf_not_before
+        - leaf_not_after
+        - ordered_chain_der_sha256
+        - code_signing_eku
+        - team_id
+        - application_identifier_prefix
+        - bundle_id
+        - provisioning_profile_sha256
+        - provisioning_profile_type
+        - provisioning_profile_uuid
+        - provisioning_profile_created_at
+        - provisioning_profile_expires_at
+        - provisioning_profile_encapsulated_plist_sha256
+        - provisioning_profile_cms_signer_info_der_sha256
+        - provisioning_profile_cms_signer_der_sha256
+        - provisioning_profile_cms_ordered_chain_der_sha256
+        - device_scope_sha256
+        - qualified_device_id_sha256
+        - provisioning_profile_entitlements_sha256
+        - expected_code_objects
+        - export_options_sha256
+      qualification_lock_serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+      qualification_lock_maximum_bytes: 1048576
+      qualification_lock_schema_version: 1
+      qualification_lock_profile_id: onboarding-synthetic-v1
+      qualification_lock_execution_overlay: SYNTHETIC_E2E_V1
+      qualification_lock_run_id_encoding: BASE64URL_NO_PADDING_EXACTLY_16_OCTETS
+      qualification_lock_release_run_context_binding: SHA256_EXACT_ACCEPTED_RELEASE_RUN_CONTEXT_LOCK_FILE_OCTETS_AND_RUN_ID_BOOTSTRAP_HORIZON_EQUALITY
+      qualification_lock_owner_task: BGOW-001.49
+      qualification_lock_status: ACCEPTED_QUALIFICATION_INPUT
+      qualification_lock_digest_encoding: BARE_LOWERCASE_HEX_EXACTLY_64
+      qualification_lock_sha256_fields:
+        - baseline_versions_lock_sha256
+        - toolchains_lock_sha256
+        - release_run_context_lock_sha256
+        - package_resolved_sha256
+        - input_qualified_at_time_proof_jws_sha256
+        - leaf_certificate_der_sha256
+        - leaf_spki_sha256
+        - apple_trust_source_bundle_sha256
+        - apple_trust_source_review_dsse_sha256
+        - provisioning_profile_encapsulated_plist_sha256
+        - provisioning_profile_cms_signer_info_der_sha256
+        - provisioning_profile_cms_signer_der_sha256
+        - provisioning_profile_sha256
+        - device_scope_sha256
+        - qualified_device_id_sha256
+        - provisioning_profile_entitlements_sha256
+        - export_options_sha256
+      qualification_lock_version_encoding: ASCII_CANONICAL_NUMERIC_DOT_VERSION_NO_WHITESPACE
+      qualification_lock_xcode_build_id_encoding: ASCII_VISIBLE_XCODE_BUILD_TOKEN_1_TO_64_OCTETS
+      qualification_lock_verifier_tool_row_exact_fields:
+        - tool_id
+        - version
+        - executable_or_container_sha256
+      qualification_lock_verifier_tool_ids:
+        - codesign
+        - otool
+        - plutil
+        - security
+        - xcodebuild
+        - xcrun
+      qualification_lock_verifier_tool_order: TOOL_ID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_EXACT_ALLOWLIST
+      qualification_lock_verifier_tool_version_encoding: UTF8_NFC_NONEMPTY_NO_CONTROL_1_TO_256_OCTETS
+      qualification_lock_static_assessment_tool_exact_fields:
+        - tool_id
+        - version
+        - container_manifest_sha256
+        - policy_path
+        - policy_sha256
+        - config_path
+        - config_sha256
+        - command_path
+        - command_sha256
+        - rule_data_path
+        - rule_data_sha256
+        - assessment_request_schema_path
+        - assessment_request_schema_sha256
+        - normalized_result_schema_path
+        - normalized_result_schema_sha256
+      qualification_lock_static_assessment_tool_id: MOBSF
+      qualification_lock_static_assessment_tool_version_encoding: ASCII_CANONICAL_NUMERIC_DOT_VERSION_NO_WHITESPACE
+      qualification_lock_static_assessment_tool_digest_formula: SHA256_EXACT_TOP_LEVEL_OCI_IMAGE_MANIFEST_OCTETS_LOWERCASE_HEX
+      qualification_lock_static_assessment_tool_source: EXACT_BYTE_IDENTICAL_MOBILE_STATIC_ASSESSMENT_ROW_FROM_ACCEPTED_SCRIPTS_BUILD_TOOLCHAINS_LOCK
+      qualification_lock_toolchains_digest_formula: SHA256_EXACT_ACCEPTED_SCRIPTS_BUILD_TOOLCHAINS_LOCK_FILE_OCTETS_LOWERCASE_HEX
+      qualification_lock_leaf_public_key_algorithm_encoding: LOWERCASE_DOTTED_DECIMAL_SPKI_ALGORITHM_IDENTIFIER_OID
+      qualification_lock_leaf_public_key_parameters_encoding: ASCII_ABSENT_OR_LOWERCASE_HEX_EXACT_DER_ALGORITHM_IDENTIFIER_PARAMETERS_TLV
+      qualification_lock_certificate_signature_algorithm_encoding: LOWERCASE_DOTTED_DECIMAL_OID_COLON_ABSENT_OR_LOWERCASE_HEX_EXACT_DER_ALGORITHM_IDENTIFIER_PARAMETERS_TLV
+      qualification_lock_certificate_signature_algorithm_source: OUTER_CERTIFICATE_SIGNATURE_ALGORITHM_IDENTIFIER_WITH_TBS_SIGNATURE_ALGORITHM_IDENTIFIER_REQUIRED_BYTE_IDENTICAL
+      qualification_lock_timestamp_encoding: RFC3339_UTC_SECONDS_Z
+      qualification_lock_input_qualified_at_rule: EXACT_VERIFIED_TRUSTED_TIME_PROOF_SERVER_TIME_EQUAL_TO_INPUT_QUALIFIED_AT_AFTER_OR_EQUAL_RELEASE_CONTEXT_RUN_START_STRICTLY_BEFORE_RELEASE_CONTEXT_EXPIRES_AT_AND_AFTER_OR_EQUAL_PROFILE_CREATION_AND_EVERY_SELECTED_PATH_CERTIFICATE_NOT_BEFORE
+      qualification_lock_input_qualified_at_time_proof_rule: SHA256_EXACT_CONTENT_ADDRESSED_TRUSTED_TIME_PROOF_JWS_WITH_MATCHING_PROFILE_RUN_CONTEXT_AND_SERVER_TIME_RETAINED_THROUGH_RELEASE_HISTORY
+      qualification_lock_apple_trust_source_bundle:
+        media_type: application/vnd.bg-open-wallet.apple-trust-source-bundle.v1+jcs
+        serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+        maximum_bytes: 16777216
+        exact_fields:
+          - schema_version
+          - source_id
+          - official_source_uri
+          - official_source_object_sha256
+          - retrieved_at
+          - anchors
+        schema_version: 1
+        source_id: APPLE_PKI_OFFICIAL_ROOTS
+        official_source_uri: HTTPS_APPLE_DOT_COM_CERTIFICATE_AUTHORITY_PATH_NO_USERINFO_QUERY_OR_FRAGMENT
+        official_source_object_sha256: SHA256_EXACT_RETAINED_OFFICIAL_APPLE_SOURCE_OBJECT_OCTETS_LOWERCASE_HEX
+        timestamp_encoding: RFC3339_UTC_SECONDS_Z
+        anchor_row_exact_fields:
+          - certificate_der_base64
+          - certificate_der_sha256
+          - spki_sha256
+          - not_before
+          - not_after
+        certificate_der_base64_encoding: RFC4648_BASE64_WITH_PADDING_CANONICAL_AND_DECODED_DER_DIGEST_MUST_MATCH
+        anchor_order_and_cardinality: CERTIFICATE_DER_SHA256_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_ONE_TO_SIXTEEN
+        bundle_digest_formula: SHA256_EXACT_STORED_JCS_BUNDLE_OCTETS_LOWERCASE_HEX
+        retrieval: CONTENT_ADDRESSED_OBJECT_ENDPOINT_BY_BUNDLE_DIGEST_AND_OFFICIAL_SOURCE_OBJECT_BY_ITS_DIGEST_NO_RUNTIME_NETWORK_OR_RUNNER_TRUST_STORE
+        retention: INDEFINITE_RELEASE_HISTORY
+      qualification_lock_apple_trust_source_review_dsse:
+        payload_type: application/vnd.bg-open-wallet.apple-trust-source-review.v1+jcs
+        payload_serialization: RFC8785_JCS_UTF8_NO_BOM
+        payload_exact_fields:
+          - schema_version
+          - profile_id
+          - bundle_sha256
+          - reviewed_at
+          - approvals
+          - distinct_approvers_verified
+          - protected_approval_evidence_sha256
+          - outcome
+        schema_version: 1
+        profile_id: onboarding-synthetic-v1
+        approval_row_exact_fields:
+          - role
+          - approval_ref
+          - approved_at
+        approval_roles_ordered_exact:
+          - MOBILE_RELEASE_REVIEWER
+          - SECURITY_REVIEWER
+        approval_order: ROLE_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_EXACT_ALLOWLIST
+        approval_ref_encoding: BASE64URL_NO_PADDING_EXACTLY_16_FRESH_OS_CSPRNG_OCTETS_PER_BUNDLE_AND_ROLE_NOT_REUSED_OR_DERIVED_FROM_ANY_WORKFORCE_ATTRIBUTE
+        approval_ref_order_and_uniqueness: UNIQUE_WITHIN_THE_EXACT_REVIEW_AND_NOT_LINKABLE_ACROSS_BUNDLES_REVIEWS_RUNS_OR_ROLES
+        distinct_approvers_verified: true
+        protected_approval_evidence_sha256_formula: SHA256_EXACT_PROTECTED_RFC8785_JCS_APPROVAL_EVIDENCE_OCTETS_LOWERCASE_HEX
+        reviewed_at_rule: EXACT_MAXIMUM_APPROVAL_APPROVED_AT
+        outcome: PASS
+        signer: CURRENT_EVIDENCE_DSSE_SIGNER_THROUGH_TYPED_OPS_KEYS
+        signer_attestation: SIGNER_VERIFIED_TWO_DISTINCT_AUTHENTICATED_WORKFORCE_SUBJECTS_EXACT_ROLE_APPROVALS_AND_THE_PROTECTED_MAPPING_BEFORE_SIGNING_THE_PUBLIC_UNLINKABLE_PAYLOAD
+        envelope_digest_formula: SHA256_EXACT_STORED_DSSE_ENVELOPE_OCTETS_LOWERCASE_HEX
+        bundle_binding: PAYLOAD_BUNDLE_SHA256_MUST_EQUAL_QUALIFICATION_LOCK_APPLE_TRUST_SOURCE_BUNDLE_SHA256
+        retrieval_and_retention: CONTENT_ADDRESSED_INDEFINITE_RELEASE_HISTORY
+        protected_approval_evidence:
+          owner: OPS-EVIDENCE
+          serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+          maximum_bytes: 262144
+          exact_fields:
+            - schema_version
+            - profile_id
+            - bundle_sha256
+            - created_at
+            - mappings
+          schema_version: 1
+          mapping_row_exact_fields:
+            - role
+            - approval_ref
+            - workforce_issuer
+            - workforce_subject
+            - approved_at
+          mapping_order: ROLE_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_EXACT_ALLOWLIST
+          mapping_binding: EXACTLY_TWO_ROWS_MATCH_THE_PUBLIC_APPROVAL_ROLE_REF_AND_TIME_ROWS_AND_NORMALIZED_ISSUER_NUL_SUBJECT_TUPLES_ARE_DISTINCT
+          storage: ACCESS_CONTROLLED_ENCRYPTED_SECURITY_AUDIT_NAMESPACE_NEVER_PUBLIC_CONTENT_ADDRESSED_RELEASE_HISTORY
+          access: MOBILE_RELEASE_AUDITOR_PURPOSE_ONLY_WITH_PHISHING_RESISTANT_WORKFORCE_AUTHORIZATION_AND_AUDITED_DECISION
+          retention: EXACT_SYNTHETIC_SECURITY_AUDIT_RETENTION_180_DAYS_THEN_DELETE_METADATA_CIPHERTEXT_AND_CRYPTO_ERASE_PER_OBJECT_KEY
+          legal_hold_or_indefinite_copy: PROHIBITED_FOR_THIS_SYNTHETIC_WORKFORCE_MAPPING
+          public_projection: ONLY_ROLE_RANDOM_APPROVAL_REF_APPROVED_AT_DISTINCT_APPROVERS_VERIFIED_AND_THIS_PROTECTED_OBJECT_DIGEST
+          conformance_tests:
+            - STABLE_HASH_ISSUER_SUBJECT_WORKFORCE_IDENTIFIER_OR_REUSED_APPROVAL_REF_IN_PUBLIC_DSSE_IS_REJECTED
+            - SAME_AUTHENTICATED_SUBJECT_IN_BOTH_ROLES_MISSING_MAPPING_OR_PUBLIC_PROTECTED_BINDING_MISMATCH_IS_REJECTED
+            - AFTER_180_DAYS_THE_MAPPING_CIPHERTEXT_METADATA_AND_KEY_ARE_ABSENT_WHILE_THE_PUBLIC_SIGNER_ATTESTATION_REMAINS_VERIFIABLE
+      qualification_lock_apple_trust_anchor_row_exact_fields:
+        - certificate_der_sha256
+        - spki_sha256
+        - not_before
+        - not_after
+      qualification_lock_apple_trust_anchor_order_and_cardinality: CERTIFICATE_DER_SHA256_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_ONE_TO_SIXTEEN
+      qualification_lock_apple_trust_anchor_source: EXACT_PROJECTION_OF_THE_FETCHED_REVIEWED_APPLE_TRUST_SOURCE_BUNDLE_ANCHOR_ROWS_NEVER_RUNNER_LOCAL_CUSTOM_OR_NETWORK_DISCOVERED_ROOTS
+      qualification_lock_apple_trust_anchor_validity: EVERY_ANCHOR_DER_DIGEST_SPKI_SELF_SIGNATURE_AND_INTERVAL_VERIFIED_AND_THE_INTERVAL_FROM_INPUT_QUALIFIED_AT_THROUGH_ACCEPTED_RELEASE_RUN_CONTEXT_EXPIRES_AT_IS_INSIDE_EVERY_SELECTED_PATH_ANCHOR_INTERVAL
+      qualification_lock_chain_order_and_cardinality: TWO_TO_TEN_UNIQUE_LEAF_FIRST_THROUGH_ONE_EXACT_LOCKED_APPLE_TRUST_ANCHOR_INCLUSIVE_FIRST_EQUALS_LEAF_CERTIFICATE_DER_SHA256
+      qualification_lock_chain_digest_formula: SHA256_EXACT_DER_CERTIFICATE_OCTETS
+      qualification_lock_code_signing_chain_validation: EXACTLY_ONE_ORDERED_PATH_IS_ACCEPTED_EVERY_ROW_DIGEST_MATCHES_THE_EXACT_DER_CERTIFICATE_FIRST_IS_NON_CA_WITH_DIGITAL_SIGNATURE_KEY_USAGE_AND_CODE_SIGNING_EKU_EVERY_NON_ANCHOR_PARENT_HAS_CA_TRUE_KEY_CERT_SIGN_AND_VALID_PATH_LENGTH_CHILD_ISSUER_MATCHES_PARENT_SUBJECT_AND_CHILD_SIGNATURE_VERIFIES_WITH_PARENT_SPKI_LAST_IS_THE_EXACT_REVIEWED_SELF_SIGNED_ANCHOR_ALL_CERTIFICATES_ARE_UNIQUE_AND_EVERY_CERTIFICATE_INTERVAL_COVERS_INPUT_QUALIFIED_AT_THROUGH_RELEASE_CONTEXT_EXPIRES_AT
+      qualification_lock_code_signing_eku_encoding: LOWERCASE_DOTTED_DECIMAL_OID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_INCLUDING_1_3_6_1_5_5_7_3_3
+      qualification_lock_team_id_encoding: ASCII_UPPERCASE_ALPHANUMERIC_EXACTLY_10
+      qualification_lock_team_and_prefix_extraction: MOBILEPROVISION_TEAMIDENTIFIER_AND_APPLICATIONIDENTIFIERPREFIX_MUST_EACH_BE_AN_ARRAY_WITH_EXACTLY_ONE_EQUAL_ASCII_UPPERCASE_ALPHANUMERIC_TEN_CHARACTER_VALUE_AND_EFFECTIVE_ENTITLEMENTS_TEAM_AND_APPLICATION_IDENTIFIER_PREFIX_MUST_EQUAL_IT
+      qualification_lock_bundle_id_formula: ASCII_bg.openwallet.synthetic.DOT_r_PLUS_LOWERCASE_HEX_OF_DECODED_RUN_ID_DOT_wallet
+      qualification_lock_provisioning_profile_type_allowlist:
+        - AD_HOC
+        - DEVELOPMENT
+      qualification_lock_provisioning_profile_uuid_encoding: ASCII_UPPERCASE_RFC4122_UUID
+      qualification_lock_provisioning_profile_type_rule: DEVELOPMENT_IFF_GET_TASK_ALLOW_TRUE_AND_NONEMPTY_PROVISIONED_DEVICES_AND_PROVISIONS_ALL_DEVICES_ABSENT_OR_FALSE_OTHERWISE_AD_HOC_IFF_GET_TASK_ALLOW_FALSE_AND_NONEMPTY_PROVISIONED_DEVICES_AND_PROVISIONS_ALL_DEVICES_ABSENT_OR_FALSE
+      qualification_lock_package_resolved_digest_formula: SHA256_EXACT_PACKAGE_RESOLVED_FILE_OCTETS
+      qualification_lock_provisioning_profile_digest_formula: SHA256_EXACT_CMS_MOBILEPROVISION_FILE_OCTETS
+      qualification_lock_provisioning_profile_encapsulated_plist_digest_formula: SHA256_EXACT_CMS_ENCAPSULATED_PLIST_CONTENT_OCTETS_LOWERCASE_HEX
+      qualification_lock_provisioning_profile_cms_signer_info_digest_formula: SHA256_EXACT_SINGLE_SIGNER_INFO_DER_OCTETS_LOWERCASE_HEX
+      qualification_lock_mobileprovision_cms_structure: SIGNED_DATA_WITH_EMBEDDED_NOT_DETACHED_ECONTENT_EXACT_ECONTENT_TYPE_1_2_840_113549_1_7_1_EXACTLY_ONE_SIGNER_INFO_MATCHING_THE_LOCKED_SIGNER_CERTIFICATE_AND_NO_DUPLICATE_SIGNED_ATTRIBUTE_OID
+      qualification_lock_mobileprovision_cms_required_signed_attributes:
+        - 1.2.840.113549.1.9.3
+        - 1.2.840.113549.1.9.4
+      qualification_lock_mobileprovision_cms_signed_attribute_rules: EXACTLY_ONE_CONTENT_TYPE_ATTRIBUTE_EQUAL_DATA_OID_AND_EXACTLY_ONE_MESSAGE_DIGEST_ATTRIBUTE_EQUAL_SHA256_OF_THE_EMBEDDED_PLIST_OTHER_ATTRIBUTES_MUST_BE_DER_VALID_UNIQUE_BY_OID_AND_ARE_SIGNATURE_VERIFIED
+      qualification_lock_device_scope_digest_object_exact_fields:
+        - domain
+        - run_id
+        - device_ids_sha256
+      qualification_lock_device_scope_device_ids_sha256_type: ARRAY_OF_BARE_LOWERCASE_HEX_EXACTLY_64
+      qualification_lock_device_scope_domain: BGOW_APPLE_DEVICE_SCOPE_V1
+      qualification_lock_device_id_digest_preimage_exact_fields:
+        - domain
+        - run_id
+        - device_id
+      qualification_lock_device_id_digest_formula: SHA256_EXACT_RFC8785_JCS_UTF8_OBJECT_WITH_DOMAIN_BGOW_APPLE_DEVICE_ID_V1_EXACT_RUN_ID_AND_TRANSIENT_EXACT_PROFILE_DEVICE_IDENTIFIER
+      qualification_lock_device_id_digest_order_and_cardinality: LOWERCASE_HEX_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_ONE_TO_ONE_HUNDRED
+      qualification_lock_provisioned_devices_rule: PROVISIONED_DEVICES_MUST_BE_A_NONEMPTY_DUPLICATE_FREE_ARRAY_OF_ONE_TO_ONE_HUNDRED_UTF8_NFC_NONEMPTY_NO_CONTROL_IDENTIFIERS_DEVICE_IDS_SHA256_MUST_EQUAL_THE_SORTED_ONE_TO_ONE_RUN_SCOPED_HASH_PROJECTION_OF_EVERY_EXACT_SIGNED_PROFILE_VALUE_WITH_NO_OMISSION_OR_ADDITION
+      qualification_lock_qualified_device_rule: QUALIFIED_DEVICE_ID_SHA256_IS_THE_RUN_SCOPED_HASH_OF_THE_SINGLE_TRANSIENT_PHYSICAL_DEVICE_IDENTIFIER_USED_FOR_INSTALL_TEST_AND_MUST_BE_EXACTLY_ONE_MEMBER_OF_DEVICE_IDS_SHA256
+      qualification_lock_device_scope_digest_formula: SHA256_EXACT_RFC8785_JCS_DEVICE_SCOPE_OBJECT_OCTETS
+      qualification_lock_entitlements_projection: PARSE_PLIST_REJECT_DUPLICATE_KEYS_DATE_DATA_REAL_UID_NON_NFC_UNSAFE_INTEGER_OR_UNSUPPORTED_VALUE_THEN_PROJECT_NFC_STRING_BOOLEAN_SAFE_INTEGER_ARRAY_AND_DICTIONARY_TO_JSON_PRESERVING_ARRAY_ORDER
+      qualification_lock_profile_entitlements_digest_object_exact_fields:
+        - domain
+        - entitlements
+      qualification_lock_code_object_entitlements_digest_object_exact_fields:
+        - domain
+        - relative_path
+        - entitlements
+      qualification_lock_provisioning_profile_entitlements_domain: BGOW_APPLE_PROVISIONING_ENTITLEMENTS_V1
+      qualification_lock_effective_entitlements_domain: BGOW_APPLE_EFFECTIVE_ENTITLEMENTS_V1
+      qualification_lock_provisioning_profile_entitlements_digest_formula: SHA256_EXACT_RFC8785_JCS_UTF8_OBJECT_WITH_DOMAIN_AND_PROJECTED_PROFILE_ENTITLEMENTS
+      qualification_lock_expected_code_object_row_exact_fields:
+        - relative_path
+        - bundle_id
+        - expected_entitlements_sha256
+      qualification_lock_expected_code_object_order: RELATIVE_PATH_UTF8_NFC_CODEPOINT_LEXICOGRAPHIC_ASCENDING_UNIQUE
+      qualification_lock_expected_code_object_cardinality: EXACT_COMPLETE_UNSIGNED_ARCHIVE_CODE_OBJECT_SET_ONE_TO_ONE_THOUSAND
+      qualification_lock_archive_code_object_path_root: Products/Applications/
+      qualification_lock_ipa_code_object_path_root: Payload/
+      qualification_lock_archive_to_ipa_path_projection: REQUIRE_EXACTLY_ONE_MAIN_DOT_APP_BENEATH_PRODUCTS_SLASH_APPLICATIONS_THEN_REPLACE_ONLY_THE_LEADING_PRODUCTS_SLASH_APPLICATIONS_SLASH_WITH_PAYLOAD_SLASH_FOR_EVERY_MAIN_OR_NESTED_CODE_OBJECT_PRESERVE_THE_REMAINDER_BYTE_FOR_BYTE_AFTER_UTF8_NFC_AND_REJECT_BACKSLASH_ABSOLUTE_DOT_DOT_EMPTY_NON_NFC_CASE_MISMATCH_SYMLINK_DUPLICATE_OR_UNMAPPED_PATH
+      qualification_lock_expected_code_object_path_rule: EVERY_RELATIVE_PATH_IS_THE_PROJECTED_IPA_PATH_AND_THE_ORDERED_ROWS_EQUAL_THE_COMPLETE_ONE_TO_ONE_PROJECTION_OF_ALL_UNSIGNED_XCARCHIVE_MAIN_AND_NESTED_CODE_OBJECTS
+      qualification_lock_expected_entitlements_digest_formula: SHA256_EXACT_RFC8785_JCS_UTF8_OBJECT_WITH_DOMAIN_RELATIVE_PATH_AND_PROJECTED_FINAL_CODESIGN_ENTITLEMENTS
+      qualification_lock_export_options_digest_formula: SHA256_EXACT_IMMUTABLE_EXPORT_OPTIONS_PLIST_FILE_OCTETS
+      qualification_lock_main_code_object_relative_path: Payload/BGOpenWallet.app
+      qualification_lock_main_required_effective_entitlement_keys:
+        - application-identifier
+        - com.apple.developer.associated-domains
+        - com.apple.developer.team-identifier
+        - get-task-allow
+        - keychain-access-groups
+      qualification_lock_main_effective_entitlement_key_allowlist: EXACT_MAIN_REQUIRED_EFFECTIVE_ENTITLEMENT_KEYS_NO_OTHER_KEY
+      qualification_lock_nested_code_entitlements: EXACT_EMPTY_DICTIONARY_AND_NO_PROFILE_SCOPED_APPLICATION_TEAM_KEYCHAIN_ASSOCIATED_DOMAIN_OR_DEBUG_ENTITLEMENT
+      qualification_lock_application_identifier_rule: EFFECTIVE_VALUE_MUST_EQUAL_TEAM_ID_DOT_BUNDLE_ID_AND_PROFILE_VALUE_MUST_EQUAL_IT_OR_HAVE_EXACTLY_ONE_TERMINAL_STAR_WILDCARD_WHOSE_PREFIX_EXPANDS_TO_IT_NO_OTHER_WILDCARD
+      qualification_lock_team_identifier_rule: EFFECTIVE_ASCII_VALUE_MUST_EQUAL_THE_EXACT_TEAM_ID_AND_THE_SINGLE_PROFILE_TEAM_IDENTIFIER
+      qualification_lock_get_task_allow_rule: EFFECTIVE_BOOLEAN_MUST_EQUAL_PROFILE_BOOLEAN_AND_MATCH_DEVELOPMENT_TRUE_OR_AD_HOC_FALSE_CLASSIFICATION
+      qualification_lock_keychain_access_groups_rule: BOTH_VALUES_ARE_DUPLICATE_FREE_UTF8_NFC_ARRAYS_EFFECTIVE_ORDER_IS_SEMANTICALLY_IGNORED_BY_SORTING_UTF8_LEXICOGRAPHICALLY_AND_EVERY_EFFECTIVE_GROUP_MUST_MATCH_ONE_EXACT_PROFILE_GROUP_OR_ONE_TERMINAL_STAR_PREFIX_EXPANSION_WITH_TEAM_ID_PREFIX_NO_OTHER_WILDCARD
+      qualification_lock_associated_domains_exact_value: "applinks:wallet.bg-open-wallet.test?mode=developer"
+      qualification_lock_associated_domains_rule: EFFECTIVE_VALUE_MUST_BE_AN_EXACT_SINGLE_ELEMENT_ARRAY_CONTAINING_QUALIFICATION_LOCK_ASSOCIATED_DOMAINS_EXACT_VALUE_AND_PROFILE_VALUE_MUST_CONTAIN_THAT_EXACT_VALUE_NO_WILDCARD_OR_REORDERED_DUPLICATE
+      qualification_lock_scalar_array_and_dictionary_default_rule: EVERY_NON_SPECIAL_VALUE_MUST_BE_EXACT_TYPE_AND_VALUE_EQUAL_AFTER_THE_DEFINED_PROJECTION_ARRAY_ORDER_IS_PRESERVED
+      qualification_lock_profile_authorization_rule: MAIN_EFFECTIVE_ENTITLEMENTS_MUST_EQUAL_THE_LOCKED_EXPECTED_MAIN_DIGEST_AND_PASS_EVERY_EXACT_APPLICATION_TEAM_DEBUG_KEYCHAIN_ASSOCIATED_DOMAIN_RULE_NESTED_CODE_ROWS_MUST_EQUAL_THEIR_LOCKED_EXPECTED_DIGEST_AND_EMPTY_ENTITLEMENT_RULE
+      qualification_lock_mobileprovision_cms_rule: VERIFY_EXACT_CMS_STRUCTURE_SIGNATURE_SIGNED_ATTRIBUTES_SIGNER_INFO_SIGNER_CERTIFICATE_AND_ORDERED_CHAIN_TO_ONE_LOCKED_APPLE_TRUST_ANCHOR_WITHOUT_RUNNER_LOCAL_OR_CUSTOM_ROOT_AND_REQUIRE_THE_PARSED_PLIST_BYTES_TO_BE_THE_EXACT_SIGNED_ENCAPSULATED_CONTENT
+      qualification_lock_mobileprovision_cms_chain_order_and_cardinality: TWO_TO_TEN_UNIQUE_SIGNER_FIRST_THROUGH_ONE_EXACT_LOCKED_APPLE_TRUST_ANCHOR_INCLUSIVE_FIRST_EQUALS_PROVISIONING_PROFILE_CMS_SIGNER_DER_SHA256
+      qualification_lock_mobileprovision_cms_chain_validation: EXACTLY_ONE_ORDERED_PATH_IS_ACCEPTED_EVERY_ROW_DIGEST_MATCHES_THE_EXACT_CMS_CERTIFICATE_DER_FIRST_IS_THE_SIGNER_NON_CA_WITH_DIGITAL_SIGNATURE_KEY_USAGE_EVERY_NON_ANCHOR_PARENT_HAS_CA_TRUE_KEY_CERT_SIGN_AND_VALID_PATH_LENGTH_CHILD_ISSUER_MATCHES_PARENT_SUBJECT_AND_CHILD_SIGNATURE_VERIFIES_WITH_PARENT_SPKI_LAST_IS_THE_EXACT_REVIEWED_SELF_SIGNED_ANCHOR_ALL_CERTIFICATES_ARE_UNIQUE_AND_EVERY_CERTIFICATE_INTERVAL_COVERS_INPUT_QUALIFIED_AT_THROUGH_RELEASE_CONTEXT_EXPIRES_AT
+      qualification_lock_validity_rule: LEAF_NOT_BEFORE_AND_PROVISIONING_PROFILE_CREATED_AT_MUST_BE_LESS_THAN_OR_EQUAL_INPUT_QUALIFIED_AT_AND_RELEASE_CONTEXT_EXPIRES_AT_MUST_BE_LESS_THAN_OR_EQUAL_LEAF_NOT_AFTER_PROVISIONING_PROFILE_EXPIRES_AT_AND_EVERY_CODE_SIGNING_OR_CMS_PATH_CERTIFICATE_NOT_AFTER_SO_THE_COMPLETE_POST_PROVISIONING_ACCEPTED_RUN_INTERVAL_IS_COVERED
+      qualification_lock_unknown_duplicate_null_float_empty_placeholder_wrong_order_or_formula_mismatch: REJECT
+      qualification_lock_private_key_pkcs12_password_profile_bytes_or_raw_device_ids: PROHIBITED
+      qualification_lock_stable_pre_sign_inputs_only: APK_IPA_ARCHIVE_SIGNATURE_SIGNING_TIME_SOURCE_COMMIT_PROVENANCE_ASSESSMENT_RESULT_INSTALL_TEST_CLEANUP_OR_OTHER_OUTPUT_DIGEST_IS_PROHIBITED
+      post_sign_qualification_result:
+        producer_task: BGOW-001.45
+        schema_path: packages/contracts/generated/evidence/ios-qualification-result-v1.schema.json
+        payload_type: application/vnd.bg-open-wallet.ios-qualification-result.v1+jcs
+        payload_serialization: RFC8785_JCS_UTF8_NO_BOM
+        payload_maximum_bytes: 4194304
+        payload_exact_fields:
+          - schema_version
+          - profile_id
+          - execution_overlay
+          - run_id
+          - release_run_context_lock_sha256
+          - input_lock_sha256
+          - source_commit
+          - unsigned_archive_sha256
+          - exported_ipa_sha256
+          - qualified_device_id_sha256
+          - trusted_time_proof_jws_sha256
+          - qualified_at
+          - code_objects
+          - static_assessment_result_sha256
+          - install_test_evidence_sha256
+          - cleanup_evidence_sha256
+          - outcome
+        schema_version: 1
+        profile_id: onboarding-synthetic-v1
+        execution_overlay: SYNTHETIC_E2E_V1
+        source_commit_encoding: LOWERCASE_HEX_40_EXACT_FINAL_C
+        digest_encoding: BARE_LOWERCASE_HEX_EXACTLY_64
+        qualified_device_binding: QUALIFIED_DEVICE_ID_SHA256_MUST_EQUAL_THE_INPUT_LOCK_VALUE_AND_THE_INSTALL_TEST_EVIDENCE_DEVICE_HASH
+        input_binding: SHA256_EXACT_ACCEPTED_BGOW_001_49_OWNER_LOCK_FILE_OCTETS_AND_MATCHING_RUN_CONTEXT
+        trusted_time_proof: EXACT_VERIFIED_CONTROL_TRUSTED_TIME_REFRESH_PROOF_COMPACT_JWS_CONTENT_ADDRESSED_BY_ITS_ASCII_SHA256
+        qualified_at_rule: EXACT_VERIFIED_PROOF_SERVER_TIME_INSIDE_INCLUSIVE_RUN_START_EXCLUSIVE_EXPIRES_AT_AND_RESULT_DSSE_SIGNED_BEFORE_PROOF_EXPIRY
+        code_object_row_exact_fields:
+          - relative_path
+          - code_directory_sha256
+          - code_signature_superblob_sha256
+          - leaf_certificate_der_sha256
+          - effective_entitlements_sha256
+        code_object_order: RELATIVE_PATH_UTF8_NFC_CODEPOINT_LEXICOGRAPHIC_ASCENDING_UNIQUE
+        code_object_completeness: EXACT_SAFE_ARCHIVE_WALK_SET_EQUALS_INPUT_LOCK_EXPECTED_CODE_OBJECT_SET_AND_EVERY_MACH_O_BUNDLE_NESTED_FRAMEWORK_EXTENSION_AND_HELPER_IS_LISTED_ONCE
+        code_object_binding: EVERY_ROW_PATH_ENTITLEMENT_AND_LEAF_MATCHES_THE_INPUT_LOCK_AND_EACH_CODE_DIRECTORY_AND_SUPERBLOB_DIGEST_MATCHES_THE_EXACT_EXPORTED_IPA_BYTES
+        static_assessment_binding: EXACT_PASS_RESULT_FOR_EXPORTED_IPA_INPUT_LOCK_AND_SHARED_MOBSF_POLICY
+        evidence_binding: INSTALL_TEST_AND_CLEANUP_EVIDENCE_MATCH_THE_EXACT_IPA_RUN_DEVICE_SCOPE_AND_EPHEMERAL_KEYCHAIN_JOB
+        outcome: PASS
+        envelope: DSSE_V1_SIGNED_BY_CURRENT_EVIDENCE_DSSE_SIGNER_THROUGH_TYPED_OPS_KEYS
+        envelope_digest_formula: SHA256_EXACT_STORED_DSSE_ENVELOPE_OCTETS_LOWERCASE_HEX
+        artifact_native_evidence_binding: EXACT_QUALIFICATION_RESULT_DSSE_DIGEST_REQUIRED
+        retrieval_and_retention: CONTENT_ADDRESSED_INDEFINITE_RELEASE_HISTORY
       boundary: QUALIFIED_MACOS_RUNNER_KEYCHAIN_DEVELOPMENT_OR_AD_HOC
       lifetime: APPLE_ISSUED_PROFILE_BOUNDED
       certificate_binding: EXACT_DER_SHA256_CHAIN_CODE_SIGNING_EKU_TEAM_ID_BUNDLE_ID_PROVISIONING_PROFILE_AND_ENTITLEMENTS
@@ -6557,6 +8653,7 @@ key_management:
       - profile_id
       - execution_overlay
       - run_id
+      - release_run_context_lock_sha256
       - tool_id
       - source_commit
       - image_digest
@@ -6564,32 +8661,233 @@ key_management:
       - rebuild_recipe_digest
       - source_diff_digest
       - review_evidence_digest
+      - vulnerability_feed_bundle_digest
+      - vulnerability_feed_snapshot_at
       - activated_at
     predicate_schema_version: bg-open-wallet.supply-chain-tool-trust/v1
     predicate_profile_id: onboarding-synthetic-v1
     predicate_execution_overlay: SYNTHETIC_E2E_V1
     predicate_run_id_encoding: BASE64URL_NO_PADDING_EXACTLY_16_OS_CSPRNG_OCTETS
+    predicate_release_run_context_lock_sha256: SHA256_EXACT_ACCEPTED_RELEASE_RUN_CONTEXT_LOCK_FILE_OCTETS_LOWERCASE_HEX
     predicate_tool_id: TRIVY
     predicate_and_lock_digest_encoding: SHA256_COLON_LOWERCASE_HEX_64
     predicate_image_digest_rule: MUST_EQUAL_SHA256_COLON_PLUS_SINGLE_SUBJECT_DIGEST_VALUE
     source_commit_encoding: LOWERCASE_HEX_40
     activated_at_encoding: RFC3339_UTC_SECONDS_Z
-    preactivation_digest_formula: SHA256_COLON_LOWERCASE_HEX_OF_RFC8785_JCS_EXACT_PREACTIVATION_OBJECT
+    preactivation_digest_formula: SHA256_COLON_LOWERCASE_HEX_OF_RFC8785_JCS_EXACT_PREACTIVATION_OBJECT_DEFINED_BELOW
     signature_bundle_digest_formula: SHA256_COLON_LOWERCASE_HEX_OF_EXACT_STORED_COSIGN_BUNDLE_BYTES
-    final_lock_activation_exact_fields:
-      - status
+    vulnerability_feed_bundle:
+      media_type: application/vnd.bg-open-wallet.vulnerability-feed-bundle.v1+jcs
+      serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+      maximum_bytes: 33554432
+      exact_fields:
+        - schema_version
+        - generated_at
+        - generated_at_time_proof_jws_sha256
+        - feeds
+      schema_version: 1
+      generated_at_rule: EXACT_VERIFIED_TRUSTED_TIME_AFTER_OR_EQUAL_EVERY_FETCHED_AT_AND_AT_MOST_FIVE_MINUTES_AFTER_THE_MAXIMUM_FETCHED_AT
+      generated_at_time_proof_jws_sha256_rule: SHA256_EXACT_TRUSTED_TIME_PROOF_JWS_WHOSE_SERVER_TIME_EQUALS_GENERATED_AT_LOWERCASE_HEX
+      feed_row_exact_fields:
+        - feed_id
+        - source_uri
+        - fetched_at
+        - fetched_at_time_proof_jws_sha256
+        - object_sha256
+      feed_ids_ordered_exact:
+        - OSV
+        - TRIVY_DB
+        - TRIVY_JAVA_DB
+      feed_order: FEED_ID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_EXACT_ALLOWLIST
+      timestamp_encoding: RFC3339_UTC_SECONDS_Z
+      source_uri_encoding: EXACT_TRUSTED_SOURCE_CONTRACT_VALUE_UTF8_NFC_NO_USERINFO_QUERY_OR_FRAGMENT
+      fetched_at_time_proof_jws_sha256_rule: SHA256_EXACT_TRUSTED_TIME_PROOF_JWS_WHOSE_SERVER_TIME_EQUALS_FETCHED_AT_LOWERCASE_HEX
+      object_digest_formula: SHA256_EXACT_IMMUTABLE_OFFLINE_FEED_OBJECT_OCTETS_LOWERCASE_HEX
+      bundle_digest_formula: SHA256_COLON_LOWERCASE_HEX_OF_EXACT_BUNDLE_JCS_OCTETS
+      trusted_source_contracts:
+        OSV:
+          source_uri: https://storage.googleapis.com/osv-vulnerabilities/all.zip
+          acquisition: EXACT_HTTPS_GET_TLS_VALIDATION_NO_REDIRECT_RANGE_OR_CONTENT_TRANSFORMATION
+          admitted_object: EXACT_RESPONSE_BODY_ZIP_AT_MOST_4_GIB_WITH_NO_ENCRYPTED_SYMLINK_DEVICE_ABSOLUTE_DOT_DOT_DUPLICATE_OR_NON_UTF8_ENTRY_NO_MORE_THAN_2000000_ENTRIES_NO_ENTRY_OVER_64_MIB_NO_TOTAL_UNCOMPRESSED_BYTES_OVER_16_GIB_AND_EVERY_REGULAR_ENTRY_IS_ONE_JSON_DOCUMENT_VALIDATED_AGAINST_THE_EXACT_PINNED_OSV_SCHEMA
+          validation_schema:
+            source_repository: https://github.com/ossf/osv-schema
+            source_tag: v1.8.0
+            source_commit: b4f3e11785fd0e13636bcff3884766866d6dc8c6
+            source_path: validation/schema.json
+            source_uri: https://raw.githubusercontent.com/ossf/osv-schema/b4f3e11785fd0e13636bcff3884766866d6dc8c6/validation/schema.json
+            schema_dialect: https://json-schema.org/draft/2020-12/schema
+            exact_bytes: 16751
+            sha256: c57d4dbbed4351e44b70c9dc959d4234e3806a7100bdec24fabeb0aaf74a8531
+            acquisition: EXACT_HTTPS_GET_TLS_VALIDATION_NO_REDIRECT_RANGE_OR_CONTENT_TRANSFORMATION_THEN_VERIFY_SIZE_AND_SHA256_BEFORE_PARSE
+            references: LOCAL_FRAGMENT_ONLY_NO_RUNTIME_OR_REMOTE_SCHEMA_FETCH
+            json_entry_parse: UTF8_RFC8259_ONE_DOCUMENT_NO_BOM_TRAILING_OCTETS_DUPLICATE_MEMBER_NAN_OR_INFINITY_MAXIMUM_DEPTH_128
+            validation: EVERY_REGULAR_ZIP_ENTRY_MUST_END_DOT_JSON_AND_VALIDATE_IN_FULL_AGAINST_THE_EXACT_SCHEMA_BYTES_UNKNOWN_OR_INVALID_ENTRY_REJECTS_THE_WHOLE_FEED
+            publication_and_retention: EXACT_SCHEMA_BYTES_ARE_A_CONTENT_ADDRESSED_RELEASE_CLOSURE_OBJECT_RETAINED_INDEFINITELY
+        TRIVY_DB:
+          source_uri: oci://ghcr.io/aquasecurity/trivy-db:2
+          acquisition: RESOLVE_ONCE_THROUGH_OCI_DISTRIBUTION_TLS_TO_EXACT_SAME_REPOSITORY_SHA256_MANIFEST_DIGEST_NO_MIRROR_FALLBACK_THEN_FETCH_BY_DIGEST
+          admitted_object: EXACT_OCI_IMAGE_MANIFEST_CONTRACT_DEFINED_BELOW_WITH_ONE_TRIVY_DB_LAYER_AND_SAFE_ARCHIVE_CONTAINING_ONLY_METADATA_JSON_AND_TRIVY_DB
+          required_layer_media_type: application/vnd.aquasec.trivy.db.layer.v1.tar+gzip
+          required_layer_title: db.tar.gz
+          required_database_filename: trivy.db
+        TRIVY_JAVA_DB:
+          source_uri: oci://ghcr.io/aquasecurity/trivy-java-db:1
+          acquisition: RESOLVE_ONCE_THROUGH_OCI_DISTRIBUTION_TLS_TO_EXACT_SAME_REPOSITORY_SHA256_MANIFEST_DIGEST_NO_MIRROR_FALLBACK_THEN_FETCH_BY_DIGEST
+          admitted_object: EXACT_OCI_IMAGE_MANIFEST_CONTRACT_DEFINED_BELOW_WITH_ONE_TRIVY_JAVA_DB_LAYER_AND_SAFE_ARCHIVE_CONTAINING_ONLY_METADATA_JSON_AND_TRIVY_JAVA_DB
+          required_layer_media_type: application/vnd.aquasec.trivy.javadb.layer.v1.tar+gzip
+          required_layer_title: javadb.tar.gz
+          required_database_filename: trivy-java.db
+      oci_manifest_contract:
+        applicable_feed_ids:
+          - TRIVY_DB
+          - TRIVY_JAVA_DB
+        response_media_type: application/vnd.oci.image.manifest.v1+json
+        top_level_exact_fields:
+          - schemaVersion
+          - mediaType
+          - artifactType
+          - config
+          - layers
+          - annotations
+        schema_version: 2
+        media_type: application/vnd.oci.image.manifest.v1+json
+        artifact_type: application/vnd.aquasec.trivy.config.v1+json
+        config_descriptor_exact_fields:
+          - mediaType
+          - digest
+          - size
+          - data
+        config_media_type: application/vnd.oci.empty.v1+json
+        config_digest: sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
+        config_size: 2
+        config_data_base64: e30=
+        config_exact_bytes_utf8: '{}'
+        layer_cardinality: EXACTLY_ONE
+        layer_descriptor_exact_fields:
+          - mediaType
+          - digest
+          - size
+          - annotations
+        layer_media_type_and_title: EXACT_FEED_SPECIFIC_REQUIRED_LAYER_MEDIA_TYPE_AND_REQUIRED_LAYER_TITLE
+        layer_digest_encoding: SHA256_COLON_LOWERCASE_HEX_64
+        layer_size_range_bytes: 1_TO_2147483648
+        layer_annotation_exact_fields:
+          - org.opencontainers.image.title
+        manifest_annotation_exact_fields:
+          - org.opencontainers.image.created
+        manifest_created_encoding: RFC3339_UTC_SECONDS_Z_NOT_AFTER_THE_FEED_ROW_FETCHED_AT
+        manifest_digest_binding: OCI_DOCKER_CONTENT_DIGEST_HEADER_AND_SHA256_EXACT_TOP_LEVEL_RESPONSE_OCTETS_MUST_EQUAL_EACH_OTHER_AND_THE_FEED_ROW_OBJECT_SHA256_AFTER_REMOVING_LITERAL_SHA256_COLON
+        descriptor_binding: FETCH_CONFIG_AND_LAYER_ONLY_FROM_THE_EXACT_SAME_REPOSITORY_BY_DESCRIPTOR_DIGEST_VERIFY_EXACT_SIZE_AND_DIGEST_BEFORE_ANY_DECODE_PARSE_OR_EXTRACT
+        prohibited: OCI_INDEX_NESTED_MANIFEST_SUBJECT_URLS_PLATFORM_FOREIGN_NONDISTRIBUTABLE_UNKNOWN_MEDIA_TYPE_EXTRA_ANNOTATION_OR_DESCRIPTOR_FIELD_DUPLICATE_JSON_MEMBER_FLOAT_NULL_OR_RUNTIME_NETWORK
+      oci_layer_archive_contract:
+        compression: EXACTLY_ONE_GZIP_MEMBER_WITH_VALID_HEADER_TRAILER_AND_NO_TRAILING_OCTETS
+        tar_format: POSIX_USTAR_OR_PAX_WITHOUT_GLOBAL_OR_EXTENDED_ATTRIBUTES_THAT_CHANGE_PATH_TYPE_SIZE_LINK_OR_DEVICE_SEMANTICS
+        regular_file_names:
+          - metadata.json
+          - EXACT_FEED_SPECIFIC_REQUIRED_DATABASE_FILENAME
+        exact_regular_file_count: 2
+        entry_order: ARCHIVE_ORDER_IRRELEVANT_BUT_NORMALIZED_NAME_SET_MUST_EQUAL_THE_EXACT_TWO_FILE_SET
+        allowed_type: REGULAR_FILE_ONLY
+        prohibited: DIRECTORY_SYMLINK_HARDLINK_DEVICE_FIFO_SOCKET_SPARSE_ABSOLUTE_DOT_DOT_BACKSLASH_NUL_CONTROL_DUPLICATE_CASE_COLLISION_SETUID_SETGID_OR_EXECUTABLE_MODE
+        maximum_entry_bytes: 17179869184
+        maximum_total_uncompressed_bytes: 17179869184
+        maximum_compression_ratio: 64
+        metadata_json_parse: UTF8_RFC8259_ONE_DOCUMENT_NO_BOM_TRAILING_OCTETS_DUPLICATE_MEMBER_NAN_OR_INFINITY_MAXIMUM_DEPTH_64
+        extraction: STREAM_VERIFY_INTO_NEW_PRIVATE_TMPFS_OR_EMPTY_PRIVATE_VOLUME_WITH_NO_PATH_FOLLOWING_THEN_OPEN_ONLY_THE_TWO_VERIFIED_REGULAR_FILES_BY_DIRECTORY_FILE_DESCRIPTOR
+      oci_resolved_manifest_digest_evidence: FEED_ROW_OBJECT_SHA256_BINDS_THE_EXACT_TOP_LEVEL_MANIFEST_BYTES_WHILE_CONFIG_AND_LAYER_ARE_SEPARATE_DESCRIPTOR_DIGEST_ADDRESSED_TRANSITIVE_CLOSURE_OBJECTS
+      acquisition_window: MAXIMUM_FETCHED_AT_MINUS_MINIMUM_FETCHED_AT_MUST_BE_LESS_THAN_OR_EQUAL_FIFTEEN_MINUTES
+      publication_and_retention: BUNDLE_EVERY_FEED_OBJECT_THE_PINNED_OSV_SCHEMA_AND_EVERY_OCI_CONFIG_AND_LAYER_DESCRIPTOR_OBJECT_ARE_CONTENT_ADDRESSED_RELEASE_CLOSURE_MEMBERS_RETAINED_INDEFINITELY
+      proof_retention: GENERATED_AND_FETCHED_TRUSTED_TIME_PROOF_JWS_BYTES_ARE_DIGEST_REFERENCED_CONTENT_ADDRESSED_CLOSURE_MEMBERS_RETAINED_INDEFINITELY
+      candidate_freshness: FOR_EVERY_FEED_ROW_EXACT_BGOW_001_45_CANDIDATE_CUT_TRUSTED_TIME_AND_RELEASE_MANIFEST_ISSUED_AT_MUST_BOTH_BE_GREATER_THAN_OR_EQUAL_FETCHED_AT_AND_STRICTLY_BEFORE_FETCHED_AT_PLUS_24_HOURS
+      stale_missing_duplicate_UNKNOWN_UNTRUSTED_SOURCE_UNSAFE_FORMAT_WRONG_SCHEMA_WRONG_OCI_MEDIA_OR_DESCRIPTOR_WRONG_DIGEST_BAD_TIME_PROOF_EXCESSIVE_ACQUISITION_WINDOW_NETWORK_AT_SCAN_OR_POST_FREEZE_REPLACEMENT: REJECT_AND_REOPEN_BGOW_001_44_AND_ANY_STARTED_BGOW_001_45
+    transition_stable_lock_exact_fields:
+      - schema_version
       - profile_id
       - execution_overlay
-      - run_id
+      - owner_task
+      - baseline_versions_lock_sha256
+      - tool_id
+      - source_commit
       - image_digest
       - preactivation_digest
+      - rebuild_recipe_digest
+      - source_diff_digest
+      - review_evidence_digest
+      - vulnerability_feed_bundle_digest
+      - vulnerability_feed_snapshot_at
+    preactivation_object:
+      media_type: application/vnd.bg-open-wallet.trivy-preactivation.v1+jcs
+      serialization: RFC8785_JCS_UTF8_NO_BOM_NO_TRAILING_OCTETS
+      maximum_bytes: 1048576
+      exact_fields:
+        - schema_version
+        - profile_id
+        - execution_overlay
+        - owner_task
+        - baseline_versions_lock_sha256
+        - tool_id
+        - source_commit
+        - image_digest
+        - rebuild_recipe_digest
+        - source_diff_digest
+        - review_evidence_digest
+        - vulnerability_feed_bundle_digest
+        - vulnerability_feed_snapshot_at
+      derivation: COPY_THE_EXACT_SAME_NAMED_VALUES_FROM_THE_FINAL_PENDING_LOCK_AND_EXCLUDE_STATUS_PREACTIVATION_DIGEST_AND_EVERY_ACCEPTED_ONLY_FIELD
+      schema_version: 1
+      self_reference_or_field_value_mismatch: REJECT
+    pending_lock_exact_fields:
+      - schema_version
+      - profile_id
+      - execution_overlay
+      - owner_task
+      - status
+      - baseline_versions_lock_sha256
+      - tool_id
+      - source_commit
+      - image_digest
+      - preactivation_digest
+      - rebuild_recipe_digest
+      - source_diff_digest
+      - review_evidence_digest
+      - vulnerability_feed_bundle_digest
+      - vulnerability_feed_snapshot_at
+    accepted_lock_exact_fields:
+      - schema_version
+      - profile_id
+      - execution_overlay
+      - owner_task
+      - status
+      - baseline_versions_lock_sha256
+      - tool_id
+      - source_commit
+      - image_digest
+      - preactivation_digest
+      - rebuild_recipe_digest
+      - source_diff_digest
+      - review_evidence_digest
+      - vulnerability_feed_bundle_digest
+      - vulnerability_feed_snapshot_at
+      - run_id
+      - release_run_context_lock_sha256
       - signature_bundle_digest
       - key_version_id
       - activated_at
-    final_lock_status: ACTIVE_PROJECT_SIGNATURE
-    final_lock_binding: UNCHANGED_PREACTIVATION_OBJECT_AND_EXACT_VERIFIED_ATTESTATION_BUNDLE_WITH_MATCHING_PROFILE_EXECUTION_OVERLAY_RUN_IMAGE_DIGEST_EQUAL_TO_PREDICATE_AND_SHA256_COLON_SUBJECT_PLUS_MATCHING_PREACTIVATION_KEY_VERSION_ACTIVATED_AT_AND_EXACT_BUNDLE_DIGEST
+    lock_schema: ONE_OF_EXACT_PENDING_LOCK_FIELDS_WHEN_STATUS_PENDING_PROJECT_SIGNATURE_OR_EXACT_ACCEPTED_LOCK_FIELDS_WHEN_STATUS_ACCEPTED_RELEASE_TRUST_INPUT_ADDITIONAL_PROPERTIES_FALSE
+    lock_schema_version: 1
+    lock_profile_id: onboarding-synthetic-v1
+    lock_execution_overlay: SYNTHETIC_E2E_V1
+    lock_owner_task: BGOW-001.04
+    lock_baseline_digest_formula: SHA256_EXACT_BASELINE_VERSIONS_LOCK_FILE_OCTETS_LOWERCASE_HEX
+    lock_tool_id: TRIVY
+    lock_stable_digest_fields: IMAGE_PREACTIVATION_REBUILD_RECIPE_SOURCE_DIFF_REVIEW_EVIDENCE_AND_VULNERABILITY_FEED_BUNDLE_USE_SHA256_COLON_LOWERCASE_HEX_64
+    lock_vulnerability_feed_snapshot_at: EXACT_BUNDLE_GENERATED_AT
+    final_lock_status: ACCEPTED_RELEASE_TRUST_INPUT
+    pending_lock_status: PENDING_PROJECT_SIGNATURE
+    pending_to_accepted_transition: BGOW_001_44_MAY_REFRESH_THE_FEED_REBUILD_AND_INDEPENDENTLY_REVIEW_A_FINAL_PENDING_CANDIDATE_THEN_CHANGES_ONLY_STATUS_AND_ADDS_RUN_RELEASE_CONTEXT_SIGNATURE_BUNDLE_KEY_VERSION_AND_ACTIVATED_AT_EVERY_TRANSITION_STABLE_FIELD_VALUE_AND_THE_DIGEST_ADDRESSED_PREACTIVATION_BYTES_REMAIN_BYTE_IDENTICAL
+    final_lock_binding: UNCHANGED_FINAL_PENDING_TRANSITION_STABLE_FIELDS_AND_EXACT_RECOMPUTED_PREACTIVATION_OBJECT_PLUS_EXACT_VERIFIED_ATTESTATION_BUNDLE_WITH_MATCHING_PROFILE_EXECUTION_OVERLAY_RUN_RELEASE_CONTEXT_IMAGE_PREACTIVATION_REBUILD_RECIPE_SOURCE_DIFF_REVIEW_EVIDENCE_VULNERABILITY_FEED_BUNDLE_AND_SNAPSHOT_TIME_DIGESTS_KEY_VERSION_ACTIVATED_AT_EXACT_BUNDLE_DIGEST_AND_SHA256_COLON_SUBJECT
     signature_approval: TWO_DISTINCT_ROLES_THROUGH_TYPED_OPS_KEYS
-    fixture_state: PENDING_PROJECT_SIGNATURE
+    fixture_state: PENDING_PROJECT_SIGNATURE_ONLY
     fixture_key_signature_digest_or_allowlist_activation: PROHIBITED
     foundation_diagnostic_release_use: PROHIBITED
     product_release_artifact_set_membership: PROHIBITED

@@ -4,7 +4,7 @@ title: Implement immutable typed synthetic evidence runtime
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:07'
-updated_date: '2026-07-23 14:01'
+updated_date: '2026-07-23 22:40'
 labels:
   - feature
   - implementation
@@ -38,10 +38,10 @@ ordinal: 8500
 Work package: WP-90
 Blocking decisions: none
 
-Outcome: deliver OPS-EVIDENCE as a digest-only typed evidence producer, immutable superseding batch store and validator without creating the later canonical INDEX artefacts.
+Outcome: deliver OPS-EVIDENCE as a typed public digest-evidence producer, exactly two narrow encrypted protected-object classes, immutable superseding batch store and pre-RC validator for both run evidence and external final-review verdicts, without creating the later canonical INDEX artefacts.
 requirement_ids: DAT-001; DAT-003; GOV-004; SRV-012; SRV-028; SRV-030; SRV-032; SRV-033
 control_ids: DAT-001-C07; DAT-003-C01–C05; SRV-012-C01–C04; SRV-028-C01–C03; SRV-030-C03–C05; SRV-032-C01–C04; SRV-033-C01–C05
-acceptance_ids: ACC-013; ACC-019; ACC-026; ACC-032; ACC-033; ACC-035; ACC-038; ACC-040–ACC-043; ACC-050; ACC-057–ACC-058; ACC-061–ACC-065; ACC-068–ACC-070
+acceptance_ids: ACC-013–ACC-014; ACC-019; ACC-026; ACC-032–ACC-033; ACC-035; ACC-038; ACC-040–ACC-043; ACC-050; ACC-057–ACC-058; ACC-061–ACC-065; ACC-068–ACC-070
 contract_ids: CTR-038; CTR-041–CTR-042
 component_ids: OPS-EVIDENCE
 journey_ids: J-20; J-22; J-26–J-27
@@ -50,10 +50,13 @@ risk_ids: R-11; R-18; R-21–R-28
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Evidence accepts only SHA-256 digests plus typed outcomes and rejects raw credentials, presentations, documents, tokens, identity indexes and secret material
-- [ ] #2 Immutable signed batches support explicit supersession, lineage verification and 180-day synthetic retention with deletion/hold reconciliation and no backup
-- [ ] #3 Producer and validator tooling detects missing, duplicate, stale, mutated, wrong-profile/run and unaccepted lineage without fabricating success
-- [ ] #4 The runtime can later produce inputs for index, detached DSSE, release binding and final-review request, but this task writes none of the controlled derived canonical artefacts
+
+- [ ] #1 Public evidence accepts only schema-allowed SHA-256 digests, typed outcomes and non-identity metadata and rejects raw credentials, presentations, documents, tokens, identity indexes and secrets. A separate protected namespace accepts exactly two classes: the physical iOS IPA and the Apple trust-review workforce identity mapping; every other raw or identity-bearing class rejects.
+- [ ] #2 Each protected object uses a fresh AES-256-GCM DEK wrapped through typed OPS-KEYS custody, exact run/digest/purpose-bound runner or reviewer SPIFFE mTLS, constant public not-found behavior and private,no-store responses. Plaintext/private values never enter logs, public object paths, archive, cache, temp, backup, export or hold, and restart/restore cannot recreate them.
+- [ ] #3 Physical IPA deletion plus crypto-erasure occurs at the exact later of teardown+31d and last manifest expiry; the reviewer mapping expires and crypto-erases at 180 days. Immutable receipts prove object/ciphertext/wrapped-DEK deletion without retaining the protected value, and early/late/partial deletion, stale capability, cross-purpose access and recovery all fail closed.
+- [ ] #4 Generic evidence batches retain exact signature, supersession, lineage and retention rules. Separately, pre-RC tooling validates the G1 final-reviewer-trust-set and FINAL_REVIEW_VERDICT_DSSE_V1 schemas: exactly three scope-specific pairwise-distinct caller-pinned out-of-run Ed25519 identities/keys, exactly one signature per envelope, exact request/candidate/scope binding and no runtime, run, OPS-KEYS or evidence-dsse-signer use.
+- [ ] #5 Producer and validator tooling detects missing, extra, duplicate, stale, superseded, mutated, wrong-profile/run/candidate/scope/key/interval/pin and unaccepted lineage without fabricating success. It can later supply inputs for INDEX, release binding and FINAL handoff but writes none of the controlled derived canonical artefacts.
+- [ ] #6 Implement the final-review-keyholder-challenge-proof-v1 offline verifier used by .50: verify the duplicate-free exact JCS signed projection with distinct reserved_run_start, reserved_expires_at and five-minute proof expires_at; require the reserved horizon to equal the later bootstrap/context, caller-pinned trust-set/run/scope/reviewer/key binding, matching-row direct Ed25519 signature, 32-byte one-use nonce, proof interval wholly inside row validity, exactly three ordered PASS proofs and verification, bootstrap signing, immutable trigger installation, atomic nonce consumption, activation and context-lock write strictly before every proof expires_at. Reject replay, changed horizon, stale/superseded proof, shared/cross-scope/runtime/run/OPS-KEYS key, wrong pin/identity/interval/order/outcome and private-key import.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -66,5 +69,5 @@ risk_ids: R-11; R-18; R-21–R-28
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Implement typed evidence schemas, Kotlin producer/validator services, immutable superseding batches, retention/deletion/hold reconciliation and strict digest-only admission. Exercise leakage, mutation, stale-lineage, replay and no-backup/no-egress negatives in Docker; leave INDEX and FINAL files absent.
+Implement typed public-evidence schemas and Kotlin producer/validator services, immutable superseding batches and retention reconciliation. Add the isolated two-class protected store with per-object authenticated encryption, typed wrapping, purpose-bound mTLS, constant no-oracle public behavior, exact deletion/crypto-erasure receipts and restart/restore/leakage negatives. Implement offline final-review trust-set, exact one-use keyholder-challenge proof and FINAL_REVIEW_VERDICT_DSSE_V1 verification over caller-pinned external Ed25519 keys, exact run/candidate/request/scope lineage, validity and supersession; treat reserved_run_start and reserved_expires_at as signed horizon fields distinct from proof expires_at, require equality to bootstrap/context and require the complete activation transaction before all proof expiries. Explicitly reject every run/runtime signer. Exercise mutation, changed-horizon, stale-lineage, replay, cross-class, cache/temp/backup/export/hold and key-reuse negatives in Docker; leave INDEX and FINAL files absent.
 <!-- SECTION:PLAN:END -->

@@ -132,6 +132,55 @@ shutdown изтрива identity/application state и спира issuance вед
 пренаписва signed horizons; по-късена дата изисква new run и issuance след planned
 teardown е забранено.
 
+Release qualification не използва произволен task-local run. След всички
+business/control-plane integration задачи `BGOW-001.50` създава един нов
+verified bootstrap, стартира exact release run и commit-ва само bounded
+`infra/platform/local/locks/synthetic-release-run-context-v1.lock.json`.
+Lock-ът bind-ва exact `run_id`, bootstrap и initial-projection digests,
+bootstrap SPKI, transport root, accepted key-provider/transport lock digests и
+signed `run_start`/`expires_at`, caller-pinned reviewer trust set, external
+handoff-readiness receipt, canonical `.36` teardown-controller closure manifest
+и immutable trigger-installation receipt. `BGOW-001.48`, `BGOW-001.49` и final Trivy
+activation консумират същия context read-only и записват exact context-lock
+digest. Immutable са run identity/bootstrap/horizon, key/transport primitives и
+вече accepted owner-lock bytes; `.44` може контролирано да deploy/restart-ва
+exact candidate workloads в този context и да извърши единствено декларирания
+Trivy `PENDING→ACCEPTED` transition преди index freeze. Нейните teardown suites
+работят само в disposable cloned Compose projects и никога не teardown-ват
+accepted release run-а. Той остава live през `.45` manifest/transparency/
+witness/archive и `.46` evidence-index/release-binding signing. Като first
+pre-activation step `.50` резервира fresh `run_id`/horizon, материализира
+caller-pinned three-row reviewer trust set и приема точно три five-minute
+one-use Ed25519 challenge proof-а, чиито signed projections съдържат отделни
+`reserved_run_start`/`reserved_expires_at` и proof `expires_at`; едва тогава
+bootstrap-sign-ва същия run. External handoff readiness, trigger installation,
+nonce consumption, activation и lock write приключват преди всеки proof да
+изтече. Trigger-ът има empty one-way inventory slot и тесен exact-project
+fail-safe destroy primitive. `.44` CAS-seal-ва exact final inventory плюс
+matching controller digest преди candidate freeze; втори seal или mutation
+reject-ва, а unsealed slot пак teardown-ва run-а навреме, но без accepted purge
+evidence. Никоя задача не може да го отложи,
+backdate-не или extend-не. `.47` е единственият terminal acceptance owner:
+след cutover fresh isolated verifier използва само frozen public DNS/TLS static
+edge-а без run private key, workload mTLS, dynamic upstream или control-plane
+access за exact static GET/HEAD и fixed `GONE` probes. Precommitted automatic
+teardown controller-ът използва само one-shot inventory-bounded
+delete/inspect/restart/restore adapters, изнася complete ≤24h
+purge/non-resurrection receipts към отделен caller-controlled external handoff
+store и унищожава internal access-а си; `.47` проверява self-contained bytes
+offline. `.47` записва своите static/GONE/archive roots чрез отделна
+three-type create-if-absent capability, reverify-ва ги чрез public GET и
+унищожава capability-то. Друг
+fully offline lane проверява външния D0 archive само от caller anchor и archive
+bytes. Четирите finite-inventory-bound content-addressed JCS objects се пазят
+извън run-а минимум 180 дни и canonical observation bind-ва exact digest-ите
+им във final-review request-а. Трите външни
+specialist verdicts подписват request-а със собствени reviewer identities; няма
+post-teardown runtime signing или trusted-time refresh. Ако `.45/.46` не
+завършат преди horizon-а, run-ът teardown-ва по график, не може да бъде приет и
+се повтарят засегнатите `.50/.48/.49/.44/.45/.46/.47`, Trivy lock, index,
+build и evidence; стар lock, output или `Done` state не се reuse-ва.
+
 Active Compose runtime-ът използва exact
 `synthetic-run-transport-v1`. Digest-locked CoreDNS 1.14.6 обслужва
 само machine-profile 24-name `bg-open-wallet.test` split zone към един
@@ -167,17 +216,20 @@ upstream identity затваря преди HTTP без bypass.
 Post-run D0 history използва отделния
 `synthetic-release-history-archive-v1`, а не live `.test` edge-а. Strictly
 before teardown manager-ът stream-verify-ва и atomically export-ва извън
-Compose complete manifest/transparency/trust-capsule/projection closure, после
-прави second full read. Exact JCS `release-history-index.jcs` е ≤16MiB с
+Compose complete manifest/candidate-cut-record-and-proof/transparency/
+trust-capsule/projection closure, после прави second full read. Exact JCS
+`release-history-index.jcs` е ≤16MiB с
 ≤10 000 sorted unique release rows и ≤1 000 000 sorted unique SHA-256 object
 digests на release; original bytes са само regular content-addressed files под
 `sha256/{first_two_hex}/{remaining_62_hex}`. Caller-held external record bind-ва
 profile/release/manifest/bootstrap-SPKI/capsule digests; archive/transport-ът е
 untrusted. Mutable alias/delete/overwrite, links/devices, rewrite, oversize,
 unreferenced или partial closure reject-ват. Immutable retention е indefinite
-и fresh-copy verification трябва да мине след унищожаване на run DNS/TLS и
-всички private keys; иначе completion е blocked. Final 31-day tombstone plane
-остава отделен, освен за manifest-referenced object.
+и fresh isolated verifier без run private-key, dynamic DNS/TLS route или
+control-plane access трябва да reverify-не fresh copy само от external record и
+archive bytes; gate-ът не чака отделния 31-day listener/key-destruction horizon.
+Иначе completion е blocked. Final 31-day tombstone plane остава отделен, освен
+за manifest-referenced object.
 
 ```mermaid
 flowchart LR
@@ -242,21 +294,61 @@ cluster orchestrator.
 как да се имплементират; не може да маркира component като `IMPLEMENTED`,
 `VERIFIED` или `COMPLIANT`.
 
-Избраните product/framework линии са фиксирани машинно в
+Избраните product/framework линии, immutable upstream source snapshot-и и
+protocol/profile inputs са фиксирани машинно в
 [`baseline/versions.lock`](../../baseline/versions.lock) като
-`ADOPTED_PRODUCT_FAMILIES`. Exact patch, source commit, image digest и
-transitive graph се записват в същия lock, Gradle
-version catalog, `package-lock.json`, `Package.resolved` или `go.sum` при
-scaffold-а. Security patch update в същата линия не е ново технологично
-решение; major/framework смяна е ADR.
+`ADOPTED_PRODUCT_FAMILIES` и `ADOPTED_FOR_SYNTHETIC_IMPLEMENTATION`. Този файл
+е immutable canonical input за campaign candidate и не е output на feature или
+foundation task. Exact implementation patch, binary/module checksum, image
+digest и transitive graph се записват от owning task в разрешения
+repository-owned implementation lock и в applicable native Gradle/npm/Swift/Go
+lock преди първия build или active use. Lock-ът записва и точния digest на
+консумирания `baseline/versions.lock`. Security patch update в същата линия е
+reviewed task-local lock update; major/framework или canonical source/profile
+смяна е отделна baseline/ADR промяна и full replan.
 
 Имената на exact versions по-долу са приети target lines/candidates, не твърдение
-за вече проверен immutable artifact. Статус `PINNED` е допустим едва когато
-`baseline/versions.lock` и съответният native lock съдържат проверими
-version/commit/digest/checksum и evidence references. До тогава
-`exact_pin_status` остава `PENDING_IMPLEMENTATION_LOCKS`. Това е
-per-slice DoR/release gate: не блокира contracts, testkit и scaffold,
-а executable slice получава собствените си locks преди първия build.
+за вече проверен immutable artifact. За конкретен executable slice статус
+`PINNED` е допустим едва когато неговият owner-local implementation/native lock
+съдържа проверими version/commit/digest/checksum, source и evidence references.
+Глобалното `exact_pin_status = PENDING_IMPLEMENTATION_LOCKS` в canonical
+baseline продължава да означава, че всички built artefact/production pins не са
+затворени; то не обезсилва вече resolved и independently verified task-local
+synthetic slice. Missing, placeholder или mismatched applicable local lock е
+per-slice DoR/build/admission failure.
+
+Release-grade completeness is machine-derived, not self-declared. Exact
+machine profile-ът фиксира седем owner-lock path-а с отделни producer и
+release-acceptance задачи и седем Git-tracked path-specific JSON Schema файла.
+Schema файловете са самостоятелни `OWNER_LOCK_SCHEMA` редове в индекса; така
+remote verifier-ът не трябва да гадае path-specific полета или да има checkout.
+Registry-то съдържа exact 38 `{component_id,path,activation}` реда: 29 active и
+9 inactive. Всеки registry path има точно един tracked regular
+`COMPONENT.yaml`, записан като RFC 8785 JCS JSON/YAML-1.2-JSON-subset с точно
+петте machine fields и валидиран от
+`packages/contracts/generated/implementation-locks/component-manifest-v1.schema.json`.
+Common schema-ът няма remote refs/extra fields и е отделен
+`COMPONENT_MANIFEST_SCHEMA` index row; всичките 38 active и inactive files са
+`COMPONENT_MANIFEST` rows. Active manifest-ът има exact
+`execution_overlays=[SYNTHETIC_E2E_V1]` и поне един normalized
+`implementation_locks` native-lock ред, а inactive manifest-ът има празни
+overlay/lock списъци. Missing, unknown, duplicate или self-activated inactive
+component fail-ва closed.
+
+B10 сканира само root direct children и изрично изброените recursive
+Git-index prefixes за recognized package-manager/custom lock имена.
+`baseline/`, `automation/`, `backlog/`, `docs/`, `upstream/` и `.git/` са
+изключени, а седемте fixed owner paths винаги се класифицират само като
+`OWNER_IMPLEMENTATION_LOCK`, дори basename-ът им да прилича на native lock.
+Final set-ът е exact union на седем owner locks, седем owner schemas, common
+component schema, всичките 38 component declarations и recognized native
+locks: точно 53 fixed rows плюс de-duplicated native set. Classification
+precedence е owner lock → owner schema → component schema → registry manifest →
+native lock. Всеки path е normalized
+repository-relative UTF-8, tracked regular file и се среща веднъж с един kind;
+symlink, path escape, absent declaration, unregistered lock или conflict
+reject-ва. Shared workspace locks се de-duplicate-ват без ambiguous task owner
+в release index-а. Owner/schema/component map-ът остава в machine profile-а.
 
 | Статус в този документ | Значение |
 |---|---|
@@ -355,10 +447,11 @@ teardown няма request/commit/replay и late access е terminal `GONE`.
   без agent-selected replacement: AndroidX Biometric 1.4.0-alpha07, wallet-core
   biometric-ktx 1.2.0-alpha05, Credentials Registry 1.0.0-alpha04, DataStore
   1.3.0-alpha09 и build-only Baseline Profile plugin 1.5.0-alpha06. Преди
-  implementation те получават verified pins в `baseline/versions.lock` и native
-  Gradle locks; преди release минават capability/security/API и physical-device
-  matrix. Upgrade/replacement е контролиран dependency update с compatibility
-  evidence, не неопределена бъдеща stable line.
+  implementation те получават verified pins в owning Android implementation и
+  native Gradle locks, които bind-ват immutable canonical baseline digest;
+  преди release минават capability/security/API и physical-device matrix.
+  Upgrade/replacement е контролиран dependency update с compatibility evidence,
+  не неопределена бъдеща stable line.
 - Sonar, Fastlane, Firebase distribution и аналогични demo/upstream CI plugins
   се премахват от Android/iOS production build graph-а. Използват се избраните
   project gates и официалните Apple/Google distribution interfaces.
@@ -766,9 +859,82 @@ teardown няма request/commit/replay и late access е terminal `GONE`.
   за OS AASA fetch. Association response-ите са unauthenticated GET 200/no-
   redirect exact bytes, а teardown премахва OS CA, split DNS, domain-verification
   state, developer-mode test profile и app (или унищожава ephemeral device).
-- signed `.test` manifest-ът bind-ва `source_commit` и един
-  `artifact_set_digest`, monotonic sequence, minimum/blocked versions и exact
-  compatible rollback set. Unsigned RFC 8785 JCS artifact set-ът има exact 21
+- Android/iOS owner locks са immutable stable pre-build/pre-sign inputs и се
+  freeze-ват преди първия platform build/sign operation. Единственият
+  authoritative MobSF row идва от accepted `.02`
+  `scripts/build/toolchains.lock.json` и pin-ва exact image, policy, config,
+  no-shell command, rule-data и normalized-result schema; двата mobile locks го
+  копират JCS byte-identically, без зависимост помежду си. Final APK/IPA bytes,
+  randomized native signatures, findings, install/test/cleanup evidence и
+  source commit никога не влизат в тези locks. `.45` ги генерира наново от exact
+  candidate C и издава отделни content-addressed DSSE qualification results,
+  които native signature evidence bind-ва.
+- Android pre-build lock-ът bind-ва точно два source-tree objects:
+  `ANDROID_VERIFIER→apps/verifier` и
+  `ANDROID_WALLET→apps/android-wallet`. Всеки object е exact JCS
+  `{domain,source_id,root_path,entries}` върху Git-index regular files с
+  normalized relative path, mode `100644|100755` и file digest; symlink,
+  submodule, untracked input или swapped root reject-ва. Lock-ът налага exact
+  Kotlin `2.4.0`, AGP `9.2.1`, Gradle `9.5.0`, Temurin JDK `21`, JVM target
+  `17`, SDK 37/37/min29 и accepted `.02` distribution/tool digests. Qualified
+  runner row сочи fixed Git paths
+  `integration/mobile/android-qualification/qualification-harness-v1` и
+  `device-policy-v1.jcs.json`, exact runner OCI closure и physical managed
+  device; всички bytes се retrieval-ват по digest преди signer/device access.
+  Final-C assessment първо издава независим raw
+  `android-apksigner-verification-report-v1`, после Android DSSE qualification
+  result, а накрая native signature evidence, което сочи result-а. Result-ът
+  никога не сочи последното evidence и затова digest graph-ът е ацикличен.
+- MobSF normalized-result schema е G1 contract в
+  `packages/contracts/generated/evidence/mobile-static-assessment-result-v1.schema.json`,
+  а отделният G1 request schema е
+  `packages/contracts/generated/evidence/mobile-static-assessment-request-v1.schema.json`.
+  `.02` не ги дублира, а pin-ва двата exact path/digest чифта редом със своите
+  policy, config, command и rule-data files. Config-ът има exact Android/IPA artifact
+  map, explicit raw→normalized severity rows, all-pinned-rules enabled,
+  zero disabled rules и bounded byte/finding/1800s limits. Command-ът е exact
+  no-shell `/opt/bgow/bin/mobsf-offline-assess` argv върху read-only rootfs,
+  empty environment, network-none/loopback-only и fixed read-only artifact,
+  assessment-request, accepted qualification lock, toolchains lock и
+  trusted-time-proof inputs, write-only empty output и tmpfs work dirs. Request-ът
+  bind-ва exact run/platform/artifact filename+digest, двата lock digests и
+  authenticated `assessed_at`; wrapper-ът валидира всичко и копира digest-натия
+  input в tmpfs с allowlisted `.apk`/`.ipa` extension преди local scan. Rule-data pin-ва всеки container
+  rule file и explicit rule/platform/severity row. `SYNTHETIC_E2E_V1` допуска
+  zero allowlist rows: всеки Critical/High/Medium/Unknown finding fail-ва,
+  вместо post-scan exception. Normalization има exact platform/artifact map,
+  request digest, byte-identical authoritative MobSF row от accepted platform
+  и toolchains locks, structured location object, domain-separated finding ID,
+  recomputed counts, literal `outcome=PASS` и separate acyclic redaction
+  evidence; wrong tool row или non-PASS никога не стига до platform DSSE/native
+  evidence, а raw report bytes се унищожават преди publication.
+  Manifest/config/all layers на MobSF image-а,
+  статичните input files и за всеки от трите release artifacts exact request,
+  time proof, normalized result и redaction evidence се публикуват
+  content-addressed и се пазят indefinite за offline replay. Самата physical
+  IPA остава само на protected mTLS path.
+- signed `.test` manifest-ът bind-ва `source_commit`, един
+  `artifact_set_digest`, `implementation_lock_index_digest` и
+  `candidate_cut_record_digest` за exact
+  content-addressed pre-RC lock index, monotonic sequence, minimum/blocked
+  versions и exact compatible rollback set. Candidate-cut record-ът се създава
+  едва след като exact C съществува, с нов trusted-time proof, и bind-ва C,
+  accepted run context, frozen index и exact fresh vulnerability-feed bundle.
+  Нито record/manifest bytes влизат в C, нито record-ът сочи manifest-а, така че
+  няма Git или digest self-reference. Index row-ът е само exact
+  `path`,`sha256`,`lock_kind`; fixed owner/schema map, exact component registry
+  и Git-tracked discovery доказват пълнотата repository-side. Exact baseline,
+  owner schemas и всички indexed lock bytes се публикуват на същия
+  digest-addressed object endpoint. Всяко artifact provenance има точно два
+  ordered SLSA ResourceDescriptor реда с exact fields `{uri,digest}`: първо
+  `git+https://github.com/todorkolev/bg-open-wallet.git@{source_commit}` с
+  exactly `{gitCommit}`, после
+  `https://updates.bg-open-wallet.test/objects/sha256/{implementation_lock_index_digest}`
+  с exactly `{sha256}`. `name`, `content`, `downloadLocation`, `mediaType` и
+  `annotations` са забранени; няма implementation-defined “relevant” subset.
+  Unsigned RFC
+  8785 JCS artifact
+  set-ът има exact 21
   UTF-8-ordered rows за 20 active families; всеки row bind-ва exact stored
   artifact, CycloneDX SBOM, DSSE provenance и signature-evidence bytes. Всеки OCI
   row bind-ва точно един top-level single-platform
@@ -800,8 +966,10 @@ teardown няма request/commit/replay и late access е terminal `GONE`.
   PID status snapshot и trusted time) има exact 24-hour signed validity и
   current compact-JWS response limit 262,144 bytes. Unchanged release policy
   still publishes a normal chained successor ≤720 min
-  with the same version/build/artifact set, but only after a new Rekor checkpoint
-  binding and new 2-of-3 witness bindings. Missed heartbeat never reuses or
+  with the same version/build/source-commit/artifact-set/implementation-lock-
+  index/candidate-cut-record identity, but only after a new Rekor checkpoint
+  binding and new 2-of-3
+  witness bindings. Missed heartbeat never reuses or
   extends old bytes; clients reject at expiry and recover through the exact
   expired head. RP registry/trust/PID snapshot/trusted-time use the same contract
   with ≤15-minute heartbeat and immediate authorized-content-change successor.
@@ -879,10 +1047,12 @@ teardown няма request/commit/replay и late access е terminal `GONE`.
   или quorum failure rejects цялата recovered chain без accepted-history/head
   advance.
   Successor tuple semantics са XOR: policy-only successor пази exact prior
-  `(version,build_id,artifact_set_digest)`, а artifact-changing successor променя
-  digest-а и задължително increment-ва strictly и version, и build ID;
-  version/build-only и partial change reject. Compatible rollback resolve-ва
-  tuple-а към най-ранната accepted origin sequence — sequence zero или exact
+  `(version,build_id,source_commit,artifact_set_digest,
+  implementation_lock_index_digest)`, а artifact-changing successor променя
+  artifact digest-а, bind-ва exact source/lock index и задължително increment-ва
+  strictly и version, и build ID; source-only, lock-only, version/build-only и
+  друг partial change reject. Compatible rollback resolve-ва complete tuple-а
+  към най-ранната accepted origin sequence — sequence zero или exact
   artifact-changing successor — и нейния original verified transparency bundle;
   по-късен policy-only/heartbeat със същия tuple е само chain/policy evidence и
   никога не става втори artifact origin или bundle selector. Valid signature/chain/time/profile/run/
@@ -893,7 +1063,8 @@ teardown няма request/commit/replay и late access е terminal `GONE`.
   докато later valid policy-only restore или admissible artifact successor не
   възстанови policy-то. Kill/restore никога не е unsigned/local override.
 
-  Complete content-addressed closure — artifact set, всеки transitive artifact,
+  Complete content-addressed closure — implementation-lock index, exact
+  baseline, всички indexed lock bytes, artifact set, всеки transitive artifact,
   SBOM, provenance, signature evidence, OCI config и layer — остава
   byte-identical и retrievable докато unexpired accepted manifest сочи head или
   compatible rollback tuple. Delete може да започне само след по-късния от
@@ -926,8 +1097,10 @@ reconciliation и tested account/upload-key compromise recovery.
 
 iOS build target-ът е Swift 6 language mode, Swift Package tools 6.2 и Xcode
 26.4 stable. Exact Xcode build identifier и package graph остават `PENDING`,
-докато бъдат проверени и записани в `baseline/versions.lock` и
-`Package.resolved`; main app deployment target-ът е iOS 17. Upstream
+докато BGOW-001.49 ги провери и запише в
+`integration/mobile/ios-qualification/locks/apple-development-signing-v1.lock.json`
+и `Package.resolved`, bind-нати към immutable canonical baseline digest; main
+app deployment target-ът е iOS 17. Upstream
 identity-document-provider extension code може да остане source reference, но
 target/entitlement/entry point са executable-disabled и отсъстват от active
 archive по `DEC-023`. Credential-free self-hosted
@@ -941,10 +1114,103 @@ verified archive, pinned provisioning profiles и immutable export manifest —
 никога repository, build scripts, DerivedData или package cache — и изпълнява
 `xcodebuild -exportArchive`/`codesign` с manual pinned provisioning.
 
-Apple Distribution signing е изрично ограничено platform exception. Exact
+Apple Distribution signing е изрично ограничено platform exception. G1
+материализира schema, required fields, owner и fail-closed rejection за
+неразрешен Apple signing input, но не твърди, че несъществуващ issued artifact е
+пинован или подписан. BGOW-001.49 е applicable qualification gate: exact
 Apple-issued certificate public-key algorithm/parameters и certificate
-signature algorithm се pin-ват от issued certificate at the applicable gate;
-project-assumed P-256, RSA или друг substituted algorithm е забранен.
+signature algorithm се resolve-ват от реалния issued certificate и заедно с
+DER/chain/EKU/Team ID/bundle/provisioning/entitlements binding се записват в
+task-owned qualification lock. Project-assumed P-256, RSA или друг substituted
+algorithm е забранен.
+
+Този iOS qualification lock е exact RFC 8785 JCS≤1 MiB, без BOM/trailing
+bytes, unknown/duplicate/null/float/empty/placeholder values. Той съдържа
+canonical `run_id` и exact accepted release-run-context lock digest, fixed
+profile/overlay/owner/status, current baseline digest,
+точните toolchain и `Package.resolved` bytes, и exactly UTF-8-sorted
+`codesign`, `otool`, `plutil`, `security`, `xcodebuild`, `xcrun` verifier rows,
+плюс byte-identical authoritative `.02` `MOBSF` static-assessment row с exact
+top-level OCI manifest, policy/config/command/rule-data/result-schema digests.
+MobSF не се представя като Apple host verifier tool и не може runtime да
+download-ва или подменя policy/feed.
+Всички SHA-256 стойности са 64 lowercase hex; времената са RFC 3339 UTC
+seconds `Z`. Certificate AlgorithmIdentifier се записва като dotted-decimal OID
+и exact DER parameters (`ABSENT` или lowercase hex TLV); outer certificate и
+TBS signature AlgorithmIdentifier bytes трябва да са identical. Qualification
+lock-ът съдържа digest на independently reviewed, content-addressed official
+Apple PKI source bundle и отделна DSSE review attestation. Bundle-ът включва
+official-source URI/object digest и exact canonical-base64 DER bytes/digests/
+SPKI/interval за bounded ordered anchors, retrieval-ва се content-addressed и се
+пази indefinite; runtime network, runner-local или custom root discovery е
+забранено. Публичната indefinite review DSSE съдържа само двете роли, fresh
+review/bundle-scoped random opaque approval references, времена, protected
+mapping digest и signed `distinct_approvers_verified=true`; тя никога не
+съдържа устойчив hash или друг производен идентификатор на служител. Exact
+issuer/subject mapping-ът се пази encrypted и access-controlled само в
+`OPS-EVIDENCE` security-audit namespace за 180 дни, след което metadata,
+ciphertext и per-object key се crypto-erase-ват. Code-signing chain-ът и
+mobileprovision CMS signer/chain-ът завършват
+в exact bundle anchor. Mobileprovision е embedded CMS `SignedData` с
+`eContentType=data`, точно един `SignerInfo`, unique DER signed attributes и
+задължителни `contentType`/`messageDigest`; lock-ът bind-ва exact CMS,
+encapsulated plist, SignerInfo, signer и ordered chain digests.
+
+Lock-ът bind-ва code-signing EKU, exactly-one equal
+`TeamIdentifier`/`ApplicationIdentifierPrefix`, run-derived bundle ID, exact CMS
+mobileprovision bytes, type/UUID/`CreationDate`/`ExpirationDate`, CMS signer и
+chain. Тъй като explicit run-derived profile се provision-ва след като `.50`
+вече е разкрил `run_id`, lock-ът съдържа `input_qualified_at` и digest на exact
+trusted-time proof, чийто server time е равен на тази стойност. Profile
+`CreationDate` и `notBefore` на всеки избран сертификат са
+`<= input_qualified_at`, а profile, leaf, всички intermediates и anchor
+покриват целия remaining accepted interval
+`[input_qualified_at, context.expires_at]`; не се изисква невъзможното profile
+да предхожда `.50 run_start` и lock-ът не съдържа guessed signing time.
+За code-signing и CMS path-а verifier-ът приема точно една ordered, unique
+leaf/signer-first верига до един reviewed anchor: всеки DER digest, child
+issuer/parent subject и child signature съвпадат; leaf/signing key има
+`digitalSignature` и code leaf има code-signing EKU; всеки intermediate е
+`CA=true`, има `keyCertSign` и валиден path length; последният anchor е exact
+reviewed self-signed root. Runner trust-store или alternate path не участва.
+`DEVELOPMENT` означава
+`get-task-allow=true` плюс nonempty `ProvisionedDevices`; `AD_HOC` означава
+false, при двете `ProvisionsAllDevices` е absent/false. Device-scope JCS е exact
+`{domain,run_id,device_ids_sha256:[...]}`; всеки device digest е SHA-256 на
+exact JCS `{domain,run_id,device_id}` transient preimage, така че не е linkable
+между runs. Array-ът е sorted one-to-one проекция на всички unique signed
+`ProvisionedDevices`, без omission/addition, а отделният
+`qualified_device_id_sha256` е member-ът за exact физическото устройство и
+трябва да съвпадне с final install evidence. Profile entitlement digest
+използва exact `{domain,entitlements}`, а всеки code-object digest —
+`{domain,relative_path,entitlements}`; projection-ът допуска само NFC strings,
+booleans, JSON-safe integers, arrays и dictionaries. Complete unsigned
+`.xcarchive` code-object set под `Products/Applications/` се проектира
+one-to-one към IPA paths чрез единствена замяна на leading prefix с `Payload/`;
+остатъкът и case се пазят byte-for-byte, а unsafe/symlink/unmapped/duplicate path
+reject-ва. Lock-ът съхранява sorted projected IPA paths и expected entitlement
+digests; main path е точно `Payload/BGOpenWallet.app`.
+Main app изисква exact application/team identifiers, `get-task-allow`,
+keychain groups и един
+`applinks:wallet.bg-open-wallet.test?mode=developer`; terminal wildcard се
+разширява само за application/keychain prefix, effective arrays са
+duplicate-free и се сравняват по описаната machine-profile set/order семантика,
+а nested code няма profile-scoped/debug entitlements. Unknown effective key,
+неочакван code object или authorization mismatch reject-ва. Private key,
+PKCS#12, password, profile bytes и raw device IDs никога не се записват.
+Exact development/ad-hoc IPA обаче е protected personal-security artefact,
+защото embedded mobileprovision съдържа signed `ProvisionedDevices`. Plaintext
+IPA никога не се публикува на `/objects/sha256/` и не влиза в public D0
+release-history archive. Той се пази само като per-object encrypted protected
+content-addressed object в `OPS-EVIDENCE`, достъпен през TLS 1.3 SPIFFE mTLS
+единствено за exact iOS qualification runner/reviewer, с matching
+run/digest/purpose, `private,no-store`, без CDN/shared/browser/disk cache,
+plaintext temp, backup, export или hold extension. След по-късния от
+teardown+31 дни и последния referencing manifest expiry ciphertext, metadata и
+wrapped DEK се изтриват и crypto-erase-ват. Публични и indefinite остават само
+IPA digest, SBOM, provenance и redacted signed qualification/native evidence;
+public lookup на IPA digest връща същия constant-not-found като неизвестен
+digest, без existence oracle.
 Certificate/private-key identity се пази като password-encrypted
 PKCS#12 secret в HSM-sealed OpenBao, получава се само с four-eyes one-shot
 release credential и се импортира в нов non-synchronizing ephemeral Keychain
@@ -955,6 +1221,12 @@ exact pinned issued public-key/signature algorithms, provisioning-profile
 binding, final entitlements и
 `codesign --verify --strict` върху archive и exported IPA. Това exception не
 се използва за wallet credential keys, които остават в Secure Enclave.
+След final-C signing `.45` издава отделен DSSE result, bind-ващ input-lock и
+context digests, C, unsigned archive, exported IPA, verified in-run trusted-time
+proof, exact qualified-device hash, complete sorted per-code-object
+CodeDirectory/SuperBlob/leaf/entitlement rows, MobSF PASS, install/test и
+cleanup digests. Native artifact evidence сочи
+точно този result digest; output факт никога не се backfill-ва в pre-sign lock-а.
 
 App Store Connect API `.p8` key-ът се импортира еднократно в purpose-bound
 `OPS-KEYS` P-256 partition по ceremony, след което source file-ът се
@@ -1068,7 +1340,8 @@ Production recommendation-ът е фиксиран host fleet, управляв�
 
 - host OS е Rocky Linux 10 minimal от signed exact minor/repository snapshot;
   SELinux е enforcing, cgroup v2 е mandatory, пакетите/ядрото са allowlisted и
-  произходът им се записва в `baseline/versions.lock`;
+  произходът им се записва в signed production deployment lock/manifest след
+  applicable promotion, без feature task да променя canonical baseline;
 - всички persistent host/PostgreSQL/Ceph volumes са LUKS2/dm-crypt encrypted;
   PostgreSQL и Ceph network links използват TLS, а recovery repository-ът има
   отделен encryption key/ceremony през `OPS-KEYS`;
@@ -1362,7 +1635,13 @@ content-addressed bytes в Ceph RGW Object Lock, а provenance/access/lifecycle 
 — в PostgreSQL. Ingestion, reviewer access и hold/supersession/export работят като
 отделни process profiles с отделни identities и permissions. Evidence custody
 journal-ът също се затваря в independently verified DSSE batches и остава
-в protected PostgreSQL sequence + Ceph Object Lock custody boundary.
+в protected PostgreSQL sequence + Ceph Object Lock custody boundary. Exact
+physical iOS IPA е отделен protected object class, не public release object:
+per-object AES-256-GCM DEK се wrap-ва само през typed `OPS-KEYS`, purpose-bound
+mTLS access се одитира без profile/device bytes и retention controller-ът
+извършва exact bounded delete + crypto-erasure. Същият protected boundary пази
+180-дневния actual-workforce mapping зад unlinkable public Apple trust-review
+approval references.
 
 ## 6. Матрица на 38-те project-owned компонента
 
@@ -1593,12 +1872,39 @@ licence, checksum и file manifest; encrypted secondary copy и restore test с�
 bundle-ите се пазят 10 години или по-дълго при legal hold; rejected
 candidate bundles — 90 дни.
 
-OSV dataset, Trivy DB и Dependency-Track feed inputs се огледалват от същия
-controlled job като immutable dated OCI feed bundles. Candidate и independent verifier
-използват един exact snapshot offline и записват source/fetched-at/digest в
-evidence. Required security gate fail-ва closed, ако snapshot-ът е над 24 часа
-стар при candidate cut; historic replay използва original declared snapshot и не
-претендира, че той е current vulnerability verdict.
+Release gate-ът има точно три official feed реда: OSV
+`https://storage.googleapis.com/osv-vulnerabilities/all.zip`, Trivy DB
+`oci://ghcr.io/aquasecurity/trivy-db:2` и Trivy Java DB
+`oci://ghcr.io/aquasecurity/trivy-java-db:1`. Dependency-Track остава
+post-build monitoring consumer, но не е четвърти release feed и не замества
+Java DB. Restricted job-ът fetch-ва трите реда в ≤15-minute window с отделни
+trusted-time proofs и публикува един exact JCS bundle плюс всички transitive
+bytes; scan-ът е изцяло offline.
+
+OSV ZIP-ът се приема само ако всеки regular `.json` entry валидира срещу exact
+official `ossf/osv-schema` `v1.8.0` bytes от commit
+`b4f3e11785fd0e13636bcff3884766866d6dc8c6`,
+`validation/schema.json`, 16 751 bytes,
+SHA-256 `c57d4dbbed4351e44b70c9dc959d4234e3806a7100bdec24fabeb0aaf74a8531`.
+Schema-ът е Draft 2020-12, допуска само local fragment refs и самият той е
+indefinite content-addressed closure object. Trivy двата tag-а се resolve-ват
+веднъж в същото GHCR repository и после се fetch-ват само by digest. Exact OCI
+manifest е schema 2,
+`application/vnd.oci.image.manifest.v1+json`, artifact type
+`application/vnd.aquasec.trivy.config.v1+json`, exact embedded `{}` config
+descriptor и точно един layer: DB използва
+`application/vnd.aquasec.trivy.db.layer.v1.tar+gzip`/`db.tar.gz`, Java DB —
+`application/vnd.aquasec.trivy.javadb.layer.v1.tar+gzip`/`javadb.tar.gz`.
+Descriptor size/digest се verify-ват преди parse; one-member gzip/tar допуска
+само regular `metadata.json` и съответно `trivy.db` или `trivy-java.db`, без
+links/devices/path escape/duplicates, с bounded streaming extraction.
+
+Candidate и independent verifier използват един exact snapshot offline и
+записват trusted source/fetched-at/time-proof/digest във evidence. Required
+security gate fail-ва closed, ако който и да е от трите feed реда е на 24 или
+повече часа при candidate cut или manifest issuance; historic replay използва
+original declared snapshot и не претендира, че той е current vulnerability
+verdict.
 
 Trivy се изпълнява само в no-secret sandbox. За потвърдения supply-chain
 incident [GHSA-69fq-xp46-6x23](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23)
@@ -1624,8 +1930,32 @@ two-distinct-role approval разрешава само typed `OPS-KEYS` опер
 `RELEASE_SUPPLY_CHAIN_TOOL_IMAGE` чрез отделния
 `supply-chain-tool-signer` в domain `supply-chain-tooling`. Project Cosign
 signature/attestation bind-ва exact internal-mirror image digest, source commit,
-rebuild/review evidence и authenticated `activated_at`; final lock-ът bind-ва
-exact signature bundle и допуска само този digest. Това е supporting
+rebuild/review evidence, един exact offline OSV/Trivy/Trivy-Java feed bundle и
+authenticated `activated_at`; final lock-ът bind-ва exact signature bundle и
+допуска само този digest. Feed bundle-ът е exact RFC 8785 JCS с
+`schema_version`, authenticated `generated_at`,
+`generated_at_time_proof_jws_sha256` и точно три sorted реда. Всеки ред има
+exact `feed_id`, canonical `source_uri`, `fetched_at`, matching trusted-time
+proof digest и offline object digest. Трите fetch времена са в прозорец
+`<=15m`; `generated_at` е между най-късния fetch и него плюс пет минути.
+
+Източниците не са произволни URL-и. `OSV` идва само от официалния
+[`all.zip`](https://storage.googleapis.com/osv-vulnerabilities/all.zip), без
+redirect/content transformation, и минава streaming bounded safe-ZIP:
+compressed body≤4 GiB, ≤2 000 000 entries, всеки entry≤64 MiB и total
+uncompressed≤16 GiB, без encrypted/link/device/absolute/`..`/duplicate/non-UTF8
+entry, след което всеки regular `.json` валидира срещу pinned OSV schema.
+Лимитът 16 GiB умишлено побира текущия official archive, но остава hard
+parser/resource boundary. `TRIVY_DB` идва само от
+`oci://ghcr.io/aquasecurity/trivy-db:2`, а `TRIVY_JAVA_DB` — само от
+`oci://ghcr.io/aquasecurity/trivy-java-db:1`, съгласно
+[официалните Trivy database locations](https://trivy.dev/docs/latest/configuration/db/).
+Всеки tag се resolve-ва точно веднъж през TLS към digest в същото repository;
+след това manifest/config/layers се fetch-ват само по digest и минават exact
+media-type/descriptor/safe-tar validation. Mirror fallback, redirect,
+unknown/foreign descriptor, network при scan или подмяна след freeze са
+забранени. Bundle-ът, feed bytes, OCI closure и всички time-proof JWS bytes се
+публикуват content-addressed и се пазят indefinite. Това е supporting
 supply-chain admission evidence, а не допълнителен ред в exact 21-row/20-family
 product artefact set и не е release-verification-capsule key.
 
@@ -1638,24 +1968,49 @@ envelope-ът съдържа exact RFC 8785 JCS in-toto Statement v1 с точн
 и predicate type
 `urn:bg-open-wallet:supply-chain-tool-trust:v1`. Predicate-ът
 има точно `schema_version`, `profile_id`, `execution_overlay`, `run_id`,
-`tool_id`, `source_commit`, `image_digest`, `preactivation_digest`,
-`rebuild_recipe_digest`,
-`source_diff_digest`, `review_evidence_digest` и `activated_at`;
+`release_run_context_lock_sha256`, `tool_id`, `source_commit`, `image_digest`,
+`preactivation_digest`, `rebuild_recipe_digest`, `source_diff_digest`,
+`review_evidence_digest`, `vulnerability_feed_bundle_digest`,
+`vulnerability_feed_snapshot_at` и `activated_at`;
 `profile_id=onboarding-synthetic-v1`,
 `execution_overlay=SYNTHETIC_E2E_V1`, а `run_id` е base64url-no-padding върху
-точно 16 OS-CSPRNG octets и съвпада с active bootstrap run;
+точно 16 OS-CSPRNG octets и заедно с context-lock digest съвпада с accepted
+`BGOW-001.50` release run;
 `activated_at` е RFC 3339 UTC seconds `Z` и е authenticated signed-time source.
 Predicate `image_digest` и final-lock `image_digest` са точно
 `sha256:` плюс единствения bare subject digest. `preactivation_digest` е
-`sha256:` плюс SHA-256 върху exact RFC 8785 JCS preactivation object, а
+`sha256:` плюс SHA-256 върху exact RFC 8785 JCS
+`application/vnd.bg-open-wallet.trivy-preactivation.v1+jcs` object. Той
+проектира точно final-pending стойностите за
+`schema_version/profile_id/execution_overlay/owner_task`,
+`baseline_versions_lock_sha256/tool_id/source_commit/image_digest`,
+`rebuild_recipe_digest/source_diff_digest/review_evidence_digest`,
+`vulnerability_feed_bundle_digest/vulnerability_feed_snapshot_at` и изключва
+`status`, самия `preactivation_digest` и всички accepted-only полета. Така
+digest-ът е еднозначно recomputable и няма self-reference.
 `signature_bundle_digest` е `sha256:` плюс SHA-256 върху exact stored Cosign
 bundle bytes.
-Final lock activation добавя точно status, същите profile/overlay/run и
-image/preactivation digests, signature-bundle digest, immutable key-version ID
-и същото `activated_at`,
-без да променя preactivation object-а; verifier-ът recompute-ва всички връзки.
+Path-specific schema е exact `oneOf`: `PENDING_PROJECT_SIGNATURE` има common
+owner envelope плюс baseline/tool/source/image/preactivation/rebuild/diff/
+review/feed fields и няма run/signature claim; `ACCEPTED_RELEASE_TRUST_INPUT`
+променя само `status`, запазва byte-identical стойностите на всички останали
+pending полета и добавя exact run/context, signature-bundle, immutable
+key-version и `activated_at`. `.44`
+може първо да refresh-не feed-а и да повтори clean rebuild/review, но след като
+избере final pending candidate, transition-ът не променя неговите 14
+transition-stable field values или digest-addressed preactivation bytes;
+verifier-ът recompute-ва exact projection и всички връзки.
 Така няма self-reference между lock и attestation, а wrong subject, digest,
-time, key interval, review evidence или fixture state fail-ва closed.
+Candidate-cut trusted-time proof и manifest `issued_at` са, за всеки от трите
+реда, `fetched_at <= time < fetched_at+24h`; стар, недоказан или
+неавторитетен feed reopen-ва `.44` и всяка started `.45`, вместо нов
+unindexed fetch.
+Exact image manifest и transitive OCI config/layers, preactivation object,
+rebuild recipe, source diff, review evidence, feed bundle/objects/time proofs и
+Cosign bundle се публикуват по content-addressed object endpoint-а и се пазят
+indefinite за release history. Липсващ/oversize object или
+digest/OCI/feed-closure mismatch прави activation-а
+непроверим и release-ът се reject-ва.
 
 Преди този release-grade lock да е готов, `WP-10 build-foundation READY` може
 да използва само отделен `FOUNDATION_DIAGNOSTIC` върху exact official
@@ -1781,8 +2136,13 @@ build gate, не основание за ново product decision.
    technology ADR с причина, scope, rejected alternatives, migration/rollback
    и owner. Exact implementation/release artefacts следват приетия
    `Q-02`/`DEC-002` source snapshot и per-slice lock process.
-2. Exact versions, source commits, digests и dependency graphs получават
-   independently verified записи в `baseline/versions.lock` и native lockfiles.
+2. Canonical product family/source/protocol/profile промяна обновява
+   `baseline/versions.lock` само като отделен reviewed specification cut.
+   Exact implementation versions, source commits, binary/image digests и
+   dependency graphs получават independently verified записи в owner-local и
+   native lockfiles, които bind-ват immutable `baseline/versions.lock` digest;
+   task никога не изисква implementation pin да бъде добавен в canonical
+   baseline.
 3. Component-specific hardening и deployment controls се обновяват атомично в
    съответните dossiers, `deployment.md`, delivery gates и acceptance/evidence
    owners, без загуба или дублиране на authority.

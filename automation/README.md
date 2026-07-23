@@ -159,7 +159,8 @@ the manager-owned `controlled-change` feature/WP-90 `Evidence gate: INDEX`
 task has `modified_files` equal to exactly the unsigned index, detached index-
 signature and release-binding sibling paths and depends on RC. The manager-
 owned `controlled-change` feature/WP-99 `Release gate: FINAL` task depends on
-INDEX and has `modified_files` equal to only
+INDEX and has `modified_files` equal to exactly
+`docs/evidence/artifacts/synthetic-e2e-v1/real-teardown-observation.json` and
 `docs/evidence/artifacts/synthetic-e2e-v1/final-review-request.json`. Other
 WP-90 or WP-99 implementation slices are necessarily before RC. The validator
 rejects missing, duplicate, misplaced, widened or reordered gates and scopes.
@@ -171,17 +172,46 @@ evidence is then captured, and the fresh review plus task-only `Done` checkpoint
 binds `C` to those digests. `Evidence gate: INDEX` only aggregates these prior
 accepted results and signs/binds the three index artefacts; it cannot create
 the RC candidate, its manifest or its own missing `ACC-014` evidence. Its
-candidate must change all and only those three paths. FINAL changes only the
-derived final-review request: it binds the RC manifest, unsigned index, index
-DSSE and release-binding digests plus exact specialist review scopes, and
-contains neither its future candidate SHA nor a verdict. Fresh specialist
-verdicts remain external task evidence and campaign completion review occurs
-after FINAL is Done, so no implementation, integration or automation source
-can enter the history after the source-bound RC. The enforced state barriers
-are release binding after accepted RC; fresh INDEX candidate review and INDEX
-Done; final-review request; fresh privacy, security and technical verdicts
-bound to the exact FINAL candidate and request digest; FINAL Done; external
-campaign completion review; then campaign state-only Done.
+candidate must change all and only those three paths. INDEX finishes while the
+run signers are current. At the start of `.50`, the manager first reserves the
+fresh run ID and horizon, then materializes the run-bound three-row reviewer
+trust set, verifies its caller-held out-of-band pin and obtains one exact
+five-minute one-use Ed25519 keyholder challenge proof per scope, with exact
+reserved `run_id`, `reserved_run_start` and `reserved_expires_at` in the signed
+projection, separately from the proof's five-minute `expires_at`. Only after
+three `PASS` proofs inside the matching key intervals may the same horizon be
+bootstrap-signed; external-handoff readiness, immutable trigger installation,
+nonce consumption, activation and context-lock write must all finish before
+every proof expires. `.50` binds the canonical `.36` controller-closure
+manifest and installs an empty one-way inventory slot plus an exact-project
+fail-safe teardown primitive. `.44` seals the final inventory into that slot
+once before candidate freeze; an unsealed slot still tears the invalid run
+down on schedule but cannot produce acceptable purge evidence. After the
+immutable exact-horizon teardown,
+FINAL changes only the derived real-teardown observation and final-review
+request. Static/GONE probes use only frozen public DNS/TLS static-edge access
+without run private keys, workload mTLS, dynamic upstream or control-plane
+access. The precommitted automatic teardown controller exports complete
+purge/non-resurrection receipts through one-shot bounded adapters to a separate
+caller-controlled external handoff store, destroys its internal access, and
+`.47` verifies those self-contained bytes offline; archive replay is also
+fully offline. `.47` uploads only its static, GONE and archive roots through a
+separate three-type create-if-absent capability and destroys it after verified
+read-back. Four
+exact finite-inventory-bound content-addressed objects bind the result without
+a post-teardown run signature; the request binds that observation plus the RC
+manifest, unsigned index, index DSSE and release-binding digests and exact
+specialist review scopes, and contains neither its future candidate SHA nor a
+verdict. Fresh specialist verdicts remain external task evidence and campaign
+completion review occurs after FINAL is Done, so no implementation, integration
+or automation source can enter the history after the source-bound RC. The
+enforced state barriers are release binding after accepted RC; fresh INDEX
+candidate review and INDEX Done; immutable teardown; isolated observation and
+final-review request; fresh privacy, security and technical
+`FINAL_REVIEW_VERDICT_DSSE_V1` envelopes signed only by the matching
+caller-pinned out-of-run Ed25519 scope keys and bound to the exact FINAL
+candidate and request digest; FINAL Done; external campaign
+completion review; then campaign state-only Done.
 
 Backlog.md `1.48.0` is pinned under this directory. It is used only as the
 Markdown task ledger and optional local board. We do not use its MCP server,

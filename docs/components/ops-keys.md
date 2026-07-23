@@ -22,8 +22,13 @@ checksum-pinned `openbao-plugin-kms-pkcs11`, backed only by SoftHSM2. G1 locks
 that selection, the exact pin schema and stage owners, and rejects active
 execution while any applicable runtime pin is unresolved; it does not execute
 provider binaries or claim runtime key evidence. Exact non-placeholder image,
-module and plugin digests and the component-runtime proofs are mandatory before
-BGOW-001.22 admits the active runtime. The typed `OPS-KEYS` broker is the sole general
+module and plugin digests are owned by
+`infra/key-management/locks/synthetic-key-provider-v1.lock.json`, while the
+read-only Nginx/OpenSSL3 transport inputs come from
+`infra/platform/local/locks/synthetic-run-transport-v1.lock.json`; both bind the
+immutable `baseline/versions.lock` digest. Their component-runtime proofs are
+mandatory before BGOW-001.22 admits the active runtime; BGOW-001.22 never edits
+the canonical baseline. The typed `OPS-KEYS` broker is the sole general
 cryptographic caller and directly invokes each exact non-seal domain SoftHSM
 PKCS#11 token except the single-key `transport-tls-edge` token. The exact narrow
 persistent exception is pinned Nginx/OpenSSL3: it may read and sign only with
@@ -139,11 +144,30 @@ horizons.
   128-bit tag; no rotation or reuse, with destruction at the row's bounded TTL
   or earlier terminal event.
 - `IOS-NATIVE`: Apple-issued profile-bounded development/ad-hoc identity only in
-  the qualified macOS runner Keychain. G1 pins the exact issued leaf public-key
-  algorithm/parameters and certificate signature algorithm together with the
-  exact DER digest, chain, code-signing EKU, Team ID, bundle ID, provisioning
-  profile and entitlements; substitution with a project-assumed P-256, RSA or
-  other algorithm rejects. Production admission rejects this identity.
+  the qualified macOS runner Keychain. G1 materializes only its exact schema,
+  required fields, BGOW-001.49 ownership and unresolved/substitution rejection;
+  it neither possesses nor claims an issued identity. BGOW-001.49 resolves the
+  real issued leaf public-key algorithm/parameters and certificate signature
+  algorithm together with the exact DER digest, chain, code-signing EKU, Team
+  ID, bundle ID, provisioning profile and entitlements into
+  `integration/mobile/ios-qualification/locks/apple-development-signing-v1.lock.json`.
+  Missing evidence or substitution with a project-assumed P-256, RSA or other
+  algorithm rejects. The lock is bounded exact RFC 8785 JCS with fixed
+  run/release-context/profile/owner/status; exact six verifier-tool rows;
+  lowercase hashes and a separate exact-digest MobSF OCI assessment row;
+  UTC-second times; identical inner/outer DER AlgorithmIdentifier; independently
+  reviewed official Apple anchors; exactly-one fully verified code-signing and
+  mobileprovision CMS chain with every intermediate; trusted
+  `input_qualified_at` after run-derived provisioning and certificate/profile
+  coverage through context expiry; Team/application-prefix/bundle binding;
+  exact `{domain,run_id,device_ids_sha256:[...]}` one-to-one projection of all
+  signed profile devices plus one member `qualified_device_id_sha256`; separate
+  `{domain,entitlements}` profile and
+  `{domain,relative_path,entitlements}` projected xcarchive→IPA code-object
+  digests; and exact export-options binding. Runner-local roots,
+  unknown/duplicate/placeholder values and every private key, PKCS#12/password,
+  profile byte or raw device ID reject.
+  Production admission rejects this identity.
 
 Every catalogue `key_id` is a stable logical authorization identifier. Each
 asymmetric version gets immutable wire `key_version_id = logical_key_id + "." +
@@ -220,6 +244,21 @@ Retained material verifies old bytes but never reactivates private use.
 | `audit-dsse-signer` — protected operational/security audit batch | `OPS-OBS`; domain/token `operations-audit` | `SIGN-30` / ES256 | one `CURRENT` through teardown/no in-run replacement; public history through maximum 180-day batch expiry | revoke stops signed batch closure and fails the run closed; unsigned batch rejects. |
 | `evidence-dsse-signer` — `synthetic-evidence-v1` object/result and separately authorized implementation-index signature | `OPS-EVIDENCE`; domain/token `evidence` | `SIGN-30` / ES256; DSSE PAE separates payload types | one `CURRENT` through teardown/no in-run replacement; public history through maximum 180-day object expiry | exact artefact-ID/payloadType binding applies; revoke blocks signing and fails the run closed, with no replacement re-signing. |
 
+`EVIDENCE_FINAL_REVIEW_VERDICT_DSSE` умишлено не е в този run catalogue.
+В първата pre-activation фаза на `.50`, след резервиране на fresh `run_id` и
+horizon, caller-ът pin-ва out of band exact three-row reviewer trust set;
+всеки scope използва distinct external Ed25519 private key и public
+institutional-role ID. Преди bootstrap signing всеки key подписва exact
+five-minute one-use JCS challenge за същия
+`run_id`/`reserved_run_start`/`reserved_expires_at`/trust-set/scope; отделното
+proof `expires_at` затваря five-minute interval-а. Bootstrap signing, trigger
+installation, nonce consumption, activation и context-lock write завършват
+strictly преди всички proof expiry стойности.
+Private keys не влизат в `OPS-KEYS`, Compose, Git,
+manager runtime или run key history. След teardown verifier-ът приема една
+signature само ако DSSE `keyid` е SHA-256 на matching caller-pinned SPKI и
+отхвърля `evidence-dsse-signer` и всеки друг catalog key.
+
 The separate `synthetic-device-signing-v1` wallet-key renewal drill does not
 rotate an online `SIGN-30` signer. A fresh target key/CSR/leaf is staged
 non-selectably. The wallet blocks new signing and waits at most 120 seconds for
@@ -269,6 +308,7 @@ secret is verify-only through association expiry, bounded to 24 hours.
 | `RELEASE_EXTERNAL_C2SP_CHECKPOINT_NOTE` | `transparency-log-c2sp-note-signer` |
 | `RELEASE_EXTERNAL_WITNESS_OPERATOR_C2SP_COSIGNATURE`; `RELEASE_EXTERNAL_WITNESS_INDEPENDENT_REVIEW_C2SP_COSIGNATURE`; `RELEASE_EXTERNAL_WITNESS_AUDIT_C2SP_COSIGNATURE` | `witness-release-operator-c2sp`; `witness-independent-review-c2sp`; `witness-audit-c2sp` |
 | `EVIDENCE_SYNTHETIC_RESULT_DSSE`; `EVIDENCE_IMPLEMENTATION_INDEX_DSSE`; `EVIDENCE_OPERATIONAL_AUDIT_DSSE` | `evidence-dsse-signer`; `evidence-dsse-signer`; `audit-dsse-signer` |
+| `EVIDENCE_FINAL_REVIEW_VERDICT_DSSE` | exact caller-pinned external `PRIVACY`/`SECURITY`/`TECHNICAL` Ed25519 scope key; never an `OPS-KEYS` key |
 | `IDENTITY_WORKFORCE_OIDC_TOKEN`; `IDENTITY_WALLET_PROVIDER_OIDC_TOKEN`; `IDENTITY_PID_PROVIDER_OIDC_TOKEN` | `workforce-realm-signer`; `wallet-provider-realm-signer`; `pid-provider-realm-signer` |
 | `CONTROL_PID_PROVIDER_ABCA_ASSOCIATION_REFERENCE` | `pid-provider-abca-mac` |
 | `ROOT_SPIFFE_WORKLOAD_CA_CERTIFICATE` | `spire-upstream-ca` |

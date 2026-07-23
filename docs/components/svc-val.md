@@ -152,10 +152,14 @@ compatibility fallback.
   wrong/mixed key or domain, stale/unknown/`NEXT`/`REVOKED` material, time/binding
   mismatch, incomplete proof or insufficient quorum is `INVALID` and never
   advances accepted release history/head. Compatible rollback must resolve the
-  earliest accepted genesis/artifact-changing origin for its exact tuple and
+  earliest accepted genesis/artifact-changing origin for its exact
+  version/build/source-commit/artifact-set/implementation-lock-index/
+  candidate-cut-record tuple and
   that origin's bundle; a later same-tuple heartbeat is not a substitute. The
-  validator also re-verifies every object in the complete transitive digest
-  closure and rejects missing/changed/early-collected content.
+  validator also re-verifies the exact candidate-cut record/proof, index,
+  baseline, every indexed lock and
+  every other object in the complete transitive digest closure and rejects
+  missing/changed/early-collected content.
 
 ## Deployment and operations
 

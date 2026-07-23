@@ -70,6 +70,27 @@ their separate release namespace. Account/unit, PID/projection, notification
 payload/destination and mobile diagnostic state are rejected rather than copied
 here to evade their 30-day teardown, 24-hour purge or no-backup rules.
 
+Има две тесни release-process изключения, които не стават public evidence.
+Exact development/ad-hoc iOS IPA съдържа signed `ProvisionedDevices` в
+embedded profile и затова се пази в отделен protected content-addressed
+namespace: one random AES-256-GCM DEK/object, wrapped only by typed `OPS-KEYS`,
+TLS 1.3 SPIFFE mTLS за exact qualification runner/reviewer и matching
+run/digest/purpose, `private,no-store`, без CDN/shared/browser/disk cache,
+plaintext temp, backup, export или legal-hold extension. Public endpoint-ът
+връща constant not-found без digest/existence oracle. След по-късния от
+teardown+31 дни и последния referencing manifest expiry се изтриват ciphertext,
+metadata и wrapped DEK; restore не може да го възстанови. Public/indefinite
+release history съдържа само IPA digest, SBOM, provenance и redacted signed
+results.
+
+Apple trust-source approval DSSE използва fresh random review/bundle-scoped
+approval references, role/time и signed distinct-approver outcome, никога
+stable workforce hash. Actual issuer/subject-to-reference mapping-ът е отделен
+encrypted protected security-audit object, digest-bound от public DSSE,
+purpose-accessible само за mobile release auditor и задължително изтича и се
+crypto-erase-ва на 180 дни. Signed public attestation остава independently
+verifiable без да превръща workforce identity в indefinite pseudonym.
+
 ## Security, privacy and failure handling
 
 Evidence result и operational-audit batch запазват standard DSSE v1 envelope
@@ -105,6 +126,41 @@ prior ancestor на index candidate-а и е точно `source_commit` на man
 съдържа SHA на WP-90/index candidate-а. Result rows покриват само
 по-рано accepted task controls; index-task review, final review и двата
 signature/binding файла са external Backlog/campaign evidence, не result rows.
+Трите index/binding файла се подписват и приемат преди immutable run horizon,
+докато двата run signer-а са `CURRENT`; post-teardown signing или trusted-time
+refresh няма.
+
+След автоматичния exact-horizon cutover fresh isolated verifier използва frozen
+public DNS/TLS static edge-а без run private key, workload mTLS, dynamic
+upstream или control-plane access само за static/GONE probes. Precommitted
+automatic teardown controller-ът изнася exact inventory-complete
+purge/non-resurrection receipts чрез one-shot bounded adapters, унищожава
+internal access-а си и `.47` проверява embedded non-identity receipt bytes
+offline спрямо sealed inventory и canonical controller closure; archive
+lane-ът използва
+само caller anchor и archive bytes. Четирите exact RFC 8785 JCS objects се
+съхраняват извън спрения run в отделен caller-controlled handoff store като
+immutable content-addressed D0 evidence за минимум 180 дни и имат schemas,
+finite inventory bijection, exact row order/cardinality и digest-before-parse.
+Преди activation `.50` проверява отделния DNS/TLS/storage/retention handoff и
+capability policies. Controller-ът качва само purge root с еднократна
+capability; `.47` качва само static/GONE/archive roots с различна
+create-if-absent capability. Всяка се унищожава след read-back, а receipt-ът
+остава task evidence и не влиза self-referentially в качения object.
+Unsigned canonical
+`real-teardown-observation.json` bind-ва exact run/source/context,
+manifest и трите index/binding digest-а към final trust head и exact SHA-256 на
+static-route, fixed-`GONE`, application/identity purge и archive-reverification
+objects. FINAL candidate-ът променя точно този
+файл и `final-review-request.json`; request-ът bind-ва observation digest-а,
+accepted release/index digest-ите и exact caller-pinned final-reviewer trust
+set от `.50`. Set-ът има точно три sorted, pairwise-distinct, public
+non-personal institutional role/Ed25519 SPKI реда за `PRIVACY`, `SECURITY`,
+`TECHNICAL`; private keys са external и никога не влизат в runtime/`OPS-KEYS`.
+Извън candidate tree всеки keyholder издава един current
+`FINAL_REVIEW_VERDICT_DSSE_V1` с една matching signature върху exact
+request/candidate/run/scope/outcome payload. Само три `PASS` позволяват FINAL
+Done; shared/cross-scope/runtime key или липсващ caller pin reject-ва.
 
 Digest mismatch, unknown producer, unsafe URI, missing metadata, retention
 conflict or storage outage rejects ingestion or leaves a visible pending state.
@@ -124,7 +180,9 @@ under `CAP-052` remains a separate non-identity namespace.
 Uses encrypted, replicated, write-protected storage with separate administration,
 auditor access and tested restore. The active lifecycle controller expires
 bounded synthetic test evidence at 180 days and permits indefinite retention
-only in the separate allowlisted non-identity release namespace.
+only in the separate allowlisted non-identity release namespace. Той прилага
+отделния по-кратък exact IPA boundary и никога не позволява public/history
+export или hold да удължи plaintext/ciphertext/key lifecycle-а му.
 Deletion/hold actions require policy and audit; immutable does not mean
 unlimited retention, and a hold cannot turn synthetic application records into
 evidence or bypass their no-backup rule.

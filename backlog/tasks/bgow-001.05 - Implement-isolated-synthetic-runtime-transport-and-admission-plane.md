@@ -4,7 +4,7 @@ title: 'Implement isolated synthetic runtime, transport and admission plane'
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-23 13:59'
+updated_date: '2026-07-23 18:44'
 labels:
   - implementation
   - security
@@ -51,7 +51,7 @@ delivery_gate_ids: DOD-009; DOD-011
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Docker Engine 29.6.2 Compose projects implement isolated networks/volumes and no workload receives a Docker socket, host secret or undeclared egress
+- [ ] #1 Docker Engine 29.6.2 Compose projects implement isolated networks/volumes and no workload receives a Docker socket, host secret or undeclared egress; infra/platform/local/locks/synthetic-run-transport-v1.lock.json validates against its indexed G1 path-specific schema and common envelope with owner BGOW-001.05 and ACCEPTED_TRANSPORT_INPUT, owns exact CoreDNS, Nginx/OpenSSL3 image and edge PKCS11-provider pins, binds immutable baseline digest and fails closed on missing/placeholder/mismatch without baseline mutation
 - [ ] #2 The one-use bootstrap validator and transition state machine enforce generated_at < run_start < expires_at, duration over 24 hours and at most 30 days, all pre-start transitions, no override/backdating/extension and exact teardown behavior under G2 component fixtures
 - [ ] #3 CoreDNS and TLS-edge code implements the exact 24-name .test inventory, TLS 1.3/SNI/Host/SPIFFE rules, scoped trust installation and final-static horizon as pre-activation substrate only; before OPS-KEYS exists, brokered issuance/upstream contracts use an isolated generated non-deployable G2 typed-broker fixture while the Nginx handshake path uses a separate generated non-deployable single-key SoftHSM fixture with read and TLS 1.3 CertificateVerify-only ACL, and neither fixture can enter active admission, release output or runtime fallback
 - [ ] #4 Real-data, production, external-provider, production-root, backup and fallback configuration is rejected; fixture loss/rebuild and edge partition-escape tests pass, active admission fails closed without the real OPS-KEYS broker plus real edge token/PIN/ACL custody, and this task makes no operational key-custody or active-runtime READY claim
@@ -67,5 +67,5 @@ delivery_gate_ids: DOD-009; DOD-011
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Build digest-pinned Compose pre-activation substrate, bootstrap validator, CoreDNS and TLS-edge implementations with isolated secrets and health contracts. Use the generated non-deployable G2 typed-broker/material fixture only for brokered issuance/upstream component contracts and a separate generated non-deployable single-key SoftHSM fixture only for the pinned Nginx/OpenSSL3 read/TLS 1.3 CertificateVerify handshake path; mark every fixture identity/output non-admissible and test that the edge cannot enumerate or operate on any other key/token. Expose no file/JWK/JKS/private-key fallback and hard-gate key-dependent readiness, traffic and active bootstrap/TLS/SPIFFE startup until BGOW-001.22 plus BGOW-001.09 integration. Test pre-start, rotation logic, early shutdown, teardown+31d static mode, fixture loss/rebuild and all production-admission negatives in Docker.
+Build the pinned Compose pre-activation substrate, bootstrap validator, CoreDNS and TLS edge. Resolve transport inputs only in the owner lock validated by its indexed G1 schema/common envelope with BGOW-001.05, ACCEPTED_TRANSPORT_INPUT and current baseline digest. Use separate non-deployable G2 broker and edge fixtures only for component tests, never admission. Expose no fallback and hard-gate key readiness until .22/.09. Test pre-start, rotation logic, early shutdown, teardown+31d, exact schema/lock drift, fixture loss, edge isolation and production negatives in Docker.
 <!-- SECTION:PLAN:END -->

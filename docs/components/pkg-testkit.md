@@ -487,11 +487,15 @@ final/history bytes remain reachable until +31d, when listener/key custody ends.
 Missing the exact signature second
 must fail closed without backdating.
 Successor tests enforce the exclusive tuple branches: policy-only preserves
-exact version/build/artifact-set digest, while an artifact-set change requires
-both version and build ID to increase strictly; every partial change rejects.
-Every compatible rollback resolves to the lowest accepted sequence with that
-exact tuple, which must be sequence zero or an artifact-changing successor, and
-uses that origin's original verified bundle. A later policy-only/heartbeat
+exact version/build/source-commit/artifact-set/implementation-lock-index/
+candidate-cut-record
+identity, while an artifact-set change requires both version and build ID to
+increase strictly and binds exact source/index/cut record; every source-only,
+lock-only, cut-record-only or other partial change rejects. Every compatible
+rollback resolves to the lowest
+accepted sequence with that exact complete tuple, which must be sequence zero or
+an artifact-changing successor, and uses that origin's original verified
+bundle. A later policy-only/heartbeat
 sequence with the same tuple is never an alternative origin or bundle selector.
 Policy-head cryptographic/chain/time/profile/run/transparency/schema acceptance
 is tested independently from artifact admissibility. A valid signed policy-only
@@ -499,11 +503,40 @@ kill may block its current artifact or set a future minimum: the client accepts
 the head but enters explicit `KILLED` and cannot install, update or run until a
 later valid signed policy restore or admissible artifact successor. No local or
 unsigned override can clear the state.
-Retention fixtures re-fetch and byte-verify the complete transitive
+Retention fixtures re-fetch and byte-verify the implementation-lock index,
+baseline, every indexed lock input and the remaining complete transitive
 content-addressed closure for every current/compatible tuple. Removing any
 artifact-set row object, artifact, SBOM, provenance, signature evidence, OCI
 config or layer before both the last referencing manifest expiry and
 teardown+31d—or while a current/rollback reference remains—fails the gate.
+Lock fixtures additionally generate both exact Trivy pending/accepted schema
+variants, recompute the exact self-reference-free preactivation projection,
+reject every illegal transition, arbitrary feed source, missing OCI/time-proof
+closure and aggregate-newest freshness bypass, and verify candidate-cut plus
+manifest time against each exact official OSV/Trivy row's individual 24-hour
+window. OSV safe-ZIP fixtures stream a valid archive whose uncompressed total
+exceeds the obsolete 4-GiB boundary, enforce compressed≤4 GiB,
+entries≤2 000 000, entry≤64 MiB and uncompressed≤16 GiB, and reject every
+cap+1, encrypted/link/device/path/duplicate/non-UTF8 or schema-invalid case
+without unbounded extraction.
+Mobile fixtures prove that `.02` alone owns the byte-identical MobSF
+image/policy/config/command/rule/request-schema/result-schema row, Android/iOS
+owner locks contain no post-build/sign output, and each exact-C mobile artifact
+has one request binding artifact filename/digest, accepted
+qualification/toolchains locks and trusted-time proof before its redacted
+normalized result. That result must copy the exact authoritative MobSF row
+byte-identically from both accepted locks and carry literal `outcome=PASS`;
+wrong tool bytes or any other outcome reject before platform DSSE/native
+evidence. Native evidence binds the separate DSSE qualification result, never
+the request/result in a reverse cycle. Fixtures also reject
+orphan/swapped request or proof, duplicated-field/digest mismatch, swapped
+Android source roots/tree modes, decided toolchain drift, missing fixed runner
+inputs, MobSF platform/rule/severity/count/redaction drift, any nonempty
+allowlist or incomplete manifest/config/layer/request/result closure. Android
+fixtures prove the acyclic raw-apksigner-report → qualification-result →
+native-evidence chain; iOS fixtures prove post-provisioning trusted
+`input_qualified_at`, complete certificate paths, exact signed-device hash
+projection/membership and complete xcarchive→IPA entitlement projection.
 Cache lifetime cannot authorize deletion; private closure removal never deletes
 the indefinite non-identity manifest/checkpoint/proof/cosignature history.
 The project portable positive/negative producer/consumer suite is mandatory

@@ -54,7 +54,8 @@ IMPLEMENTATION_EVIDENCE_INDEX_PATHS = (
     "docs/evidence/artifacts/synthetic-e2e-v1/implementation-evidence-index.dsse.json",
     "docs/evidence/artifacts/synthetic-e2e-v1/implementation-evidence-release-binding.dsse.json",
 )
-FINAL_REVIEW_REQUEST_PATHS = (
+FINAL_REVIEW_ARTIFACT_PATHS = (
+    "docs/evidence/artifacts/synthetic-e2e-v1/real-teardown-observation.json",
     "docs/evidence/artifacts/synthetic-e2e-v1/final-review-request.json",
 )
 STATE_FORBIDDEN_SCOPES = (
@@ -935,7 +936,7 @@ def _validate_delivery_gate_graph(tasks: dict[str, Task]) -> None:
         raise BacklogError(
             "Evidence gate: INDEX must be a manager-owned controlled-change task"
         )
-    if sorted(index_task.modified_files) != sorted(IMPLEMENTATION_EVIDENCE_INDEX_PATHS):
+    if index_task.modified_files != IMPLEMENTATION_EVIDENCE_INDEX_PATHS:
         raise BacklogError(
             "Evidence gate: INDEX modified_files must equal the three exact "
             "implementation evidence index artifacts: "
@@ -945,11 +946,11 @@ def _validate_delivery_gate_graph(tasks: dict[str, Task]) -> None:
         raise BacklogError(
             "Release gate: FINAL must be a manager-owned controlled-change task"
         )
-    if sorted(final_task.modified_files) != sorted(FINAL_REVIEW_REQUEST_PATHS):
+    if final_task.modified_files != FINAL_REVIEW_ARTIFACT_PATHS:
         raise BacklogError(
             "Release gate: FINAL modified_files must equal the exact post-RC "
-            "final-review request artifact: "
-            + ", ".join(FINAL_REVIEW_REQUEST_PATHS)
+            "teardown-observation and final-review-request artifacts: "
+            + ", ".join(FINAL_REVIEW_ARTIFACT_PATHS)
         )
     implementation_results = sorted(
         task.id

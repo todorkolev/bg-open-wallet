@@ -4,7 +4,7 @@ title: Implement independent WebAuthn self-care portal
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:26'
+updated_date: '2026-07-23 17:36'
 labels:
   - feature
   - implementation
@@ -54,7 +54,7 @@ risk_ids: R-01; R-06; R-09; R-11; R-16; R-18; R-29
 - [ ] #1 Enforce exact WebAuthn RP ID/origin, ES256, required user verification, attestation none, single-use 256-bit five-minute challenge, fifteen-minute session and fixed account/source rate limits
 - [ ] #2 Authenticate independently of a lost unit and expose only opaque unit status/action receipts without credentials, history, reusable keys, factor secrets or anti-enumeration leakage
 - [ ] #3 Route notice, support and controller-specific rights receipts without a cross-controller identity/activity graph, returned-data cache, broad aggregation or hidden analytics/referrer state
-- [ ] #4 Migration and simultaneous multi-unit routes remain absent; accessible bilingual browser and API tests cover CSRF, phishing/replay, lockout, expiry, cancellation and payload leakage
+- [ ] #4 Migration and simultaneous multi-unit routes remain absent; accessible bilingual browser and API tests consume the already accepted exact axe-core package-lock entry from BGOW-001.27 without floating reselection and cover CSRF, phishing/replay, lockout, expiry, cancellation and payload leakage
 <!-- AC:END -->
 
 ## Definition of Done
@@ -67,5 +67,5 @@ risk_ids: R-01; R-06; R-09; R-11; R-16; R-18; R-29
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Build the accessible TypeScript portal and short-lived BFF/session boundary, exact WebAuthn ceremonies, lifecycle/receipt views and controller-scoped routing. Add browser/API security, accessibility, privacy, rate-limit and disabled-route tests in Docker.
+Build the accessible TypeScript portal and short-lived BFF/session boundary, exact WebAuthn ceremonies, lifecycle/receipt views and controller-scoped routing. Consume and verify the accepted exact axe-core package-lock entry established by BGOW-001.27, fail on drift and never select a browser tool at execution time. Add browser/API security, accessibility, privacy, rate-limit and disabled-route tests in Docker.
 <!-- SECTION:PLAN:END -->

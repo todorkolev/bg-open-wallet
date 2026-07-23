@@ -45,7 +45,22 @@ flowchart LR
    [implementation technology baseline](../docs/architecture/implementation-technology-stack.md),
    под governing [`DEC-028`](../docs/governance/decisions/DEC-028.md), след
    което `DEC-002` задава source snapshot, а exact implementation slice пинова
-   patch version, image digest, contract digest и native dependency lock.
+   patch version, image digest, contract digest и native dependency lock в
+   разрешени owner-local implementation artefacts. `versions.lock` остава
+   immutable input за campaign candidates; global built-artefact
+   `PENDING_IMPLEMENTATION_LOCKS` не заменя и не обезсилва проверен task-local
+   lock. Release closure-ът се изчислява детерминистично от седемте фиксирани
+   owner-lock paths и техните indexed schemas, един common component-manifest
+   schema, всичките exact 29-active/9-inactive `COMPONENT.yaml` files и
+   разпознатите Git-tracked native locks: 53 fixed rows плюс native set. Late
+   `BGOW-001.50` release-run-context lock bind-ва Android/iOS/Trivy към един
+   bootstrap/run. Trivy използва exact acyclic preactivation projection и
+   per-row fresh official-source feed closure; mobile locks са immutable inputs,
+   G1 държи shared MobSF request/result schemas, `.02` държи zero-allowlist
+   executable policy/tool row, а exact request→result→qualification→native
+   evidence DAG и replay closure остават acyclic external outputs.
+   Signed manifest/provenance bind-ват целия content-addressed index, а не
+   неформален subset.
 3. Избира се exact execution stage. `SYNTHETIC_E2E_V1` може да имплементира
    само accepted engineering projection; `PENDING` production/conformance избор
    не се превръща в runtime default.

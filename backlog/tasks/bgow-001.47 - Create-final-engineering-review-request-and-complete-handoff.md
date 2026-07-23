@@ -4,7 +4,7 @@ title: Create final engineering review request and complete handoff
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:35'
+updated_date: '2026-07-23 22:42'
 labels:
   - feature
   - controlled-change
@@ -20,6 +20,7 @@ references:
   - docs/evidence/README.md
   - docs/architecture/release-profiles.md
 modified_files:
+  - docs/evidence/artifacts/synthetic-e2e-v1/real-teardown-observation.json
   - docs/evidence/artifacts/synthetic-e2e-v1/final-review-request.json
 parent_task_id: BGOW-001
 type: task
@@ -33,7 +34,7 @@ Work package: WP-99
 Blocking decisions: none
 Release gate: FINAL
 
-Outcome: create the exact final-review request bound to the accepted source, manifest and three evidence artefacts, then obtain distinct external privacy, security and technical verdicts before final engineering handoff.
+Outcome: observe and bind the immutable real-run teardown after accepted RC/index completion, create the exact final-review request over source, manifest, evidence-index artifacts and teardown observation, then obtain distinct external privacy, security and technical verdicts before final engineering handoff.
 requirement_ids: GOV-004; SUP-001
 acceptance_ids: ACC-001–ACC-070
 control_ids: all canonical atomic controls applicable to SYNTHETIC_E2E_V1
@@ -43,10 +44,10 @@ risk_ids: R-01–R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The one final-review request binds the exact profile/overlay/run/source and SHA-256 digests of release manifest, unsigned index, index DSSE and release-binding DSSE without future candidate SHA or verdict
-- [ ] #2 All and only the declared request file changes, passes schema/binding checks and receives a fresh exact-candidate implementation review before any specialist verdict
-- [ ] #3 Exactly one current external DSSE PASS from a distinct verified identity for each ordered PRIVACY, SECURITY and TECHNICAL scope binds the exact FINAL candidate and request-file digest; missing, extra, duplicate, stale, different-candidate or FAIL rejects
-- [ ] #4 The request, accepted specialist verdicts and task-local handoff cover every applicable control and ACC-001 through ACC-070, preserve exact evidence lineage and label the result synthetic engineering only, never compliance, certification or production approval
+- [ ] #1 Wait for the immutable automatic BGOW-001.50 exact-expires_at cutover without delaying, backdating or extending it. From a fresh isolated observer, generate only the static and GONE roots through the frozen public DNS/TLS static edge with no run private key, workload mTLS, dynamic upstream or control plane; obtain the BGOW-001.50 controller-exported self-contained purge/non-resurrection root from the external handoff store and verify it entirely offline against the sealed candidate inventory/controller closure; reverify the release archive fully offline from caller anchor and archive bytes. Enforce exact rows/order/cardinality and no clone-fixture reuse. Export the three observer-produced roots through a separate create-if-absent type/digest-bounded capability, read back and reverify them, destroy that capability, record all immutable root URI+digests with minimum 180-day retention, then materialize schema-valid real-teardown-observation.json bound to exact run/source/context/manifest/index/final trust head and all four exact root digests.
+- [ ] #2 The final-review request binds exact profile/overlay/run/source and SHA-256 of release manifest, unsigned index, index DSSE, release-binding DSSE, real-teardown observation and the accepted final-reviewer trust set from the context/caller pin, without future candidate SHA or verdict. Exactly and only the two declared files change, both pass their G1 schemas and binding checks, and no post-teardown runtime signature or trusted-time refresh is generated.
+- [ ] #3 After committing the exact FINAL candidate, send the exact request digest/candidate to the three preflighted external keyholder handoffs and obtain exactly one current FINAL_REVIEW_VERDICT_DSSE_V1 per ordered PRIVACY, SECURITY and TECHNICAL scope. Each has one Ed25519 signature whose keyid/SPKI/reviewer institutional role resolves only through the matching row of the caller-pinned trust set and whose payload binds exact request, candidate, run, scope and outcome. Runtime/run/OPS-KEYS/evidence-dsse-signer keys, shared or cross-scope keys, missing/extra/duplicate/stale/superseded/wrong-interval/wrong-pin/different-candidate envelopes and FAIL reject.
+- [ ] #4 The observation, request, caller-pinned trust set, controller purge export and upload-capability destruction receipt, observer upload-capability destruction receipt, three specialist verdicts and task-local handoff cover every applicable control/ACC, preserve exact evidence lineage and label the result synthetic engineering only. Current means the latest non-superseded valid envelope for the exact request/scope/candidate under that trust set, not a runtime time refresh. Real plus-31-day destruction is not a completion wait: immutable schedule plus accelerated disposable-clone evidence is required. Only after all PASS and a fresh exact-candidate review may FINAL become Done; no compliance/certification/production approval is claimed.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -59,5 +60,5 @@ risk_ids: R-01–R-29
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Generate and commit only the derived final-review request from the accepted RC and INDEX bindings. Then collect and verify three distinct external specialist verdicts and complete the task-local evidence and engineering handoff. The fresh whole-campaign zero-residual completion review runs only after FINAL is Done.
+After .46 is accepted and before the horizon, prepare only non-mutating real-observation inputs, a separate three-object write-once external-handoff capability and recheck the caller-pinned trust-set bytes plus preflight receipts/handoff readiness. Let the automatic exact-horizon cutover run. From a fresh public client generate static/GONE roots only through the frozen edge. Retrieve and digest-check the self-contained BGOW-001.50 controller purge root, then verify it offline against the candidate controller closure, sealed inventory, complete receipts, deadlines, nonresurrection and destroyed internal access. Reverify the archive fully offline. Never reuse clone fixture bytes. Canonicalize and create-if-absent the three observer roots at their digest paths, read them back through the untrusted GET path, reverify, destroy the upload capability and record its receipt; record immutable URI+digest for all four roots. Commit exactly real-teardown-observation.json plus the final-review request bound to those four digests, accepted RC/index digests and trust-set digest. Then send the committed request/candidate to the three external Ed25519 keyholders, offline-verify one scope-specific FINAL_REVIEW_VERDICT_DSSE_V1 each against the caller pin, record immutable verdict evidence URIs/digests and complete handoff. Never import reviewer private keys or use a post-teardown run key/trusted-time endpoint; unavailable handoff, missed/partial teardown, inventory/controller mismatch, undestroyed capability or purge failure returns Rework/new run.
 <!-- SECTION:PLAN:END -->
