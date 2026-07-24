@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.02
 title: Establish B10 reproducible polyglot build and CI foundation
-status: Rework
+status: Done
 assignee:
   - '@codex-b10-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-24 13:53'
+updated_date: '2026-07-24 15:16'
 labels:
   - foundation
   - implementation
@@ -95,17 +95,17 @@ delivery_gate_ids: DOR-009; DOR-011; DOD-001; DOD-002; DOD-004–DOD-006
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Pinned JDK/Gradle/npm/Node/Go toolchains build and test from a clean checkout through repository-owned Docker entry points
-- [ ] #2 GitHub Actions verifies or provisions its locked manager runtime, executes the same locked root commands, and keeps the existing Backlog, automation and generated-agent drift checks green
-- [ ] #3 Materialize exactly one tracked regular RFC-8785-JCS/YAML-1.2-JSON-subset COMPONENT.yaml at every one of the 38 machine-registry paths within this task's declared scope. Exactly 29 active rows carry SYNTHETIC_E2E_V1 and at least one normalized native-lock row; 9 inactive rows carry empty overlay/lock arrays. Discovery, common-schema validation and five-kind/53-fixed-row fixture checks reject missing, unknown, duplicate, wrong ID/path/activation, symlink, untracked, non-JCS, shared-kind or native-registration drift.
-- [ ] #4 scripts/build/toolchains.lock.json validates against its indexed schema/common owner header and records the sole authoritative MobSF row. The row binds the complete image closure, four .02-owned policy/config/command/rule files, and exact path/digests of both G1-owned mobile-static-assessment-request-v1.schema.json and mobile-static-assessment-result-v1.schema.json. The no-shell offline command mounts exact artifact, request, accepted qualification/toolchains locks and trusted-time proof; wrapper validates all digests and copies only an allowlisted .apk/.ipa filename into tmpfs. Config covers exactly two Android APKs and the physical iOS IPA, allowlist is empty, Critical/High/Medium/Unknown fails, raw output is deleted, and unresolved closure/schema/request/rule/config/redaction/count drift, floating input or runtime network rejects.
+- [x] #1 Pinned JDK/Gradle/npm/Node/Go toolchains build and test from a clean checkout through repository-owned Docker entry points
+- [x] #2 GitHub Actions verifies or provisions its locked manager runtime, executes the same locked root commands, and keeps the existing Backlog, automation and generated-agent drift checks green
+- [x] #3 Materialize exactly one tracked regular RFC-8785-JCS/YAML-1.2-JSON-subset COMPONENT.yaml at every one of the 38 machine-registry paths within this task's declared scope. Exactly 29 active rows carry SYNTHETIC_E2E_V1 and at least one normalized native-lock row; 9 inactive rows carry empty overlay/lock arrays. Discovery, common-schema validation and five-kind/53-fixed-row fixture checks reject missing, unknown, duplicate, wrong ID/path/activation, symlink, untracked, non-JCS, shared-kind or native-registration drift.
+- [x] #4 scripts/build/toolchains.lock.json validates against its indexed schema/common owner header and records the sole authoritative MobSF row. The row binds the complete image closure, four .02-owned policy/config/command/rule files, and exact path/digests of both G1-owned mobile-static-assessment-request-v1.schema.json and mobile-static-assessment-result-v1.schema.json. The no-shell offline command mounts exact artifact, request, accepted qualification/toolchains locks and trusted-time proof; wrapper validates all digests and copies only an allowlisted .apk/.ipa filename into tmpfs. Config covers exactly two Android APKs and the physical iOS IPA, allowlist is empty, Critical/High/Medium/Unknown fails, raw output is deleted, and unresolved closure/schema/request/rule/config/redaction/count drift, floating input or runtime network rejects.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -144,3 +144,17 @@ Reuse source: rebase and amend the complete verified attempt-3 candidate a4e5aed
 Implementation focus: make MobSF shutdown and raw-state cleanup fail closed before publication, remove partial result/redaction output on cleanup failure, and add negative termination/deletion tests.
 Verification commands: make verify && git diff --check
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Attempt: 4
+Assigned base: 0512d4134ce4a54affccf24a4c5ee66daa6a2526
+Candidate commit: 955aee133b2f36c26056cca022306402de78fab2
+Reviewed candidate: 955aee133b2f36c26056cca022306402de78fab2
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 955aee133b2f36c26056cca022306402de78fab2
+
+Verified on the exact candidate with make verify and git diff --check. Independent review reconfirmed all four acceptance criteria, 38 component manifests with 29 active and 9 inactive rows, 53 fixed registrations and 3 native locks, exact pinned G1 schema bindings, MobSF fail-closed cleanup and 24-layer OCI closure, real polyglot workloads, deterministic evidence, and strengthened cold/warm/alternate/no-cache reproducibility.
+<!-- SECTION:FINAL_SUMMARY:END -->
