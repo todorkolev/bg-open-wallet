@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: In Progress
+status: Rework
 assignee:
   - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-24 01:55'
+updated_date: '2026-07-24 08:48'
 labels:
   - foundation
   - implementation
@@ -262,8 +262,18 @@ Superseded integration result: NOT_INTEGRATED
 Supersession reason: automation attempt-history discovery validates unrelated historical ledger snapshots with current global release-gate rules.
 Controlled-change replan: reuse all attempt-7 implementation bytes; add the minimal fail-closed exact-task historical snapshot loader and regression test; do not change canonical docs or baseline.
 
-Attempt: 8
-Worker branch: codex/bgow-001-01-attempt-8
-Reuse source: byte-identical implementation worktree from attempt 7 at base 8d5a729f187d4821a0548b9a249b41b13bb05b79; no candidate commit existed.
+Superseded attempt: 8
+Superseded base: 59ee1b1295a232df3f1c56765b90e1f98d7594a6
+Superseded candidate: b44e9724582fa4855559e3a662e4649bc07b6a3f
+Superseded reviewed candidate: b44e9724582fa4855559e3a662e4649bc07b6a3f
+Superseded review verdict: REWORK
+Superseded verification result: PASS_FOUNDATION_CHECK_TEST_53_UNIT_137_AUTOMATION_MAKE_VERIFY_GIT_DIFF_VERIFY_CANDIDATE
+Superseded integration result: NOT_INTEGRATED
+Supersession reason: final-review verdict fixture was an unsigned payload and forbidden runtime or OPS key use was controlled only by a mutable self-asserted Boolean.
+
+Attempt: 9
+Worker branch: codex/bgow-001-01-attempt-9
+Reuse source: exact candidate b44e9724582fa4855559e3a662e4649bc07b6a3f; preserve all unrelated implementation bytes.
+Repair focus: add standard DSSE v1 PAE verification for all three scope verdicts, bind an independently supplied caller trust pin, exact candidate commit and authenticated forbidden signer set, and replace Boolean-only negatives with cryptographic signer/signature/envelope mutations. No canonical documentation or baseline changes.
 Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
