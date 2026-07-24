@@ -4,6 +4,14 @@
     "dockerfile": "Dockerfile",
     "context": "."
   },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code",
+        "openai.chatgpt"
+      ]
+    }
+  },
   "features": {
     "ghcr.io/devcontainers/features/node:2.1.0": {
       "version": "22.22.2",
