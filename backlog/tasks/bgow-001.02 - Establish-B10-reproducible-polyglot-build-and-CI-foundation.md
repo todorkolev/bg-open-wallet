@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.02
 title: Establish B10 reproducible polyglot build and CI foundation
-status: To Do
+status: In Progress
 assignee:
   - '@codex-b10-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-23 20:37'
+updated_date: '2026-07-24 11:50'
 labels:
   - foundation
   - implementation
@@ -123,4 +123,10 @@ Superseded review verdict: STALE_TASK_NO_CANDIDATE
 Supersession reason: canonical Trivy trust staging clarified by 7d76fc7560fc601c418ff8fba22b0cea2588f7a3; current G1 snapshot must be regenerated before B10 dispatch.
 Preserved worktree: /home/user/work/bg-open-wallet-worktrees/bgow-001-02-attempt-1
 Verification commands after reactivation: make verify && git diff --check
+
+Attempt: 2
+Worker branch: codex/bgow-001-02-attempt-2
+Reuse source: preserved uncommitted attempt-1 worktree at /home/user/work/bg-open-wallet-worktrees/bgow-001-02-attempt-1; inspect and reuse only still-current declared-scope implementation bytes.
+Implementation focus: finish the pinned polyglot build, Docker entry point, CI, exact 38 COMPONENT.yaml registry, native-lock discovery, and authoritative offline MobSF contract from the current G1 outputs. No documentation or baseline changes.
+Verification commands: make verify && git diff --check
 <!-- SECTION:NOTES:END -->
