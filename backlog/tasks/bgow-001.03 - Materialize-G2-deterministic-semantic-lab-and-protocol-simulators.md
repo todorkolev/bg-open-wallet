@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.03
 title: Materialize G2 deterministic semantic lab and protocol simulators
-status: To Do
+status: In Progress
 assignee:
   - '@codex-g2-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-24 18:33'
+updated_date: '2026-07-24 18:38'
 labels:
   - foundation
   - implementation
@@ -76,8 +76,8 @@ Implement a versioned semantic lab in packages/testkit (under packages/testkit/o
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-03-attempt-1
-Planning refresh before first dispatch: the recovery review returned REWORK because the B10 runner scripts/build/container-entrypoint.sh never copies or executes packages/testkit, so make verify could pass without G2 executing and AC #4 was unreachable in a packages/testkit-only scope. Scope is minimally expanded to add scripts/build/container-entrypoint.sh and a new scripts/build/test_g2_semantic_lab.py regression. package.json and package-lock.json are deliberately excluded: verify_lock.py and node-check.mjs freeze the npm dependency closure to exactly three packages, so the lab must run as directly-executed zero-dependency Node code. Attempt 1 was recorded but never dispatched (no worker, no worktree, no candidate commit); the monotonic attempt validator in verify_candidate.validate_active_checkpoint still counts this durable attempt, so the next activation checkpoint must record attempt 2 while reusing this plan unchanged.
+Attempt: 2
+Worker branch: codex/bgow-001-03-attempt-2
+Implementation focus: materialize the complete headless G2 semantic lab per the reviewed plan at commit 34fcf297a5163474fa6e1b0dc1fa1396d7799495: versioned zero-dependency Node lab under packages/testkit/onboarding/ over the G1 readiness ledger (34 READY / 10 DISABLED_GATE contracts) and the 146-control plan; seven portable oracle classes per READY contract with typed NOT_APPLICABLE rationale rows; fail-closed DISABLED_GATE routes; reproducible non-security fixtures; unseeded OS CSPRNG for security material; immutable typed digest-bound results (JCS RFC 8785, lowercase-hex SHA-256); execution wired into scripts/build/container-entrypoint.sh (contract-test, integration-test, security-test, verify) with digest-bound lab-manifest refusal of a missing or corrupt lab, keeping expected_lock_sha256 intact; scripts/build/test_g2_semantic_lab.py regression proving verification refuses without a valid lab. Attempt 1 was never dispatched; attempt numbering continues at 2 per the monotonic attempt validator while reusing the reviewed plan unchanged.
 Verification commands: make verify && git diff --check
 <!-- SECTION:NOTES:END -->
