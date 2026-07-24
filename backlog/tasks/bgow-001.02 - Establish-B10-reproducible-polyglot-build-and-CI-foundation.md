@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@codex-b10-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-24 13:24'
+updated_date: '2026-07-24 13:53'
 labels:
   - foundation
   - implementation
@@ -119,21 +119,28 @@ Create minimal polyglot workspaces and consume current G1 contracts. Materialize
 <!-- SECTION:NOTES:BEGIN -->
 Superseded attempt: 1
 Superseded base: 8f26355d6bfaa62c2deaafa755cb139e968631f4
-Superseded branch: codex/bgow-001-02-attempt-1
 Superseded review verdict: STALE_TASK_NO_CANDIDATE
 Supersession reason: canonical Trivy trust staging changed before B10 dispatch.
 
 Superseded attempt: 2
 Assigned base: 571f1f65b2494db0c69d1ad52ed3ab0cc2b4fd2c
 Preserved candidate: 303e4ac6dfb322778eee7db1ecbb5f0e67882958
-Supersession reason: full make verify exposed the pre-existing final-LF gate contradiction for exact RFC-8785 JCS bytes; candidate implementation was preserved unchanged and was not independently reviewed.
+Supersession reason: full make verify exposed the pre-existing final-LF gate contradiction for exact RFC-8785 JCS bytes; implementation was preserved unchanged.
 
 Plan refresh P: ef014963e89348883a333e044256b9be4ff147dd
 Fresh semantic plan review: PASS bound to ef014963e89348883a333e044256b9be4ff147dd
 
-Attempt: 3
-Worker branch: codex/bgow-001-02-attempt-3
-Reuse source: rebase the complete preserved attempt-2 candidate 303e4ac6dfb322778eee7db1ecbb5f0e67882958; do not recreate implemented functionality.
-Implementation focus: add the narrow scripts/check-docs RFC-8785 no-trailing-LF policy and regression coverage, then run the complete B10 verification. No canonical docs, baseline, automation or upstream changes.
+Superseded attempt: 3
+Assigned base: f3481ea00854acdef4bae12892ef432dac3e2b86
+Candidate commit: a4e5aedbc02b25b772188a6a2faa242f2e458f7b
+Reviewed candidate: a4e5aedbc02b25b772188a6a2faa242f2e458f7b
+Review verdict: REWORK
+Verification result: make verify and git diff --check PASS
+Supersession reason: independent review found MobSF process termination and WORK_ROOT deletion failures were suppressed, allowing accepted output without mandatory confirmed shutdown/raw-state deletion.
+
+Attempt: 4
+Worker branch: codex/bgow-001-02-attempt-4
+Reuse source: rebase and amend the complete verified attempt-3 candidate a4e5aedbc02b25b772188a6a2faa242f2e458f7b; do not recreate any accepted functionality.
+Implementation focus: make MobSF shutdown and raw-state cleanup fail closed before publication, remove partial result/redaction output on cleanup failure, and add negative termination/deletion tests.
 Verification commands: make verify && git diff --check
 <!-- SECTION:NOTES:END -->
