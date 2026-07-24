@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.02
 title: Establish B10 reproducible polyglot build and CI foundation
-status: To Do
+status: Rework
 assignee:
   - '@codex-b10-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-24 13:18'
+updated_date: '2026-07-24 13:24'
 labels:
   - foundation
   - implementation
@@ -121,17 +121,19 @@ Superseded attempt: 1
 Superseded base: 8f26355d6bfaa62c2deaafa755cb139e968631f4
 Superseded branch: codex/bgow-001-02-attempt-1
 Superseded review verdict: STALE_TASK_NO_CANDIDATE
-Supersession reason: canonical Trivy trust staging clarified by 7d76fc7560fc601c418ff8fba22b0cea2588f7a3; current G1 snapshot must be regenerated before B10 dispatch.
-Preserved worktree: /home/user/work/bg-open-wallet-worktrees/bgow-001-02-attempt-1
-Verification commands after reactivation: make verify && git diff --check
+Supersession reason: canonical Trivy trust staging changed before B10 dispatch.
 
-Attempt: 2
-Worker branch: codex/bgow-001-02-attempt-2
-Reuse source: preserved uncommitted attempt-1 worktree at /home/user/work/bg-open-wallet-worktrees/bgow-001-02-attempt-1; inspect and reuse only still-current declared-scope implementation bytes.
-Implementation focus: finish the pinned polyglot build, Docker entry point, CI, exact 38 COMPONENT.yaml registry, native-lock discovery, and authoritative offline MobSF contract from the current G1 outputs. No documentation or baseline changes.
+Superseded attempt: 2
+Assigned base: 571f1f65b2494db0c69d1ad52ed3ab0cc2b4fd2c
+Preserved candidate: 303e4ac6dfb322778eee7db1ecbb5f0e67882958
+Supersession reason: full make verify exposed the pre-existing final-LF gate contradiction for exact RFC-8785 JCS bytes; candidate implementation was preserved unchanged and was not independently reviewed.
+
+Plan refresh P: ef014963e89348883a333e044256b9be4ff147dd
+Fresh semantic plan review: PASS bound to ef014963e89348883a333e044256b9be4ff147dd
+
+Attempt: 3
+Worker branch: codex/bgow-001-02-attempt-3
+Reuse source: rebase the complete preserved attempt-2 candidate 303e4ac6dfb322778eee7db1ecbb5f0e67882958; do not recreate implemented functionality.
+Implementation focus: add the narrow scripts/check-docs RFC-8785 no-trailing-LF policy and regression coverage, then run the complete B10 verification. No canonical docs, baseline, automation or upstream changes.
 Verification commands: make verify && git diff --check
-
-Attempt 2 base refresh: exact RFC-8785 JCS artifacts exposed a repository text-gate contradiction. Scope is expanded only with scripts/check-docs so ordinary authored text still requires a final LF while canonical *.jcs.json and scripts/build/toolchains.lock.json require no trailing LF. This is the same attempt and preserves the existing candidate bytes. Trivy scope decision: canonical architecture section 8.1 makes FOUNDATION_DIAGNOSTIC optional and non-reusable; B10 makes no Trivy verdict because .04 owns its locked input/feed/schema and .44 owns release activation.
-
-Plan refresh P: attempt-2 implementation is preserved unchanged at temporary commit 303e4ac6dfb322778eee7db1ecbb5f0e67882958 and will be rebased/reused after this exact scope correction passes clean validation and fresh semantic review. This correction does not restart the implementation.
 <!-- SECTION:NOTES:END -->
