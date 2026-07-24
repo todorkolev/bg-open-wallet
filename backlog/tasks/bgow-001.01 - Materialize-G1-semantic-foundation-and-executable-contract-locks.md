@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
+status: In Progress
 assignee:
   - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-24 01:46'
+updated_date: '2026-07-24 01:55'
 labels:
   - foundation
   - implementation
@@ -261,4 +261,9 @@ Superseded verification result: PASS_FOUNDATION_CHECK_TEST_53_UNIT_GIT_DIFF; MAK
 Superseded integration result: NOT_INTEGRATED
 Supersession reason: automation attempt-history discovery validates unrelated historical ledger snapshots with current global release-gate rules.
 Controlled-change replan: reuse all attempt-7 implementation bytes; add the minimal fail-closed exact-task historical snapshot loader and regression test; do not change canonical docs or baseline.
+
+Attempt: 8
+Worker branch: codex/bgow-001-01-attempt-8
+Reuse source: byte-identical implementation worktree from attempt 7 at base 8d5a729f187d4821a0548b9a249b41b13bb05b79; no candidate commit existed.
+Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
