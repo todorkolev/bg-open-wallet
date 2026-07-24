@@ -22,8 +22,14 @@
   "init": true,
   "remoteUser": "vscode",
   "containerEnv": {
-    "BGOW_DEVCONTAINER": "1"
+    "BGOW_DEVCONTAINER": "1",
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+    "CODEX_HOME": "/home/vscode/.codex"
   },
+  "mounts": [
+    "source=bgow-claude-home,target=/home/vscode/.claude,type=volume",
+    "source=bgow-codex-home,target=/home/vscode/.codex,type=volume"
+  ],
   "remoteEnv": {
     "VIRTUAL_ENV": "${containerWorkspaceFolder}/.venv",
     "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerEnv:PATH}"

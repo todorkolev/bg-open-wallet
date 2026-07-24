@@ -12,6 +12,34 @@ require_command() {
   fi
 }
 
+# Agent CLI settings, credentials and session history live on named volumes so
+# that they survive a devcontainer rebuild. A container built before that mount
+# existed keeps the state on the container filesystem and loses it on rebuild.
+require_agent_state_dir() {
+  local variable="$1"
+  local expected="$2"
+  local actual="${3:-}"
+
+  if [[ "$actual" != "$expected" ]]; then
+    printf >&2 '%s must be %s, got %s; rebuild the devcontainer.\n' \
+      "$variable" "$expected" "${actual:-<unset>}"
+    return 1
+  fi
+
+  if ! awk -v target="$expected" \
+    '$5 == target { found = 1 } END { exit found ? 0 : 1 }' \
+    /proc/self/mountinfo; then
+    printf >&2 '%s is not a mount point, so its state is lost on rebuild; rebuild the devcontainer to attach the named volume.\n' \
+      "$expected"
+    return 1
+  fi
+
+  if [[ ! -w "$expected" ]]; then
+    printf >&2 '%s is not writable by the remote user.\n' "$expected"
+    return 1
+  fi
+}
+
 for command_name in git make python3 node npm docker claude codex; do
   require_command "$command_name"
 done
@@ -25,6 +53,10 @@ if [[ "${BGOW_DEVCONTAINER:-}" != "1" ]]; then
   printf >&2 'BGOW_DEVCONTAINER=1 is missing; run this check inside the canonical devcontainer.\n'
   exit 1
 fi
+
+require_agent_state_dir CLAUDE_CONFIG_DIR /home/vscode/.claude \
+  "${CLAUDE_CONFIG_DIR:-}"
+require_agent_state_dir CODEX_HOME /home/vscode/.codex "${CODEX_HOME:-}"
 
 if [[ -z "${VIRTUAL_ENV:-}" ]]; then
   printf >&2 'VIRTUAL_ENV is missing; the workspace virtualenv is not active.\n'
@@ -94,6 +126,6 @@ fi
 
 docker compose version
 docker buildx version
-printf 'Development container is ready (Python %s, Node %s, Docker %s, Claude Code %s, Codex CLI %s).\n' \
+printf 'Development container is ready (Python %s, Node %s, Docker %s, Claude Code %s, Codex CLI %s); agent state persists on %s and %s.\n' \
   "$python_version" "$node_version" "$docker_version" "$claude_version" \
-  "$codex_version"
+  "$codex_version" "$CLAUDE_CONFIG_DIR" "$CODEX_HOME"

@@ -8,3 +8,4 @@ __pycache__/
 automation/node_modules/
 .codex-workers/
 .claude/settings.local.json
+.agent-state-backup.tar.gz

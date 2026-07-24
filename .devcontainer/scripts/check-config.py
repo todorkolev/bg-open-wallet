@@ -22,6 +22,15 @@ BASE_IMAGE = (
 )
 DIND_FEATURE = "ghcr.io/devcontainers/features/docker-in-docker:4.0.0"
 NODE_FEATURE = "ghcr.io/devcontainers/features/node:2.1.0"
+AGENT_STATE_MOUNTS = [
+    "source=bgow-claude-home,target=/home/vscode/.claude,type=volume",
+    "source=bgow-codex-home,target=/home/vscode/.codex,type=volume",
+]
+AGENT_STATE_DIR_CREATION = re.compile(
+    r"install -d -o vscode -g vscode -m 0700 \\\n"
+    r"\s+/home/vscode/\.claude \\\n"
+    r"\s+/home/vscode/\.codex\n"
+)
 FEATURE_LOCKS = {
     DIND_FEATURE: (
         "4.0.0",
@@ -64,7 +73,11 @@ def main() -> None:
     require_equal(config.get("init"), True, "init")
     require_equal(
         config.get("containerEnv"),
-        {"BGOW_DEVCONTAINER": "1"},
+        {
+            "BGOW_DEVCONTAINER": "1",
+            "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+            "CODEX_HOME": "/home/vscode/.codex",
+        },
         "containerEnv",
     )
     require_equal(
@@ -123,6 +136,20 @@ def main() -> None:
         "Node.js feature options",
     )
 
+    # Agent CLI state (settings, credentials and session history) survives a
+    # rebuild on container-scoped named volumes. ADR-002 still forbids baking
+    # credentials into the image and mounting personal host credential
+    # directories, so every mount must stay a named volume with a literal
+    # source: a bind type or a `${localEnv:...}` source would reach into the
+    # host filesystem.
+    mounts = config.get("mounts")
+    require_equal(mounts, AGENT_STATE_MOUNTS, "mounts")
+    for mount in mounts:
+        if "type=volume" not in mount:
+            fail(f"mount must be a named volume: {mount}")
+        if "type=bind" in mount or "${localEnv:" in mount:
+            fail(f"mount must not reference a host path: {mount}")
+
     serialized = json.dumps(config, sort_keys=True)
     forbidden = (
         "docker-outside-of-docker",
@@ -166,9 +193,18 @@ def main() -> None:
     ]
     require_equal(from_lines, [f"FROM {BASE_IMAGE}"], "Dockerfile base image")
 
+    # A named volume inherits ownership from its mount point in the image, so
+    # without these directories the volumes are created root-owned and the
+    # non-root remote user cannot write its own agent state.
+    if not AGENT_STATE_DIR_CREATION.search(dockerfile):
+        fail(
+            "Dockerfile must pre-create /home/vscode/.claude and "
+            "/home/vscode/.codex owned by vscode with mode 0700"
+        )
+
     print(
         "Dev container contract OK: single privileged DinD feature, "
-        "no sidecar or host socket."
+        "no sidecar or host socket, agent state on named volumes."
     )
 
 
