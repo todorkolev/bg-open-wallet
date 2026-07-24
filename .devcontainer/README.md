@@ -50,39 +50,19 @@ repository Python dependencies и двата agent state mount-а.
 | `bgow-claude-home` | `/home/vscode/.claude` | Claude Code `settings.json`, `.credentials.json`, `.claude.json`, `projects/` session history и memory |
 | `bgow-codex-home` | `/home/vscode/.codex` | Codex CLI `auth.json`, `config.toml`, `sessions/`, `history.jsonl` |
 
-`containerEnv` задава `CLAUDE_CONFIG_DIR=/home/vscode/.claude`, защото по
-подразбиране Claude Code държи `.claude.json` в home root-а, тоест извън
-volume-а. `CODEX_HOME=/home/vscode/.codex` фиксира изрично същото за Codex.
-Dockerfile-ът създава двата mount point-а с owner `vscode` и mode `0700`: без
-тях Docker инициализира volume-ите root-owned и non-root user-ът не може да
-пише в тях.
+`containerEnv` насочва `CLAUDE_CONFIG_DIR` и `CODEX_HOME` към тези два пътя,
+защото иначе Claude Code държи `.claude.json` в home root-а, извън volume-а.
+`claude-settings.default.json` и `codex-config.default.toml` влизат в image-а
+като first-run defaults за permission mode, sandbox posture и effort; Docker ги
+прилага само докато volume-ът е още празен, след което локалните промени
+печелят. Точната обосновка на mount ownership-а и на seed-овете стои в
+коментарите на `Dockerfile`, а `make verify-devcontainer` фиксира съдържанието
+им.
 
-Това е container-scoped persistence, а не host credential mount. Volume-ите
-обаче съдържат живи provider credentials и трябва да се третират като secret
-storage на VPS-а; те не са част от repository state и не се backup-ват от Git.
-
-### Пренасяне при първото включване
-
-Rebuild-ът, който въвежда volume-ите, ги създава празни, затова текущият login
-и history се губят, ако не бъдат пренесени. Още в стария container, след
-изход от Claude и Codex, за да не се архивира state по време на запис:
-
-```bash
-tar -czf .agent-state-backup.tar.gz -C /home/vscode .claude .claude.json .codex
-```
-
-След rebuild `.claude.json` се премества в новия config dir, защото вече се
-чете оттам:
-
-```bash
-tar -xzf .agent-state-backup.tar.gz -C /home/vscode
-mv /home/vscode/.claude.json /home/vscode/.claude/.claude.json
-rm .agent-state-backup.tar.gz
-```
-
-Архивът е gitignore-нат, но съдържа credentials: изтрийте го веднага след
-restore. Алтернативата е нов login с `claude` (`/login`) и `codex login`, при
-което се губи само предишният session history.
+Това е container-scoped persistence, а не host credential mount, и остава извън
+repository state. Volume-ите съдържат живи provider credentials, затова са
+secret storage на VPS-а. Non-interactive default-ът е допустим единствено
+заради приетия dedicated-VPS trust model от ADR-002.
 
 ## Inner application контейнери
 

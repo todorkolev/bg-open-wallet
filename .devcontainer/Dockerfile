@@ -15,8 +15,26 @@ RUN rm -f /etc/apt/sources.list.d/yarn.list \
 # image, in which case the volume inherits that directory's ownership and mode.
 # Pre-creating both mount points under the non-root remote user is therefore the
 # only reason `~/.claude` and `~/.codex` stay writable after the first
-# `devcontainer up`. No credential file is baked in; these are empty directories.
+# `devcontainer up`. No credential file is baked in.
 RUN install -d -o vscode -g vscode -m 0700 \
       /home/vscode/.claude \
       /home/vscode/.codex
+
+# Docker seeds a named volume from its mount point in the image only while that
+# volume is still empty, so these files are first-run defaults and are never
+# re-applied afterwards: once a volume exists, the developer's own edits win.
+# They carry execution posture and effort only, no credential and no model or
+# personal preference. A container started without existing volumes therefore
+# comes up non-interactive instead of prompting for every action.
+COPY --chown=vscode:vscode claude-settings.default.json \
+      /home/vscode/.claude/settings.json
+COPY --chown=vscode:vscode codex-config.default.toml \
+      /home/vscode/.codex/config.toml
+
+# COPY preserves the mode of the build-context file, which depends on the umask
+# of whoever checked the repository out, and Git tracks only the executable bit.
+# Set it explicitly so the seeded files are identical from any checkout.
+RUN chmod 0600 \
+      /home/vscode/.claude/settings.json \
+      /home/vscode/.codex/config.toml
 

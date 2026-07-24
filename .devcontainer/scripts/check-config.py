@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,30 @@ AGENT_STATE_DIR_CREATION = re.compile(
     r"install -d -o vscode -g vscode -m 0700 \\\n"
     r"\s+/home/vscode/\.claude \\\n"
     r"\s+/home/vscode/\.codex\n"
+)
+CLAUDE_DEFAULTS_PATH = DEVCONTAINER_DIR / "claude-settings.default.json"
+CLAUDE_DEFAULTS = {
+    "permissions": {"defaultMode": "bypassPermissions"},
+    "effortLevel": "max",
+}
+CLAUDE_DEFAULTS_SEED = re.compile(
+    r"COPY --chown=vscode:vscode claude-settings\.default\.json \\\n"
+    r"\s+/home/vscode/\.claude/settings\.json\n"
+)
+CODEX_DEFAULTS_PATH = DEVCONTAINER_DIR / "codex-config.default.toml"
+CODEX_DEFAULTS = {
+    "sandbox_mode": "danger-full-access",
+    "approval_policy": "never",
+    "model_reasoning_effort": "ultra",
+}
+CODEX_DEFAULTS_SEED = re.compile(
+    r"COPY --chown=vscode:vscode codex-config\.default\.toml \\\n"
+    r"\s+/home/vscode/\.codex/config\.toml\n"
+)
+SEED_MODE = re.compile(
+    r"chmod 0600 \\\n"
+    r"\s+/home/vscode/\.claude/settings\.json \\\n"
+    r"\s+/home/vscode/\.codex/config\.toml\n"
 )
 FEATURE_LOCKS = {
     DIND_FEATURE: (
@@ -58,6 +83,13 @@ def load_json(path: Path) -> dict[str, Any]:
     if not isinstance(value, dict):
         fail(f"{path.relative_to(ROOT)} must contain a JSON object")
     return value
+
+
+def load_toml(path: Path) -> dict[str, Any]:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        fail(f"cannot read valid TOML from {path.relative_to(ROOT)}: {error}")
 
 
 def require_equal(actual: Any, expected: Any, field: str) -> None:
@@ -201,6 +233,35 @@ def main() -> None:
             "Dockerfile must pre-create /home/vscode/.claude and "
             "/home/vscode/.codex owned by vscode with mode 0700"
         )
+
+    # Seeded through the same mount points, so a container started without
+    # existing volumes comes up with the intended execution posture and effort
+    # instead of the upstream defaults. Existing volumes are never overwritten.
+    if not CLAUDE_DEFAULTS_SEED.search(dockerfile):
+        fail(
+            "Dockerfile must seed /home/vscode/.claude/settings.json from "
+            "claude-settings.default.json"
+        )
+    if not CODEX_DEFAULTS_SEED.search(dockerfile):
+        fail(
+            "Dockerfile must seed /home/vscode/.codex/config.toml from "
+            "codex-config.default.toml"
+        )
+    if not SEED_MODE.search(dockerfile):
+        fail(
+            "Dockerfile must chmod 0600 both seeded files so their mode does "
+            "not depend on the checkout umask"
+        )
+    require_equal(
+        load_json(CLAUDE_DEFAULTS_PATH),
+        CLAUDE_DEFAULTS,
+        "first-run Claude settings",
+    )
+    require_equal(
+        load_toml(CODEX_DEFAULTS_PATH),
+        CODEX_DEFAULTS,
+        "first-run Codex settings",
+    )
 
     print(
         "Dev container contract OK: single privileged DinD feature, "

@@ -1,0 +1,7 @@
+# First-run defaults only. Docker copies this into the bgow-codex-home volume
+# while that volume is still empty; once it exists, Codex owns the file and
+# rewrites it in place. Model selection is deliberately absent, as it is for
+# Claude: this file sets execution posture and reasoning effort, nothing else.
+sandbox_mode = "danger-full-access"
+approval_policy = "never"
+model_reasoning_effort = "ultra"
