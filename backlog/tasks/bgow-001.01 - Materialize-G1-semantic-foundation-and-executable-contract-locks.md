@@ -1,15 +1,16 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: In Progress
+status: To Do
 assignee:
-  - '@codex-g1-worker'
+  - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-23 22:54'
+updated_date: '2026-07-24 01:46'
 labels:
   - foundation
   - implementation
   - security
+  - controlled-change
 milestone: m-0
 dependencies: []
 references:
@@ -154,6 +155,9 @@ modified_files:
   - packages/testkit/onboarding/manifests
   - packages/testkit/onboarding/reference-traces
   - scripts/contracts
+  - automation/backlog_state.py
+  - automation/verify_candidate.py
+  - automation/tests/test_candidate.py
 parent_task_id: BGOW-001
 type: task
 ordinal: 2000
@@ -191,6 +195,7 @@ All active contracts receive exact READY candidates and every disabled or promot
 - [ ] #6 G1 materializes packages/contracts/generated/evidence/final-review-request-v1.schema.json with exact request fields, trust-set digest and no future candidate SHA or verdict; .23 validator fixtures reject missing, extra, wrong-lineage or self-referential request bytes before FINAL.
 - [ ] #7 The mobile normalized-result schema fixes static_assessment_tool to the byte-identical authoritative MobSF row from both accepted qualification and toolchains locks and fixes outcome to PASS; wrong tool bytes, any non-PASS outcome or reverse-cycle evidence binding rejects.
 - [ ] #8 G1 materializes release-teardown-controller-closure-v1, release-teardown-inventory-v1, release-static-route-probe-set-v1, release-dynamic-gone-probe-set-v1, release-application-identity-purge-receipt-set-v1 and release-history-archive-reverification-v1 schemas with exact executable-file/controller-adapter closure, finite-source bijections, row fields/order/cardinality, embedded bounded non-identity absence/restart/restore receipts, separate controller and final-observer write-once capability lifecycles, external URI/digest-before-parse/retention rules, one-way inventory seal and negative fixtures. It also materializes final-review-keyholder-challenge-proof-v1 with duplicate-free exact fields and signed projection containing reserved_run_start and reserved_expires_at separately from five-minute proof expires_at, exact bootstrap/context horizon equality, matching-row Ed25519 verification, activation-before-all-expiries and replay/changed-horizon/cross-scope/runtime-key rejection.
+- [ ] #9 Attempt discovery reads and validates only the exact historical task snapshot, remains fail-closed for malformed or ambiguous target-task history, and is not blocked by unrelated historical ledger rules introduced later.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -203,7 +208,7 @@ All active contracts receive exact READY candidates and every disabled or promot
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Build canonical snapshot and contract/profile/source digest locks first, not executable pins; implement JSON Schema/OpenAPI/AsyncAPI and typed policy artifacts, generate control/readiness outputs and deterministic vectors. Materialize the common owner envelope, seven lock/schema registry, common five-field component-manifest schema and registry validators, root-direct/exact-prefix native discovery with classification precedence, five index kinds and exact two provenance ResourceDescriptors. Generate exact Trivy state/preactivation and pinned OSV plus literal Trivy DB/Java DB feed schemas; Android/iOS pre-build/pre-sign, raw apksigner and DSSE result schemas; separate MobSF request/result schemas; external candidate-cut-record, final-review-request, final-reviewer-trust-set and final-review-verdict schemas; external-handoff readiness, canonical teardown controller-closure and trigger-installation schemas; finite teardown inventory and four terminal probe/receipt/reverification schemas with embedded purge receipts and separate external upload lifecycles; and the one-use final-review keyholder challenge-proof schema with exact reserved horizon binding and activation deadline. Enforce caller-pinned out-of-run scope keys and all negative fixtures. Keep CTR-036 provider-neutral, execute unresolved-pin negatives and do not claim provider, broker, Apple signing, artifacts or qualified-runner evidence.
+Build canonical snapshot and contract/profile/source digest locks first, not executable pins; implement JSON Schema/OpenAPI/AsyncAPI and typed policy artifacts, generate control/readiness outputs and deterministic vectors. Materialize the common owner envelope, seven lock/schema registry, common five-field component-manifest schema and registry validators, root-direct/exact-prefix native discovery with classification precedence, five index kinds and exact two provenance ResourceDescriptors. Generate exact Trivy state/preactivation and pinned OSV plus literal Trivy DB/Java DB feed schemas; Android/iOS pre-build/pre-sign, raw apksigner and DSSE result schemas; separate MobSF request/result schemas; external candidate-cut-record, final-review-request, final-reviewer-trust-set and final-review-verdict schemas; external-handoff readiness, canonical teardown controller-closure and trigger-installation schemas; finite teardown inventory and four terminal probe/receipt/reverification schemas with embedded purge receipts and separate external upload lifecycles; and the one-use final-review keyholder challenge-proof schema with exact reserved horizon binding and activation deadline. Enforce caller-pinned out-of-run scope keys and all negative fixtures. Keep CTR-036 provider-neutral, execute unresolved-pin negatives and do not claim provider, broker, Apple signing, artifacts or qualified-runner evidence. As a manager-owned controlled change, replace whole-ledger validation during attempt-history discovery with fail-closed validation of only the exact historical task blob, and cover version-skew, malformed, missing and ambiguous history cases.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -248,8 +253,12 @@ Verification commands after reactivation: python3 scripts/contracts/foundation.p
 
 Attempt 7 regeneration focus: regenerate the teardown-inventory, four post-teardown evidence-object and final-review keyholder-challenge schemas, fixtures, profile snapshot and every derived digest from the current canonical profile; do not preserve attempt-6 generated bytes for these contracts.
 
-Attempt: 7
-Worker branch: codex/bgow-001-01-attempt-7
-Reuse seed: 5f5790a34b7fb3324b14790366f1237b34a7d456; reuse its implementation/generator work, but regenerate the teardown, keyholder-challenge, handoff-readiness, trigger-installation and every changed derived digest from the current canonical profile.
-Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
+Superseded attempt: 7
+Superseded base: 8d5a729f187d4821a0548b9a249b41b13bb05b79
+Superseded candidate: none
+Superseded review verdict: BLOCKED_MANAGER_AUTOMATION_VALIDATOR
+Superseded verification result: PASS_FOUNDATION_CHECK_TEST_53_UNIT_GIT_DIFF; MAKE_VERIFY_BLOCKED_ACTIVE_HISTORY_VERSION_SKEW
+Superseded integration result: NOT_INTEGRATED
+Supersession reason: automation attempt-history discovery validates unrelated historical ledger snapshots with current global release-gate rules.
+Controlled-change replan: reuse all attempt-7 implementation bytes; add the minimal fail-closed exact-task historical snapshot loader and regression test; do not change canonical docs or baseline.
 <!-- SECTION:NOTES:END -->
