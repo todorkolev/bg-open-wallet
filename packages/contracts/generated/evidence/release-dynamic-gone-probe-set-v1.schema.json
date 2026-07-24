@@ -1,0 +1,175 @@
+{
+  "$id": "urn:bgow:generated:release-dynamic-gone-probe-set-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "application_identity_purge_receipt_set_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1",
+      "type": "string"
+    },
+    "observed_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "outcome": {
+      "const": "PASS",
+      "type": "string"
+    },
+    "planned_environment_teardown_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "rows": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "actual_body_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "actual_headers_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "actual_status": {
+            "const": 410,
+            "type": "integer"
+          },
+          "authority": {
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$",
+            "type": "string"
+          },
+          "case_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$",
+            "type": "string"
+          },
+          "case_kind": {
+            "enum": [
+              "DECLARED_DYNAMIC_ROUTE",
+              "NONALLOWLISTED_AUTHORITY",
+              "NONALLOWLISTED_PATH",
+              "NONALLOWLISTED_METHOD"
+            ],
+            "type": "string"
+          },
+          "expected_body_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "expected_headers_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "expected_status": {
+            "const": 410,
+            "type": "integer"
+          },
+          "method": {
+            "enum": [
+              "DELETE",
+              "GET",
+              "HEAD",
+              "OPTIONS",
+              "PATCH",
+              "POST",
+              "PUT"
+            ],
+            "type": "string"
+          },
+          "observed_at": {
+            "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+            "type": "string"
+          },
+          "outcome": {
+            "const": "PASS",
+            "type": "string"
+          },
+          "path": {
+            "pattern": "^/(?:[A-Za-z0-9._~!$&'()*+,;=:@%-]+/?)*$",
+            "type": "string"
+          },
+          "request_body_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "route_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "route_id",
+          "case_kind",
+          "authority",
+          "path",
+          "method",
+          "request_body_sha256",
+          "expected_status",
+          "actual_status",
+          "expected_body_sha256",
+          "actual_body_sha256",
+          "expected_headers_sha256",
+          "actual_headers_sha256",
+          "observed_at",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "maxItems": 100000,
+      "minItems": 4,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "run_id": {
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "source_commit": {
+      "pattern": "^[0-9a-f]{40}$",
+      "type": "string"
+    },
+    "teardown_inventory_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "execution_overlay",
+    "run_id",
+    "source_commit",
+    "planned_environment_teardown_at",
+    "teardown_inventory_sha256",
+    "application_identity_purge_receipt_set_sha256",
+    "observed_at",
+    "rows",
+    "outcome"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-maximum-bytes": 4194304,
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "ROWS_EQUAL_DYNAMIC_INVENTORY_CASES_IN_IDENTICAL_ORDER",
+    "STATUS_IS_410_AND_BODY_IS_EXACT_JCS_CODE_GONE_SCHEMA_VERSION_ONE",
+    "FIXED_HEADERS_ARE_APPLICATION_PROBLEM_JSON_NO_STORE_LENGTH_AND_NOSNIFF",
+    "PURGE_DIGEST_BINDS_THE_COMPLETE_OFFLINE_VERIFIED_CONTROLLER_EXPORT",
+    "NO_DYNAMIC_UPSTREAM_OR_STATE_MUTATION"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

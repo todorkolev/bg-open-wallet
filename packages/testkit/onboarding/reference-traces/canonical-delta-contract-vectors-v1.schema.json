@@ -1,0 +1,97 @@
+{
+  "$id": "urn:bgow:generated:canonical-delta-contract-vectors-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_input_set_sha256": {
+      "const": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+      "type": "string"
+    },
+    "cases": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "case_id": {
+            "pattern": "^[A-Z0-9_]{3,160}$",
+            "type": "string"
+          },
+          "diagnostic": {
+            "pattern": "^[A-Z0-9_]{3,160}$",
+            "type": "string"
+          },
+          "expected": {
+            "const": "REJECT",
+            "type": "string"
+          },
+          "fixture_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "mutation": {
+            "pattern": "^[A-Z0-9_]{3,160}$",
+            "type": "string"
+          },
+          "observed": {
+            "const": "REJECT",
+            "type": "string"
+          },
+          "schema_path": {
+            "pattern": "^packages/contracts/generated/[A-Za-z0-9._/-]+\\.schema\\.json$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "schema_path",
+          "mutation",
+          "fixture_sha256",
+          "expected",
+          "observed",
+          "diagnostic"
+        ],
+        "type": "object"
+      },
+      "maxItems": 124,
+      "minItems": 124,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "fixture_scope": {
+      "const": "NONDEPLOYABLE_G1_SCHEMA_AND_SEMANTIC_NEGATIVES",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "profile_sha256": {
+      "const": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+      "type": "string"
+    },
+    "provider_runtime_execution": {
+      "const": "PROHIBITED",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "profile_sha256",
+    "canonical_input_set_sha256",
+    "fixture_scope",
+    "provider_runtime_execution",
+    "cases"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "EVERY_CASE_IS_EXECUTED_DURING_GENERATION_AND_MUST_FAIL_CLOSED",
+    "NO_ISSUED_VALUE_ARTIFACT_SIGNING_PROVIDER_RUNTIME_OR_PRODUCTION_PASS_CLAIM"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

@@ -153,7 +153,7 @@ class FoundationTests(unittest.TestCase):
     def test_canonical_snapshot_is_exact(self) -> None:
         descriptor, digest = foundation._canonical_snapshot(REPO)
         self.assertEqual(252, len(descriptor["records"]))
-        self.assertEqual("93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a", digest)
+        self.assertEqual("546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301", digest)
         self.assertEqual(115, sum(row["kind"] == "upstream_gitlink" for row in descriptor["records"]))
 
     def test_uncommitted_canonical_change_cannot_change_generation(self) -> None:
@@ -2425,6 +2425,292 @@ class FoundationTests(unittest.TestCase):
         for row in manifest["outputs"]:
             with self.subTest(path=row["path"]):
                 self.assertEqual(foundation._sha256(self.outputs[row["path"]]), row["sha256"])
+
+    def test_canonical_delta_generated_contracts_and_semantic_vectors(self) -> None:
+        registry_path = (
+            "packages/testkit/onboarding/manifests/"
+            "canonical-delta-contract-registry-v1.json"
+        )
+        vector_path = (
+            "packages/testkit/onboarding/reference-traces/"
+            "canonical-delta-contract-vectors-v1.json"
+        )
+        positive_path = (
+            "packages/testkit/onboarding/reference-traces/"
+            "canonical-delta-positive-fixtures-v1.json"
+        )
+        registry = json.loads(self.outputs[registry_path])
+        vectors = json.loads(self.outputs[vector_path])
+        positive = json.loads(self.outputs[positive_path])
+        schemas = foundation._generated_canonical_delta_schemas()
+
+        self.assertEqual(27, len(registry["schemas"]))
+        self.assertEqual(
+            foundation.CANONICAL_GENERATED_SCHEMA_PATHS,
+            [row["path"] for row in registry["schemas"]],
+        )
+        self.assertEqual("NOT_EXECUTED_G1", registry["provider_runtime_evidence"])
+        self.assertEqual("REJECT", registry["production_admission"])
+        foundation._validate_generated_canonical_delta_bundle(
+            positive["bundle"],
+            schemas,
+            positive["caller_validation_context"],
+        )
+        envelopes = positive["bundle"]["verdict_envelopes"]
+        self.assertEqual(3, len(envelopes))
+        self.assertEqual(
+            foundation.FINAL_REVIEW_SCOPES,
+            [
+                foundation._generated_final_review_verdict_payload(
+                    envelope, "UNIT_FINAL_REVIEW_VERDICT"
+                )["review_scope"]
+                for envelope in envelopes
+            ],
+        )
+        for envelope in envelopes:
+            self.assertEqual(
+                foundation.FINAL_REVIEW_VERDICT_PAYLOAD_TYPE,
+                envelope["payloadType"],
+            )
+            self.assertEqual(1, len(envelope["signatures"]))
+        forbidden_signers = positive["caller_validation_context"][
+            "forbidden_signers"
+        ]
+        self.assertEqual(45, len(forbidden_signers))
+        self.assertEqual(
+            foundation.FINAL_REVIEW_FORBIDDEN_FIXTURE_LOGICAL_KEY_IDS,
+            [row["logical_key_id"] for row in forbidden_signers],
+        )
+
+        cases = {row["case_id"]: row for row in vectors["cases"]}
+        self.assertEqual(124, len(cases))
+        for case_id in (
+            "MOBILE_ASSESSMENT_ARTIFACT_MAPPING_CHANGED",
+            "MOBILE_ASSESSMENT_FINDING_ID_CHANGED",
+            "MOBILE_ASSESSMENT_COUNTS_CHANGED",
+            "ANDROID_SOURCE_INPUT_MAPPING_CHANGED",
+            "APPLE_VERIFIER_TOOL_ORDER_CHANGED",
+            "DUPLICATE_RAW_JSON_MEMBER",
+            "INVENTORY_STATIC_ORDER_CHANGED",
+            "INVENTORY_DYNAMIC_CASE_BIJECTION_CHANGED",
+            "INVENTORY_PURGE_ADAPTER_LINK_CHANGED",
+            "HANDOFF_CAPABILITY_SECRET_PERSISTED",
+            "INVENTORY_SEAL_SECOND_TRANSITION",
+            "KEYHOLDER_RESERVED_HORIZON_CHANGED",
+            "KEYHOLDER_NONCE_REPLAY",
+            "KEYHOLDER_CROSS_SCOPE_REVIEWER",
+            "KEYHOLDER_RUNTIME_OR_SHARED_KEY",
+            "KEYHOLDER_OPS_KEYS_KEY",
+            "KEYHOLDER_CROSS_RUN_PROOF",
+            "KEYHOLDER_SIGNATURE_INPUT_CHANGED",
+            "KEYHOLDER_ACTIVATION_AT_EXPIRY",
+            "CANONICAL_ARTIFACT_MAXIMUM_BYTES_EXCEEDED",
+            "FINAL_REVIEW_CALLER_TRUST_PIN_CHANGED",
+            "FINAL_REVIEW_IDENTITY_KEY_FORGERY",
+            "FINAL_REVIEW_CROSS_RUN_TRUST_SET",
+            "FINAL_REVIEW_FORBIDDEN_SIGNER_OMITTED",
+            "FINAL_REVIEW_REQUEST_SOURCE_COMMIT_CHANGED",
+            "FINAL_REVIEW_REQUEST_MANIFEST_DIGEST_CHANGED",
+            "FINAL_REVIEW_REQUEST_INDEX_PAYLOAD_DIGEST_CHANGED",
+            "FINAL_REVIEW_REQUEST_INDEX_DSSE_DIGEST_CHANGED",
+            "FINAL_REVIEW_REQUEST_RELEASE_BINDING_DIGEST_CHANGED",
+            "FINAL_REVIEW_REQUEST_CROSS_RUN_OBSERVATION",
+            "FINAL_REVIEW_VERDICT_SIGNATURE_CHANGED",
+            "FINAL_REVIEW_VERDICT_KEY_ID_CHANGED",
+            "FINAL_REVIEW_VERDICT_PAYLOAD_CHANGED",
+            "FINAL_REVIEW_VERDICT_ZERO_SIGNATURES",
+            "FINAL_REVIEW_VERDICT_MULTIPLE_SIGNATURES",
+            "FINAL_REVIEW_VERDICT_CROSS_SCOPE_SIGNER",
+            "FINAL_REVIEW_VERDICT_FORBIDDEN_RUNTIME_SIGNER",
+            "FINAL_REVIEW_VERDICT_DUPLICATE_CURRENT",
+            "FINAL_REVIEW_VERDICT_UNKNOWN_SUPERSEDES",
+            "FINAL_REVIEW_VERDICT_CROSS_REQUEST_SUPERSEDES",
+            "FINAL_REVIEW_VERDICT_CROSS_SCOPE_SUPERSEDES",
+            "TRIVY_OSV_SCHEMA_SIZE_CHANGED",
+            "TRIVY_OCI_CONFIG_SIZE_CHANGED",
+            "TRIVY_OCI_LAYER_LIMIT_CHANGED",
+            "TRIVY_DB_LAYER_MEDIA_TYPE_CHANGED",
+            "UNPINNED_ACTIVE_EXECUTION_INPUT",
+        ):
+            with self.subTest(case_id=case_id):
+                self.assertEqual("REJECT", cases[case_id]["observed"])
+
+    def test_ed25519_identity_key_forgery_rejected_for_proof_and_dsse(self) -> None:
+        identity_public_key = b"\x01" + b"\x00" * 31
+        forged_signature = foundation._ed25519_encode(
+            foundation._ED25519_B
+        ) + (1).to_bytes(32, "little")
+        messages = (
+            foundation._jcs(
+                {
+                    "domain": "BGOW_FINAL_REVIEW_KEYHOLDER_CHALLENGE_V1",
+                    "run_id": "AAECAwQFBgcICQoLDA0ODw",
+                }
+            ),
+            foundation._dsse_pae(
+                foundation.FINAL_REVIEW_VERDICT_PAYLOAD_TYPE,
+                foundation._jcs(
+                    {
+                        "domain": "BGOW_FINAL_REVIEW_VERDICT_V1",
+                        "review_scope": "PRIVACY",
+                    }
+                ),
+            ),
+        )
+        for message in messages:
+            with self.subTest(message=message[:16]):
+                with self.assertRaisesRegex(
+                    foundation.FoundationError,
+                    "^KEYHOLDER_ED25519_PUBLIC_KEY_INVALID$",
+                ):
+                    foundation._ed25519_verify(
+                        identity_public_key, forged_signature, message
+                    )
+
+    def test_key_contract_g1_registry_ownership_and_unpinned_rejection(self) -> None:
+        path = (
+            "packages/testkit/onboarding/manifests/"
+            "key-contract-g1-readiness-v1.json"
+        )
+        readiness = json.loads(self.outputs[path])
+        self.assertEqual(
+            foundation.KEY_NEGATIVE_ORACLE_REGISTRY,
+            readiness["negative_oracle_registry"],
+        )
+        self.assertEqual(33, len(readiness["negative_oracle_registry"]))
+        self.assertEqual(
+            foundation.KEY_STAGE_OWNERSHIP, readiness["stage_ownership"]
+        )
+        self.assertEqual(
+            foundation.KEY_RUNTIME_TEST_REGISTRY,
+            [row["test_id"] for row in readiness["runtime_test_registry"]],
+        )
+        foundation._validate_generated_key_readiness(readiness)
+
+        unresolved = deepcopy(readiness)
+        unresolved["active_runtime_pin_validator_fixture"]["pin_state"] = (
+            "UNRESOLVED"
+        )
+        with self.assertRaisesRegex(
+            foundation.FoundationError,
+            "^UNPINNED_ACTIVE_EXECUTION_INPUT$",
+        ):
+            foundation._validate_generated_key_readiness(unresolved)
+
+    def test_canonical_supporting_schema_shapes_and_byte_ceilings(self) -> None:
+        schemas = foundation._generated_canonical_delta_schemas()
+        root = foundation.GENERATED_EVIDENCE_SCHEMA_ROOT
+
+        expected_fields = {
+            f"{root}/mobile-static-assessment-request-v1.schema.json": [
+                "schema_version",
+                "profile_id",
+                "execution_overlay",
+                "run_id",
+                "platform",
+                "artifact_id",
+                "artifact_filename",
+                "artifact_sha256",
+                "qualification_lock_sha256",
+                "toolchains_lock_sha256",
+                "assessed_at",
+                "trusted_time_proof_jws_sha256",
+            ],
+            f"{root}/mobile-static-assessment-result-v1.schema.json": [
+                "schema_version",
+                "profile_id",
+                "execution_overlay",
+                "run_id",
+                "platform",
+                "artifact_id",
+                "artifact_sha256",
+                "assessment_request_sha256",
+                "qualification_lock_sha256",
+                "toolchains_lock_sha256",
+                "static_assessment_tool",
+                "assessed_at",
+                "trusted_time_proof_jws_sha256",
+                "redaction_evidence_sha256",
+                "findings",
+                "counts",
+                "allowlist_matches",
+                "outcome",
+            ],
+            f"{root}/android-apksigner-verification-report-v1.schema.json": [
+                "schema_version",
+                "profile_id",
+                "run_id",
+                "artifact_id",
+                "artifact_sha256",
+                "verifier_tool_id",
+                "verifier_tool_sha256",
+                "signer_key_version_id",
+                "signer_certificate_der_sha256",
+                "signer_spki_sha256",
+                "verified_checks",
+                "verified_at",
+                "outcome",
+            ],
+            (
+                "packages/contracts/generated/release/"
+                "release-candidate-cut-record-v1.schema.json"
+            ): [
+                "schema_version",
+                "profile_id",
+                "execution_overlay",
+                "run_id",
+                "source_commit",
+                "release_run_context_lock_sha256",
+                "implementation_lock_index_digest",
+                "vulnerability_feed_bundle_digest",
+                "candidate_cut_at",
+                "candidate_cut_time_proof_jws_sha256",
+            ],
+        }
+        for path, fields in expected_fields.items():
+            with self.subTest(path=path):
+                self.assertEqual(fields, list(schemas[path]["properties"]))
+
+        android_lock = schemas[
+            "packages/contracts/generated/implementation-locks/"
+            "android-qualification-v1.schema.json"
+        ]
+        apple_lock = schemas[
+            "packages/contracts/generated/implementation-locks/"
+            "apple-development-signing-v1.schema.json"
+        ]
+        release_context = schemas[
+            "packages/contracts/generated/implementation-locks/"
+            "synthetic-release-run-context-v1.schema.json"
+        ]
+        self.assertEqual(17, len(android_lock["properties"]))
+        self.assertEqual(47, len(apple_lock["properties"]))
+        self.assertEqual(19, len(release_context["properties"]))
+        self.assertEqual(
+            {
+                "schema_version",
+                "component_id",
+                "profile_id",
+                "execution_overlays",
+                "implementation_locks",
+            },
+            set(
+                schemas[
+                    "packages/contracts/generated/implementation-locks/"
+                    "component-manifest-v1.schema.json"
+                ]["properties"]
+            ),
+        )
+        self.assertEqual(
+            foundation._generated_trivy_feed_contract(),
+            schemas[
+                "packages/contracts/generated/implementation-locks/"
+                "trivy-trust-lock.schema.json"
+            ]["x-bgow-vulnerability-feed-contract"],
+        )
+        for path, maximum in foundation.CANONICAL_SCHEMA_MAXIMUM_BYTES.items():
+            with self.subTest(maximum_path=path):
+                self.assertEqual(maximum, schemas[path]["x-bgow-maximum-bytes"])
 
 
 if __name__ == "__main__":

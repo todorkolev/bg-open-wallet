@@ -1,0 +1,82 @@
+{
+  "$id": "urn:bgow:generated:canonical-delta-contract-registry-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_input_set_sha256": {
+      "const": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+      "type": "string"
+    },
+    "production_admission": {
+      "const": "REJECT",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "profile_sha256": {
+      "const": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+      "type": "string"
+    },
+    "provider_runtime_evidence": {
+      "const": "NOT_EXECUTED_G1",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "schemas": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "pattern": "^packages/contracts/generated/[A-Za-z0-9._/-]+\\.schema\\.json$",
+            "type": "string"
+          },
+          "readiness": {
+            "const": "G1_SCHEMA_AND_NONDEPLOYABLE_FIXTURE_ONLY",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "readiness"
+        ],
+        "type": "object"
+      },
+      "maxItems": 27,
+      "minItems": 27,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "source_base_commit": {
+      "const": "4c19af0ece16521cf13024162bb8da96723da9da",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "profile_sha256",
+    "canonical_input_set_sha256",
+    "source_base_commit",
+    "schemas",
+    "provider_runtime_evidence",
+    "production_admission"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "ROWS_ARE_PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_AND_DIGEST_EXACT_GENERATED_SCHEMA_BYTES",
+    "G1_IS_PROVIDER_NEUTRAL_SCHEMA_FIXTURE_READINESS_ONLY"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

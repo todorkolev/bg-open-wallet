@@ -1,0 +1,172 @@
+{
+  "$id": "urn:bgow:generated:key-contract-g1-readiness-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "active_runtime_pin_validator_fixture": {
+      "const": {
+        "fixture_classification": "NONDEPLOYABLE_VALIDATOR_INPUT",
+        "owner_path": "infra/key-management/locks/synthetic-key-provider-v1.lock.json",
+        "owner_task": "BGOW-001.22",
+        "pin_sha256": "0c84e6ae455bf7396a7d6e9be92f782fff94f90e9f78fa5ac24929aea9149722",
+        "pin_state": "RESOLVED",
+        "stage": "ACTIVE_RUNTIME"
+      }
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1",
+      "type": "string"
+    },
+    "negative_oracle_registry": {
+      "const": [
+        "UNBOUND_OR_MISMATCHED_ARTEFACT_KEY_REFERENCE_REJECTED",
+        "UNKNOWN_KEY_CLASS_OWNER_OR_DOMAIN_REJECTED",
+        "TRANSPORT_TLS_EDGE_BROKER_BOUNDARY_OR_NON_EDGE_DIRECT_PKCS11_BOUNDARY_REJECTED",
+        "SHARED_WITNESS_IDENTITY_POLICY_CONTROL_OR_ADMIN_DOMAIN_REJECTED",
+        "VERIFICATION_MATERIAL_REMOVED_BEFORE_MAX_REFERENCED_ARTEFACT_EXPIRY_REJECTED",
+        "RELEASE_VERIFICATION_HISTORY_DELETION_REJECTED",
+        "STABLE_ARTEFACT_ID_USED_AS_JOSE_KID_REJECTED",
+        "UNKNOWN_NOT_PREPUBLISHED_OR_NON_CURRENT_SIGNING_KEY_VERSION_REJECTED",
+        "WRONG_ARTEFACT_ID_AND_DSSE_PAYLOAD_TYPE_PAIR_REJECTED",
+        "BOOTSTRAP_SPKI_DIGEST_SIGNATURE_OR_RELEASE_BINDING_MISMATCH_REJECTED",
+        "RUNTIME_INVENTORY_PROJECTION_DRIFT_REJECTED",
+        "AMBIGUOUS_OR_EXCESS_DECRYPT_OVERLAP_REJECTED",
+        "PLAINTEXT_OR_PRIVATE_EXPORT_REJECTED",
+        "WRONG_CALLER_PURPOSE_DOMAIN_OR_TOKEN_REJECTED",
+        "DUPLICATE_PUBLIC_KEY_ACROSS_PURPOSES_REJECTED",
+        "DETERMINISTIC_RUNTIME_KEY_MATERIAL_REJECTED",
+        "AES_GCM_NONCE_REUSE_REJECTED",
+        "DISABLED_EXPIRED_REVOKED_OR_DESTROYED_KEY_REJECTED",
+        "ROTATION_WITHOUT_DISTINCT_APPROVAL_REJECTED",
+        "OLD_KEY_SIGNING_AFTER_CUTOVER_REJECTED",
+        "DECRYPT_AFTER_BOUNDED_OVERLAP_REJECTED",
+        "RESTORE_OR_PROVIDER_FALLBACK_REJECTED",
+        "DIRECT_APPLICATION_OR_WRAPPER_PKCS11_ACCESS_REJECTED",
+        "OPENBAO_PLUGIN_GENERAL_SIGNING_ROUTE_REJECTED",
+        "SEAL_INITIALIZER_OR_PLUGIN_TOKEN_PARTITION_ESCAPE_REJECTED",
+        "SEAL_PIN_PERSISTENCE_EXPOSURE_OR_NON_0600_TMPFS_DELIVERY_REJECTED",
+        "MISSING_WRONG_OR_LOST_SEAL_PIN_REQUIRES_WHOLE_RUN_REBUILD",
+        "FINAL_STATUS_TOMBSTONE_MISSING_LATE_RESIGNED_OR_NONIDENTICAL_REJECTED",
+        "POST_TEARDOWN_STATUS_SIGN_ALLOCATE_ISSUE_OR_REACTIVATE_REJECTED",
+        "PROJECT_EXTERNAL_C2SP_KEY_OR_PRIVATE_OBJECT_REUSE_REJECTED",
+        "WRONG_C2SP_KEY_NAME_TYPE_KEY_ID_VERSION_OR_TIMESTAMP_REJECTED",
+        "FEWER_THAN_TWO_VALID_WITNESS_DOMAINS_BLOCKS_RELEASE",
+        "SYNTHETIC_KEY_OR_ROOT_IN_NON_SYNTHETIC_PROFILE_REJECTED"
+      ]
+    },
+    "production_admission": {
+      "const": "REJECT",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "provider_runtime_evidence": {
+      "const": "NOT_EXECUTED_G1",
+      "type": "string"
+    },
+    "readiness": {
+      "const": "G1_SCHEMA_AND_NONDEPLOYABLE_FIXTURE_ONLY",
+      "type": "string"
+    },
+    "runtime_test_registry": {
+      "const": [
+        {
+          "execution_owner": "BGOW-001.22",
+          "state": "NOT_EXECUTED_G1",
+          "test_id": "P256_AND_ED25519_BROKER_SIGN_VERIFY"
+        },
+        {
+          "execution_owner": "BGOW-001.22",
+          "state": "NOT_EXECUTED_G1",
+          "test_id": "APPLICATION_AND_WRAPPER_PKCS11_EXCLUSION"
+        },
+        {
+          "execution_owner": "BGOW-001.22",
+          "state": "NOT_EXECUTED_G1",
+          "test_id": "OPENBAO_NON_SIGNING_ENFORCEMENT"
+        },
+        {
+          "execution_owner": "BGOW-001.22",
+          "state": "NOT_EXECUTED_G1",
+          "test_id": "EMPTY_STATE_SEAL_BOOTSTRAP"
+        },
+        {
+          "execution_owner": "BGOW-001.22",
+          "state": "NOT_EXECUTED_G1",
+          "test_id": "SAME_RUN_RESTART"
+        },
+        {
+          "execution_owner": "BGOW-001.22",
+          "state": "NOT_EXECUTED_G1",
+          "test_id": "LOST_OR_WRONG_SEAL_PIN_WHOLE_RUN_REBUILD"
+        },
+        {
+          "execution_owner": "BGOW-001.22",
+          "state": "NOT_EXECUTED_G1",
+          "test_id": "PARTITION_ISOLATION"
+        },
+        {
+          "execution_owner": "BGOW-001.22",
+          "state": "NOT_EXECUTED_G1",
+          "test_id": "EDGE_ONLY_TLS13_CERTIFICATE_VERIFY"
+        },
+        {
+          "execution_owner": "BGOW-001.22",
+          "state": "NOT_EXECUTED_G1",
+          "test_id": "MISSING_EDGE_PIN_PROVIDER_TOKEN_OR_KEY_FAIL_CLOSED"
+        }
+      ]
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "stage_ownership": {
+      "const": [
+        {
+          "owner_task": "BGOW-001.01",
+          "responsibility": "SCHEMA_STAGE_OWNERS_REGISTRY_AND_NEGATIVE_SELF_TESTS",
+          "stage": "G1_SCHEMA_FIXTURE"
+        },
+        {
+          "owner_task": "BGOW-001.03",
+          "responsibility": "NONDEPLOYABLE_PORTABLE_SEMANTIC_MODEL_ORACLES",
+          "stage": "G2_PORTABLE_MODEL"
+        },
+        {
+          "owner_task": "BGOW-001.22",
+          "responsibility": "RESOLVE_PROVIDER_PINS_AND_EXECUTE_PROVIDER_RUNTIME_TESTS",
+          "stage": "COMPONENT_ACTIVE_RUNTIME"
+        },
+        {
+          "owner_task": "BGOW-001.09",
+          "responsibility": "EXECUTE_STARTUP_PARTITION_FALLBACK_AND_TEARDOWN_MATRIX",
+          "stage": "INTEGRATED_ACTIVE_RUNTIME"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "execution_overlay",
+    "readiness",
+    "provider_runtime_evidence",
+    "production_admission",
+    "stage_ownership",
+    "negative_oracle_registry",
+    "runtime_test_registry",
+    "active_runtime_pin_validator_fixture"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "NEGATIVE_ORACLE_REGISTRY_IS_THE_EXACT_ORDERED_33_ID_CANONICAL_UNION",
+    "STAGE_OWNERSHIP_IS_EXACT_AND_PROVIDER_RUNTIME_EXECUTION_BELONGS_TO_BGOW_001_22",
+    "G1_EXECUTES_AN_UNRESOLVED_ACTIVE_RUNTIME_PIN_MUTATION_AND_EMITS_NO_PROVIDER_PASS"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

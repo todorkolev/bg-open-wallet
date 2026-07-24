@@ -1,0 +1,82 @@
+{
+  "$id": "urn:bgow:generated:synthetic-run-transport-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "authority": {
+      "const": "wallet.bg-open-wallet.test",
+      "type": "string"
+    },
+    "baseline_versions_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "edge_image_manifest_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1",
+      "type": "string"
+    },
+    "openssl_provider_module_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "owner_task": {
+      "const": "BGOW-001.05",
+      "type": "string"
+    },
+    "pin_state": {
+      "const": "RESOLVED",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "status": {
+      "const": "ACCEPTED_TRANSPORT_INPUT",
+      "type": "string"
+    },
+    "transport_root_der_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "transport_root_spki_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "execution_overlay",
+    "owner_task",
+    "status",
+    "baseline_versions_lock_sha256",
+    "authority",
+    "transport_root_der_sha256",
+    "transport_root_spki_sha256",
+    "edge_image_manifest_sha256",
+    "openssl_provider_module_sha256",
+    "pin_state"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-maximum-bytes": 33554432,
+  "x-bgow-owner-path": "infra/platform/local/locks/synthetic-run-transport-v1.lock.json",
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
+    "G1_MATERIALIZES_SCHEMA_AND_EXECUTED_NONDEPLOYABLE_FIXTURES_ONLY",
+    "ISSUED_ARTIFACT_SIGNING_PROVIDER_RUNTIME_PASS_AND_PRODUCTION_ADMISSION_ARE_PROHIBITED",
+    "OWNER_PATH_IS_INFRA_PLATFORM_LOCAL_LOCKS_SYNTHETIC_RUN_TRANSPORT_V1_LOCK_JSON",
+    "TRANSPORT_ROOT_EDGE_IMAGE_AND_PROVIDER_MODULE_ARE_EXACT_RESOLVED_INPUTS"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

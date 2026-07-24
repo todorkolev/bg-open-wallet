@@ -978,6 +978,43 @@ def _validate_delivery_gate_graph(tasks: dict[str, Task]) -> None:
         )
 
 
+def load_task_snapshot(
+    repo: Path | str,
+    task_path: str,
+    *,
+    ref: str,
+) -> Task:
+    """Load one historical task without revalidating its unrelated ledger."""
+
+    root = Path(repo).resolve()
+    _validate_relative_path(task_path, "historical task path")
+    path = Path(task_path)
+    if path.parent.as_posix() != "backlog/tasks" or path.suffix != ".md":
+        raise BacklogError(
+            "historical task path must name one Markdown file directly under "
+            "backlog/tasks"
+        )
+    try:
+        raw = _git(root, "show", f"{ref}:{task_path}")
+    except BacklogError as exc:
+        raise BacklogError(
+            f"{task_path}: cannot read historical task at {ref}"
+        ) from exc
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeError as exc:
+        raise BacklogError(f"{task_path}: historical task is not UTF-8") from exc
+    metadata, body = _split_front_matter(text, task_path)
+    task = Task(
+        path=task_path,
+        metadata=metadata,
+        body=body,
+        sections=_sections(body, task_path),
+    )
+    _validate_task(task, set(EXPECTED_STATUSES))
+    return task
+
+
 def load_backlog(repo: Path | str, *, ref: str | None = None) -> Backlog:
     root = Path(repo).resolve()
     config_path = root / "backlog.config.yml"

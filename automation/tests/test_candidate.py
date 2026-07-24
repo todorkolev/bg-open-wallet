@@ -14,6 +14,7 @@ from backlog_state import (  # noqa: E402
     IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
     BacklogError,
     load_backlog,
+    load_task_snapshot,
 )
 from support import (  # noqa: E402
     active_notes,
@@ -526,6 +527,183 @@ class CandidateVerificationTests(unittest.TestCase):
         bad_first_candidate = self.candidate("packages/example/bad-first.txt")
         with self.assertRaisesRegex(BacklogError, "attempt must be exactly 1"):
             verify(self.repo, "BGOW-001.01", bad_first_base, bad_first_candidate)
+
+    def test_attempt_history_ignores_unrelated_historical_ledger_rules(self) -> None:
+        git(self.repo, "reset", "--hard", self.plan_base)
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="In Progress",
+            foundation_gate="G1",
+            plan="Implement and test.",
+            notes=active_notes(),
+        )
+        write_task(
+            self.repo,
+            "BGOW-001.02",
+            foundation_gate="B10",
+            dependencies=("BGOW-001.01",),
+            plan="Implement and test.",
+        )
+        write_task(
+            self.repo,
+            "BGOW-001.03",
+            foundation_gate="G2",
+            dependencies=("BGOW-001.02",),
+            plan="Implement and test.",
+        )
+        write_task(
+            self.repo,
+            "BGOW-001.04",
+            feature=True,
+            work_package="WP-20",
+            dependencies=("BGOW-001.03",),
+            plan="Implement and test.",
+        )
+        write_task(
+            self.repo,
+            "BGOW-001.05",
+            feature=True,
+            work_package="WP-99",
+            release_gate="RC",
+            dependencies=("BGOW-001.04",),
+            plan="Implement and test.",
+        )
+        write_task(
+            self.repo,
+            "BGOW-001.06",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-90",
+            evidence_gate="INDEX",
+            dependencies=("BGOW-001.05",),
+            modified_files=IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
+            plan="Aggregate the exact accepted evidence.",
+        )
+        write_task(
+            self.repo,
+            "BGOW-001.07",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-99",
+            release_gate="FINAL",
+            dependencies=("BGOW-001.06",),
+            modified_files=(FINAL_REVIEW_ARTIFACT_PATHS[1],),
+            plan="Record the exact external-review request.",
+        )
+        historical_attempt = commit_all(
+            self.repo,
+            "test: old ledger rule with attempt 1",
+        )
+        with self.assertRaisesRegex(
+            BacklogError,
+            "Release gate: FINAL modified_files",
+        ):
+            load_backlog(self.repo, ref=historical_attempt)
+
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            foundation_gate="G1",
+            plan="Implement and test.",
+        )
+        write_task(
+            self.repo,
+            "BGOW-001.07",
+            controlled_change=True,
+            feature=True,
+            work_package="WP-99",
+            release_gate="FINAL",
+            dependencies=("BGOW-001.06",),
+            modified_files=FINAL_REVIEW_ARTIFACT_PATHS,
+            plan="Record the exact external-review request.",
+        )
+        commit_all(self.repo, "chore: adopt current ledger rule")
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="Rework",
+            foundation_gate="G1",
+            plan="Implement and test.",
+            notes=active_notes(
+                attempt=2,
+                branch="worker/BGOW-001.01/attempt-2",
+            ),
+        )
+        second_base = commit_all(self.repo, "chore: activate attempt 2")
+        self.active_base = second_base
+        candidate = self.candidate("packages/example/second.txt")
+
+        self.assertEqual(
+            verify(self.repo, "BGOW-001.01", second_base, candidate)["attempt"],
+            2,
+        )
+        backlog = load_backlog(self.repo, ref=second_base)
+        self.assertEqual(
+            validate_active_history(self.repo, backlog, second_base),
+            [],
+        )
+
+    def test_historical_task_snapshot_fails_closed(self) -> None:
+        missing_path = "backlog/tasks/bgow-001.99 - task.md"
+        with self.assertRaisesRegex(BacklogError, "cannot read historical task"):
+            load_task_snapshot(self.repo, missing_path, ref=self.plan_base)
+
+        git(self.repo, "reset", "--hard", self.plan_base)
+        task_path = self.repo / "backlog/tasks/bgow-001.01 - task.md"
+        task_path.write_text("---\nid: BGOW-001.01\n", encoding="utf-8")
+        malformed = commit_all(self.repo, "test: malformed historical task")
+        with self.assertRaisesRegex(BacklogError, "unterminated YAML front matter"):
+            load_task_snapshot(
+                self.repo,
+                "backlog/tasks/bgow-001.01 - task.md",
+                ref=malformed,
+            )
+
+        task_path.write_bytes(b"---\nid: BGOW-001.01\n\xff\n")
+        non_utf8 = commit_all(self.repo, "test: non-UTF-8 historical task")
+        with self.assertRaisesRegex(BacklogError, "historical task is not UTF-8"):
+            load_task_snapshot(
+                self.repo,
+                "backlog/tasks/bgow-001.01 - task.md",
+                ref=non_utf8,
+            )
+
+    def test_attempt_history_rejects_ambiguous_target_snapshot(self) -> None:
+        git(self.repo, "reset", "--hard", self.plan_base)
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="In Progress",
+            modified_files=("packages/example",),
+            plan="Implement and test.",
+            notes=active_notes(),
+            summary="Attempt: 2",
+        )
+        commit_all(self.repo, "test: ambiguous historical attempt")
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            modified_files=("packages/example",),
+            plan="Implement and test.",
+        )
+        commit_all(self.repo, "chore: restore reviewed plan")
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="Rework",
+            modified_files=("packages/example",),
+            plan="Implement and test.",
+            notes=active_notes(
+                attempt=2,
+                branch="worker/BGOW-001.01/attempt-2",
+            ),
+        )
+        second_base = commit_all(self.repo, "chore: activate attempt 2")
+        self.active_base = second_base
+        candidate = self.candidate("packages/example/second.txt")
+        with self.assertRaisesRegex(BacklogError, "ambiguous attempt history"):
+            verify(self.repo, "BGOW-001.01", second_base, candidate)
 
     def test_rejects_candidate_with_unresolved_declared_decision_at_base(self) -> None:
         git(self.repo, "reset", "--hard", self.plan_base)

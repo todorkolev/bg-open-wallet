@@ -1,0 +1,104 @@
+{
+  "$id": "urn:bgow:generated:release-history-archive-reverification-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1",
+      "type": "string"
+    },
+    "object_count": {
+      "maximum": 1000000,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "object_digest_set_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "outcome": {
+      "const": "PASS",
+      "type": "string"
+    },
+    "planned_environment_teardown_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "post_teardown_full_read_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "pre_teardown_second_full_read_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "release_count": {
+      "maximum": 10000,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "release_history_anchor_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "release_history_index_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "run_id": {
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "source_commit": {
+      "pattern": "^[0-9a-f]{40}$",
+      "type": "string"
+    },
+    "total_object_bytes": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "verified_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "execution_overlay",
+    "run_id",
+    "source_commit",
+    "planned_environment_teardown_at",
+    "release_history_anchor_sha256",
+    "release_history_index_sha256",
+    "release_count",
+    "object_count",
+    "total_object_bytes",
+    "object_digest_set_sha256",
+    "pre_teardown_second_full_read_sha256",
+    "post_teardown_full_read_sha256",
+    "verified_at",
+    "outcome"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-maximum-bytes": 4194304,
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "FRESH_FULLY_OFFLINE_VERIFIER_USES_ONLY_CALLER_ANCHOR_AND_ARCHIVE_BYTES",
+    "OBJECT_DIGEST_SET_HASHES_THE_SORTED_UNIQUE_INDEX_REFERENCED_DIGEST_ARRAY",
+    "PRE_AND_POST_TEARDOWN_FULL_READ_DIGESTS_ARE_IDENTICAL",
+    "EVERY_SIGNATURE_WITNESS_QUORUM_TRUST_CAPSULE_AND_PROJECTION_CHAIN_REVERIFIES",
+    "VERIFIED_AT_IS_WITHIN_INCLUSIVE_TEARDOWN_THROUGH_PLUS_24_HOURS"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

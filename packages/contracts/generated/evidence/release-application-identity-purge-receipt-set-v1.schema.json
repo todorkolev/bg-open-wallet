@@ -1,0 +1,251 @@
+{
+  "$id": "urn:bgow:generated:release-application-identity-purge-receipt-set-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1",
+      "type": "string"
+    },
+    "observed_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "one_shot_internal_access_destroyed_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "outcome": {
+      "const": "PASS",
+      "type": "string"
+    },
+    "planned_environment_teardown_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "producer": {
+      "const": "BGOW_001_50_AUTOMATIC_TEARDOWN_CONTROLLER",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "rows": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "absence_receipt": {
+            "additionalProperties": false,
+            "properties": {
+              "adapter_artifact_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "application_or_identity_value_observed": {
+                "const": false,
+                "type": "boolean"
+              },
+              "checked_at": {
+                "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+                "type": "string"
+              },
+              "controller_adapter_id": {
+                "pattern": "^[A-Z0-9_]{1,128}$",
+                "type": "string"
+              },
+              "outcome": {
+                "const": "PASS",
+                "type": "string"
+              },
+              "probe_kind": {
+                "enum": [
+                  "APPLICATION_STORE",
+                  "IDENTITY_STORE",
+                  "QUEUE",
+                  "DEAD_LETTER_QUEUE",
+                  "CACHE",
+                  "PERSISTENT_VOLUME",
+                  "BACKUP_OR_RESTORE_SURFACE"
+                ],
+                "type": "string"
+              },
+              "resource_present": {
+                "const": false,
+                "type": "boolean"
+              },
+              "surface_descriptor_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "controller_adapter_id",
+              "adapter_artifact_sha256",
+              "surface_descriptor_sha256",
+              "probe_kind",
+              "resource_present",
+              "application_or_identity_value_observed",
+              "checked_at",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "absent_verified_at": {
+            "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+            "type": "string"
+          },
+          "completed_at": {
+            "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+            "type": "string"
+          },
+          "component_id": {
+            "pattern": "^(?:APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$",
+            "type": "string"
+          },
+          "hard_delete_by": {
+            "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+            "type": "string"
+          },
+          "outcome": {
+            "const": "PASS",
+            "type": "string"
+          },
+          "restart_restore_probe": {
+            "additionalProperties": false,
+            "properties": {
+              "adapter_artifact_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "checked_at": {
+                "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+                "type": "string"
+              },
+              "controller_adapter_id": {
+                "pattern": "^[A-Z0-9_]{1,128}$",
+                "type": "string"
+              },
+              "outcome": {
+                "const": "PASS",
+                "type": "string"
+              },
+              "restart_probe_executed": {
+                "const": true,
+                "type": "boolean"
+              },
+              "restore_probe_executed": {
+                "const": true,
+                "type": "boolean"
+              },
+              "resurrection_detected": {
+                "const": false,
+                "type": "boolean"
+              },
+              "surface_descriptor_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "controller_adapter_id",
+              "adapter_artifact_sha256",
+              "surface_descriptor_sha256",
+              "restart_probe_executed",
+              "restore_probe_executed",
+              "resurrection_detected",
+              "checked_at",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "surface_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$",
+            "type": "string"
+          },
+          "surface_kind": {
+            "enum": [
+              "APPLICATION_STORE",
+              "IDENTITY_STORE",
+              "QUEUE",
+              "DEAD_LETTER_QUEUE",
+              "CACHE",
+              "PERSISTENT_VOLUME",
+              "BACKUP_OR_RESTORE_SURFACE"
+            ],
+            "type": "string"
+          },
+          "target_delete_by": {
+            "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "surface_id",
+          "component_id",
+          "surface_kind",
+          "target_delete_by",
+          "hard_delete_by",
+          "completed_at",
+          "absent_verified_at",
+          "absence_receipt",
+          "restart_restore_probe",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "maxItems": 100000,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "run_id": {
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "source_commit": {
+      "pattern": "^[0-9a-f]{40}$",
+      "type": "string"
+    },
+    "teardown_controller_artifact_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "teardown_inventory_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "execution_overlay",
+    "run_id",
+    "source_commit",
+    "producer",
+    "teardown_controller_artifact_sha256",
+    "planned_environment_teardown_at",
+    "teardown_inventory_sha256",
+    "observed_at",
+    "rows",
+    "one_shot_internal_access_destroyed_at",
+    "outcome"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-maximum-bytes": 4194304,
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "ROWS_EQUAL_PURGE_INVENTORY_ROWS_IN_IDENTICAL_ORDER",
+    "TARGET_AND_HARD_DEADLINES_EQUAL_TEARDOWN_PLUS_INVENTORY_TARGET_AND_86400_SECONDS",
+    "ABSENCE_AND_RESTART_RESTORE_RECEIPTS_ARE_EMBEDDED_AND_BIND_EXACT_ADAPTER_AND_SURFACE",
+    "RESOURCE_AND_IDENTITY_OBSERVED_FALSE_RESTART_AND_RESTORE_TRUE_RESURRECTION_FALSE",
+    "INTERNAL_ACCESS_IS_DESTROYED_AFTER_ALL_ABSENCE_CHECKS_AND_NO_LATER_THAN_PLUS_24_HOURS",
+    "SEPARATE_EXTERNAL_UPLOAD_CAPABILITY_IS_DESTROYED_AFTER_PUBLIC_READBACK"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

@@ -1,0 +1,176 @@
+{
+  "$id": "urn:bgow:generated:android-qualification-result-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "artifacts": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "apksigner_report_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "application_id": {
+            "pattern": "^[A-Za-z][A-Za-z0-9._]{1,255}$",
+            "type": "string"
+          },
+          "artifact_id": {
+            "enum": [
+              "android-verifier-apk",
+              "android-wallet-apk"
+            ],
+            "type": "string"
+          },
+          "artifact_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "artifact_size": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hardware_boundary_evidence_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "install_evidence_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "journey_evidence_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "mobsf_result_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "signer_certificate_der_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "signer_key_version_id": {
+            "pattern": "^[A-Za-z0-9._:-]{1,256}$",
+            "type": "string"
+          },
+          "unsigned_artifact_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "version_code": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version_name": {
+            "pattern": "^[^\\x00-\\x1f]{1,128}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "application_id",
+          "version_name",
+          "version_code",
+          "unsigned_artifact_sha256",
+          "artifact_sha256",
+          "artifact_size",
+          "signer_key_version_id",
+          "signer_certificate_der_sha256",
+          "apksigner_report_sha256",
+          "install_evidence_sha256",
+          "journey_evidence_sha256",
+          "hardware_boundary_evidence_sha256",
+          "mobsf_result_sha256"
+        ],
+        "type": "object"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "device_evidence_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1",
+      "type": "string"
+    },
+    "outcome": {
+      "const": "PASS",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "qualification_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "qualified_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "release_run_context_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "run_id": {
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "type": "string"
+    },
+    "runner_evidence_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "source_commit": {
+      "pattern": "^[0-9a-f]{40}$",
+      "type": "string"
+    },
+    "teardown_evidence_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "trusted_time_proof_jws_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "execution_overlay",
+    "run_id",
+    "release_run_context_lock_sha256",
+    "qualification_lock_sha256",
+    "source_commit",
+    "trusted_time_proof_jws_sha256",
+    "qualified_at",
+    "artifacts",
+    "runner_evidence_sha256",
+    "device_evidence_sha256",
+    "teardown_evidence_sha256",
+    "outcome"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-maximum-bytes": 4194304,
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
+    "G1_MATERIALIZES_SCHEMA_AND_EXECUTED_NONDEPLOYABLE_FIXTURES_ONLY",
+    "ISSUED_ARTIFACT_SIGNING_PROVIDER_RUNTIME_PASS_AND_PRODUCTION_ADMISSION_ARE_PROHIBITED",
+    "ARTIFACT_ROWS_ARE_EXACT_ANDROID_VERIFIER_THEN_ANDROID_WALLET_AND_REGENERATED_FROM_FINAL_C",
+    "EVERY_ROW_BINDS_INPUT_LOCK_SIGNER_APKSIGNER_MOBSF_INSTALL_JOURNEY_AND_HARDWARE_EVIDENCE_ACYCLICALLY"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

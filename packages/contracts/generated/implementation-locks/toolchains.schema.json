@@ -1,0 +1,166 @@
+{
+  "$id": "urn:bgow:generated:toolchains:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "baseline_versions_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1",
+      "type": "string"
+    },
+    "mobile_static_assessment": {
+      "additionalProperties": false,
+      "properties": {
+        "assessment_request_schema_path": {
+          "const": "packages/contracts/generated/evidence/mobile-static-assessment-request-v1.schema.json",
+          "type": "string"
+        },
+        "assessment_request_schema_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "command_path": {
+          "const": "scripts/build/mobile-static-assessment/mobsf-command-v1.jcs.json",
+          "type": "string"
+        },
+        "command_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "config_path": {
+          "const": "scripts/build/mobile-static-assessment/mobsf-config-v1.jcs.json",
+          "type": "string"
+        },
+        "config_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "container_manifest_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "normalized_result_schema_path": {
+          "const": "packages/contracts/generated/evidence/mobile-static-assessment-result-v1.schema.json",
+          "type": "string"
+        },
+        "normalized_result_schema_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "policy_path": {
+          "const": "scripts/build/mobile-static-assessment/mobsf-policy-v1.jcs.json",
+          "type": "string"
+        },
+        "policy_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "rule_data_path": {
+          "const": "scripts/build/mobile-static-assessment/mobsf-rule-data-v1.jcs.json",
+          "type": "string"
+        },
+        "rule_data_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "tool_id": {
+          "const": "MOBSF",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^[0-9]+(?:\\.[0-9]+)*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool_id",
+        "version",
+        "container_manifest_sha256",
+        "policy_path",
+        "policy_sha256",
+        "config_path",
+        "config_sha256",
+        "command_path",
+        "command_sha256",
+        "rule_data_path",
+        "rule_data_sha256",
+        "assessment_request_schema_path",
+        "assessment_request_schema_sha256",
+        "normalized_result_schema_path",
+        "normalized_result_schema_sha256"
+      ],
+      "type": "object"
+    },
+    "owner_task": {
+      "const": "BGOW-001.02",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "status": {
+      "const": "ACCEPTED_FOUNDATION_INPUT",
+      "type": "string"
+    },
+    "toolchains": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "tool_id": {
+            "pattern": "^[A-Z][A-Z0-9_]{0,127}$",
+            "type": "string"
+          },
+          "version": {
+            "pattern": "^[0-9]+(?:\\.[0-9]+)*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id",
+          "version",
+          "artifact_sha256"
+        ],
+        "type": "object"
+      },
+      "maxItems": 1000,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "execution_overlay",
+    "owner_task",
+    "status",
+    "baseline_versions_lock_sha256",
+    "toolchains",
+    "mobile_static_assessment"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-maximum-bytes": 33554432,
+  "x-bgow-owner-path": "scripts/build/toolchains.lock.json",
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
+    "G1_MATERIALIZES_SCHEMA_AND_EXECUTED_NONDEPLOYABLE_FIXTURES_ONLY",
+    "ISSUED_ARTIFACT_SIGNING_PROVIDER_RUNTIME_PASS_AND_PRODUCTION_ADMISSION_ARE_PROHIBITED",
+    "OWNER_PATH_IS_SCRIPTS_BUILD_TOOLCHAINS_LOCK_JSON",
+    "MOBILE_STATIC_ASSESSMENT_ROW_IS_THE_AUTHORITATIVE_BYTE_IDENTICAL_MOBSF_INPUT_FOR_ANDROID_AND_IOS"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

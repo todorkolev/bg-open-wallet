@@ -1,0 +1,74 @@
+{
+  "$id": "urn:bgow:generated:component-manifest-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "component_id": {
+      "pattern": "^(?:APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$",
+      "type": "string"
+    },
+    "execution_overlays": {
+      "items": {
+        "enum": [
+          "SYNTHETIC_E2E_V1"
+        ],
+        "type": "string"
+      },
+      "maxItems": 1,
+      "minItems": 0,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "implementation_locks": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "lock_kind": {
+            "const": "NATIVE_LOCK",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 1024,
+            "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\)[A-Za-z0-9._/-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "lock_kind"
+        ],
+        "type": "object"
+      },
+      "maxItems": 10000,
+      "minItems": 0,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "component_id",
+    "profile_id",
+    "execution_overlays",
+    "implementation_locks"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
+    "G1_MATERIALIZES_SCHEMA_AND_EXECUTED_NONDEPLOYABLE_FIXTURES_ONLY",
+    "ISSUED_ARTIFACT_SIGNING_PROVIDER_RUNTIME_PASS_AND_PRODUCTION_ADMISSION_ARE_PROHIBITED",
+    "ACTIVE_REGISTRY_COMPONENTS_HAVE_EXACT_OVERLAY_AND_AT_LEAST_ONE_SORTED_UNIQUE_NATIVE_LOCK_INACTIVE_HAVE_BOTH_ARRAYS_EMPTY",
+    "EXACTLY_ONE_MANIFEST_EXISTS_AT_EACH_OF_THE_38_CANONICAL_REGISTRY_PATHS"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

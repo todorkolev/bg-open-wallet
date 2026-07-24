@@ -82,10 +82,10 @@ except ModuleNotFoundError:  # Direct ``python scripts/contracts/foundation.py``
 
 
 PROFILE_ID = "onboarding-synthetic-v1"
-PROFILE_SHA256 = "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+PROFILE_SHA256 = "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98"
 OVERLAY = "SYNTHETIC_E2E_V1"
-SOURCE_BASE_COMMIT = "2ffcf874229814028ba69d31764b0a8f5c9cf837"
-CANONICAL_SNAPSHOT_SHA256 = "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
+SOURCE_BASE_COMMIT = "4c19af0ece16521cf13024162bb8da96723da9da"
+CANONICAL_SNAPSHOT_SHA256 = "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301"
 CANONICAL_VERSION = "bgow-canonical-input-set-v1"
 CANONICAL_DOMAIN = "BGOW_CANONICAL_INPUT_SET_V1"
 POLICY_SET_MANIFEST_PATH = (
@@ -19175,10 +19175,10 @@ import stat
 from typing import Any
 
 PROFILE_ID = "onboarding-synthetic-v1"
-PROFILE_SHA256 = "c28ae81b379a4059f12ce4c5b738a0884c028fb2a4624e1f97f7accb5df3a1e9"
+PROFILE_SHA256 = "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98"
 OVERLAY = "SYNTHETIC_E2E_V1"
-CANONICAL_SNAPSHOT_SHA256 = "93d2aaf5ef9ed9933f255a8f28762f7c52cf64779be181bf1286c97fefd1736a"
-SOURCE_BASE_COMMIT = "2ffcf874229814028ba69d31764b0a8f5c9cf837"
+CANONICAL_SNAPSHOT_SHA256 = "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301"
+SOURCE_BASE_COMMIT = "4c19af0ece16521cf13024162bb8da96723da9da"
 MEMBER_SPECS = __MEMBER_SPECS__
 FUTURE_FIXTURE = json.loads(r"""__FUTURE_FIXTURE__""")
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}\Z")
@@ -22683,6 +22683,5186 @@ def _run_trace_bundle(profile_sha: str) -> dict[str, Any]:
     }
 
 
+GENERATED_EVIDENCE_SCHEMA_ROOT = "packages/contracts/generated/evidence"
+TEARDOWN_OPERATIONS = [
+    "DELETE",
+    "INSPECT_ABSENCE",
+    "RESTART_PROBE",
+    "RESTORE_PROBE",
+]
+PURGE_SURFACE_KINDS = [
+    "APPLICATION_STORE",
+    "IDENTITY_STORE",
+    "QUEUE",
+    "DEAD_LETTER_QUEUE",
+    "CACHE",
+    "PERSISTENT_VOLUME",
+    "BACKUP_OR_RESTORE_SURFACE",
+]
+FINAL_REVIEW_SCOPES = ["PRIVACY", "SECURITY", "TECHNICAL"]
+FINAL_REVIEW_VERDICT_PAYLOAD_TYPE = (
+    "application/vnd.bg-open-wallet.final-review-verdict.v1+jcs"
+)
+FINAL_REVIEW_FORBIDDEN_FIXTURE_LOGICAL_KEY_IDS = [
+    "android-synthetic-apk-signer",
+    "audit-dsse-signer",
+    "device-signing-ca",
+    "evidence-dsse-signer",
+    "ios-synthetic-app-signer",
+    "ka-status-signer",
+    "pid-activation-receipt-signer",
+    "pid-jwt-root-ca",
+    "pid-mdoc-document-signer",
+    "pid-mdoc-iaca",
+    "pid-poa-grant-signer",
+    "pid-provider-abca-mac",
+    "pid-provider-realm-signer",
+    "pid-sd-jwt-signer",
+    "pid-status-signer",
+    "poa-mdoc-document-signer",
+    "poa-mdoc-iaca",
+    "poa-status-signer",
+    "release-manifest-signer",
+    "release-provenance-signer",
+    "rp-access-ca",
+    "rp-projection-signer",
+    "spire-upstream-ca",
+    "status-root-ca",
+    "supply-chain-tool-signer",
+    "synthetic-run-bootstrap-signer",
+    "transparency-log-c2sp-note-signer",
+    "transparency-log-signer",
+    "transport-tls-edge-signer",
+    "transport-tls-root-ca",
+    "trust-projection-signer",
+    "trusted-time-signer",
+    "verifier-request-signer",
+    "wallet-provider-realm-signer",
+    "wia-status-signer",
+    "witness-audit",
+    "witness-audit-c2sp",
+    "witness-independent-review",
+    "witness-independent-review-c2sp",
+    "witness-release-operator",
+    "witness-release-operator-c2sp",
+    "workforce-realm-signer",
+    "wp-ka-signer",
+    "wp-wia-signer",
+    "wp-wua-root-ca",
+]
+KEY_NEGATIVE_ORACLE_REGISTRY = [
+    "UNBOUND_OR_MISMATCHED_ARTEFACT_KEY_REFERENCE_REJECTED",
+    "UNKNOWN_KEY_CLASS_OWNER_OR_DOMAIN_REJECTED",
+    "TRANSPORT_TLS_EDGE_BROKER_BOUNDARY_OR_NON_EDGE_DIRECT_PKCS11_BOUNDARY_REJECTED",
+    "SHARED_WITNESS_IDENTITY_POLICY_CONTROL_OR_ADMIN_DOMAIN_REJECTED",
+    "VERIFICATION_MATERIAL_REMOVED_BEFORE_MAX_REFERENCED_ARTEFACT_EXPIRY_REJECTED",
+    "RELEASE_VERIFICATION_HISTORY_DELETION_REJECTED",
+    "STABLE_ARTEFACT_ID_USED_AS_JOSE_KID_REJECTED",
+    "UNKNOWN_NOT_PREPUBLISHED_OR_NON_CURRENT_SIGNING_KEY_VERSION_REJECTED",
+    "WRONG_ARTEFACT_ID_AND_DSSE_PAYLOAD_TYPE_PAIR_REJECTED",
+    "BOOTSTRAP_SPKI_DIGEST_SIGNATURE_OR_RELEASE_BINDING_MISMATCH_REJECTED",
+    "RUNTIME_INVENTORY_PROJECTION_DRIFT_REJECTED",
+    "AMBIGUOUS_OR_EXCESS_DECRYPT_OVERLAP_REJECTED",
+    "PLAINTEXT_OR_PRIVATE_EXPORT_REJECTED",
+    "WRONG_CALLER_PURPOSE_DOMAIN_OR_TOKEN_REJECTED",
+    "DUPLICATE_PUBLIC_KEY_ACROSS_PURPOSES_REJECTED",
+    "DETERMINISTIC_RUNTIME_KEY_MATERIAL_REJECTED",
+    "AES_GCM_NONCE_REUSE_REJECTED",
+    "DISABLED_EXPIRED_REVOKED_OR_DESTROYED_KEY_REJECTED",
+    "ROTATION_WITHOUT_DISTINCT_APPROVAL_REJECTED",
+    "OLD_KEY_SIGNING_AFTER_CUTOVER_REJECTED",
+    "DECRYPT_AFTER_BOUNDED_OVERLAP_REJECTED",
+    "RESTORE_OR_PROVIDER_FALLBACK_REJECTED",
+    "DIRECT_APPLICATION_OR_WRAPPER_PKCS11_ACCESS_REJECTED",
+    "OPENBAO_PLUGIN_GENERAL_SIGNING_ROUTE_REJECTED",
+    "SEAL_INITIALIZER_OR_PLUGIN_TOKEN_PARTITION_ESCAPE_REJECTED",
+    "SEAL_PIN_PERSISTENCE_EXPOSURE_OR_NON_0600_TMPFS_DELIVERY_REJECTED",
+    "MISSING_WRONG_OR_LOST_SEAL_PIN_REQUIRES_WHOLE_RUN_REBUILD",
+    "FINAL_STATUS_TOMBSTONE_MISSING_LATE_RESIGNED_OR_NONIDENTICAL_REJECTED",
+    "POST_TEARDOWN_STATUS_SIGN_ALLOCATE_ISSUE_OR_REACTIVATE_REJECTED",
+    "PROJECT_EXTERNAL_C2SP_KEY_OR_PRIVATE_OBJECT_REUSE_REJECTED",
+    "WRONG_C2SP_KEY_NAME_TYPE_KEY_ID_VERSION_OR_TIMESTAMP_REJECTED",
+    "FEWER_THAN_TWO_VALID_WITNESS_DOMAINS_BLOCKS_RELEASE",
+    "SYNTHETIC_KEY_OR_ROOT_IN_NON_SYNTHETIC_PROFILE_REJECTED",
+]
+KEY_STAGE_OWNERSHIP = [
+    {
+        "stage": "G1_SCHEMA_FIXTURE",
+        "owner_task": "BGOW-001.01",
+        "responsibility": "SCHEMA_STAGE_OWNERS_REGISTRY_AND_NEGATIVE_SELF_TESTS",
+    },
+    {
+        "stage": "G2_PORTABLE_MODEL",
+        "owner_task": "BGOW-001.03",
+        "responsibility": "NONDEPLOYABLE_PORTABLE_SEMANTIC_MODEL_ORACLES",
+    },
+    {
+        "stage": "COMPONENT_ACTIVE_RUNTIME",
+        "owner_task": "BGOW-001.22",
+        "responsibility": "RESOLVE_PROVIDER_PINS_AND_EXECUTE_PROVIDER_RUNTIME_TESTS",
+    },
+    {
+        "stage": "INTEGRATED_ACTIVE_RUNTIME",
+        "owner_task": "BGOW-001.09",
+        "responsibility": "EXECUTE_STARTUP_PARTITION_FALLBACK_AND_TEARDOWN_MATRIX",
+    },
+]
+KEY_RUNTIME_TEST_REGISTRY = [
+    "P256_AND_ED25519_BROKER_SIGN_VERIFY",
+    "APPLICATION_AND_WRAPPER_PKCS11_EXCLUSION",
+    "OPENBAO_NON_SIGNING_ENFORCEMENT",
+    "EMPTY_STATE_SEAL_BOOTSTRAP",
+    "SAME_RUN_RESTART",
+    "LOST_OR_WRONG_SEAL_PIN_WHOLE_RUN_REBUILD",
+    "PARTITION_ISOLATION",
+    "EDGE_ONLY_TLS13_CERTIFICATE_VERIFY",
+    "MISSING_EDGE_PIN_PROVIDER_TOKEN_OR_KEY_FAIL_CLOSED",
+]
+CANONICAL_GENERATED_SCHEMA_PATHS = [
+    "packages/contracts/generated/evidence/android-apksigner-verification-report-v1.schema.json",
+    "packages/contracts/generated/evidence/android-qualification-result-v1.schema.json",
+    "packages/contracts/generated/evidence/final-review-keyholder-challenge-proof-v1.schema.json",
+    "packages/contracts/generated/evidence/final-review-request-v1.schema.json",
+    "packages/contracts/generated/evidence/final-review-verdict-v1.schema.json",
+    "packages/contracts/generated/evidence/final-reviewer-trust-set-v1.schema.json",
+    "packages/contracts/generated/evidence/ios-qualification-result-v1.schema.json",
+    "packages/contracts/generated/evidence/mobile-static-assessment-request-v1.schema.json",
+    "packages/contracts/generated/evidence/mobile-static-assessment-result-v1.schema.json",
+    "packages/contracts/generated/evidence/release-application-identity-purge-receipt-set-v1.schema.json",
+    "packages/contracts/generated/evidence/release-dynamic-gone-probe-set-v1.schema.json",
+    "packages/contracts/generated/evidence/release-final-evidence-handoff-readiness-v1.schema.json",
+    "packages/contracts/generated/evidence/release-history-archive-reverification-v1.schema.json",
+    "packages/contracts/generated/evidence/release-real-teardown-observation-v1.schema.json",
+    "packages/contracts/generated/evidence/release-static-route-probe-set-v1.schema.json",
+    "packages/contracts/generated/evidence/release-teardown-controller-closure-v1.schema.json",
+    "packages/contracts/generated/evidence/release-teardown-inventory-v1.schema.json",
+    "packages/contracts/generated/evidence/release-teardown-trigger-installation-v1.schema.json",
+    "packages/contracts/generated/implementation-locks/android-qualification-v1.schema.json",
+    "packages/contracts/generated/implementation-locks/apple-development-signing-v1.schema.json",
+    "packages/contracts/generated/implementation-locks/component-manifest-v1.schema.json",
+    "packages/contracts/generated/implementation-locks/synthetic-key-provider-v1.schema.json",
+    "packages/contracts/generated/implementation-locks/synthetic-release-run-context-v1.schema.json",
+    "packages/contracts/generated/implementation-locks/synthetic-run-transport-v1.schema.json",
+    "packages/contracts/generated/implementation-locks/toolchains.schema.json",
+    "packages/contracts/generated/implementation-locks/trivy-trust-lock.schema.json",
+    "packages/contracts/generated/release/release-candidate-cut-record-v1.schema.json",
+]
+CANONICAL_SCHEMA_MAXIMUM_BYTES = {
+    path: (
+        262144
+        if path.endswith(
+            (
+                "mobile-static-assessment-request-v1.schema.json",
+                "release-candidate-cut-record-v1.schema.json",
+            )
+        )
+        else 4194304
+        if path.endswith(
+            (
+                "android-qualification-result-v1.schema.json",
+                "ios-qualification-result-v1.schema.json",
+                "mobile-static-assessment-result-v1.schema.json",
+                "release-application-identity-purge-receipt-set-v1.schema.json",
+                "release-dynamic-gone-probe-set-v1.schema.json",
+                "release-history-archive-reverification-v1.schema.json",
+                "release-real-teardown-observation-v1.schema.json",
+                "release-static-route-probe-set-v1.schema.json",
+                "release-teardown-controller-closure-v1.schema.json",
+                "release-teardown-inventory-v1.schema.json",
+            )
+        )
+        else 65536
+        if path.endswith(
+            (
+                "final-review-keyholder-challenge-proof-v1.schema.json",
+                "final-review-request-v1.schema.json",
+                "final-reviewer-trust-set-v1.schema.json",
+                "release-final-evidence-handoff-readiness-v1.schema.json",
+                "release-teardown-trigger-installation-v1.schema.json",
+            )
+        )
+        else 1048576
+        if path.endswith(
+            (
+                "android-apksigner-verification-report-v1.schema.json",
+                "android-qualification-v1.schema.json",
+                "apple-development-signing-v1.schema.json",
+                "final-review-verdict-v1.schema.json",
+                "synthetic-release-run-context-v1.schema.json",
+            )
+        )
+        else 33554432
+    )
+    for path in CANONICAL_GENERATED_SCHEMA_PATHS
+    if not path.endswith(
+        (
+            "component-manifest-v1.schema.json",
+            "final-review-request-v1.schema.json",
+            "final-review-verdict-v1.schema.json",
+        )
+    )
+}
+
+
+def _generated_closed_schema(
+    schema_name: str,
+    properties: dict[str, Any],
+    semantic_rules: list[str],
+) -> dict[str, Any]:
+    return {
+        "$id": f"urn:bgow:generated:{schema_name}:1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": False,
+        "properties": properties,
+        "required": list(properties),
+        "type": "object",
+        "x-bgow-canonical-input-set-sha256": CANONICAL_SNAPSHOT_SHA256,
+        "x-bgow-profile-sha256": PROFILE_SHA256,
+        "x-bgow-semantic-rules": semantic_rules,
+        "x-bgow-source-base-commit": SOURCE_BASE_COMMIT,
+    }
+
+
+def _generated_array(
+    items: dict[str, Any],
+    minimum: int,
+    maximum: int,
+    *,
+    unique: bool = True,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "items": items,
+        "maxItems": maximum,
+        "minItems": minimum,
+        "type": "array",
+    }
+    if unique:
+        result["uniqueItems"] = True
+    return result
+
+
+def _generated_string(
+    *,
+    const: str | None = None,
+    enum: list[str] | None = None,
+    pattern: str | None = None,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {"type": "string"}
+    if const is not None:
+        result["const"] = const
+    if enum is not None:
+        result["enum"] = enum
+    if pattern is not None:
+        result["pattern"] = pattern
+    if minimum is not None:
+        result["minLength"] = minimum
+    if maximum is not None:
+        result["maxLength"] = maximum
+    return result
+
+
+def _generated_exact_object(properties: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "additionalProperties": False,
+        "properties": properties,
+        "required": list(properties),
+        "type": "object",
+    }
+
+
+def _generated_digest() -> dict[str, Any]:
+    return _generated_string(pattern="^[0-9a-f]{64}$")
+
+
+def _generated_commit() -> dict[str, Any]:
+    return _generated_string(pattern="^[0-9a-f]{40}$")
+
+
+def _generated_run_id() -> dict[str, Any]:
+    return _generated_string(pattern="^[A-Za-z0-9_-]{22}$")
+
+
+def _generated_timestamp() -> dict[str, Any]:
+    return _generated_string(
+        pattern=(
+            "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T"
+            "(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$"
+        )
+    )
+
+
+def _generated_base64url_octets(octets: int) -> dict[str, Any]:
+    encoded_length = (octets * 8 + 5) // 6
+    schema = _generated_string(
+        pattern=f"^[A-Za-z0-9_-]{{{encoded_length}}}$",
+        minimum=encoded_length,
+        maximum=encoded_length,
+    )
+    schema["x-bgow-decoded-octets"] = octets
+    return schema
+
+
+def _generated_identity_properties() -> dict[str, Any]:
+    return {
+        "schema_version": {"const": 1, "type": "integer"},
+        "profile_id": _generated_string(const=PROFILE_ID),
+        "execution_overlay": _generated_string(const=OVERLAY),
+    }
+
+
+def _generated_teardown_schemas() -> dict[str, dict[str, Any]]:
+    identity = _generated_identity_properties()
+    timestamp = _generated_timestamp()
+    digest = _generated_digest()
+    commit = _generated_commit()
+    run_id = _generated_run_id()
+    outcome = _generated_string(const="PASS")
+    identifier = _generated_string(
+        pattern="^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+    )
+    authority = _generated_string(
+        pattern="^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$",
+        maximum=253,
+    )
+    http_path = _generated_string(pattern="^/(?:[A-Za-z0-9._~!$&'()*+,;=:@%-]+/?)*$")
+
+    executable_file = _generated_exact_object(
+        {
+            "path": _generated_string(
+                pattern=(
+                    "^integration/presentation/lifecycle/"
+                    "(?!.*(?:^|/)\\.\\.?/)(?!.*//)[A-Za-z0-9._/-]+$"
+                ),
+                maximum=1024,
+            ),
+            "sha256": digest,
+            "size": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer",
+            },
+            "executable": {"type": "boolean"},
+        }
+    )
+    controller_adapter = _generated_exact_object(
+        {
+            "controller_adapter_id": _generated_string(
+                pattern="^[A-Z0-9_]{1,128}$"
+            ),
+            "supported_surface_kinds": _generated_array(
+                _generated_string(enum=PURGE_SURFACE_KINDS), 1, len(PURGE_SURFACE_KINDS)
+            ),
+            "operations": _generated_array(
+                _generated_string(enum=TEARDOWN_OPERATIONS),
+                len(TEARDOWN_OPERATIONS),
+                len(TEARDOWN_OPERATIONS),
+            ),
+            "entrypoint_path": executable_file["properties"]["path"],
+            "entrypoint_sha256": digest,
+        }
+    )
+    closure = _generated_closed_schema(
+        "release-teardown-controller-closure-v1",
+        {
+            **identity,
+            "controller_id": _generated_string(
+                const="BGOW_SYNTHETIC_AUTOMATIC_TEARDOWN_CONTROLLER_V1"
+            ),
+            "executable_files": _generated_array(executable_file, 1, 10000),
+            "controller_adapters": _generated_array(controller_adapter, 1, 1000),
+        },
+        [
+            "EXECUTABLE_FILES_PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_COMPLETE_RUNTIME_CLOSURE",
+            "EVERY_FILE_IS_A_REGULAR_NON_SYMLINK_NON_HARDLINK_FILE_WITH_EXACT_SIZE_DIGEST_AND_MODE",
+            "ADAPTERS_ID_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE",
+            "ADAPTER_OPERATIONS_EXACT_DELETE_INSPECT_ABSENCE_RESTART_PROBE_RESTORE_PROBE_ORDER",
+            "ENTRYPOINT_RESOLVES_EXACTLY_ONE_EXECUTABLE_TRUE_FILE_WITH_IDENTICAL_DIGEST",
+        ],
+    )
+
+    static_route = _generated_exact_object(
+        {
+            "route_id": identifier,
+            "authority": authority,
+            "path": http_path,
+            "get_status": {"maximum": 599, "minimum": 100, "type": "integer"},
+            "get_body_sha256": digest,
+            "response_headers_sha256": digest,
+        }
+    )
+    dynamic_case = _generated_exact_object(
+        {
+            "case_id": identifier,
+            "route_id": identifier,
+            "case_kind": _generated_string(
+                enum=[
+                    "DECLARED_DYNAMIC_ROUTE",
+                    "NONALLOWLISTED_AUTHORITY",
+                    "NONALLOWLISTED_PATH",
+                    "NONALLOWLISTED_METHOD",
+                ]
+            ),
+            "authority": authority,
+            "path": http_path,
+            "method": _generated_string(
+                enum=["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]
+            ),
+            "request_body_sha256": digest,
+        }
+    )
+    purge_surface = _generated_exact_object(
+        {
+            "surface_id": identifier,
+            "component_id": _generated_string(
+                pattern="^(?:APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$"
+            ),
+            "surface_kind": _generated_string(enum=PURGE_SURFACE_KINDS),
+            "controller_adapter_id": controller_adapter["properties"][
+                "controller_adapter_id"
+            ],
+            "target_delete_seconds": {
+                "maximum": 900,
+                "minimum": 0,
+                "type": "integer",
+            },
+            "hard_delete_seconds": {"const": 86400, "type": "integer"},
+            "restore_probe_required": {"const": True, "type": "boolean"},
+        }
+    )
+    inventory = _generated_closed_schema(
+        "release-teardown-inventory-v1",
+        {
+            **identity,
+            "teardown_controller_artifact_sha256": digest,
+            "static_routes": _generated_array(static_route, 1, 10000),
+            "dynamic_route_cases": _generated_array(dynamic_case, 4, 100000),
+            "purge_surfaces": _generated_array(purge_surface, 1, 100000),
+        },
+        [
+            "CONTROLLER_DIGEST_EQUALS_ACCEPTED_CONTEXT_AND_EXACT_CANDIDATE_CLOSURE",
+            "STATIC_ROUTE_ROWS_ARE_THE_EXACT_SOURCE_BIJECTION_AND_CANONICAL_ORDER",
+            "DYNAMIC_CASE_ROWS_ARE_THE_EXACT_SOURCE_BIJECTION_PLUS_THREE_NONALLOWLISTED_CASES_AND_CANONICAL_ORDER",
+            "PURGE_SURFACE_ROWS_ARE_THE_EXACT_DATA_AND_DEPLOYMENT_BIJECTION_AND_CANONICAL_ORDER",
+            "EVERY_PURGE_ADAPTER_RESOLVES_THE_CLOSURE_SURFACE_KIND_AND_COMPLETE_OPERATION_SET",
+            "INVENTORY_IS_SEALED_BY_ONE_WAY_COMPARE_AND_SET_BEFORE_CANDIDATE_FREEZE",
+        ],
+    )
+
+    handoff = _generated_closed_schema(
+        "release-final-evidence-handoff-readiness-v1",
+        {
+            **identity,
+            "run_id": run_id,
+            "authority": _generated_string(
+                const="final-evidence.external.bg-open-wallet.test"
+            ),
+            "transport_root_spki_sha256": digest,
+            "storage_configuration_sha256": digest,
+            "readiness_object_sha256": digest,
+            "controller_capability_policy_sha256": digest,
+            "final_observer_capability_policy_sha256": digest,
+            "verified_at": timestamp,
+            "outcome": outcome,
+        },
+        [
+            "READINESS_OBJECT_CREATE_IF_ABSENT_PUBLIC_READBACK_DIGEST_BEFORE_PARSE_SEPARATE_ROOT_MINIMUM_180_DAY_IMMUTABILITY",
+            "CONTROLLER_CAPABILITY_IS_PURGE_INVENTORY_ONLY_AND_HAS_A_SEPARATE_WRITE_ONCE_UPLOAD_LIFECYCLE",
+            "FINAL_OBSERVER_CAPABILITY_IS_CREATE_IF_ABSENT_ONLY_FOR_EXACT_STATIC_GONE_AND_ARCHIVE_TYPES",
+            "CAPABILITY_SECRETS_NEVER_ENTER_GIT_COMPOSE_MANAGER_RUNTIME_OPS_KEYS_OR_RUN_HISTORY",
+            "VERIFIED_AT_PRECEDES_BOOTSTRAP_SIGNATURE_AND_EVERY_KEYHOLDER_PROOF_EXPIRY",
+        ],
+    )
+
+    trigger = _generated_closed_schema(
+        "release-teardown-trigger-installation-v1",
+        {
+            **identity,
+            "run_id": run_id,
+            "run_start": timestamp,
+            "expires_at": timestamp,
+            "teardown_controller_artifact_sha256": digest,
+            "trigger_id": _generated_base64url_octets(32),
+            "inventory_seal_slot_state": _generated_string(
+                const="EMPTY_ONE_WAY_COMPARE_AND_SET"
+            ),
+            "fail_safe_project_scope_sha256": digest,
+            "installed_at": timestamp,
+            "outcome": _generated_string(const="INSTALLED"),
+        },
+        [
+            "RUN_HORIZON_EQUALS_RESERVED_VALUES_LATER_SIGNED_BY_BOOTSTRAP_AND_CONTEXT_LOCK",
+            "CONTROLLER_DIGEST_EQUALS_ACCEPTED_CLOSURE_MANIFEST",
+            "SCHEDULER_IS_EXTERNAL_DURABLE_SINGLE_FIRE_AT_EXPIRES_AT_AND_CANNOT_DELAY_BACKDATE_DISABLE_OR_REPLACE",
+            "UNSEALED_AT_EXPIRY_INVOKES_ONLY_PREBOUND_NONREADABLE_RUN_PROJECT_STOP_DELETE_AND_PRODUCES_NO_ACCEPTABLE_PURGE_RECEIPT",
+            "INSTALLED_AT_PRECEDES_ALL_KEYHOLDER_PROOF_EXPIRIES_ACTIVATION_AND_RUN_START",
+        ],
+    )
+
+    static_probe_row = _generated_exact_object(
+        {
+            "route_id": identifier,
+            "authority": authority,
+            "path": http_path,
+            "method": _generated_string(enum=["GET", "HEAD"]),
+            "expected_status": {"maximum": 599, "minimum": 100, "type": "integer"},
+            "actual_status": {"maximum": 599, "minimum": 100, "type": "integer"},
+            "expected_body_sha256": digest,
+            "actual_body_sha256": digest,
+            "expected_headers_sha256": digest,
+            "actual_headers_sha256": digest,
+            "observed_at": timestamp,
+            "outcome": outcome,
+        }
+    )
+    static_probe = _generated_closed_schema(
+        "release-static-route-probe-set-v1",
+        {
+            **identity,
+            "run_id": run_id,
+            "source_commit": commit,
+            "planned_environment_teardown_at": timestamp,
+            "teardown_inventory_sha256": digest,
+            "observed_at": timestamp,
+            "rows": _generated_array(static_probe_row, 2, 20000),
+            "outcome": outcome,
+        },
+        [
+            "ROWS_ARE_EXACTLY_GET_THEN_HEAD_FOR_EVERY_STATIC_INVENTORY_ROW_IN_CANONICAL_ORDER",
+            "GET_BINDS_INVENTORY_STATUS_BODY_AND_HEADERS_HEAD_BINDS_EMPTY_BODY_AND_GET_HEADERS",
+            "OBSERVATIONS_ARE_WITHIN_INCLUSIVE_TEARDOWN_THROUGH_PLUS_24_HOURS",
+            "PUBLIC_FROZEN_STATIC_EDGE_ONLY_WITH_NO_PRIVATE_DYNAMIC_OR_CONTROL_PLANE_ACCESS",
+        ],
+    )
+
+    gone_probe_row = _generated_exact_object(
+        {
+            **dynamic_case["properties"],
+            "expected_status": {"const": 410, "type": "integer"},
+            "actual_status": {"const": 410, "type": "integer"},
+            "expected_body_sha256": digest,
+            "actual_body_sha256": digest,
+            "expected_headers_sha256": digest,
+            "actual_headers_sha256": digest,
+            "observed_at": timestamp,
+            "outcome": outcome,
+        }
+    )
+    gone_probe = _generated_closed_schema(
+        "release-dynamic-gone-probe-set-v1",
+        {
+            **identity,
+            "run_id": run_id,
+            "source_commit": commit,
+            "planned_environment_teardown_at": timestamp,
+            "teardown_inventory_sha256": digest,
+            "application_identity_purge_receipt_set_sha256": digest,
+            "observed_at": timestamp,
+            "rows": _generated_array(gone_probe_row, 4, 100000),
+            "outcome": outcome,
+        },
+        [
+            "ROWS_EQUAL_DYNAMIC_INVENTORY_CASES_IN_IDENTICAL_ORDER",
+            "STATUS_IS_410_AND_BODY_IS_EXACT_JCS_CODE_GONE_SCHEMA_VERSION_ONE",
+            "FIXED_HEADERS_ARE_APPLICATION_PROBLEM_JSON_NO_STORE_LENGTH_AND_NOSNIFF",
+            "PURGE_DIGEST_BINDS_THE_COMPLETE_OFFLINE_VERIFIED_CONTROLLER_EXPORT",
+            "NO_DYNAMIC_UPSTREAM_OR_STATE_MUTATION",
+        ],
+    )
+
+    absence_receipt = _generated_exact_object(
+        {
+            "controller_adapter_id": controller_adapter["properties"][
+                "controller_adapter_id"
+            ],
+            "adapter_artifact_sha256": digest,
+            "surface_descriptor_sha256": digest,
+            "probe_kind": _generated_string(enum=PURGE_SURFACE_KINDS),
+            "resource_present": {"const": False, "type": "boolean"},
+            "application_or_identity_value_observed": {
+                "const": False,
+                "type": "boolean",
+            },
+            "checked_at": timestamp,
+            "outcome": outcome,
+        }
+    )
+    restart_restore = _generated_exact_object(
+        {
+            "controller_adapter_id": controller_adapter["properties"][
+                "controller_adapter_id"
+            ],
+            "adapter_artifact_sha256": digest,
+            "surface_descriptor_sha256": digest,
+            "restart_probe_executed": {"const": True, "type": "boolean"},
+            "restore_probe_executed": {"const": True, "type": "boolean"},
+            "resurrection_detected": {"const": False, "type": "boolean"},
+            "checked_at": timestamp,
+            "outcome": outcome,
+        }
+    )
+    purge_row = _generated_exact_object(
+        {
+            "surface_id": identifier,
+            "component_id": purge_surface["properties"]["component_id"],
+            "surface_kind": _generated_string(enum=PURGE_SURFACE_KINDS),
+            "target_delete_by": timestamp,
+            "hard_delete_by": timestamp,
+            "completed_at": timestamp,
+            "absent_verified_at": timestamp,
+            "absence_receipt": absence_receipt,
+            "restart_restore_probe": restart_restore,
+            "outcome": outcome,
+        }
+    )
+    purge = _generated_closed_schema(
+        "release-application-identity-purge-receipt-set-v1",
+        {
+            **identity,
+            "run_id": run_id,
+            "source_commit": commit,
+            "producer": _generated_string(
+                const="BGOW_001_50_AUTOMATIC_TEARDOWN_CONTROLLER"
+            ),
+            "teardown_controller_artifact_sha256": digest,
+            "planned_environment_teardown_at": timestamp,
+            "teardown_inventory_sha256": digest,
+            "observed_at": timestamp,
+            "rows": _generated_array(purge_row, 1, 100000),
+            "one_shot_internal_access_destroyed_at": timestamp,
+            "outcome": outcome,
+        },
+        [
+            "ROWS_EQUAL_PURGE_INVENTORY_ROWS_IN_IDENTICAL_ORDER",
+            "TARGET_AND_HARD_DEADLINES_EQUAL_TEARDOWN_PLUS_INVENTORY_TARGET_AND_86400_SECONDS",
+            "ABSENCE_AND_RESTART_RESTORE_RECEIPTS_ARE_EMBEDDED_AND_BIND_EXACT_ADAPTER_AND_SURFACE",
+            "RESOURCE_AND_IDENTITY_OBSERVED_FALSE_RESTART_AND_RESTORE_TRUE_RESURRECTION_FALSE",
+            "INTERNAL_ACCESS_IS_DESTROYED_AFTER_ALL_ABSENCE_CHECKS_AND_NO_LATER_THAN_PLUS_24_HOURS",
+            "SEPARATE_EXTERNAL_UPLOAD_CAPABILITY_IS_DESTROYED_AFTER_PUBLIC_READBACK",
+        ],
+    )
+
+    archive = _generated_closed_schema(
+        "release-history-archive-reverification-v1",
+        {
+            **identity,
+            "run_id": run_id,
+            "source_commit": commit,
+            "planned_environment_teardown_at": timestamp,
+            "release_history_anchor_sha256": digest,
+            "release_history_index_sha256": digest,
+            "release_count": {"maximum": 10000, "minimum": 0, "type": "integer"},
+            "object_count": {"maximum": 1000000, "minimum": 0, "type": "integer"},
+            "total_object_bytes": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer",
+            },
+            "object_digest_set_sha256": digest,
+            "pre_teardown_second_full_read_sha256": digest,
+            "post_teardown_full_read_sha256": digest,
+            "verified_at": timestamp,
+            "outcome": outcome,
+        },
+        [
+            "FRESH_FULLY_OFFLINE_VERIFIER_USES_ONLY_CALLER_ANCHOR_AND_ARCHIVE_BYTES",
+            "OBJECT_DIGEST_SET_HASHES_THE_SORTED_UNIQUE_INDEX_REFERENCED_DIGEST_ARRAY",
+            "PRE_AND_POST_TEARDOWN_FULL_READ_DIGESTS_ARE_IDENTICAL",
+            "EVERY_SIGNATURE_WITNESS_QUORUM_TRUST_CAPSULE_AND_PROJECTION_CHAIN_REVERIFIES",
+            "VERIFIED_AT_IS_WITHIN_INCLUSIVE_TEARDOWN_THROUGH_PLUS_24_HOURS",
+        ],
+    )
+
+    observation = _generated_closed_schema(
+        "release-real-teardown-observation-v1",
+        {
+            **identity,
+            "run_id": run_id,
+            "source_commit": commit,
+            "release_run_context_lock_sha256": digest,
+            "release_manifest_digest": digest,
+            "evidence_index_payload_digest": digest,
+            "evidence_index_dsse_digest": digest,
+            "release_binding_dsse_digest": digest,
+            "planned_environment_teardown_at": timestamp,
+            "final_trust_projection_jws_sha256": digest,
+            "static_route_probe_set_sha256": digest,
+            "dynamic_gone_probe_set_sha256": digest,
+            "application_identity_purge_receipt_set_sha256": digest,
+            "release_history_archive_reverification_sha256": digest,
+            "observed_at": timestamp,
+            "outcome": outcome,
+        },
+        [
+            "PARENT_BINDS_EXACTLY_THE_FOUR_EXTERNAL_TERMINAL_OBJECT_DIGESTS_WITH_NO_URI_OR_INLINE_OBJECT",
+            "ALL_RUN_SOURCE_CONTEXT_RELEASE_INDEX_AND_FINAL_TRUST_BINDINGS_MATCH_ACCEPTED_BYTES",
+            "NO_RUNTIME_SIGNATURE_OR_POST_TEARDOWN_TRUSTED_TIME_REFRESH",
+        ],
+    )
+
+    return {
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/release-teardown-controller-closure-v1.schema.json": closure,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/release-teardown-inventory-v1.schema.json": inventory,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/release-final-evidence-handoff-readiness-v1.schema.json": handoff,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/release-teardown-trigger-installation-v1.schema.json": trigger,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/release-static-route-probe-set-v1.schema.json": static_probe,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/release-dynamic-gone-probe-set-v1.schema.json": gone_probe,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/release-application-identity-purge-receipt-set-v1.schema.json": purge,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/release-history-archive-reverification-v1.schema.json": archive,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/release-real-teardown-observation-v1.schema.json": observation,
+    }
+
+
+def _generated_final_review_schemas() -> dict[str, dict[str, Any]]:
+    identity = _generated_identity_properties()
+    digest = _generated_digest()
+    run_id = _generated_run_id()
+    timestamp = _generated_timestamp()
+    scope = _generated_string(enum=FINAL_REVIEW_SCOPES)
+    reviewer_id = _generated_string(
+        pattern="^urn:[a-z0-9][a-z0-9-]{0,31}:[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]{1,220}$",
+        maximum=256,
+    )
+    reviewer_row = _generated_exact_object(
+        {
+            "scope": scope,
+            "reviewer_id": reviewer_id,
+            "key_id": digest,
+            "algorithm": _generated_string(const="Ed25519"),
+            "public_key_spki_der_b64": _generated_base64url_octets(44),
+            "valid_from": timestamp,
+            "valid_until": timestamp,
+        }
+    )
+    trust_set = _generated_closed_schema(
+        "final-reviewer-trust-set-v1",
+        {
+            **identity,
+            "run_id": run_id,
+            "reviewers": _generated_array(reviewer_row, 3, 3),
+        },
+        [
+            "ROWS_ARE_EXACTLY_PRIVACY_SECURITY_TECHNICAL_IN_UTF8_ORDER",
+            "REVIEWER_ID_KEY_ID_AND_DECODED_RFC8410_ED25519_SPKI_ARE_PAIRWISE_DISTINCT",
+            "KEY_ID_EQUALS_SHA256_EXACT_DECODED_SPKI_DER",
+            "VALID_FROM_NOT_AFTER_RUN_START_AND_VALID_UNTIL_AFTER_TEARDOWN_PLUS_24_HOURS_NOT_AFTER_RUN_START_PLUS_180_DAYS",
+            "CALLER_RETAINS_TRUST_SET_SHA256_OUT_OF_BAND_AND_PRIVATE_KEYS_NEVER_ENTER_PROJECT_RUNTIME_OR_OPS_KEYS",
+        ],
+    )
+    challenge = _generated_closed_schema(
+        "final-review-keyholder-challenge-proof-v1",
+        {
+            "schema_version": {"const": 1, "type": "integer"},
+            "domain": _generated_string(
+                const="BGOW_FINAL_REVIEW_KEYHOLDER_CHALLENGE_V1"
+            ),
+            "profile_id": _generated_string(const=PROFILE_ID),
+            "execution_overlay": _generated_string(const=OVERLAY),
+            "run_id": run_id,
+            "reserved_run_start": timestamp,
+            "reserved_expires_at": timestamp,
+            "final_reviewer_trust_set_sha256": digest,
+            "review_scope": scope,
+            "reviewer_id": reviewer_id,
+            "key_id": digest,
+            "nonce": _generated_base64url_octets(32),
+            "issued_at": timestamp,
+            "expires_at": timestamp,
+            "signature_b64": _generated_base64url_octets(64),
+            "verified_at": timestamp,
+            "outcome": _generated_string(const="PASS"),
+        },
+        [
+            "SIGNED_PROJECTION_IS_EXACT_FIRST_FOURTEEN_FIELDS_THROUGH_PROOF_EXPIRES_AT",
+            "RESERVED_RUN_START_AND_RESERVED_EXPIRES_AT_EQUAL_BOOTSTRAP_AND_CONTEXT_HORIZON_AND_ARE_DISTINCT_FROM_PROOF_EXPIRES_AT",
+            "PROOF_EXPIRES_AT_EQUALS_ISSUED_AT_PLUS_300_SECONDS",
+            "DIRECT_ED25519_VERIFIES_EXACT_RFC8785_JCS_PROJECTION_WITH_MATCHING_SCOPE_ROW_ONLY",
+            "NONCE_IS_ONE_USE_PER_RUN_TRUST_SET_AND_SCOPE_AND_IS_ATOMICALLY_CONSUMED_AT_ACTIVATION",
+            "BOOTSTRAP_SIGNATURE_ACTIVATION_AND_CONTEXT_LOCK_WRITE_ARE_STRICTLY_BEFORE_EVERY_PROOF_EXPIRY",
+            "RUNTIME_RUN_SHARED_CROSS_SCOPE_OR_OPS_KEYS_KEY_IS_REJECTED",
+        ],
+    )
+    request = _generated_closed_schema(
+        "final-review-request-v1",
+        {
+            "schema_version": {"const": 1, "type": "integer"},
+            "domain": _generated_string(const="BGOW_FINAL_REVIEW_REQUEST_V1"),
+            "profile_id": _generated_string(const=PROFILE_ID),
+            "execution_overlay": _generated_string(const=OVERLAY),
+            "run_id": run_id,
+            "source_commit": _generated_commit(),
+            "release_manifest_digest": digest,
+            "evidence_index_payload_digest": digest,
+            "evidence_index_dsse_digest": digest,
+            "release_binding_dsse_digest": digest,
+            "real_teardown_observation_digest": digest,
+            "final_reviewer_trust_set_sha256": digest,
+            "requested_at": timestamp,
+            "review_scopes": _generated_array(scope, 3, 3),
+        },
+        [
+            "REQUEST_BINDS_EXACT_ACCEPTED_RELEASE_INDEX_BINDING_TEARDOWN_OBSERVATION_AND_CALLER_PINNED_TRUST_SET",
+            "REVIEW_SCOPES_ARE_EXACTLY_PRIVACY_SECURITY_TECHNICAL_IN_UTF8_ORDER",
+            "FUTURE_FINAL_CANDIDATE_COMMIT_OR_VERDICT_FIELD_IS_PROHIBITED",
+        ],
+    )
+    verdict = _generated_closed_schema(
+        "final-review-verdict-v1",
+        {
+            "schema_version": {"const": 1, "type": "integer"},
+            "domain": _generated_string(const="BGOW_FINAL_REVIEW_VERDICT_V1"),
+            "profile_id": _generated_string(const=PROFILE_ID),
+            "execution_overlay": _generated_string(const=OVERLAY),
+            "run_id": run_id,
+            "review_scope": scope,
+            "reviewer_id": reviewer_id,
+            "final_review_request_sha256": digest,
+            "final_candidate_commit": _generated_commit(),
+            "created_at": timestamp,
+            "outcome": _generated_string(enum=["FAIL", "PASS"]),
+            "supersedes_digest": digest,
+            "retention_until": timestamp,
+            "privacy_classification": _generated_string(
+                const="D0_NON_IDENTITY_REVIEW_METADATA"
+            ),
+        },
+        [
+            "DSSE_HAS_EXACTLY_ONE_ED25519_SIGNATURE_FROM_THE_MATCHING_CALLER_PINNED_SCOPE_ROW",
+            "RUNTIME_RUN_EVIDENCE_RELEASE_AUDIT_OR_OPS_KEYS_SIGNER_IS_REJECTED",
+            "VERDICT_BINDS_EXACT_REQUEST_DIGEST_AND_FINAL_CANDIDATE_CONTAINING_THE_REQUEST",
+            "SUPERSEDES_DIGEST_IS_SIXTY_FOUR_ZEROES_OR_EXACT_PRIOR_SAME_REQUEST_SCOPE_DSSE_DIGEST",
+            "RETENTION_UNTIL_EQUALS_CREATED_AT_PLUS_180_DAYS",
+        ],
+    )
+    return {
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/final-reviewer-trust-set-v1.schema.json": trust_set,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/final-review-keyholder-challenge-proof-v1.schema.json": challenge,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/final-review-request-v1.schema.json": request,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/final-review-verdict-v1.schema.json": verdict,
+    }
+
+
+def _generated_trivy_feed_contract() -> dict[str, Any]:
+    """Return the exact machine-validated official vulnerability-feed contract."""
+    return {
+        "bundle": {
+            "media_type": (
+                "application/vnd.bg-open-wallet."
+                "vulnerability-feed-bundle.v1+jcs"
+            ),
+            "maximum_bytes": 33554432,
+            "exact_fields": [
+                "schema_version",
+                "generated_at",
+                "generated_at_time_proof_jws_sha256",
+                "feeds",
+            ],
+            "schema_version": 1,
+        },
+        "feed_row": {
+            "exact_fields": [
+                "feed_id",
+                "source_uri",
+                "fetched_at",
+                "fetched_at_time_proof_jws_sha256",
+                "object_sha256",
+            ],
+            "feed_ids_ordered_exact": [
+                "OSV",
+                "TRIVY_DB",
+                "TRIVY_JAVA_DB",
+            ],
+            "object_digest": "BARE_LOWERCASE_HEX_64",
+            "timestamp": "RFC3339_UTC_SECONDS_Z",
+        },
+        "osv": {
+            "source_uri": (
+                "https://storage.googleapis.com/"
+                "osv-vulnerabilities/all.zip"
+            ),
+            "schema_repository": "https://github.com/ossf/osv-schema",
+            "schema_tag": "v1.8.0",
+            "schema_commit": "b4f3e11785fd0e13636bcff3884766866d6dc8c6",
+            "schema_path": "validation/schema.json",
+            "schema_uri": (
+                "https://raw.githubusercontent.com/ossf/osv-schema/"
+                "b4f3e11785fd0e13636bcff3884766866d6dc8c6/"
+                "validation/schema.json"
+            ),
+            "schema_dialect": (
+                "https://json-schema.org/draft/2020-12/schema"
+            ),
+            "schema_bytes": 16751,
+            "schema_sha256": (
+                "c57d4dbbed4351e44b70c9dc959d4234e3806a7100bdec24"
+                "fabeb0aaf74a8531"
+            ),
+            "schema_references": "LOCAL_FRAGMENT_ONLY",
+            "maximum_zip_bytes": 4294967296,
+            "maximum_entries": 2000000,
+            "maximum_entry_bytes": 67108864,
+            "maximum_total_uncompressed_bytes": 17179869184,
+            "required_entry_suffix": ".json",
+        },
+        "oci_manifest": {
+            "applicable_feed_ids": ["TRIVY_DB", "TRIVY_JAVA_DB"],
+            "response_media_type": (
+                "application/vnd.oci.image.manifest.v1+json"
+            ),
+            "exact_fields": [
+                "schemaVersion",
+                "mediaType",
+                "artifactType",
+                "config",
+                "layers",
+                "annotations",
+            ],
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "artifactType": (
+                "application/vnd.aquasec.trivy.config.v1+json"
+            ),
+            "config_exact_fields": ["mediaType", "digest", "size", "data"],
+            "config": {
+                "mediaType": "application/vnd.oci.empty.v1+json",
+                "digest": (
+                    "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21"
+                    "fe77e8310c060f61caaff8a"
+                ),
+                "size": 2,
+                "data": "e30=",
+                "decoded_bytes_utf8": "{}",
+            },
+            "layer_cardinality": 1,
+            "layer_exact_fields": [
+                "mediaType",
+                "digest",
+                "size",
+                "annotations",
+            ],
+            "layer_size_minimum": 1,
+            "maximum_layer_bytes": 2147483648,
+            "layer_annotation_exact_fields": [
+                "org.opencontainers.image.title"
+            ],
+            "manifest_annotation_exact_fields": [
+                "org.opencontainers.image.created"
+            ],
+        },
+        "oci_feeds": {
+            "TRIVY_DB": {
+                "source_uri": "oci://ghcr.io/aquasecurity/trivy-db:2",
+                "layer_media_type": (
+                    "application/vnd.aquasec.trivy.db.layer.v1.tar+gzip"
+                ),
+                "layer_title": "db.tar.gz",
+                "database_filename": "trivy.db",
+            },
+            "TRIVY_JAVA_DB": {
+                "source_uri": (
+                    "oci://ghcr.io/aquasecurity/trivy-java-db:1"
+                ),
+                "layer_media_type": (
+                    "application/vnd.aquasec.trivy.javadb.layer.v1.tar+gzip"
+                ),
+                "layer_title": "javadb.tar.gz",
+                "database_filename": "trivy-java.db",
+            },
+        },
+        "oci_archive": {
+            "gzip_member_count": 1,
+            "regular_file_count": 2,
+            "metadata_filename": "metadata.json",
+            "allowed_type": "REGULAR_FILE_ONLY",
+            "maximum_entry_bytes": 17179869184,
+            "maximum_total_uncompressed_bytes": 17179869184,
+            "maximum_compression_ratio": 64,
+        },
+        "timing": {
+            "generated_after_latest_fetch_maximum_seconds": 300,
+            "acquisition_window_maximum_seconds": 900,
+            "candidate_freshness_exclusive_seconds": 86400,
+        },
+    }
+
+
+def _generated_supporting_schemas() -> dict[str, dict[str, Any]]:
+    identity = _generated_identity_properties()
+    digest = _generated_digest()
+    digest_colon = _generated_string(pattern="^sha256:[0-9a-f]{64}$")
+    commit = _generated_commit()
+    timestamp = _generated_timestamp()
+    run_id = _generated_run_id()
+    version = _generated_string(pattern="^[0-9]+(?:\\.[0-9]+)*$")
+    path = _generated_string(
+        pattern="^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\)[A-Za-z0-9._/-]+$",
+        maximum=1024,
+    )
+    safe_integer = {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer",
+    }
+    g1_rules = [
+        "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
+        "G1_MATERIALIZES_SCHEMA_AND_EXECUTED_NONDEPLOYABLE_FIXTURES_ONLY",
+        "ISSUED_ARTIFACT_SIGNING_PROVIDER_RUNTIME_PASS_AND_PRODUCTION_ADMISSION_ARE_PROHIBITED",
+    ]
+
+    static_tool = _generated_exact_object(
+        {
+            "tool_id": _generated_string(const="MOBSF"),
+            "version": version,
+            "container_manifest_sha256": digest,
+            "policy_path": _generated_string(
+                const=(
+                    "scripts/build/mobile-static-assessment/"
+                    "mobsf-policy-v1.jcs.json"
+                )
+            ),
+            "policy_sha256": digest,
+            "config_path": _generated_string(
+                const=(
+                    "scripts/build/mobile-static-assessment/"
+                    "mobsf-config-v1.jcs.json"
+                )
+            ),
+            "config_sha256": digest,
+            "command_path": _generated_string(
+                const=(
+                    "scripts/build/mobile-static-assessment/"
+                    "mobsf-command-v1.jcs.json"
+                )
+            ),
+            "command_sha256": digest,
+            "rule_data_path": _generated_string(
+                const=(
+                    "scripts/build/mobile-static-assessment/"
+                    "mobsf-rule-data-v1.jcs.json"
+                )
+            ),
+            "rule_data_sha256": digest,
+            "assessment_request_schema_path": _generated_string(
+                const=(
+                    "packages/contracts/generated/evidence/"
+                    "mobile-static-assessment-request-v1.schema.json"
+                )
+            ),
+            "assessment_request_schema_sha256": digest,
+            "normalized_result_schema_path": _generated_string(
+                const=(
+                    "packages/contracts/generated/evidence/"
+                    "mobile-static-assessment-result-v1.schema.json"
+                )
+            ),
+            "normalized_result_schema_sha256": digest,
+        }
+    )
+
+    assessment_request = _generated_closed_schema(
+        "mobile-static-assessment-request-v1",
+        {
+            **identity,
+            "run_id": run_id,
+            "platform": _generated_string(enum=["ANDROID", "IOS"]),
+            "artifact_id": _generated_string(
+                enum=[
+                    "android-verifier-apk",
+                    "android-wallet-apk",
+                    "ios-wallet-physical-ipa",
+                ]
+            ),
+            "artifact_filename": _generated_string(
+                enum=[
+                    "android-verifier-apk.apk",
+                    "android-wallet-apk.apk",
+                    "ios-wallet-physical-ipa.ipa",
+                ]
+            ),
+            "artifact_sha256": digest,
+            "qualification_lock_sha256": digest,
+            "toolchains_lock_sha256": digest,
+            "assessed_at": timestamp,
+            "trusted_time_proof_jws_sha256": digest,
+        },
+        [
+            *g1_rules,
+            "PLATFORM_ARTIFACT_ID_AND_LITERAL_FILENAME_EXTENSION_MATCH_THE_EXACT_THREE_ROW_ALLOWLIST",
+            "REQUEST_BINDS_ACCEPTED_QUALIFICATION_AND_TOOLCHAINS_LOCKS_ARTIFACT_AND_VERIFIED_TRUSTED_TIME",
+            "DEPENDENCY_DAG_IS_ACYCLIC_REQUEST_TO_RESULT_TO_PLATFORM_DSSE_TO_NATIVE_EVIDENCE",
+        ],
+    )
+
+    finding_location = _generated_exact_object(
+        {
+            "kind": _generated_string(
+                enum=[
+                    "APPLICATION_METADATA",
+                    "ARCHIVE_ENTRY",
+                    "BINARY_SYMBOL",
+                    "FILE",
+                    "GLOBAL",
+                ]
+            ),
+            "path": _generated_string(
+                pattern="^(?:|[A-Za-z0-9._/-]+)$", maximum=4096
+            ),
+            "line": safe_integer,
+            "column": safe_integer,
+        }
+    )
+    finding = _generated_exact_object(
+        {
+            "finding_id": digest,
+            "rule_id": _generated_string(
+                pattern="^[!-~]{1,128}$", maximum=128
+            ),
+            "severity": _generated_string(
+                enum=[
+                    "CRITICAL",
+                    "HIGH",
+                    "MEDIUM",
+                    "LOW",
+                    "INFO",
+                    "UNKNOWN",
+                ]
+            ),
+            "location": finding_location,
+            "message_sha256": digest,
+            "evidence_sha256": digest,
+            "disposition": _generated_string(const="UNALLOWLISTED"),
+        }
+    )
+    counts = _generated_exact_object(
+        {
+            severity: {
+                "maximum": 100000,
+                "minimum": 0,
+                "type": "integer",
+            }
+            for severity in (
+                "CRITICAL",
+                "HIGH",
+                "MEDIUM",
+                "LOW",
+                "INFO",
+                "UNKNOWN",
+                "ALLOWLISTED",
+            )
+        }
+    )
+    assessment_result = _generated_closed_schema(
+        "mobile-static-assessment-result-v1",
+        {
+            **identity,
+            "run_id": run_id,
+            "platform": _generated_string(enum=["ANDROID", "IOS"]),
+            "artifact_id": assessment_request["properties"]["artifact_id"],
+            "artifact_sha256": digest,
+            "assessment_request_sha256": digest,
+            "qualification_lock_sha256": digest,
+            "toolchains_lock_sha256": digest,
+            "static_assessment_tool": static_tool,
+            "assessed_at": timestamp,
+            "trusted_time_proof_jws_sha256": digest,
+            "redaction_evidence_sha256": digest,
+            "findings": _generated_array(finding, 0, 100000),
+            "counts": counts,
+            "allowlist_matches": _generated_array(
+                _generated_string(pattern="^[A-Za-z0-9._-]+$"), 0, 0
+            ),
+            "outcome": _generated_string(const="PASS"),
+        },
+        [
+            *g1_rules,
+            "FINDING_ID_IS_SHA256_OF_EXACT_BGOW_MOBSF_FINDING_V1_JCS_PROJECTION_AND_ROWS_ARE_SORTED_UNIQUE",
+            "COUNTS_RECOMPUTE_FINDINGS_ALLOWLISTED_IS_ZERO_AND_CRITICAL_HIGH_MEDIUM_UNKNOWN_ARE_ZERO",
+            "STATIC_TOOL_IS_BYTE_IDENTICAL_IN_QUALIFICATION_AND_TOOLCHAINS_LOCKS_AND_RESULT_BINDS_REQUEST_REDACTION_AND_TIME",
+        ],
+    )
+
+    common_owner = lambda owner, status: {
+        **identity,
+        "owner_task": _generated_string(const=owner),
+        "status": _generated_string(const=status),
+        "baseline_versions_lock_sha256": digest,
+    }
+    source_input = _generated_exact_object(
+        {
+            "source_id": _generated_string(
+                enum=["ANDROID_VERIFIER", "ANDROID_WALLET"]
+            ),
+            "root_path": _generated_string(
+                enum=["apps/verifier", "apps/android-wallet"]
+            ),
+            "tree_sha256": digest,
+        }
+    )
+    native_lock = _generated_exact_object({"path": path, "sha256": digest})
+    android_toolchain = _generated_exact_object(
+        {
+            "kotlin_version": _generated_string(const="2.4.0"),
+            "android_gradle_plugin_version": _generated_string(const="9.2.1"),
+            "gradle_version": _generated_string(const="9.5.0"),
+            "jdk_vendor": _generated_string(const="ECLIPSE_TEMURIN"),
+            "jdk_version": _generated_string(const="21"),
+            "jdk_distribution_sha256": digest,
+            "jvm_target": _generated_string(const="17"),
+        }
+    )
+    android_sdk = _generated_exact_object(
+        {
+            "compile_sdk": {"const": 37, "type": "integer"},
+            "target_sdk": {"const": 37, "type": "integer"},
+            "min_sdk": {"const": 29, "type": "integer"},
+            "platform_package_sha256": digest,
+            "build_tools_version": version,
+            "build_tools_package_sha256": digest,
+            "platform_tools_version": version,
+            "platform_tools_package_sha256": digest,
+        }
+    )
+    android_verifier_tool = _generated_exact_object(
+        {
+            "tool_id": _generated_string(
+                enum=["ADB", "APKSIGNER", "BUNDLETOOL"]
+            ),
+            "version": _generated_string(
+                pattern="^[^\\x00-\\x1f]{1,256}$", maximum=256
+            ),
+            "binary_sha256": digest,
+        }
+    )
+    android_runner = _generated_exact_object(
+        {
+            "runner_class": _generated_string(
+                const="MANAGED_ANDROID_PHYSICAL_DEVICE"
+            ),
+            "os_id": _generated_string(enum=["LINUX", "MACOS"]),
+            "architecture": _generated_string(enum=["AMD64", "ARM64"]),
+            "runner_image_manifest_sha256": digest,
+            "qualification_harness_path": _generated_string(
+                const=(
+                    "integration/mobile/android-qualification/"
+                    "qualification-harness-v1"
+                )
+            ),
+            "qualification_harness_sha256": digest,
+            "device_policy_path": _generated_string(
+                const=(
+                    "integration/mobile/android-qualification/"
+                    "device-policy-v1.jcs.json"
+                )
+            ),
+            "device_policy_sha256": digest,
+        }
+    )
+    android_signer = _generated_exact_object(
+        {
+            "logical_key_id": _generated_string(
+                pattern="^[a-z][a-z0-9-]{0,127}$"
+            ),
+            "key_version_id": _generated_string(
+                pattern="^[A-Za-z0-9._:-]{1,256}$"
+            ),
+            "certificate_der_sha256": digest,
+            "spki_der_sha256": digest,
+            "key_history_entry_sha256": digest,
+        }
+    )
+    android_lock = _generated_closed_schema(
+        "android-qualification-v1",
+        {
+            **common_owner(
+                "BGOW-001.48", "ACCEPTED_QUALIFICATION_INPUT"
+            ),
+            "run_id": run_id,
+            "release_run_context_lock_sha256": digest,
+            "toolchains_lock_sha256": digest,
+            "source_inputs": _generated_array(source_input, 2, 2),
+            "native_locks": _generated_array(native_lock, 1, 1000),
+            "android_toolchain": android_toolchain,
+            "android_sdk": android_sdk,
+            "verifier_tools": _generated_array(android_verifier_tool, 3, 3),
+            "static_assessment_tool": static_tool,
+            "runner": android_runner,
+            "signer": android_signer,
+        },
+        [
+            *g1_rules,
+            "OWNER_PATH_IS_INTEGRATION_MOBILE_ANDROID_QUALIFICATION_LOCKS_ANDROID_QUALIFICATION_V1_LOCK_JSON",
+            "SOURCE_INPUTS_ARE_EXACT_ANDROID_VERIFIER_AND_WALLET_GIT_INDEX_TREES_AND_NATIVE_LOCKS_ARE_THE_EXACT_REGISTERED_UNION",
+            "TOOLCHAIN_SDK_VERIFIER_RUNNER_STATIC_TOOL_AND_CURRENT_RUN_SIGNER_MATCH_ACCEPTED_INPUTS",
+        ],
+    )
+    android_artifact = _generated_exact_object(
+        {
+            "artifact_id": _generated_string(
+                enum=["android-verifier-apk", "android-wallet-apk"]
+            ),
+            "application_id": _generated_string(
+                pattern="^[A-Za-z][A-Za-z0-9._]{1,255}$"
+            ),
+            "version_name": _generated_string(
+                pattern="^[^\\x00-\\x1f]{1,128}$"
+            ),
+            "version_code": safe_integer,
+            "unsigned_artifact_sha256": digest,
+            "artifact_sha256": digest,
+            "artifact_size": safe_integer,
+            "signer_key_version_id": android_signer["properties"][
+                "key_version_id"
+            ],
+            "signer_certificate_der_sha256": digest,
+            "apksigner_report_sha256": digest,
+            "install_evidence_sha256": digest,
+            "journey_evidence_sha256": digest,
+            "hardware_boundary_evidence_sha256": digest,
+            "mobsf_result_sha256": digest,
+        }
+    )
+    android_qualification = _generated_closed_schema(
+        "android-qualification-result-v1",
+        {
+            **identity,
+            "run_id": run_id,
+            "release_run_context_lock_sha256": digest,
+            "qualification_lock_sha256": digest,
+            "source_commit": commit,
+            "trusted_time_proof_jws_sha256": digest,
+            "qualified_at": timestamp,
+            "artifacts": _generated_array(android_artifact, 2, 2),
+            "runner_evidence_sha256": digest,
+            "device_evidence_sha256": digest,
+            "teardown_evidence_sha256": digest,
+            "outcome": _generated_string(const="PASS"),
+        },
+        [
+            *g1_rules,
+            "ARTIFACT_ROWS_ARE_EXACT_ANDROID_VERIFIER_THEN_ANDROID_WALLET_AND_REGENERATED_FROM_FINAL_C",
+            "EVERY_ROW_BINDS_INPUT_LOCK_SIGNER_APKSIGNER_MOBSF_INSTALL_JOURNEY_AND_HARDWARE_EVIDENCE_ACYCLICALLY",
+        ],
+    )
+    apksigner = _generated_closed_schema(
+        "android-apksigner-verification-report-v1",
+        {
+            "schema_version": {"const": 1, "type": "integer"},
+            "profile_id": _generated_string(const=PROFILE_ID),
+            "run_id": run_id,
+            "artifact_id": android_artifact["properties"]["artifact_id"],
+            "artifact_sha256": digest,
+            "verifier_tool_id": _generated_string(const="APKSIGNER"),
+            "verifier_tool_sha256": digest,
+            "signer_key_version_id": android_signer["properties"][
+                "key_version_id"
+            ],
+            "signer_certificate_der_sha256": digest,
+            "signer_spki_sha256": digest,
+            "verified_checks": _generated_array(
+                _generated_string(
+                    enum=[
+                        "APK_V2_OR_V3_SIGNATURE_VALID",
+                        "EXACT_APPLICATION_ID_VERSION_CODE_AND_VERSION_NAME",
+                        "EXACT_SIGNER_CERTIFICATE_DER_SHA256",
+                    ]
+                ),
+                3,
+                3,
+            ),
+            "verified_at": timestamp,
+            "outcome": _generated_string(const="PASS"),
+        },
+        [
+            *g1_rules,
+            "REPORT_BINDS_EXACT_ARTIFACT_TOOL_SIGNER_AND_TIME_WITHOUT_RESULT_OR_NATIVE_EVIDENCE_BACK_REFERENCE",
+            "VERIFIED_CHECKS_CONTAIN_THE_EXACT_REQUIRED_SIGNATURE_IDENTITY_AND_VERSION_CHECKS",
+        ],
+    )
+
+    apple_verifier_tool = _generated_exact_object(
+        {
+            "tool_id": _generated_string(
+                enum=[
+                    "codesign",
+                    "otool",
+                    "plutil",
+                    "security",
+                    "xcodebuild",
+                    "xcrun",
+                ]
+            ),
+            "version": _generated_string(
+                pattern="^[^\\x00-\\x1f]{1,256}$", maximum=256
+            ),
+            "executable_or_container_sha256": digest,
+        }
+    )
+    apple_anchor = _generated_exact_object(
+        {
+            "certificate_der_sha256": digest,
+            "spki_sha256": digest,
+            "not_before": timestamp,
+            "not_after": timestamp,
+        }
+    )
+    expected_code_object = _generated_exact_object(
+        {
+            "relative_path": _generated_string(
+                pattern="^Payload/[A-Za-z0-9._/-]+$", maximum=4096
+            ),
+            "bundle_id": _generated_string(
+                pattern="^[A-Za-z0-9.-]{1,255}$"
+            ),
+            "expected_entitlements_sha256": digest,
+        }
+    )
+    apple_lock = _generated_closed_schema(
+        "apple-development-signing-v1",
+        {
+            **identity,
+            "run_id": run_id,
+            "release_run_context_lock_sha256": digest,
+            "owner_task": _generated_string(const="BGOW-001.49"),
+            "status": _generated_string(
+                const="ACCEPTED_QUALIFICATION_INPUT"
+            ),
+            "baseline_versions_lock_sha256": digest,
+            "toolchains_lock_sha256": digest,
+            "macos_version": version,
+            "xcode_build_id": _generated_string(
+                pattern="^[!-~]{1,64}$", maximum=64
+            ),
+            "swift_version": version,
+            "swift_package_tools_version": version,
+            "package_resolved_sha256": digest,
+            "verifier_tools": _generated_array(apple_verifier_tool, 6, 6),
+            "static_assessment_tool": static_tool,
+            "input_qualified_at": timestamp,
+            "input_qualified_at_time_proof_jws_sha256": digest,
+            "leaf_certificate_der_sha256": digest,
+            "leaf_spki_sha256": digest,
+            "leaf_public_key_algorithm": _generated_string(
+                pattern="^[0-9]+(?:\\.[0-9]+)+$"
+            ),
+            "leaf_public_key_parameters": _generated_string(
+                pattern="^(?:ABSENT|[0-9a-f]+)$"
+            ),
+            "certificate_signature_algorithm": _generated_string(
+                pattern="^[0-9]+(?:\\.[0-9]+)+:(?:ABSENT|[0-9a-f]+)$"
+            ),
+            "apple_trust_source_bundle_sha256": digest,
+            "apple_trust_source_review_dsse_sha256": digest,
+            "apple_trust_anchors": _generated_array(apple_anchor, 1, 16),
+            "leaf_not_before": timestamp,
+            "leaf_not_after": timestamp,
+            "ordered_chain_der_sha256": _generated_array(digest, 2, 10),
+            "code_signing_eku": _generated_array(
+                _generated_string(pattern="^[0-9]+(?:\\.[0-9]+)+$"),
+                1,
+                64,
+            ),
+            "team_id": _generated_string(pattern="^[A-Z0-9]{10}$"),
+            "application_identifier_prefix": _generated_string(
+                pattern="^[A-Z0-9]{10}$"
+            ),
+            "bundle_id": _generated_string(
+                pattern="^bg\\.openwallet\\.synthetic\\.r[0-9a-f]+\\.wallet$"
+            ),
+            "provisioning_profile_sha256": digest,
+            "provisioning_profile_type": _generated_string(
+                enum=["AD_HOC", "DEVELOPMENT"]
+            ),
+            "provisioning_profile_uuid": _generated_string(
+                pattern=(
+                    "^[0-9A-F]{8}-[0-9A-F]{4}-[1-5][0-9A-F]{3}-"
+                    "[89AB][0-9A-F]{3}-[0-9A-F]{12}$"
+                )
+            ),
+            "provisioning_profile_created_at": timestamp,
+            "provisioning_profile_expires_at": timestamp,
+            "provisioning_profile_encapsulated_plist_sha256": digest,
+            "provisioning_profile_cms_signer_info_der_sha256": digest,
+            "provisioning_profile_cms_signer_der_sha256": digest,
+            "provisioning_profile_cms_ordered_chain_der_sha256": digest,
+            "device_scope_sha256": digest,
+            "qualified_device_id_sha256": digest,
+            "provisioning_profile_entitlements_sha256": digest,
+            "expected_code_objects": _generated_array(
+                expected_code_object, 1, 1000
+            ),
+            "export_options_sha256": digest,
+        },
+        [
+            *g1_rules,
+            "OWNER_PATH_IS_INTEGRATION_MOBILE_IOS_QUALIFICATION_LOCKS_APPLE_DEVELOPMENT_SIGNING_V1_LOCK_JSON",
+            "LOCK_BINDS_EXACT_TOOLCHAIN_VERIFIERS_MOBSF_TIME_PROOF_APPLE_REVIEWED_TRUST_CHAIN_PROFILE_DEVICE_SCOPE_AND_ENTITLEMENTS",
+            "EXPECTED_CODE_OBJECTS_ARE_THE_COMPLETE_PRODUCTS_APPLICATIONS_TO_PAYLOAD_PROJECTION_SORTED_UNIQUE",
+        ],
+    )
+    ios_code_object = _generated_exact_object(
+        {
+            "relative_path": expected_code_object["properties"][
+                "relative_path"
+            ],
+            "code_directory_sha256": digest,
+            "code_signature_superblob_sha256": digest,
+            "leaf_certificate_der_sha256": digest,
+            "effective_entitlements_sha256": digest,
+        }
+    )
+    ios_qualification = _generated_closed_schema(
+        "ios-qualification-result-v1",
+        {
+            **identity,
+            "run_id": run_id,
+            "release_run_context_lock_sha256": digest,
+            "input_lock_sha256": digest,
+            "source_commit": commit,
+            "unsigned_archive_sha256": digest,
+            "exported_ipa_sha256": digest,
+            "qualified_device_id_sha256": digest,
+            "trusted_time_proof_jws_sha256": digest,
+            "qualified_at": timestamp,
+            "code_objects": _generated_array(ios_code_object, 1, 1000),
+            "static_assessment_result_sha256": digest,
+            "install_test_evidence_sha256": digest,
+            "cleanup_evidence_sha256": digest,
+            "outcome": _generated_string(const="PASS"),
+        },
+        [
+            *g1_rules,
+            "CODE_OBJECT_ROWS_SORTED_UNIQUE_AND_EQUAL_THE_COMPLETE_INPUT_LOCK_EXPECTED_SET",
+            "EVERY_CODE_DIRECTORY_SUPERBLOB_LEAF_AND_ENTITLEMENT_DIGEST_MATCHES_EXACT_EXPORTED_IPA_BYTES",
+        ],
+    )
+
+    component_lock = _generated_exact_object(
+        {
+            "path": path,
+            "lock_kind": _generated_string(const="NATIVE_LOCK"),
+        }
+    )
+    component_manifest = _generated_closed_schema(
+        "component-manifest-v1",
+        {
+            "schema_version": {"const": 1, "type": "integer"},
+            "component_id": _generated_string(
+                pattern="^(?:APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$"
+            ),
+            "profile_id": _generated_string(const=PROFILE_ID),
+            "execution_overlays": _generated_array(
+                _generated_string(enum=[OVERLAY]), 0, 1
+            ),
+            "implementation_locks": _generated_array(
+                component_lock, 0, 10000
+            ),
+        },
+        [
+            *g1_rules,
+            "ACTIVE_REGISTRY_COMPONENTS_HAVE_EXACT_OVERLAY_AND_AT_LEAST_ONE_SORTED_UNIQUE_NATIVE_LOCK_INACTIVE_HAVE_BOTH_ARRAYS_EMPTY",
+            "EXACTLY_ONE_MANIFEST_EXISTS_AT_EACH_OF_THE_38_CANONICAL_REGISTRY_PATHS",
+        ],
+    )
+    release_context = _generated_closed_schema(
+        "synthetic-release-run-context-v1",
+        {
+            **common_owner(
+                "BGOW-001.50", "ACCEPTED_RELEASE_RUN_CONTEXT"
+            ),
+            "run_id": run_id,
+            "bootstrap_compact_jws_sha256": digest,
+            "bootstrap_signer_spki_sha256": digest,
+            "initial_trust_projection_jws_sha256": digest,
+            "transport_tls_root_der_sha256": digest,
+            "key_provider_lock_sha256": digest,
+            "transport_lock_sha256": digest,
+            "final_reviewer_trust_set_sha256": digest,
+            "external_handoff_readiness_sha256": digest,
+            "teardown_controller_artifact_sha256": digest,
+            "teardown_trigger_installation_sha256": digest,
+            "run_start": timestamp,
+            "expires_at": timestamp,
+        },
+        [
+            *g1_rules,
+            "CONTEXT_BINDS_EXACT_BOOTSTRAP_SEQUENCE_ZERO_TRANSPORT_KEY_PROVIDER_REVIEWER_HANDOFF_CONTROLLER_AND_TRIGGER_BYTES",
+            "RUN_ID_AND_HORIZON_EQUAL_THE_RESERVED_SIGNED_AND_TRIGGER_VALUES",
+        ],
+    )
+
+    transport_lock = _generated_closed_schema(
+        "synthetic-run-transport-v1",
+        {
+            **common_owner("BGOW-001.05", "ACCEPTED_TRANSPORT_INPUT"),
+            "authority": _generated_string(
+                const="wallet.bg-open-wallet.test"
+            ),
+            "transport_root_der_sha256": digest,
+            "transport_root_spki_sha256": digest,
+            "edge_image_manifest_sha256": digest,
+            "openssl_provider_module_sha256": digest,
+            "pin_state": _generated_string(const="RESOLVED"),
+        },
+        [
+            *g1_rules,
+            "OWNER_PATH_IS_INFRA_PLATFORM_LOCAL_LOCKS_SYNTHETIC_RUN_TRANSPORT_V1_LOCK_JSON",
+            "TRANSPORT_ROOT_EDGE_IMAGE_AND_PROVIDER_MODULE_ARE_EXACT_RESOLVED_INPUTS",
+        ],
+    )
+    toolchain_row = _generated_exact_object(
+        {
+            "tool_id": _generated_string(
+                pattern="^[A-Z][A-Z0-9_]{0,127}$"
+            ),
+            "version": version,
+            "artifact_sha256": digest,
+        }
+    )
+    toolchains_lock = _generated_closed_schema(
+        "toolchains",
+        {
+            **common_owner("BGOW-001.02", "ACCEPTED_FOUNDATION_INPUT"),
+            "toolchains": _generated_array(toolchain_row, 1, 1000),
+            "mobile_static_assessment": static_tool,
+        },
+        [
+            *g1_rules,
+            "OWNER_PATH_IS_SCRIPTS_BUILD_TOOLCHAINS_LOCK_JSON",
+            "MOBILE_STATIC_ASSESSMENT_ROW_IS_THE_AUTHORITATIVE_BYTE_IDENTICAL_MOBSF_INPUT_FOR_ANDROID_AND_IOS",
+        ],
+    )
+
+    trivy_common = {
+        **identity,
+        "owner_task": _generated_string(const="BGOW-001.04"),
+        "baseline_versions_lock_sha256": digest,
+        "tool_id": _generated_string(const="TRIVY"),
+        "source_commit": commit,
+        "image_digest": digest_colon,
+        "preactivation_digest": digest_colon,
+        "rebuild_recipe_digest": digest_colon,
+        "source_diff_digest": digest_colon,
+        "review_evidence_digest": digest_colon,
+        "vulnerability_feed_bundle_digest": digest_colon,
+        "vulnerability_feed_snapshot_at": timestamp,
+    }
+    trivy_pending_properties = {
+        **trivy_common,
+        "status": _generated_string(const="PENDING_PROJECT_SIGNATURE"),
+    }
+    trivy_accepted_properties = {
+        **trivy_common,
+        "status": _generated_string(
+            const="ACCEPTED_RELEASE_TRUST_INPUT"
+        ),
+        "run_id": run_id,
+        "release_run_context_lock_sha256": digest,
+        "signature_bundle_digest": digest_colon,
+        "key_version_id": _generated_string(
+            pattern="^[A-Za-z0-9._:-]{1,256}$"
+        ),
+        "activated_at": timestamp,
+    }
+    feed_contract = _generated_trivy_feed_contract()
+    trivy_lock = {
+        "$id": "urn:bgow:generated:trivy-trust-lock:1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": False,
+        "oneOf": [
+            _generated_exact_object(trivy_pending_properties),
+            _generated_exact_object(trivy_accepted_properties),
+        ],
+        "properties": {
+            **trivy_accepted_properties,
+            "status": _generated_string(
+                enum=[
+                    "PENDING_PROJECT_SIGNATURE",
+                    "ACCEPTED_RELEASE_TRUST_INPUT",
+                ]
+            ),
+        },
+        "required": list(trivy_pending_properties),
+        "type": "object",
+        "x-bgow-canonical-input-set-sha256": CANONICAL_SNAPSHOT_SHA256,
+        "x-bgow-owner-path": (
+            "scripts/release/supply-chain/trivy-trust-lock.json"
+        ),
+        "x-bgow-profile-sha256": PROFILE_SHA256,
+        "x-bgow-semantic-rules": [
+            *g1_rules,
+            "PENDING_TO_ACCEPTED_CHANGES_ONLY_STATUS_AND_ADDS_EXACT_FIVE_ACCEPTED_FIELDS",
+            "PREACTIVATION_OBJECT_EXCLUDES_STATUS_PREACTIVATION_DIGEST_AND_ACCEPTED_ONLY_FIELDS",
+            "FEEDS_ARE_EXACT_OFFICIAL_OSV_AND_DIGEST_PINNED_TRIVY_OCI_CONTRACTS",
+        ],
+        "x-bgow-source-base-commit": SOURCE_BASE_COMMIT,
+        "x-bgow-vulnerability-feed-contract": feed_contract,
+    }
+    release_cut = _generated_closed_schema(
+        "release-candidate-cut-record-v1",
+        {
+            **identity,
+            "run_id": run_id,
+            "source_commit": commit,
+            "release_run_context_lock_sha256": digest,
+            "implementation_lock_index_digest": digest,
+            "vulnerability_feed_bundle_digest": digest_colon,
+            "candidate_cut_at": timestamp,
+            "candidate_cut_time_proof_jws_sha256": digest,
+        },
+        [
+            *g1_rules,
+            "CANDIDATE_CUT_BINDS_EXACT_FINAL_C_CONTEXT_LOCK_IMPLEMENTATION_INDEX_FEED_AND_VERIFIED_TRUSTED_TIME",
+            "RECORD_IS_CREATED_AFTER_EXACT_C_EXISTS_WITHOUT_SELF_REFERENCE_AND_BEFORE_BUILD_SIGN_OR_MANIFEST",
+        ],
+    )
+    return {
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/android-apksigner-verification-report-v1.schema.json": apksigner,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/android-qualification-result-v1.schema.json": android_qualification,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/ios-qualification-result-v1.schema.json": ios_qualification,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/mobile-static-assessment-request-v1.schema.json": assessment_request,
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/mobile-static-assessment-result-v1.schema.json": assessment_result,
+        "packages/contracts/generated/implementation-locks/android-qualification-v1.schema.json": android_lock,
+        "packages/contracts/generated/implementation-locks/apple-development-signing-v1.schema.json": apple_lock,
+        "packages/contracts/generated/implementation-locks/component-manifest-v1.schema.json": component_manifest,
+        "packages/contracts/generated/implementation-locks/synthetic-release-run-context-v1.schema.json": release_context,
+        "packages/contracts/generated/implementation-locks/synthetic-run-transport-v1.schema.json": transport_lock,
+        "packages/contracts/generated/implementation-locks/toolchains.schema.json": toolchains_lock,
+        "packages/contracts/generated/implementation-locks/trivy-trust-lock.schema.json": trivy_lock,
+        "packages/contracts/generated/release/release-candidate-cut-record-v1.schema.json": release_cut,
+    }
+
+
+def _generated_canonical_delta_schemas() -> dict[str, dict[str, Any]]:
+    schemas = {
+        **_generated_teardown_schemas(),
+        **_generated_final_review_schemas(),
+        **_generated_supporting_schemas(),
+        (
+            "packages/contracts/generated/implementation-locks/"
+            "synthetic-key-provider-v1.schema.json"
+        ): _generated_active_runtime_pin_schema(),
+    }
+    if sorted(schemas) != CANONICAL_GENERATED_SCHEMA_PATHS:
+        raise FoundationError("CANONICAL_DELTA_SCHEMA_CARDINALITY_INVALID")
+    owner_paths = {
+        "packages/contracts/generated/implementation-locks/android-qualification-v1.schema.json": (
+            "integration/mobile/android-qualification/locks/"
+            "android-qualification-v1.lock.json"
+        ),
+        "packages/contracts/generated/implementation-locks/apple-development-signing-v1.schema.json": (
+            "integration/mobile/ios-qualification/locks/"
+            "apple-development-signing-v1.lock.json"
+        ),
+        "packages/contracts/generated/implementation-locks/synthetic-key-provider-v1.schema.json": (
+            "infra/key-management/locks/synthetic-key-provider-v1.lock.json"
+        ),
+        "packages/contracts/generated/implementation-locks/synthetic-release-run-context-v1.schema.json": (
+            "infra/platform/local/locks/"
+            "synthetic-release-run-context-v1.lock.json"
+        ),
+        "packages/contracts/generated/implementation-locks/synthetic-run-transport-v1.schema.json": (
+            "infra/platform/local/locks/synthetic-run-transport-v1.lock.json"
+        ),
+        "packages/contracts/generated/implementation-locks/toolchains.schema.json": (
+            "scripts/build/toolchains.lock.json"
+        ),
+        "packages/contracts/generated/implementation-locks/trivy-trust-lock.schema.json": (
+            "scripts/release/supply-chain/trivy-trust-lock.json"
+        ),
+    }
+    for path, schema in schemas.items():
+        if path in CANONICAL_SCHEMA_MAXIMUM_BYTES:
+            schema["x-bgow-maximum-bytes"] = (
+                CANONICAL_SCHEMA_MAXIMUM_BYTES[path]
+            )
+        if path in owner_paths:
+            schema["x-bgow-owner-path"] = owner_paths[path]
+        _validate_schema_definition(schema, path)
+    return schemas
+
+
+def _generated_contract_registry_schema(schema_count: int) -> dict[str, Any]:
+    row = _generated_exact_object(
+        {
+            "path": _generated_string(
+                pattern="^packages/contracts/generated/[A-Za-z0-9._/-]+\\.schema\\.json$"
+            ),
+            "sha256": _generated_digest(),
+            "readiness": _generated_string(
+                const="G1_SCHEMA_AND_NONDEPLOYABLE_FIXTURE_ONLY"
+            ),
+        }
+    )
+    schema = _generated_closed_schema(
+        "canonical-delta-contract-registry-v1",
+        {
+            "schema_version": {"const": 1, "type": "integer"},
+            "profile_id": _generated_string(const=PROFILE_ID),
+            "profile_sha256": _generated_string(const=PROFILE_SHA256),
+            "canonical_input_set_sha256": _generated_string(
+                const=CANONICAL_SNAPSHOT_SHA256
+            ),
+            "source_base_commit": _generated_string(const=SOURCE_BASE_COMMIT),
+            "schemas": _generated_array(row, schema_count, schema_count),
+            "provider_runtime_evidence": _generated_string(const="NOT_EXECUTED_G1"),
+            "production_admission": _generated_string(const="REJECT"),
+        },
+        [
+            "ROWS_ARE_PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_AND_DIGEST_EXACT_GENERATED_SCHEMA_BYTES",
+            "G1_IS_PROVIDER_NEUTRAL_SCHEMA_FIXTURE_READINESS_ONLY",
+        ],
+    )
+    return schema
+
+
+def _generated_contract_vector_schema(case_count: int) -> dict[str, Any]:
+    case = _generated_exact_object(
+        {
+            "case_id": _generated_string(pattern="^[A-Z0-9_]{3,160}$"),
+            "schema_path": _generated_string(
+                pattern="^packages/contracts/generated/[A-Za-z0-9._/-]+\\.schema\\.json$"
+            ),
+            "mutation": _generated_string(pattern="^[A-Z0-9_]{3,160}$"),
+            "fixture_sha256": _generated_digest(),
+            "expected": _generated_string(const="REJECT"),
+            "observed": _generated_string(const="REJECT"),
+            "diagnostic": _generated_string(pattern="^[A-Z0-9_]{3,160}$"),
+        }
+    )
+    return _generated_closed_schema(
+        "canonical-delta-contract-vectors-v1",
+        {
+            "schema_version": {"const": 1, "type": "integer"},
+            "profile_id": _generated_string(const=PROFILE_ID),
+            "profile_sha256": _generated_string(const=PROFILE_SHA256),
+            "canonical_input_set_sha256": _generated_string(
+                const=CANONICAL_SNAPSHOT_SHA256
+            ),
+            "fixture_scope": _generated_string(
+                const="NONDEPLOYABLE_G1_SCHEMA_AND_SEMANTIC_NEGATIVES"
+            ),
+            "provider_runtime_execution": _generated_string(const="PROHIBITED"),
+            "cases": _generated_array(case, case_count, case_count),
+        },
+        [
+            "EVERY_CASE_IS_EXECUTED_DURING_GENERATION_AND_MUST_FAIL_CLOSED",
+            "NO_ISSUED_VALUE_ARTIFACT_SIGNING_PROVIDER_RUNTIME_OR_PRODUCTION_PASS_CLAIM",
+        ],
+    )
+
+
+def _generated_schema_only_fixture(schema: dict[str, Any]) -> dict[str, Any]:
+    if "oneOf" in schema:
+        return _generated_schema_only_fixture(schema["oneOf"][0])
+
+    def fixture_base64url(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    def distinguish(row: dict[str, Any], index: int) -> dict[str, Any]:
+        """Keep generated minimum-cardinality object arrays actually unique."""
+        for field in ("case_id", "route_id", "surface_id", "controller_adapter_id"):
+            if field in row:
+                row[field] = f"FIXTURE_{field.upper()}_{index + 1}"
+                return row
+        if "source_id" in row:
+            source_ids = ["ANDROID_VERIFIER", "ANDROID_WALLET"]
+            row["source_id"] = source_ids[index]
+            row["root_path"] = {
+                "ANDROID_VERIFIER": "apps/verifier",
+                "ANDROID_WALLET": "apps/android-wallet",
+            }[row["source_id"]]
+            return row
+        if "tool_id" in row and "binary_sha256" in row:
+            row["tool_id"] = ["ADB", "APKSIGNER", "BUNDLETOOL"][index]
+            return row
+        if "tool_id" in row and "executable_or_container_sha256" in row:
+            row["tool_id"] = [
+                "codesign",
+                "otool",
+                "plutil",
+                "security",
+                "xcodebuild",
+                "xcrun",
+            ][index]
+            return row
+        if "artifact_id" in row:
+            row["artifact_id"] = [
+                "android-verifier-apk",
+                "android-wallet-apk",
+            ][index]
+            return row
+        if "relative_path" in row:
+            row["relative_path"] = f"Payload/Fixture{index + 1}.app"
+            return row
+        if "pin_id" in row:
+            row["pin_id"] = f"FIXTURE_PIN_{index + 1}"
+            return row
+        if "scope" in row and "reviewer_id" in row:
+            scope = FINAL_REVIEW_SCOPES[index % len(FINAL_REVIEW_SCOPES)]
+            row["scope"] = scope
+            row["reviewer_id"] = f"urn:bgow:reviewer:{scope.lower()}"
+            row["key_id"] = _sha256(f"fixture:key:{scope}".encode("utf-8"))
+            row["public_key_spki_der_b64"] = fixture_base64url(
+                bytes.fromhex("302a300506032b6570032100")
+                + bytes([index + 1]) * 32
+            )
+            return row
+        if "path" in row:
+            row["path"] = f"integration/presentation/lifecycle/fixture-{index + 1}"
+            return row
+        return row
+
+    result: dict[str, Any] = {}
+    for name, spec in schema["properties"].items():
+        if "const" in spec:
+            result[name] = spec["const"]
+        elif spec.get("type") == "string":
+            if name == "run_id":
+                result[name] = "AQEBAQEBAQEBAQEBAQEBAQ"
+            elif "x-bgow-decoded-octets" in spec:
+                result[name] = fixture_base64url(
+                    bytes([1]) * spec["x-bgow-decoded-octets"]
+                )
+            elif name.endswith("commit"):
+                result[name] = "1" * 40
+            elif spec.get("pattern") == "^sha256:[0-9a-f]{64}$":
+                result[name] = (
+                    "sha256:" + _sha256(f"fixture:{name}".encode("utf-8"))
+                )
+            elif (
+                name.endswith("_sha256")
+                or name.endswith("_digest")
+                or name in {"key_id", "sha256", "supersedes_digest"}
+            ):
+                result[name] = _sha256(f"fixture:{name}".encode("utf-8"))
+            elif (
+                name.endswith("_at")
+                or name.endswith("_by")
+                or name.endswith("_after")
+                or name.endswith("_before")
+                or name.endswith("_start")
+                or name in {
+                "run_start",
+                "expires_at",
+                "valid_from",
+                "valid_until",
+                "requested_at",
+                "created_at",
+                "retention_until",
+                }
+            ):
+                result[name] = "2026-08-01T00:00:00Z"
+            elif "enum" in spec:
+                result[name] = spec["enum"][0]
+            elif name == "authority":
+                result[name] = "final-evidence.external.bg-open-wallet.test"
+            elif name == "reviewer_id":
+                result[name] = "urn:bgow:reviewer:privacy"
+            elif name == "component_id":
+                result[name] = "APP-FIXTURE"
+            elif name in {"team_id", "application_identifier_prefix"}:
+                result[name] = "ABCDEFGHIJ"
+            elif name == "provisioning_profile_uuid":
+                result[name] = "00000000-0000-4000-8000-000000000000"
+            elif name == "leaf_public_key_algorithm":
+                result[name] = "1.2.840.10045.2.1"
+            elif name == "leaf_public_key_parameters":
+                result[name] = "ABSENT"
+            elif name == "certificate_signature_algorithm":
+                result[name] = "1.2.840.10045.4.3.2:ABSENT"
+            elif name == "bundle_id":
+                result[name] = "bg.openwallet.synthetic.r01.wallet"
+            elif name == "application_id":
+                result[name] = "bg.openwallet.fixture"
+            elif name == "relative_path":
+                result[name] = "Payload/Fixture.app"
+            elif name == "logical_key_id":
+                result[name] = "fixture-key"
+            elif name in {"key_version_id", "version_name"}:
+                result[name] = "fixture-v1"
+            elif name == "rule_id":
+                result[name] = "FIXTURE_RULE"
+            elif name == "pin_id":
+                result[name] = "FIXTURE_PIN"
+            elif spec.get("pattern") == "^[0-9]+(?:\\.[0-9]+)*$":
+                result[name] = "1.0"
+            elif spec.get("pattern") == "^[0-9]+(?:\\.[0-9]+)+$":
+                result[name] = "1.2.3"
+            elif name == "entrypoint_path":
+                result[name] = (
+                    "integration/presentation/lifecycle/fixture-entrypoint"
+                )
+            elif name == "path" and spec.get("pattern", "").startswith("^/"):
+                result[name] = "/fixture"
+            elif name == "nonce":
+                result[name] = fixture_base64url(
+                    hashlib.sha256(b"fixture-nonce").digest()
+                )
+            elif name == "signature_b64":
+                result[name] = fixture_base64url(b"\x01" * 64)
+            elif name == "public_key_spki_der_b64":
+                result[name] = fixture_base64url(
+                    bytes.fromhex("302a300506032b6570032100") + b"\x01" * 32
+                )
+            else:
+                result[name] = "FIXTURE"
+        elif spec.get("type") == "integer":
+            result[name] = spec.get("const", spec.get("minimum", 1))
+        elif spec.get("type") == "boolean":
+            result[name] = spec.get("const", False)
+        elif spec.get("type") == "array":
+            item = spec["items"]
+            minimum = spec.get("minItems", 0)
+            values: list[Any] = []
+            if "enum" in item:
+                values = item["enum"][:minimum]
+            else:
+                for index in range(minimum):
+                    if item.get("type") == "object":
+                        values.append(
+                            distinguish(
+                                _generated_schema_only_fixture(
+                                    {"properties": item["properties"]}
+                                ),
+                                index,
+                            )
+                        )
+                    elif item.get("pattern") == "^[0-9a-f]{64}$":
+                        values.append(
+                            _sha256(
+                                f"fixture:{name}:{index}".encode("utf-8")
+                            )
+                        )
+                    elif item.get("pattern") == "^sha256:[0-9a-f]{64}$":
+                        values.append(
+                            "sha256:"
+                            + _sha256(
+                                f"fixture:{name}:{index}".encode("utf-8")
+                            )
+                        )
+                    elif item.get("pattern") == "^[0-9]+(?:\\.[0-9]+)+$":
+                        values.append(f"1.2.840.{index + 1}")
+                    else:
+                        values.append("FIXTURE")
+            result[name] = values
+        elif spec.get("type") == "object":
+            result[name] = _generated_schema_only_fixture(
+                {"properties": spec["properties"]}
+            )
+        else:
+            raise FoundationError(f"unsupported fixture schema property: {name}")
+    return result
+
+
+_ED25519_Q = 2**255 - 19
+_ED25519_L = 2**252 + 27742317777372353535851937790883648493
+_ED25519_D = (-121665 * pow(121666, _ED25519_Q - 2, _ED25519_Q)) % _ED25519_Q
+_ED25519_I = pow(2, (_ED25519_Q - 1) // 4, _ED25519_Q)
+_ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
+_KEYHOLDER_SIGNED_FIELDS = [
+    "schema_version",
+    "domain",
+    "profile_id",
+    "execution_overlay",
+    "run_id",
+    "reserved_run_start",
+    "reserved_expires_at",
+    "final_reviewer_trust_set_sha256",
+    "review_scope",
+    "reviewer_id",
+    "key_id",
+    "nonce",
+    "issued_at",
+    "expires_at",
+]
+
+
+def _generated_b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _generated_time(value: str) -> datetime:
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError as exc:
+        raise FoundationError("CANONICAL_DELTA_TIMESTAMP_INVALID") from exc
+
+
+def _generated_time_add(value: str, seconds: int) -> str:
+    from datetime import timedelta
+
+    return (
+        _generated_time(value) + timedelta(seconds=seconds)
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _ed25519_xrecover(y: int) -> int:
+    xx = (y * y - 1) * pow(_ED25519_D * y * y + 1, _ED25519_Q - 2, _ED25519_Q)
+    x = pow(xx, (_ED25519_Q + 3) // 8, _ED25519_Q)
+    if (x * x - xx) % _ED25519_Q:
+        x = (x * _ED25519_I) % _ED25519_Q
+    if x & 1:
+        x = _ED25519_Q - x
+    return x
+
+
+_ED25519_B_Y = (4 * pow(5, _ED25519_Q - 2, _ED25519_Q)) % _ED25519_Q
+_ED25519_B_X = _ed25519_xrecover(_ED25519_B_Y)
+_ED25519_B = (
+    _ED25519_B_X,
+    _ED25519_B_Y,
+    1,
+    (_ED25519_B_X * _ED25519_B_Y) % _ED25519_Q,
+)
+
+
+def _ed25519_add(
+    left: tuple[int, int, int, int],
+    right: tuple[int, int, int, int],
+) -> tuple[int, int, int, int]:
+    """Complete extended-coordinate addition for the Ed25519 curve."""
+    x1, y1, z1, t1 = left
+    x2, y2, z2, t2 = right
+    a = ((y1 - x1) * (y2 - x2)) % _ED25519_Q
+    b = ((y1 + x1) * (y2 + x2)) % _ED25519_Q
+    c = (2 * _ED25519_D * t1 * t2) % _ED25519_Q
+    d = (2 * z1 * z2) % _ED25519_Q
+    e = (b - a) % _ED25519_Q
+    f = (d - c) % _ED25519_Q
+    g = (d + c) % _ED25519_Q
+    h = (b + a) % _ED25519_Q
+    return (
+        (e * f) % _ED25519_Q,
+        (g * h) % _ED25519_Q,
+        (f * g) % _ED25519_Q,
+        (e * h) % _ED25519_Q,
+    )
+
+
+def _ed25519_scalar_mult(
+    point: tuple[int, int, int, int], scalar: int
+) -> tuple[int, int, int, int]:
+    result = (0, 1, 1, 0)
+    addend = point
+    while scalar:
+        if scalar & 1:
+            result = _ed25519_add(result, addend)
+        addend = _ed25519_add(addend, addend)
+        scalar >>= 1
+    return result
+
+
+def _ed25519_encode(point: tuple[int, int, int, int]) -> bytes:
+    extended_x, extended_y, z, _ = point
+    z_inverse = pow(z, _ED25519_Q - 2, _ED25519_Q)
+    x = (extended_x * z_inverse) % _ED25519_Q
+    y = (extended_y * z_inverse) % _ED25519_Q
+    encoded = bytearray(y.to_bytes(32, "little"))
+    encoded[31] |= (x & 1) << 7
+    return bytes(encoded)
+
+
+def _ed25519_decode(encoded: bytes) -> tuple[int, int, int, int]:
+    if len(encoded) != 32:
+        raise FoundationError("KEYHOLDER_ED25519_PUBLIC_KEY_INVALID")
+    if encoded == b"\x01" + b"\x00" * 31:
+        raise FoundationError("KEYHOLDER_ED25519_PUBLIC_KEY_INVALID")
+    y = int.from_bytes(encoded, "little") & ((1 << 255) - 1)
+    if y >= _ED25519_Q:
+        raise FoundationError("KEYHOLDER_ED25519_PUBLIC_KEY_INVALID")
+    x = _ed25519_xrecover(y)
+    if (x & 1) != (encoded[31] >> 7):
+        x = _ED25519_Q - x
+    point = (x, y, 1, (x * y) % _ED25519_Q)
+    if _ed25519_encode(point) != encoded:
+        raise FoundationError("KEYHOLDER_ED25519_PUBLIC_KEY_INVALID")
+    if _ed25519_encode(_ed25519_scalar_mult(point, _ED25519_L)) != (
+        b"\x01" + b"\x00" * 31
+    ):
+        raise FoundationError("KEYHOLDER_ED25519_PUBLIC_KEY_INVALID")
+    return point
+
+
+def _ed25519_keypair(seed: bytes) -> tuple[bytes, bytes]:
+    if len(seed) != 32:
+        raise FoundationError("KEYHOLDER_ED25519_SEED_INVALID")
+    hashed = hashlib.sha512(seed).digest()
+    scalar_bytes = bytearray(hashed[:32])
+    scalar_bytes[0] &= 248
+    scalar_bytes[31] &= 63
+    scalar_bytes[31] |= 64
+    scalar = int.from_bytes(scalar_bytes, "little")
+    return seed, _ed25519_encode(_ed25519_scalar_mult(_ED25519_B, scalar))
+
+
+def _ed25519_sign(seed: bytes, message: bytes) -> bytes:
+    _, public_key = _ed25519_keypair(seed)
+    hashed = hashlib.sha512(seed).digest()
+    scalar_bytes = bytearray(hashed[:32])
+    scalar_bytes[0] &= 248
+    scalar_bytes[31] &= 63
+    scalar_bytes[31] |= 64
+    scalar = int.from_bytes(scalar_bytes, "little")
+    nonce = int.from_bytes(
+        hashlib.sha512(hashed[32:] + message).digest(), "little"
+    ) % _ED25519_L
+    encoded_r = _ed25519_encode(_ed25519_scalar_mult(_ED25519_B, nonce))
+    challenge = int.from_bytes(
+        hashlib.sha512(encoded_r + public_key + message).digest(), "little"
+    ) % _ED25519_L
+    signature_scalar = (nonce + challenge * scalar) % _ED25519_L
+    return encoded_r + signature_scalar.to_bytes(32, "little")
+
+
+def _ed25519_verify(public_key: bytes, signature: bytes, message: bytes) -> None:
+    if len(signature) != 64:
+        raise FoundationError("KEYHOLDER_SIGNATURE_INVALID")
+    public_point = _ed25519_decode(public_key)
+    r_point = _ed25519_decode(signature[:32])
+    signature_scalar = int.from_bytes(signature[32:], "little")
+    if signature_scalar >= _ED25519_L:
+        raise FoundationError("KEYHOLDER_SIGNATURE_INVALID")
+    challenge = int.from_bytes(
+        hashlib.sha512(signature[:32] + public_key + message).digest(), "little"
+    ) % _ED25519_L
+    if _ed25519_encode(
+        _ed25519_scalar_mult(_ED25519_B, signature_scalar)
+    ) != _ed25519_encode(
+        _ed25519_add(
+            r_point, _ed25519_scalar_mult(public_point, challenge)
+        )
+    ):
+        raise FoundationError("KEYHOLDER_SIGNATURE_INVALID")
+
+
+def _dsse_base64(raw: bytes) -> str:
+    return base64.b64encode(raw).decode("ascii")
+
+
+def _dsse_base64_raw(value: Any, label: str) -> bytes:
+    if not isinstance(value, str) or not value:
+        raise FoundationError(f"{label}_BASE64_INVALID")
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise FoundationError(f"{label}_BASE64_INVALID") from exc
+    if _dsse_base64(raw) != value:
+        raise FoundationError(f"{label}_BASE64_INVALID")
+    return raw
+
+
+def _dsse_pae(payload_type: str, payload: bytes) -> bytes:
+    try:
+        payload_type_bytes = payload_type.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise FoundationError("FINAL_REVIEW_VERDICT_PAYLOAD_TYPE_INVALID") from exc
+    return b" ".join(
+        (
+            b"DSSEv1",
+            str(len(payload_type_bytes)).encode("ascii"),
+            payload_type_bytes,
+            str(len(payload)).encode("ascii"),
+            payload,
+        )
+    )
+
+
+def _final_review_reviewer_seed(scope: str) -> bytes:
+    if scope not in FINAL_REVIEW_SCOPES:
+        raise FoundationError("FINAL_REVIEW_VERDICT_SCOPE_INVALID")
+    return hashlib.sha256(f"fixture-reviewer:{scope}".encode()).digest()
+
+
+def _final_review_forbidden_fixture_seed(logical_key_id: str) -> bytes:
+    if logical_key_id not in FINAL_REVIEW_FORBIDDEN_FIXTURE_LOGICAL_KEY_IDS:
+        raise FoundationError("FINAL_REVIEW_FORBIDDEN_FIXTURE_KEY_INVALID")
+    return hashlib.sha256(
+        f"fixture-runtime-{logical_key_id}".encode()
+    ).digest()
+
+
+def _generated_final_review_forbidden_signers() -> list[dict[str, str]]:
+    forbidden_signers = []
+    for logical_key_id in FINAL_REVIEW_FORBIDDEN_FIXTURE_LOGICAL_KEY_IDS:
+        _, public_key = _ed25519_keypair(
+            _final_review_forbidden_fixture_seed(logical_key_id)
+        )
+        spki = _ED25519_SPKI_PREFIX + public_key
+        forbidden_signers.append(
+            {
+                "logical_key_id": logical_key_id,
+                "key_id": _sha256(spki),
+                "public_key_spki_der_b64": _generated_b64url(spki),
+            }
+        )
+    return forbidden_signers
+
+
+def _generated_final_review_validation_context(
+    trust_set_sha256: str, final_candidate_commit: str
+) -> dict[str, Any]:
+    return {
+        "expected_final_candidate_commit": final_candidate_commit,
+        "expected_final_reviewer_trust_set_sha256": trust_set_sha256,
+        "forbidden_signers": _generated_final_review_forbidden_signers(),
+    }
+
+
+def _validate_final_review_validation_context(
+    context: dict[str, Any],
+) -> tuple[str, str, set[str], set[bytes]]:
+    if not isinstance(context, dict) or set(context) != {
+        "expected_final_candidate_commit",
+        "expected_final_reviewer_trust_set_sha256",
+        "forbidden_signers",
+    }:
+        raise FoundationError("FINAL_REVIEW_VALIDATION_CONTEXT_INVALID")
+    trust_pin = context["expected_final_reviewer_trust_set_sha256"]
+    candidate = context["expected_final_candidate_commit"]
+    if not SHA256_RE.fullmatch(str(trust_pin)) or not re.fullmatch(
+        r"[0-9a-f]{40}", str(candidate)
+    ):
+        raise FoundationError("FINAL_REVIEW_VALIDATION_CONTEXT_INVALID")
+    rows = context["forbidden_signers"]
+    if not isinstance(rows, list) or not rows:
+        raise FoundationError("FINAL_REVIEW_VALIDATION_CONTEXT_INVALID")
+    if rows != _generated_final_review_forbidden_signers():
+        raise FoundationError("FINAL_REVIEW_VALIDATION_CONTEXT_INVALID")
+    logical_ids: list[str] = []
+    key_ids: set[str] = set()
+    spkis: set[bytes] = set()
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {
+            "logical_key_id",
+            "key_id",
+            "public_key_spki_der_b64",
+        }:
+            raise FoundationError("FINAL_REVIEW_VALIDATION_CONTEXT_INVALID")
+        logical_key_id = row["logical_key_id"]
+        if not isinstance(logical_key_id, str) or not re.fullmatch(
+            r"[a-z0-9][a-z0-9-]{1,126}", logical_key_id
+        ):
+            raise FoundationError("FINAL_REVIEW_VALIDATION_CONTEXT_INVALID")
+        try:
+            spki = _base64url_raw(
+                row["public_key_spki_der_b64"],
+                "FINAL_REVIEW_FORBIDDEN_SIGNER_SPKI",
+            )
+        except FoundationError as exc:
+            raise FoundationError(
+                "FINAL_REVIEW_VALIDATION_CONTEXT_INVALID"
+            ) from exc
+        key_id = row["key_id"]
+        if (
+            len(spki) > 4096
+            or not SHA256_RE.fullmatch(str(key_id))
+            or key_id != _sha256(spki)
+            or key_id in key_ids
+            or spki in spkis
+        ):
+            raise FoundationError("FINAL_REVIEW_VALIDATION_CONTEXT_INVALID")
+        logical_ids.append(logical_key_id)
+        key_ids.add(key_id)
+        spkis.add(spki)
+    if logical_ids != sorted(set(logical_ids)):
+        raise FoundationError("FINAL_REVIEW_VALIDATION_CONTEXT_INVALID")
+    return trust_pin, candidate, key_ids, spkis
+
+
+def _generated_final_review_verdict_envelope(
+    payload: dict[str, Any], seed: bytes, key_id: str
+) -> dict[str, Any]:
+    payload_bytes = _jcs(payload)
+    return {
+        "payloadType": FINAL_REVIEW_VERDICT_PAYLOAD_TYPE,
+        "payload": _dsse_base64(payload_bytes),
+        "signatures": [
+            {
+                "keyid": key_id,
+                "sig": _dsse_base64(
+                    _ed25519_sign(
+                        seed,
+                        _dsse_pae(
+                            FINAL_REVIEW_VERDICT_PAYLOAD_TYPE,
+                            payload_bytes,
+                        ),
+                    )
+                ),
+            }
+        ],
+    }
+
+
+def _generated_final_review_verdict_payload(
+    envelope: dict[str, Any], label: str
+) -> dict[str, Any]:
+    try:
+        payload_raw = _dsse_base64_raw(envelope["payload"], label)
+        payload = _strict_load_json(payload_raw, "jcs", label)
+    except (KeyError, TypeError, FoundationError) as exc:
+        raise FoundationError("FINAL_REVIEW_VERDICT_ENVELOPE_INVALID") from exc
+    if not isinstance(payload, dict):
+        raise FoundationError("FINAL_REVIEW_VERDICT_ENVELOPE_INVALID")
+    return payload
+
+
+def _generated_set_final_review_verdict(
+    bundle: dict[str, Any],
+    scope: str,
+    updates: dict[str, Any],
+    *,
+    seed: bytes | None = None,
+    key_id: str | None = None,
+) -> None:
+    index = FINAL_REVIEW_SCOPES.index(scope)
+    envelope = bundle["verdict_envelopes"][index]
+    payload = _generated_final_review_verdict_payload(
+        envelope, f"FINAL_REVIEW_VERDICT_FIXTURE_{scope}"
+    )
+    payload.update(updates)
+    trust_path = (
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/"
+        "final-reviewer-trust-set-v1.schema.json"
+    )
+    row = bundle["artifacts"][trust_path]["reviewers"][index]
+    bundle["verdict_envelopes"][index] = (
+        _generated_final_review_verdict_envelope(
+            payload,
+            seed if seed is not None else _final_review_reviewer_seed(scope),
+            key_id if key_id is not None else row["key_id"],
+        )
+    )
+    if scope == "PRIVACY":
+        verdict_path = (
+            f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/"
+            "final-review-verdict-v1.schema.json"
+        )
+        bundle["artifacts"][verdict_path] = payload
+
+
+def _generated_rebind_final_review_fixture(
+    bundle: dict[str, Any],
+    context: dict[str, Any],
+    reviewer_seeds: dict[str, bytes] | None = None,
+) -> None:
+    seeds = {
+        scope: _final_review_reviewer_seed(scope)
+        for scope in FINAL_REVIEW_SCOPES
+    }
+    if reviewer_seeds:
+        seeds.update(reviewer_seeds)
+    root = GENERATED_EVIDENCE_SCHEMA_ROOT
+    trust_path = f"{root}/final-reviewer-trust-set-v1.schema.json"
+    request_path = f"{root}/final-review-request-v1.schema.json"
+    release_context_path = (
+        "packages/contracts/generated/implementation-locks/"
+        "synthetic-release-run-context-v1.schema.json"
+    )
+    trust = bundle["artifacts"][trust_path]
+    trust_digest = _sha256(_jcs(trust))
+    context["expected_final_reviewer_trust_set_sha256"] = trust_digest
+    bundle["artifacts"][release_context_path][
+        "final_reviewer_trust_set_sha256"
+    ] = trust_digest
+    rows_by_scope = {
+        row["scope"]: row for row in trust["reviewers"]
+    }
+    for proof in bundle["keyholder_proofs"]:
+        row = rows_by_scope[proof["review_scope"]]
+        proof.update(
+            {
+                "final_reviewer_trust_set_sha256": trust_digest,
+                "reviewer_id": row["reviewer_id"],
+                "key_id": row["key_id"],
+            }
+        )
+        projection = {
+            field: proof[field] for field in _KEYHOLDER_SIGNED_FIELDS
+        }
+        proof["signature_b64"] = _generated_b64url(
+            _ed25519_sign(
+                seeds[proof["review_scope"]], _jcs(projection)
+            )
+        )
+    request = bundle["artifacts"][request_path]
+    request["final_reviewer_trust_set_sha256"] = trust_digest
+    request_digest = _sha256(_jcs(request))
+    for scope in FINAL_REVIEW_SCOPES:
+        row = rows_by_scope[scope]
+        _generated_set_final_review_verdict(
+            bundle,
+            scope,
+            {
+                "final_review_request_sha256": request_digest,
+                "reviewer_id": row["reviewer_id"],
+                "final_candidate_commit": context[
+                    "expected_final_candidate_commit"
+                ],
+            },
+            seed=seeds[scope],
+            key_id=row["key_id"],
+        )
+
+
+def _generated_key_readiness() -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "profile_id": PROFILE_ID,
+        "execution_overlay": OVERLAY,
+        "readiness": "G1_SCHEMA_AND_NONDEPLOYABLE_FIXTURE_ONLY",
+        "provider_runtime_evidence": "NOT_EXECUTED_G1",
+        "production_admission": "REJECT",
+        "stage_ownership": KEY_STAGE_OWNERSHIP,
+        "negative_oracle_registry": KEY_NEGATIVE_ORACLE_REGISTRY,
+        "runtime_test_registry": [
+            {
+                "test_id": test_id,
+                "execution_owner": "BGOW-001.22",
+                "state": "NOT_EXECUTED_G1",
+            }
+            for test_id in KEY_RUNTIME_TEST_REGISTRY
+        ],
+        "active_runtime_pin_validator_fixture": {
+            "fixture_classification": "NONDEPLOYABLE_VALIDATOR_INPUT",
+            "stage": "ACTIVE_RUNTIME",
+            "owner_task": "BGOW-001.22",
+            "owner_path": (
+                "infra/key-management/locks/"
+                "synthetic-key-provider-v1.lock.json"
+            ),
+            "pin_state": "RESOLVED",
+            "pin_sha256": _sha256(b"nondeployable-active-runtime-pin-fixture"),
+        },
+    }
+
+
+def _validate_generated_key_readiness(value: dict[str, Any]) -> None:
+    if value["negative_oracle_registry"] != KEY_NEGATIVE_ORACLE_REGISTRY:
+        raise FoundationError("KEY_NEGATIVE_ORACLE_REGISTRY_MISMATCH")
+    if len(value["negative_oracle_registry"]) != 33:
+        raise FoundationError("KEY_NEGATIVE_ORACLE_REGISTRY_CARDINALITY")
+    if value["stage_ownership"] != KEY_STAGE_OWNERSHIP:
+        raise FoundationError("KEY_STAGE_OWNERSHIP_MISMATCH")
+    expected_runtime = [
+        {
+            "test_id": test_id,
+            "execution_owner": "BGOW-001.22",
+            "state": "NOT_EXECUTED_G1",
+        }
+        for test_id in KEY_RUNTIME_TEST_REGISTRY
+    ]
+    if value["runtime_test_registry"] != expected_runtime:
+        raise FoundationError("KEY_RUNTIME_TEST_REGISTRY_MISMATCH")
+    pin = value["active_runtime_pin_validator_fixture"]
+    if (
+        pin.get("fixture_classification")
+        != "NONDEPLOYABLE_VALIDATOR_INPUT"
+        or pin.get("stage") != "ACTIVE_RUNTIME"
+        or pin.get("owner_task") != "BGOW-001.22"
+        or pin.get("owner_path")
+        != "infra/key-management/locks/synthetic-key-provider-v1.lock.json"
+        or pin.get("pin_state") != "RESOLVED"
+        or not SHA256_RE.fullmatch(str(pin.get("pin_sha256", "")))
+    ):
+        if pin.get("stage") == "ACTIVE_RUNTIME" and pin.get("pin_state") != "RESOLVED":
+            raise FoundationError("UNPINNED_ACTIVE_EXECUTION_INPUT")
+        raise FoundationError("ACTIVE_RUNTIME_PIN_OWNERSHIP_INVALID")
+    if (
+        value["provider_runtime_evidence"] != "NOT_EXECUTED_G1"
+        or value["production_admission"] != "REJECT"
+    ):
+        raise FoundationError("G1_PROVIDER_RUNTIME_OVERCLAIM")
+
+
+def _generated_key_readiness_schema(value: dict[str, Any]) -> dict[str, Any]:
+    return _generated_closed_schema(
+        "key-contract-g1-readiness-v1",
+        {
+            "schema_version": {"const": 1, "type": "integer"},
+            "profile_id": _generated_string(const=PROFILE_ID),
+            "execution_overlay": _generated_string(const=OVERLAY),
+            "readiness": _generated_string(
+                const="G1_SCHEMA_AND_NONDEPLOYABLE_FIXTURE_ONLY"
+            ),
+            "provider_runtime_evidence": _generated_string(
+                const="NOT_EXECUTED_G1"
+            ),
+            "production_admission": _generated_string(const="REJECT"),
+            "stage_ownership": {"const": value["stage_ownership"]},
+            "negative_oracle_registry": {
+                "const": value["negative_oracle_registry"]
+            },
+            "runtime_test_registry": {
+                "const": value["runtime_test_registry"]
+            },
+            "active_runtime_pin_validator_fixture": {
+                "const": value["active_runtime_pin_validator_fixture"]
+            },
+        },
+        [
+            "NEGATIVE_ORACLE_REGISTRY_IS_THE_EXACT_ORDERED_33_ID_CANONICAL_UNION",
+            "STAGE_OWNERSHIP_IS_EXACT_AND_PROVIDER_RUNTIME_EXECUTION_BELONGS_TO_BGOW_001_22",
+            "G1_EXECUTES_AN_UNRESOLVED_ACTIVE_RUNTIME_PIN_MUTATION_AND_EMITS_NO_PROVIDER_PASS",
+        ],
+    )
+
+
+def _generated_active_runtime_pin_schema() -> dict[str, Any]:
+    runtime_pin = _generated_exact_object(
+        {
+            "pin_id": _generated_string(
+                pattern="^[A-Z][A-Z0-9_]{0,127}$"
+            ),
+            "sha256": _generated_digest(),
+            "state": _generated_string(const="RESOLVED"),
+        }
+    )
+    schema = _generated_closed_schema(
+        "synthetic-key-provider-v1",
+        {
+            **_generated_identity_properties(),
+            "owner_task": _generated_string(const="BGOW-001.22"),
+            "status": _generated_string(
+                const="ACCEPTED_KEY_PROVIDER_INPUT"
+            ),
+            "baseline_versions_lock_sha256": _generated_digest(),
+            "provider_profile_id": _generated_string(
+                const="synthetic-key-provider-v1"
+            ),
+            "transport_lock_sha256": _generated_digest(),
+            "runtime_pins": _generated_array(runtime_pin, 1, 1000),
+            "stage_ownership": {"const": KEY_STAGE_OWNERSHIP},
+            "negative_oracle_registry": {
+                "const": KEY_NEGATIVE_ORACLE_REGISTRY
+            },
+            "runtime_test_registry": {
+                "const": KEY_RUNTIME_TEST_REGISTRY
+            },
+        },
+        [
+            "OWNER_PATH_IS_INFRA_KEY_MANAGEMENT_LOCKS_SYNTHETIC_KEY_PROVIDER_V1_LOCK_JSON",
+            "COMMON_OWNER_ENVELOPE_BASELINE_DIGEST_STATUS_AND_EXACT_STAGE_OWNERS_ARE_REQUIRED",
+            "THE_ACCEPTED_RUNTIME_LOCK_VALUE_AND_ALL_EXACT_PINS_ARE_OWNED_AND_RESOLVED_ONLY_BY_BGOW_001_22",
+            "ACTIVE_RUNTIME_WITH_AN_UNRESOLVED_PIN_REJECTS_AS_UNPINNED_ACTIVE_EXECUTION_INPUT",
+            "G1_EMITS_NO_PROVIDER_RUNTIME_PASS_OR_ACCEPTED_LOCK_INSTANCE",
+        ],
+    )
+    schema["x-bgow-owner-path"] = (
+        "infra/key-management/locks/synthetic-key-provider-v1.lock.json"
+    )
+    return schema
+
+
+def _generated_positive_fixture_bundle(
+    schemas: dict[str, dict[str, Any]]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    artifacts = {
+        path: _generated_schema_only_fixture(schema)
+        for path, schema in schemas.items()
+    }
+    root = GENERATED_EVIDENCE_SCHEMA_ROOT
+    closure_path = f"{root}/release-teardown-controller-closure-v1.schema.json"
+    inventory_path = f"{root}/release-teardown-inventory-v1.schema.json"
+    handoff_path = (
+        f"{root}/release-final-evidence-handoff-readiness-v1.schema.json"
+    )
+    trigger_path = (
+        f"{root}/release-teardown-trigger-installation-v1.schema.json"
+    )
+    static_path = f"{root}/release-static-route-probe-set-v1.schema.json"
+    gone_path = f"{root}/release-dynamic-gone-probe-set-v1.schema.json"
+    purge_path = (
+        f"{root}/release-application-identity-purge-receipt-set-v1.schema.json"
+    )
+    archive_path = (
+        f"{root}/release-history-archive-reverification-v1.schema.json"
+    )
+    observation_path = (
+        f"{root}/release-real-teardown-observation-v1.schema.json"
+    )
+    trust_path = f"{root}/final-reviewer-trust-set-v1.schema.json"
+    proof_path = (
+        f"{root}/final-review-keyholder-challenge-proof-v1.schema.json"
+    )
+    request_path = f"{root}/final-review-request-v1.schema.json"
+    verdict_path = f"{root}/final-review-verdict-v1.schema.json"
+    mobile_request_path = (
+        f"{root}/mobile-static-assessment-request-v1.schema.json"
+    )
+    mobile_result_path = (
+        f"{root}/mobile-static-assessment-result-v1.schema.json"
+    )
+    android_lock_path = (
+        "packages/contracts/generated/implementation-locks/"
+        "android-qualification-v1.schema.json"
+    )
+    apple_lock_path = (
+        "packages/contracts/generated/implementation-locks/"
+        "apple-development-signing-v1.schema.json"
+    )
+    component_manifest_path = (
+        "packages/contracts/generated/implementation-locks/"
+        "component-manifest-v1.schema.json"
+    )
+    release_context_path = (
+        "packages/contracts/generated/implementation-locks/"
+        "synthetic-release-run-context-v1.schema.json"
+    )
+
+    mobile_request = artifacts[mobile_request_path]
+    mobile_request.update(
+        {
+            "platform": "ANDROID",
+            "artifact_id": "android-verifier-apk",
+            "artifact_filename": "android-verifier-apk.apk",
+        }
+    )
+    mobile_result = artifacts[mobile_result_path]
+    mobile_result.update(
+        {
+            "run_id": mobile_request["run_id"],
+            "platform": mobile_request["platform"],
+            "artifact_id": mobile_request["artifact_id"],
+            "artifact_sha256": mobile_request["artifact_sha256"],
+            "assessment_request_sha256": _sha256(_jcs(mobile_request)),
+            "qualification_lock_sha256": mobile_request[
+                "qualification_lock_sha256"
+            ],
+            "toolchains_lock_sha256": mobile_request[
+                "toolchains_lock_sha256"
+            ],
+            "assessed_at": mobile_request["assessed_at"],
+            "trusted_time_proof_jws_sha256": mobile_request[
+                "trusted_time_proof_jws_sha256"
+            ],
+        }
+    )
+    location = {"kind": "GLOBAL", "path": "", "line": 0, "column": 0}
+    finding_projection = {
+        "domain": "BGOW_MOBSF_FINDING_V1",
+        "platform": mobile_result["platform"],
+        "rule_id": "FIXTURE_INFO_RULE",
+        "location": location,
+        "message_sha256": _sha256(b"fixture-mobile-finding-message"),
+    }
+    finding = {
+        "finding_id": _sha256(_jcs(finding_projection)),
+        "rule_id": finding_projection["rule_id"],
+        "severity": "INFO",
+        "location": location,
+        "message_sha256": finding_projection["message_sha256"],
+        "evidence_sha256": _sha256(b"fixture-mobile-finding-evidence"),
+        "disposition": "UNALLOWLISTED",
+    }
+    mobile_result["findings"] = [finding]
+    mobile_result["counts"] = {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "MEDIUM": 0,
+        "LOW": 0,
+        "INFO": 1,
+        "UNKNOWN": 0,
+        "ALLOWLISTED": 0,
+    }
+    mobile_result["allowlist_matches"] = []
+    artifacts[component_manifest_path].update(
+        {
+            "component_id": "APP-FIXTURE",
+            "execution_overlays": [OVERLAY],
+            "implementation_locks": [
+                {
+                    "path": "apps/fixture/requirements.lock",
+                    "lock_kind": "NATIVE_LOCK",
+                }
+            ],
+        }
+    )
+
+    run_id = _generated_b64url(bytes(range(16)))
+    run_start = "2026-08-01T01:00:00Z"
+    expires_at = "2026-08-02T01:00:00Z"
+    teardown_at = expires_at
+
+    closure = artifacts[closure_path]
+    controller_bytes = b"#!/bin/sh\nexit 0\n"
+    executable = {
+        "path": "integration/presentation/lifecycle/fixture-controller",
+        "sha256": _sha256(controller_bytes),
+        "size": len(controller_bytes),
+        "executable": True,
+    }
+    closure["executable_files"] = [executable]
+    closure["controller_adapters"] = [
+        {
+            "controller_adapter_id": "ADAPTER_1",
+            "supported_surface_kinds": sorted(PURGE_SURFACE_KINDS),
+            "operations": TEARDOWN_OPERATIONS,
+            "entrypoint_path": executable["path"],
+            "entrypoint_sha256": executable["sha256"],
+        }
+    ]
+
+    inventory = artifacts[inventory_path]
+    inventory["teardown_controller_artifact_sha256"] = _sha256(_jcs(closure))
+    static_routes = []
+    for index in range(2):
+        static_routes.append(
+            {
+                "route_id": f"STATIC_{index + 1}",
+                "authority": "wallet.example.test",
+                "path": f"/static-{index + 1}",
+                "get_status": 200,
+                "get_body_sha256": _sha256(f"static-{index + 1}".encode()),
+                "response_headers_sha256": _sha256(
+                    _jcs(
+                        {
+                            "cache-control": "public, immutable",
+                            "content-length": str(index + 1),
+                            "content-type": "text/plain",
+                            "etag": f'"fixture-{index + 1}"',
+                            "x-content-type-options": "nosniff",
+                        }
+                    )
+                ),
+            }
+        )
+    inventory["static_routes"] = static_routes
+    inventory["dynamic_route_cases"] = [
+        {
+            "case_id": f"DYNAMIC_{index + 1}",
+            "route_id": "DYNAMIC_1",
+            "case_kind": case_kind,
+            "authority": (
+                "wallet.example.test"
+                if case_kind != "NONALLOWLISTED_AUTHORITY"
+                else "not-allowlisted.example.test"
+            ),
+            "path": (
+                "/dynamic"
+                if case_kind != "NONALLOWLISTED_PATH"
+                else "/not-allowlisted"
+            ),
+            "method": "POST" if case_kind != "NONALLOWLISTED_METHOD" else "PATCH",
+            "request_body_sha256": _sha256(
+                f"dynamic-{index + 1}".encode()
+            ),
+        }
+        for index, case_kind in enumerate(
+            [
+                "DECLARED_DYNAMIC_ROUTE",
+                "NONALLOWLISTED_AUTHORITY",
+                "NONALLOWLISTED_PATH",
+                "NONALLOWLISTED_METHOD",
+            ]
+        )
+    ]
+    inventory["purge_surfaces"] = [
+        {
+            "surface_id": f"SURFACE_{index + 1:02d}",
+            "component_id": "APP-FIXTURE",
+            "surface_kind": surface_kind,
+            "controller_adapter_id": "ADAPTER_1",
+            "target_delete_seconds": 600,
+            "hard_delete_seconds": 86400,
+            "restore_probe_required": True,
+        }
+        for index, surface_kind in enumerate(sorted(PURGE_SURFACE_KINDS))
+    ]
+    inventory_digest = _sha256(_jcs(inventory))
+
+    handoff = artifacts[handoff_path]
+    handoff["run_id"] = run_id
+    handoff["verified_at"] = "2026-07-31T23:59:00Z"
+
+    trigger = artifacts[trigger_path]
+    trigger.update(
+        {
+            "run_id": run_id,
+            "run_start": run_start,
+            "expires_at": expires_at,
+            "teardown_controller_artifact_sha256": _sha256(_jcs(closure)),
+            "trigger_id": _generated_b64url(
+                hashlib.sha256(b"fixture-trigger").digest()
+            ),
+            "installed_at": "2026-08-01T00:01:30Z",
+        }
+    )
+    artifacts[release_context_path].update(
+        {
+            "run_id": run_id,
+            "run_start": run_start,
+            "expires_at": expires_at,
+            "teardown_controller_artifact_sha256": _sha256(_jcs(closure)),
+            "final_reviewer_trust_set_sha256": "0" * 64,
+            "external_handoff_readiness_sha256": _sha256(_jcs(handoff)),
+            "teardown_trigger_installation_sha256": _sha256(_jcs(trigger)),
+        }
+    )
+
+    static = artifacts[static_path]
+    static.update(
+        {
+            "run_id": run_id,
+            "planned_environment_teardown_at": teardown_at,
+            "teardown_inventory_sha256": inventory_digest,
+            "observed_at": _generated_time_add(teardown_at, 60),
+        }
+    )
+    static_rows: list[dict[str, Any]] = []
+    empty_digest = _sha256(b"")
+    for route in static_routes:
+        for method in ("GET", "HEAD"):
+            static_rows.append(
+                {
+                    "route_id": route["route_id"],
+                    "authority": route["authority"],
+                    "path": route["path"],
+                    "method": method,
+                    "expected_status": route["get_status"],
+                    "actual_status": route["get_status"],
+                    "expected_body_sha256": (
+                        route["get_body_sha256"] if method == "GET" else empty_digest
+                    ),
+                    "actual_body_sha256": (
+                        route["get_body_sha256"] if method == "GET" else empty_digest
+                    ),
+                    "expected_headers_sha256": route["response_headers_sha256"],
+                    "actual_headers_sha256": route["response_headers_sha256"],
+                    "observed_at": _generated_time_add(teardown_at, 60),
+                    "outcome": "PASS",
+                }
+            )
+    static["rows"] = static_rows
+
+    gone = artifacts[gone_path]
+    gone_body = _sha256(_jcs({"code": "GONE", "schema_version": 1}))
+    gone_headers = _sha256(
+        _jcs(
+            {
+                "cache-control": "no-store",
+                "content-length": str(
+                    len(_jcs({"code": "GONE", "schema_version": 1}))
+                ),
+                "content-type": "application/problem+json",
+                "x-content-type-options": "nosniff",
+            }
+        )
+    )
+    gone.update(
+        {
+            "run_id": run_id,
+            "planned_environment_teardown_at": teardown_at,
+            "teardown_inventory_sha256": inventory_digest,
+            "application_identity_purge_receipt_set_sha256": "0" * 64,
+            "observed_at": _generated_time_add(teardown_at, 900),
+        }
+    )
+    gone["rows"] = [
+        {
+            **case,
+            "expected_status": 410,
+            "actual_status": 410,
+            "expected_body_sha256": gone_body,
+            "actual_body_sha256": gone_body,
+            "expected_headers_sha256": gone_headers,
+            "actual_headers_sha256": gone_headers,
+            "observed_at": _generated_time_add(teardown_at, 900),
+            "outcome": "PASS",
+        }
+        for case in inventory["dynamic_route_cases"]
+    ]
+
+    purge = artifacts[purge_path]
+    purge.update(
+        {
+            "run_id": run_id,
+            "teardown_controller_artifact_sha256": _sha256(_jcs(closure)),
+            "planned_environment_teardown_at": teardown_at,
+            "teardown_inventory_sha256": inventory_digest,
+            "observed_at": _generated_time_add(teardown_at, 800),
+            "one_shot_internal_access_destroyed_at": _generated_time_add(
+                teardown_at, 700
+            ),
+        }
+    )
+    purge_rows = []
+    for surface in inventory["purge_surfaces"]:
+        surface_descriptor_sha256 = _sha256(_jcs(surface))
+        purge_rows.append(
+            {
+                "surface_id": surface["surface_id"],
+                "component_id": surface["component_id"],
+                "surface_kind": surface["surface_kind"],
+                "target_delete_by": _generated_time_add(
+                    teardown_at, surface["target_delete_seconds"]
+                ),
+                "hard_delete_by": _generated_time_add(teardown_at, 86400),
+                "completed_at": _generated_time_add(teardown_at, 300),
+                "absent_verified_at": _generated_time_add(teardown_at, 600),
+                "absence_receipt": {
+                    "controller_adapter_id": "ADAPTER_1",
+                    "adapter_artifact_sha256": executable["sha256"],
+                    "surface_descriptor_sha256": surface_descriptor_sha256,
+                    "probe_kind": surface["surface_kind"],
+                    "resource_present": False,
+                    "application_or_identity_value_observed": False,
+                    "checked_at": _generated_time_add(teardown_at, 600),
+                    "outcome": "PASS",
+                },
+                "restart_restore_probe": {
+                    "controller_adapter_id": "ADAPTER_1",
+                    "adapter_artifact_sha256": executable["sha256"],
+                    "surface_descriptor_sha256": surface_descriptor_sha256,
+                    "restart_probe_executed": True,
+                    "restore_probe_executed": True,
+                    "resurrection_detected": False,
+                    "checked_at": _generated_time_add(teardown_at, 650),
+                    "outcome": "PASS",
+                },
+                "outcome": "PASS",
+            }
+        )
+    purge["rows"] = purge_rows
+    purge_digest = _sha256(_jcs(purge))
+    gone["application_identity_purge_receipt_set_sha256"] = purge_digest
+
+    archive = artifacts[archive_path]
+    archive.update(
+        {
+            "run_id": run_id,
+            "planned_environment_teardown_at": teardown_at,
+            "verified_at": _generated_time_add(teardown_at, 1200),
+        }
+    )
+    full_read_digest = _sha256(b"fixture-complete-release-history")
+    archive["pre_teardown_second_full_read_sha256"] = full_read_digest
+    archive["post_teardown_full_read_sha256"] = full_read_digest
+
+    observation = artifacts[observation_path]
+    observation.update(
+        {
+            "run_id": run_id,
+            "planned_environment_teardown_at": teardown_at,
+            "static_route_probe_set_sha256": _sha256(_jcs(static)),
+            "dynamic_gone_probe_set_sha256": _sha256(_jcs(gone)),
+            "application_identity_purge_receipt_set_sha256": purge_digest,
+            "release_history_archive_reverification_sha256": _sha256(
+                _jcs(archive)
+            ),
+            "observed_at": _generated_time_add(teardown_at, 1300),
+        }
+    )
+
+    trust = artifacts[trust_path]
+    trust["run_id"] = run_id
+    reviewer_seeds: dict[str, bytes] = {}
+    reviewers = []
+    for index, scope in enumerate(FINAL_REVIEW_SCOPES):
+        seed = _final_review_reviewer_seed(scope)
+        reviewer_seeds[scope] = seed
+        _, public_key = _ed25519_keypair(seed)
+        spki = _ED25519_SPKI_PREFIX + public_key
+        reviewers.append(
+            {
+                "scope": scope,
+                "reviewer_id": f"urn:bgow:reviewer:{scope.lower()}",
+                "key_id": _sha256(spki),
+                "algorithm": "Ed25519",
+                "public_key_spki_der_b64": _generated_b64url(spki),
+                "valid_from": "2026-07-31T00:00:00Z",
+                "valid_until": "2026-08-04T01:00:00Z",
+            }
+        )
+    trust["reviewers"] = reviewers
+    trust_digest = _sha256(_jcs(trust))
+    artifacts[release_context_path][
+        "final_reviewer_trust_set_sha256"
+    ] = trust_digest
+
+    proofs = []
+    for index, (row, scope) in enumerate(zip(reviewers, FINAL_REVIEW_SCOPES)):
+        issued_at = _generated_time_add("2026-08-01T00:00:00Z", index * 10)
+        proof = {
+            "schema_version": 1,
+            "domain": "BGOW_FINAL_REVIEW_KEYHOLDER_CHALLENGE_V1",
+            "profile_id": PROFILE_ID,
+            "execution_overlay": OVERLAY,
+            "run_id": run_id,
+            "reserved_run_start": run_start,
+            "reserved_expires_at": expires_at,
+            "final_reviewer_trust_set_sha256": trust_digest,
+            "review_scope": scope,
+            "reviewer_id": row["reviewer_id"],
+            "key_id": row["key_id"],
+            "nonce": _generated_b64url(
+                hashlib.sha256(f"fixture-nonce:{scope}".encode()).digest()
+            ),
+            "issued_at": issued_at,
+            "expires_at": _generated_time_add(issued_at, 300),
+            "signature_b64": "",
+            "verified_at": _generated_time_add(issued_at, 60),
+            "outcome": "PASS",
+        }
+        projection = {field: proof[field] for field in _KEYHOLDER_SIGNED_FIELDS}
+        proof["signature_b64"] = _generated_b64url(
+            _ed25519_sign(reviewer_seeds[scope], _jcs(projection))
+        )
+        proofs.append(proof)
+    artifacts[proof_path] = proofs[0]
+
+    request = artifacts[request_path]
+    request.update(
+        {
+            "run_id": run_id,
+            "real_teardown_observation_digest": _sha256(_jcs(observation)),
+            "final_reviewer_trust_set_sha256": trust_digest,
+            "requested_at": _generated_time_add(teardown_at, 1400),
+            "review_scopes": FINAL_REVIEW_SCOPES,
+        }
+    )
+    verdict_template = artifacts[verdict_path]
+    verdict_envelopes = []
+    for row, scope in zip(reviewers, FINAL_REVIEW_SCOPES, strict=True):
+        verdict = deepcopy(verdict_template)
+        verdict.update(
+            {
+                "run_id": run_id,
+                "review_scope": scope,
+                "reviewer_id": row["reviewer_id"],
+                "final_review_request_sha256": _sha256(_jcs(request)),
+                "created_at": "2026-08-04T00:00:00Z",
+                "outcome": "PASS",
+                "supersedes_digest": "0" * 64,
+                "retention_until": "2027-01-31T00:00:00Z",
+            }
+        )
+        verdict_envelopes.append(
+            _generated_final_review_verdict_envelope(
+                verdict, reviewer_seeds[scope], row["key_id"]
+            )
+        )
+    artifacts[verdict_path] = _generated_final_review_verdict_payload(
+        verdict_envelopes[0], "FINAL_REVIEW_VERDICT_FIXTURE"
+    )
+    bundle = {
+        "schema_version": 1,
+        "artifacts": artifacts,
+        "keyholder_proofs": proofs,
+        "verdict_envelopes": verdict_envelopes,
+        "lifecycle": {
+            "bootstrap_signed_at": "2026-08-01T00:01:00Z",
+            "trigger_installed_at": trigger["installed_at"],
+            "activation_at": "2026-08-01T00:02:00Z",
+            "context_lock_written_at": "2026-08-01T00:02:00Z",
+            "inventory_seal_transition_count": 1,
+            "inventory_seal_digest": inventory_digest,
+            "store_reachable": True,
+            "store_immutable_days": 180,
+            "controller_capability_operations": TEARDOWN_OPERATIONS,
+            "controller_capability_destroyed_after_readback": True,
+            "observer_capability_media_types": [
+                "application/vnd.bg-open-wallet.release-static-route-probe-set.v1+jcs",
+                "application/vnd.bg-open-wallet.release-dynamic-gone-probe-set.v1+jcs",
+                "application/vnd.bg-open-wallet.release-history-archive-reverification.v1+jcs",
+            ],
+            "observer_capability_create_if_absent_only": True,
+            "observer_capability_destroyed_after_readback": True,
+            "capability_secrets_persisted": False,
+            "prior_verdicts": [],
+        },
+    }
+    context = _generated_final_review_validation_context(
+        trust_digest, artifacts[verdict_path]["final_candidate_commit"]
+    )
+    return bundle, context
+
+
+def _require_sorted_unique(
+    rows: list[dict[str, Any]], fields: tuple[str, ...], diagnostic: str
+) -> None:
+    keys = [tuple(row[field] for field in fields) for row in rows]
+    if keys != sorted(keys) or len(keys) != len(set(keys)):
+        raise FoundationError(diagnostic)
+
+
+def _validate_generated_artifact_bytes(
+    raw: bytes, schema: dict[str, Any], path: str
+) -> dict[str, Any]:
+    maximum = schema.get("x-bgow-maximum-bytes")
+    if maximum is not None and len(raw) > maximum:
+        raise FoundationError("CANONICAL_ARTIFACT_MAXIMUM_BYTES_EXCEEDED")
+    value = _strict_load_json(raw, "jcs", path)
+    _validate_schema_instance(value, schema, path)
+    return value
+
+
+def _validate_generated_canonical_delta_bundle(
+    bundle: dict[str, Any],
+    schemas: dict[str, dict[str, Any]],
+    final_review_context: dict[str, Any],
+) -> None:
+    (
+        expected_trust_pin,
+        expected_final_candidate,
+        forbidden_signer_key_ids,
+        forbidden_signer_spkis,
+    ) = _validate_final_review_validation_context(final_review_context)
+    root = GENERATED_EVIDENCE_SCHEMA_ROOT
+    artifacts = bundle["artifacts"]
+    if set(artifacts) != set(schemas):
+        raise FoundationError("CANONICAL_DELTA_FIXTURE_SCHEMA_BIJECTION")
+    for path, fixture in artifacts.items():
+        parsed = _validate_generated_artifact_bytes(
+            _jcs(fixture), schemas[path], path
+        )
+        if parsed != fixture:
+            raise FoundationError("CANONICAL_DELTA_FIXTURE_JCS_MISMATCH")
+
+    mobile_request_path = (
+        f"{root}/mobile-static-assessment-request-v1.schema.json"
+    )
+    mobile_result_path = (
+        f"{root}/mobile-static-assessment-result-v1.schema.json"
+    )
+    mobile_request = artifacts[mobile_request_path]
+    mobile_result = artifacts[mobile_result_path]
+    platform_mapping = {
+        ("ANDROID", "android-verifier-apk"): "android-verifier-apk.apk",
+        ("ANDROID", "android-wallet-apk"): "android-wallet-apk.apk",
+        ("IOS", "ios-wallet-physical-ipa"): "ios-wallet-physical-ipa.ipa",
+    }
+    if platform_mapping.get(
+        (mobile_request["platform"], mobile_request["artifact_id"])
+    ) != mobile_request["artifact_filename"]:
+        raise FoundationError("MOBILE_ASSESSMENT_ARTIFACT_MAPPING_INVALID")
+    if (
+        mobile_result["run_id"] != mobile_request["run_id"]
+        or mobile_result["platform"] != mobile_request["platform"]
+        or mobile_result["artifact_id"] != mobile_request["artifact_id"]
+        or mobile_result["artifact_sha256"]
+        != mobile_request["artifact_sha256"]
+        or mobile_result["assessment_request_sha256"]
+        != _sha256(_jcs(mobile_request))
+        or mobile_result["qualification_lock_sha256"]
+        != mobile_request["qualification_lock_sha256"]
+        or mobile_result["toolchains_lock_sha256"]
+        != mobile_request["toolchains_lock_sha256"]
+        or mobile_result["assessed_at"] != mobile_request["assessed_at"]
+        or mobile_result["trusted_time_proof_jws_sha256"]
+        != mobile_request["trusted_time_proof_jws_sha256"]
+    ):
+        raise FoundationError("MOBILE_ASSESSMENT_REQUEST_RESULT_BINDING_INVALID")
+    finding_ids: list[str] = []
+    observed_counts = {
+        severity: 0
+        for severity in (
+            "CRITICAL",
+            "HIGH",
+            "MEDIUM",
+            "LOW",
+            "INFO",
+            "UNKNOWN",
+            "ALLOWLISTED",
+        )
+    }
+    for finding in mobile_result["findings"]:
+        projection = {
+            "domain": "BGOW_MOBSF_FINDING_V1",
+            "platform": mobile_result["platform"],
+            "rule_id": finding["rule_id"],
+            "location": finding["location"],
+            "message_sha256": finding["message_sha256"],
+        }
+        if finding["finding_id"] != _sha256(_jcs(projection)):
+            raise FoundationError("MOBILE_ASSESSMENT_FINDING_ID_INVALID")
+        finding_ids.append(finding["finding_id"])
+        observed_counts[finding["severity"]] += 1
+    if finding_ids != sorted(set(finding_ids)):
+        raise FoundationError("MOBILE_ASSESSMENT_FINDING_ORDER_INVALID")
+    if (
+        mobile_result["counts"] != observed_counts
+        or mobile_result["allowlist_matches"] != []
+        or any(
+            mobile_result["counts"][severity] != 0
+            for severity in ("CRITICAL", "HIGH", "MEDIUM", "UNKNOWN")
+        )
+    ):
+        raise FoundationError("MOBILE_ASSESSMENT_COUNTS_OR_ALLOWLIST_INVALID")
+
+    android_lock_path = (
+        "packages/contracts/generated/implementation-locks/"
+        "android-qualification-v1.schema.json"
+    )
+    android_lock = artifacts[android_lock_path]
+    if [
+        (row["source_id"], row["root_path"])
+        for row in android_lock["source_inputs"]
+    ] != [
+        ("ANDROID_VERIFIER", "apps/verifier"),
+        ("ANDROID_WALLET", "apps/android-wallet"),
+    ]:
+        raise FoundationError("ANDROID_SOURCE_INPUT_MAPPING_INVALID")
+    if [row["tool_id"] for row in android_lock["verifier_tools"]] != [
+        "ADB",
+        "APKSIGNER",
+        "BUNDLETOOL",
+    ]:
+        raise FoundationError("ANDROID_VERIFIER_TOOL_SET_INVALID")
+    android_result = artifacts[
+        f"{root}/android-qualification-result-v1.schema.json"
+    ]
+    if [row["artifact_id"] for row in android_result["artifacts"]] != [
+        "android-verifier-apk",
+        "android-wallet-apk",
+    ]:
+        raise FoundationError("ANDROID_RESULT_ARTIFACT_SET_INVALID")
+    apksigner = artifacts[
+        f"{root}/android-apksigner-verification-report-v1.schema.json"
+    ]
+    if apksigner["verified_checks"] != [
+        "APK_V2_OR_V3_SIGNATURE_VALID",
+        "EXACT_APPLICATION_ID_VERSION_CODE_AND_VERSION_NAME",
+        "EXACT_SIGNER_CERTIFICATE_DER_SHA256",
+    ]:
+        raise FoundationError("ANDROID_APKSIGNER_CHECK_SET_INVALID")
+
+    apple_lock_path = (
+        "packages/contracts/generated/implementation-locks/"
+        "apple-development-signing-v1.schema.json"
+    )
+    apple_lock = artifacts[apple_lock_path]
+    if [row["tool_id"] for row in apple_lock["verifier_tools"]] != [
+        "codesign",
+        "otool",
+        "plutil",
+        "security",
+        "xcodebuild",
+        "xcrun",
+    ]:
+        raise FoundationError("APPLE_VERIFIER_TOOL_SET_INVALID")
+    _require_sorted_unique(
+        apple_lock["expected_code_objects"],
+        ("relative_path",),
+        "APPLE_EXPECTED_CODE_OBJECT_ORDER_INVALID",
+    )
+    ios_result = artifacts[f"{root}/ios-qualification-result-v1.schema.json"]
+    _require_sorted_unique(
+        ios_result["code_objects"],
+        ("relative_path",),
+        "IOS_CODE_OBJECT_ORDER_INVALID",
+    )
+
+    trivy_path = (
+        "packages/contracts/generated/implementation-locks/"
+        "trivy-trust-lock.schema.json"
+    )
+    feed_contract = schemas[trivy_path].get(
+        "x-bgow-vulnerability-feed-contract"
+    )
+    if feed_contract != _generated_trivy_feed_contract():
+        raise FoundationError("TRIVY_OFFICIAL_FEED_CONTRACT_INVALID")
+
+    closure = artifacts[
+        f"{root}/release-teardown-controller-closure-v1.schema.json"
+    ]
+    _require_sorted_unique(
+        closure["executable_files"], ("path",), "CLOSURE_FILE_ORDER_OR_DUPLICATE"
+    )
+    _require_sorted_unique(
+        closure["controller_adapters"],
+        ("controller_adapter_id",),
+        "CLOSURE_ADAPTER_ORDER_OR_DUPLICATE",
+    )
+    file_rows = {row["path"]: row for row in closure["executable_files"]}
+    for adapter in closure["controller_adapters"]:
+        if adapter["operations"] != TEARDOWN_OPERATIONS:
+            raise FoundationError("CLOSURE_ADAPTER_OPERATION_SET_INVALID")
+        if adapter["supported_surface_kinds"] != sorted(
+            set(adapter["supported_surface_kinds"])
+        ):
+            raise FoundationError("CLOSURE_ADAPTER_SURFACE_ORDER_INVALID")
+        entrypoint = file_rows.get(adapter["entrypoint_path"])
+        if (
+            entrypoint is None
+            or not entrypoint["executable"]
+            or entrypoint["sha256"] != adapter["entrypoint_sha256"]
+        ):
+            raise FoundationError("CLOSURE_ADAPTER_ENTRYPOINT_LINK_INVALID")
+
+    inventory = artifacts[
+        f"{root}/release-teardown-inventory-v1.schema.json"
+    ]
+    if inventory["teardown_controller_artifact_sha256"] != _sha256(
+        _jcs(closure)
+    ):
+        raise FoundationError("INVENTORY_CONTROLLER_DIGEST_MISMATCH")
+    _require_sorted_unique(
+        inventory["static_routes"],
+        ("route_id", "authority", "path"),
+        "INVENTORY_STATIC_ORDER_CARDINALITY_INVALID",
+    )
+    _require_sorted_unique(
+        inventory["dynamic_route_cases"],
+        ("case_id", "route_id", "authority", "path", "method"),
+        "INVENTORY_DYNAMIC_ORDER_CARDINALITY_INVALID",
+    )
+    _require_sorted_unique(
+        inventory["purge_surfaces"],
+        ("surface_id", "component_id", "surface_kind"),
+        "INVENTORY_PURGE_ORDER_CARDINALITY_INVALID",
+    )
+    if [row["case_kind"] for row in inventory["dynamic_route_cases"]] != [
+        "DECLARED_DYNAMIC_ROUTE",
+        "NONALLOWLISTED_AUTHORITY",
+        "NONALLOWLISTED_PATH",
+        "NONALLOWLISTED_METHOD",
+    ]:
+        raise FoundationError("INVENTORY_DYNAMIC_CASE_BIJECTION_INVALID")
+    adapters = {
+        row["controller_adapter_id"]: row
+        for row in closure["controller_adapters"]
+    }
+    for surface in inventory["purge_surfaces"]:
+        adapter = adapters.get(surface["controller_adapter_id"])
+        if (
+            adapter is None
+            or surface["surface_kind"] not in adapter["supported_surface_kinds"]
+            or adapter["operations"] != TEARDOWN_OPERATIONS
+        ):
+            raise FoundationError("INVENTORY_PURGE_ADAPTER_LINK_INVALID")
+        if (
+            not 0 <= surface["target_delete_seconds"] <= 900
+            or surface["hard_delete_seconds"] != 86400
+            or not surface["restore_probe_required"]
+        ):
+            raise FoundationError("INVENTORY_PURGE_DEADLINE_INVALID")
+    inventory_digest = _sha256(_jcs(inventory))
+
+    lifecycle = bundle["lifecycle"]
+    handoff = artifacts[
+        f"{root}/release-final-evidence-handoff-readiness-v1.schema.json"
+    ]
+    if (
+        not lifecycle["store_reachable"]
+        or lifecycle["store_immutable_days"] < 180
+    ):
+        raise FoundationError("HANDOFF_STORE_LIFECYCLE_INVALID")
+    if (
+        lifecycle["controller_capability_operations"] != TEARDOWN_OPERATIONS
+        or not lifecycle["controller_capability_destroyed_after_readback"]
+    ):
+        raise FoundationError("HANDOFF_CONTROLLER_CAPABILITY_INVALID")
+    expected_media = [
+        "application/vnd.bg-open-wallet.release-static-route-probe-set.v1+jcs",
+        "application/vnd.bg-open-wallet.release-dynamic-gone-probe-set.v1+jcs",
+        "application/vnd.bg-open-wallet.release-history-archive-reverification.v1+jcs",
+    ]
+    if (
+        lifecycle["observer_capability_media_types"] != expected_media
+        or not lifecycle["observer_capability_create_if_absent_only"]
+        or not lifecycle["observer_capability_destroyed_after_readback"]
+    ):
+        raise FoundationError("HANDOFF_OBSERVER_CAPABILITY_INVALID")
+    if lifecycle["capability_secrets_persisted"]:
+        raise FoundationError("HANDOFF_CAPABILITY_SECRET_PERSISTENCE")
+    if _generated_time(handoff["verified_at"]) >= _generated_time(
+        lifecycle["bootstrap_signed_at"]
+    ):
+        raise FoundationError("HANDOFF_VERIFICATION_ORDER_INVALID")
+
+    trigger = artifacts[
+        f"{root}/release-teardown-trigger-installation-v1.schema.json"
+    ]
+    if trigger["teardown_controller_artifact_sha256"] != _sha256(_jcs(closure)):
+        raise FoundationError("TRIGGER_CONTROLLER_DIGEST_MISMATCH")
+    if not (
+        _generated_time(lifecycle["bootstrap_signed_at"])
+        <= _generated_time(trigger["installed_at"])
+        < _generated_time(lifecycle["activation_at"])
+        < _generated_time(trigger["run_start"])
+        < _generated_time(trigger["expires_at"])
+    ):
+        raise FoundationError("TRIGGER_HORIZON_OR_INSTALLATION_ORDER_INVALID")
+    if (
+        lifecycle["inventory_seal_transition_count"] != 1
+        or lifecycle["inventory_seal_digest"] != inventory_digest
+    ):
+        raise FoundationError("INVENTORY_ONE_WAY_SEAL_INVALID")
+
+    static = artifacts[
+        f"{root}/release-static-route-probe-set-v1.schema.json"
+    ]
+    if static["teardown_inventory_sha256"] != inventory_digest:
+        raise FoundationError("STATIC_PROBE_INVENTORY_DIGEST_MISMATCH")
+    expected_static: list[dict[str, Any]] = []
+    for route in inventory["static_routes"]:
+        for method in ("GET", "HEAD"):
+            expected_static.append(
+                {
+                    "route_id": route["route_id"],
+                    "authority": route["authority"],
+                    "path": route["path"],
+                    "method": method,
+                    "status": route["get_status"],
+                    "body": (
+                        route["get_body_sha256"]
+                        if method == "GET"
+                        else _sha256(b"")
+                    ),
+                    "headers": route["response_headers_sha256"],
+                }
+            )
+    actual_static = [
+        {
+            "route_id": row["route_id"],
+            "authority": row["authority"],
+            "path": row["path"],
+            "method": row["method"],
+            "status": row["actual_status"],
+            "body": row["actual_body_sha256"],
+            "headers": row["actual_headers_sha256"],
+        }
+        for row in static["rows"]
+    ]
+    if actual_static != expected_static or any(
+        row["expected_status"] != row["actual_status"]
+        or row["expected_body_sha256"] != row["actual_body_sha256"]
+        or row["expected_headers_sha256"] != row["actual_headers_sha256"]
+        for row in static["rows"]
+    ):
+        raise FoundationError("STATIC_PROBE_BIJECTION_OR_CONTENT_INVALID")
+
+    gone = artifacts[
+        f"{root}/release-dynamic-gone-probe-set-v1.schema.json"
+    ]
+    gone_body = _sha256(_jcs({"code": "GONE", "schema_version": 1}))
+    gone_headers = _sha256(
+        _jcs(
+            {
+                "cache-control": "no-store",
+                "content-length": str(
+                    len(_jcs({"code": "GONE", "schema_version": 1}))
+                ),
+                "content-type": "application/problem+json",
+                "x-content-type-options": "nosniff",
+            }
+        )
+    )
+    case_projection = [
+        {
+            key: row[key]
+            for key in (
+                "case_id",
+                "route_id",
+                "case_kind",
+                "authority",
+                "path",
+                "method",
+                "request_body_sha256",
+            )
+        }
+        for row in gone["rows"]
+    ]
+    if (
+        gone["teardown_inventory_sha256"] != inventory_digest
+        or case_projection != inventory["dynamic_route_cases"]
+        or any(
+            row["expected_status"] != 410
+            or row["actual_status"] != 410
+            or row["expected_body_sha256"] != gone_body
+            or row["actual_body_sha256"] != gone_body
+            or row["expected_headers_sha256"] != gone_headers
+            or row["actual_headers_sha256"] != gone_headers
+            for row in gone["rows"]
+        )
+    ):
+        raise FoundationError("GONE_PROBE_BIJECTION_OR_CONTENT_INVALID")
+
+    purge = artifacts[
+        f"{root}/release-application-identity-purge-receipt-set-v1.schema.json"
+    ]
+    if (
+        purge["teardown_inventory_sha256"] != inventory_digest
+        or purge["teardown_controller_artifact_sha256"] != _sha256(_jcs(closure))
+        or len(purge["rows"]) != len(inventory["purge_surfaces"])
+    ):
+        raise FoundationError("PURGE_RECEIPT_BIJECTION_INVALID")
+    teardown_time = _generated_time(purge["planned_environment_teardown_at"])
+    latest_absence = teardown_time
+    for surface, row in zip(inventory["purge_surfaces"], purge["rows"]):
+        if [
+            row["surface_id"],
+            row["component_id"],
+            row["surface_kind"],
+        ] != [
+            surface["surface_id"],
+            surface["component_id"],
+            surface["surface_kind"],
+        ]:
+            raise FoundationError("PURGE_RECEIPT_BIJECTION_INVALID")
+        target = _generated_time_add(
+            purge["planned_environment_teardown_at"],
+            surface["target_delete_seconds"],
+        )
+        hard = _generated_time_add(purge["planned_environment_teardown_at"], 86400)
+        if row["target_delete_by"] != target or row["hard_delete_by"] != hard:
+            raise FoundationError("PURGE_RECEIPT_DEADLINE_INVALID")
+        absence = row["absence_receipt"]
+        restart = row["restart_restore_probe"]
+        surface_digest = _sha256(_jcs(surface))
+        adapter = adapters[surface["controller_adapter_id"]]
+        if (
+            absence["controller_adapter_id"] != surface["controller_adapter_id"]
+            or restart["controller_adapter_id"]
+            != surface["controller_adapter_id"]
+            or absence["adapter_artifact_sha256"]
+            != adapter["entrypoint_sha256"]
+            or restart["adapter_artifact_sha256"]
+            != adapter["entrypoint_sha256"]
+            or absence["surface_descriptor_sha256"] != surface_digest
+            or restart["surface_descriptor_sha256"] != surface_digest
+            or absence["probe_kind"] != surface["surface_kind"]
+            or absence["checked_at"] != row["absent_verified_at"]
+        ):
+            raise FoundationError("PURGE_RECEIPT_ADAPTER_LINK_INVALID")
+        if not (
+            teardown_time
+            <= _generated_time(row["completed_at"])
+            <= _generated_time(row["absent_verified_at"])
+            <= _generated_time(hard)
+            and _generated_time(row["absent_verified_at"])
+            <= _generated_time(restart["checked_at"])
+            <= _generated_time(hard)
+        ):
+            raise FoundationError("PURGE_RECEIPT_TIME_ORDER_INVALID")
+        latest_absence = max(
+            latest_absence, _generated_time(row["absent_verified_at"])
+        )
+    if not (
+        latest_absence
+        <= _generated_time(purge["one_shot_internal_access_destroyed_at"])
+        <= _generated_time_add_dt(
+            purge["planned_environment_teardown_at"], 86400
+        )
+        and _generated_time(purge["one_shot_internal_access_destroyed_at"])
+        <= _generated_time(purge["observed_at"])
+    ):
+        raise FoundationError("PURGE_INTERNAL_ACCESS_LIFECYCLE_INVALID")
+    if gone["application_identity_purge_receipt_set_sha256"] != _sha256(
+        _jcs(purge)
+    ):
+        raise FoundationError("GONE_PURGE_DIGEST_MISMATCH")
+
+    archive = artifacts[
+        f"{root}/release-history-archive-reverification-v1.schema.json"
+    ]
+    if (
+        archive["pre_teardown_second_full_read_sha256"]
+        != archive["post_teardown_full_read_sha256"]
+    ):
+        raise FoundationError("ARCHIVE_FULL_READ_MISMATCH")
+
+    observation = artifacts[
+        f"{root}/release-real-teardown-observation-v1.schema.json"
+    ]
+    expected_terminal = {
+        "static_route_probe_set_sha256": _sha256(_jcs(static)),
+        "dynamic_gone_probe_set_sha256": _sha256(_jcs(gone)),
+        "application_identity_purge_receipt_set_sha256": _sha256(_jcs(purge)),
+        "release_history_archive_reverification_sha256": _sha256(
+            _jcs(archive)
+        ),
+    }
+    if any(observation[field] != digest for field, digest in expected_terminal.items()):
+        raise FoundationError("TEARDOWN_OBSERVATION_TERMINAL_DIGEST_MISMATCH")
+
+    release_context = artifacts[
+        "packages/contracts/generated/implementation-locks/"
+        "synthetic-release-run-context-v1.schema.json"
+    ]
+    trust = artifacts[f"{root}/final-reviewer-trust-set-v1.schema.json"]
+    if (
+        trust["run_id"] != trigger["run_id"]
+        or release_context["run_id"] != trigger["run_id"]
+    ):
+        raise FoundationError("FINAL_REVIEW_RUN_BINDING_INVALID")
+    if [row["scope"] for row in trust["reviewers"]] != FINAL_REVIEW_SCOPES:
+        raise FoundationError("FINAL_REVIEW_TRUST_SCOPE_ORDER_INVALID")
+    if any(
+        len({row[field] for row in trust["reviewers"]}) != 3
+        for field in ("reviewer_id", "key_id", "public_key_spki_der_b64")
+    ):
+        raise FoundationError("FINAL_REVIEW_TRUST_IDENTITY_NOT_DISTINCT")
+    trust_by_scope: dict[str, dict[str, Any]] = {}
+    for row in trust["reviewers"]:
+        spki = _base64url_raw(
+            row["public_key_spki_der_b64"], "FINAL_REVIEWER_SPKI"
+        )
+        if (
+            len(spki) != 44
+            or not spki.startswith(_ED25519_SPKI_PREFIX)
+            or row["key_id"] != _sha256(spki)
+        ):
+            raise FoundationError("FINAL_REVIEW_TRUST_KEY_BINDING_INVALID")
+        _ed25519_decode(spki[len(_ED25519_SPKI_PREFIX) :])
+        if (
+            row["key_id"] in forbidden_signer_key_ids
+            or spki in forbidden_signer_spkis
+        ):
+            raise FoundationError("FINAL_REVIEW_FORBIDDEN_SIGNER")
+        if not (
+            _generated_time(row["valid_from"])
+            <= _generated_time(trigger["run_start"])
+            and _generated_time(row["valid_until"])
+            > _generated_time_add_dt(trigger["expires_at"], 86400)
+            and _generated_time(row["valid_until"])
+            <= _generated_time_add_dt(trigger["run_start"], 180 * 86400)
+        ):
+            raise FoundationError("FINAL_REVIEW_TRUST_VALIDITY_INVALID")
+        trust_by_scope[row["scope"]] = row
+
+    proofs = bundle["keyholder_proofs"]
+    if len(proofs) != 3:
+        raise FoundationError("KEYHOLDER_PROOF_SCOPE_CARDINALITY_INVALID")
+    consumed: set[tuple[str, str, str, str]] = set()
+    earliest_expiry: datetime | None = None
+    trust_digest = _sha256(_jcs(trust))
+    if trust_digest != expected_trust_pin:
+        raise FoundationError("FINAL_REVIEW_CALLER_TRUST_PIN_MISMATCH")
+    for proof in proofs:
+        _validate_schema_instance(
+            proof,
+            schemas[
+                f"{root}/final-review-keyholder-challenge-proof-v1.schema.json"
+            ],
+            "keyholder-proof",
+        )
+        if proof["run_id"] != trust["run_id"]:
+            raise FoundationError("KEYHOLDER_PROOF_RUN_MISMATCH")
+        if (
+            proof["reserved_run_start"] != trigger["run_start"]
+            or proof["reserved_expires_at"] != trigger["expires_at"]
+        ):
+            raise FoundationError("KEYHOLDER_PROOF_RESERVED_HORIZON_MISMATCH")
+        if proof["final_reviewer_trust_set_sha256"] != trust_digest:
+            raise FoundationError("KEYHOLDER_PROOF_TRUST_PIN_MISMATCH")
+        row = trust_by_scope.get(proof["review_scope"])
+        if (
+            row is None
+            or proof["reviewer_id"] != row["reviewer_id"]
+            or proof["key_id"] != row["key_id"]
+        ):
+            raise FoundationError("KEYHOLDER_PROOF_CROSS_SCOPE_OR_KEY_MISMATCH")
+        nonce_key = (
+            proof["run_id"],
+            proof["final_reviewer_trust_set_sha256"],
+            proof["review_scope"],
+            proof["nonce"],
+        )
+        if nonce_key in consumed:
+            raise FoundationError("KEYHOLDER_PROOF_NONCE_REPLAY")
+        consumed.add(nonce_key)
+        issued = _generated_time(proof["issued_at"])
+        proof_expiry = _generated_time(proof["expires_at"])
+        verified = _generated_time(proof["verified_at"])
+        if (
+            (proof_expiry - issued).total_seconds() != 300
+            or not issued <= verified < proof_expiry
+            or issued < _generated_time(row["valid_from"])
+            or proof_expiry > _generated_time(row["valid_until"])
+        ):
+            raise FoundationError("KEYHOLDER_PROOF_TIME_WINDOW_INVALID")
+        projection = {field: proof[field] for field in _KEYHOLDER_SIGNED_FIELDS}
+        spki = _base64url_raw(
+            row["public_key_spki_der_b64"], "FINAL_REVIEWER_SPKI"
+        )
+        _ed25519_verify(
+            spki[len(_ED25519_SPKI_PREFIX) :],
+            _base64url_raw(proof["signature_b64"], "KEYHOLDER_SIGNATURE"),
+            _jcs(projection),
+        )
+        earliest_expiry = (
+            proof_expiry
+            if earliest_expiry is None
+            else min(earliest_expiry, proof_expiry)
+        )
+    if [proof["review_scope"] for proof in proofs] != FINAL_REVIEW_SCOPES:
+        raise FoundationError("KEYHOLDER_PROOF_SCOPE_CARDINALITY_INVALID")
+    assert earliest_expiry is not None
+    if any(
+        _generated_time(lifecycle[field]) >= earliest_expiry
+        for field in (
+            "bootstrap_signed_at",
+            "trigger_installed_at",
+            "activation_at",
+            "context_lock_written_at",
+        )
+    ):
+        raise FoundationError("KEYHOLDER_ACTIVATION_AT_OR_AFTER_EXPIRY")
+
+    request = artifacts[f"{root}/final-review-request-v1.schema.json"]
+    request_observation_lineage_fields = (
+        "source_commit",
+        "release_manifest_digest",
+        "evidence_index_payload_digest",
+        "evidence_index_dsse_digest",
+        "release_binding_dsse_digest",
+    )
+    if (
+        request["run_id"] != trust["run_id"]
+        or observation["run_id"] != request["run_id"]
+        or request["review_scopes"] != FINAL_REVIEW_SCOPES
+        or request["real_teardown_observation_digest"] != _sha256(
+            _jcs(observation)
+        )
+        or any(
+            request[field] != observation[field]
+            for field in request_observation_lineage_fields
+        )
+        or request["final_reviewer_trust_set_sha256"] != trust_digest
+        or release_context["final_reviewer_trust_set_sha256"] != trust_digest
+    ):
+        raise FoundationError("FINAL_REVIEW_REQUEST_BINDING_INVALID")
+    prior_verdicts = lifecycle["prior_verdicts"]
+    seen_prior_digests: set[str] = set()
+    for prior in prior_verdicts:
+        if (
+            set(prior)
+            != {
+                "final_review_request_sha256",
+                "review_scope",
+                "dsse_digest",
+            }
+            or not SHA256_RE.fullmatch(
+                str(prior["final_review_request_sha256"])
+            )
+            or prior["review_scope"] not in FINAL_REVIEW_SCOPES
+            or not SHA256_RE.fullmatch(str(prior["dsse_digest"]))
+            or prior["dsse_digest"] in seen_prior_digests
+        ):
+            raise FoundationError(
+                "FINAL_REVIEW_PRIOR_VERDICT_REGISTRY_INVALID"
+            )
+        seen_prior_digests.add(prior["dsse_digest"])
+
+    verdict_envelopes = bundle.get("verdict_envelopes")
+    if not isinstance(verdict_envelopes, list) or len(verdict_envelopes) != 3:
+        raise FoundationError("FINAL_REVIEW_VERDICT_SCOPE_CARDINALITY_INVALID")
+    request_digest = _sha256(_jcs(request))
+    verdict_payloads: list[dict[str, Any]] = []
+    for expected_scope, envelope in zip(
+        FINAL_REVIEW_SCOPES, verdict_envelopes, strict=True
+    ):
+        if (
+            not isinstance(envelope, dict)
+            or set(envelope) != {"payloadType", "payload", "signatures"}
+            or envelope["payloadType"] != FINAL_REVIEW_VERDICT_PAYLOAD_TYPE
+        ):
+            raise FoundationError("FINAL_REVIEW_VERDICT_ENVELOPE_INVALID")
+        signatures = envelope["signatures"]
+        if not isinstance(signatures, list) or len(signatures) != 1:
+            raise FoundationError(
+                "FINAL_REVIEW_VERDICT_SIGNATURE_CARDINALITY_INVALID"
+            )
+        signature = signatures[0]
+        if not isinstance(signature, dict) or set(signature) != {
+            "keyid",
+            "sig",
+        }:
+            raise FoundationError("FINAL_REVIEW_VERDICT_ENVELOPE_INVALID")
+        verdict = _generated_final_review_verdict_payload(
+            envelope, "FINAL_REVIEW_VERDICT_PAYLOAD"
+        )
+        _validate_schema_instance(
+            verdict,
+            schemas[f"{root}/final-review-verdict-v1.schema.json"],
+            "final-review-verdict",
+        )
+        if verdict["review_scope"] != expected_scope:
+            raise FoundationError(
+                "FINAL_REVIEW_VERDICT_SCOPE_CARDINALITY_INVALID"
+            )
+        row = trust_by_scope[expected_scope]
+        signer_key_id = signature["keyid"]
+        if not SHA256_RE.fullmatch(str(signer_key_id)):
+            raise FoundationError("FINAL_REVIEW_VERDICT_SIGNER_INVALID")
+        if signer_key_id in forbidden_signer_key_ids:
+            raise FoundationError("FINAL_REVIEW_FORBIDDEN_SIGNER")
+        if signer_key_id != row["key_id"]:
+            raise FoundationError("FINAL_REVIEW_VERDICT_SIGNER_INVALID")
+        spki = _base64url_raw(
+            row["public_key_spki_der_b64"], "FINAL_REVIEWER_SPKI"
+        )
+        try:
+            signature_raw = _dsse_base64_raw(
+                signature["sig"], "FINAL_REVIEW_VERDICT_SIGNATURE"
+            )
+            _ed25519_verify(
+                spki[len(_ED25519_SPKI_PREFIX) :],
+                signature_raw,
+                _dsse_pae(
+                    envelope["payloadType"],
+                    _dsse_base64_raw(
+                        envelope["payload"], "FINAL_REVIEW_VERDICT_PAYLOAD"
+                    ),
+                ),
+            )
+        except FoundationError as exc:
+            raise FoundationError(
+                "FINAL_REVIEW_VERDICT_SIGNATURE_INVALID"
+            ) from exc
+        created_at = _generated_time(verdict["created_at"])
+        if (
+            verdict["run_id"] != request["run_id"]
+            or verdict["reviewer_id"] != row["reviewer_id"]
+            or verdict["final_review_request_sha256"] != request_digest
+            or verdict["final_candidate_commit"]
+            != expected_final_candidate
+            or created_at < _generated_time(request["requested_at"])
+            or created_at < _generated_time(row["valid_from"])
+            or created_at >= _generated_time(row["valid_until"])
+            or (
+                _generated_time(verdict["retention_until"]) - created_at
+            ).total_seconds()
+            != 180 * 86400
+        ):
+            raise FoundationError("FINAL_REVIEW_VERDICT_BINDING_INVALID")
+        matching_priors = [
+            prior
+            for prior in prior_verdicts
+            if prior["final_review_request_sha256"]
+            == verdict["final_review_request_sha256"]
+            and prior["review_scope"] == verdict["review_scope"]
+        ]
+        if len(matching_priors) > 1:
+            raise FoundationError("FINAL_REVIEW_VERDICT_SUPERSEDES_INVALID")
+        supersedes_digest = verdict["supersedes_digest"]
+        if (
+            supersedes_digest == "0" * 64
+            and matching_priors
+        ) or (
+            supersedes_digest != "0" * 64
+            and (
+                len(matching_priors) != 1
+                or matching_priors[0]["dsse_digest"]
+                != supersedes_digest
+            )
+        ):
+            raise FoundationError("FINAL_REVIEW_VERDICT_SUPERSEDES_INVALID")
+        verdict_payloads.append(verdict)
+    if artifacts[
+        f"{root}/final-review-verdict-v1.schema.json"
+    ] != verdict_payloads[0]:
+        raise FoundationError("FINAL_REVIEW_VERDICT_FIXTURE_MISMATCH")
+
+
+def _generated_time_add_dt(value: str, seconds: int) -> datetime:
+    from datetime import timedelta
+
+    return _generated_time(value) + timedelta(seconds=seconds)
+
+
+def _generated_canonical_delta_outputs() -> dict[str, bytes]:
+    schemas = _generated_canonical_delta_schemas()
+    outputs = {path: _pretty(schema) for path, schema in schemas.items()}
+    rows = [
+        {
+            "path": path,
+            "sha256": _sha256(outputs[path]),
+            "readiness": "G1_SCHEMA_AND_NONDEPLOYABLE_FIXTURE_ONLY",
+        }
+        for path in sorted(schemas, key=lambda value: value.encode("utf-8"))
+    ]
+    registry_path = (
+        "packages/testkit/onboarding/manifests/"
+        "canonical-delta-contract-registry-v1.json"
+    )
+    registry_schema_path = registry_path.removesuffix(".json") + ".schema.json"
+    registry_schema = _generated_contract_registry_schema(len(rows))
+    registry = {
+        "schema_version": 1,
+        "profile_id": PROFILE_ID,
+        "profile_sha256": PROFILE_SHA256,
+        "canonical_input_set_sha256": CANONICAL_SNAPSHOT_SHA256,
+        "source_base_commit": SOURCE_BASE_COMMIT,
+        "schemas": rows,
+        "provider_runtime_evidence": "NOT_EXECUTED_G1",
+        "production_admission": "REJECT",
+    }
+    _validate_schema_definition(registry_schema, registry_schema_path)
+    _validate_schema_instance(registry, registry_schema, registry_path)
+    outputs[registry_schema_path] = _pretty(registry_schema)
+    outputs[registry_path] = _jcs(registry)
+
+    cases: list[dict[str, Any]] = []
+    for path, schema in sorted(schemas.items()):
+        fixture = _generated_schema_only_fixture(schema)
+        _validate_schema_instance(fixture, schema, path)
+        for mutation, mutate, diagnostic in [
+            (
+                "MISSING_REQUIRED_FIELD",
+                lambda value: value.pop(next(iter(value))),
+                "SCHEMA_MISSING_REQUIRED",
+            ),
+            (
+                "EXTRA_FIELD",
+                lambda value: value.__setitem__("unexpected", True),
+                "SCHEMA_ADDITIONAL_PROPERTY",
+            ),
+        ]:
+            changed = deepcopy(fixture)
+            mutate(changed)
+            try:
+                _validate_schema_instance(changed, schema, path)
+            except FoundationError:
+                observed = "REJECT"
+            else:
+                raise FoundationError(
+                    f"canonical delta negative unexpectedly accepted: {path} {mutation}"
+                )
+            cases.append(
+                {
+                    "case_id": (
+                        path.rsplit("/", 1)[-1]
+                        .removesuffix(".schema.json")
+                        .replace("-", "_")
+                        .upper()
+                        + "_"
+                        + mutation
+                    ),
+                    "schema_path": path,
+                    "mutation": mutation,
+                    "fixture_sha256": _sha256(_jcs(changed)),
+                    "expected": "REJECT",
+                    "observed": observed,
+                    "diagnostic": diagnostic,
+                }
+            )
+
+    positive_bundle, positive_context = _generated_positive_fixture_bundle(
+        schemas
+    )
+    _validate_generated_canonical_delta_bundle(
+        positive_bundle, schemas, positive_context
+    )
+    superseding_bundle = deepcopy(positive_bundle)
+    superseding_verdict_path = (
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/"
+        "final-review-verdict-v1.schema.json"
+    )
+    superseding_digest = "f" * 64
+    _generated_set_final_review_verdict(
+        superseding_bundle,
+        "PRIVACY",
+        {"supersedes_digest": superseding_digest},
+    )
+    superseding_verdict = superseding_bundle["artifacts"][
+        superseding_verdict_path
+    ]
+    superseding_bundle["lifecycle"]["prior_verdicts"] = [
+        {
+            "final_review_request_sha256": superseding_verdict[
+                "final_review_request_sha256"
+            ],
+            "review_scope": superseding_verdict["review_scope"],
+            "dsse_digest": superseding_digest,
+        }
+    ]
+    _validate_generated_canonical_delta_bundle(
+        superseding_bundle, schemas, positive_context
+    )
+    positive_path = (
+        "packages/testkit/onboarding/reference-traces/"
+        "canonical-delta-positive-fixtures-v1.json"
+    )
+    positive_schema_path = (
+        positive_path.removesuffix(".json") + ".schema.json"
+    )
+    positive_document = {
+        "schema_version": 1,
+        "profile_id": PROFILE_ID,
+        "profile_sha256": PROFILE_SHA256,
+        "canonical_input_set_sha256": CANONICAL_SNAPSHOT_SHA256,
+        "fixture_scope": "NONDEPLOYABLE_G1_SEMANTIC_SELF_TEST_ONLY",
+        "caller_validation_context": positive_context,
+        "bundle": positive_bundle,
+    }
+    positive_schema = _generated_closed_schema(
+        "canonical-delta-positive-fixtures-v1",
+        {
+            "schema_version": {"const": 1, "type": "integer"},
+            "profile_id": _generated_string(const=PROFILE_ID),
+            "profile_sha256": _generated_string(const=PROFILE_SHA256),
+            "canonical_input_set_sha256": _generated_string(
+                const=CANONICAL_SNAPSHOT_SHA256
+            ),
+            "fixture_scope": _generated_string(
+                const="NONDEPLOYABLE_G1_SEMANTIC_SELF_TEST_ONLY"
+            ),
+            "caller_validation_context": {"const": positive_context},
+            "bundle": {"const": positive_bundle},
+        },
+        [
+            "EVERY_FIXTURE_IS_SCHEMA_VALID_STRICT_JCS_AND_SEMANTICALLY_VALIDATED",
+            "THREE_DISTINCT_ED25519_KEYHOLDER_PROOFS_ARE_DIRECTLY_VERIFIED",
+            "THREE_SCOPE_ORDERED_FINAL_VERDICTS_HAVE_EXACTLY_ONE_MATCHING_ED25519_DSSE_SIGNATURE",
+            "CALLER_TRUST_PIN_CANDIDATE_COMMIT_AND_FORBIDDEN_SIGNER_SET_ARE_SEPARATE_FROM_MUTABLE_BUNDLE_BYTES",
+            "FIXTURES_ARE_NONDEPLOYABLE_AND_ARE_NOT_PROVIDER_RUNTIME_EVIDENCE",
+        ],
+    )
+    _validate_schema_definition(positive_schema, positive_schema_path)
+    _validate_schema_instance(
+        positive_document, positive_schema, positive_path
+    )
+    outputs[positive_schema_path] = _pretty(positive_schema)
+    outputs[positive_path] = _jcs(positive_document)
+
+    key_readiness = _generated_key_readiness()
+    key_readiness_path = (
+        "packages/testkit/onboarding/manifests/"
+        "key-contract-g1-readiness-v1.json"
+    )
+    key_readiness_schema_path = (
+        key_readiness_path.removesuffix(".json") + ".schema.json"
+    )
+    key_readiness_schema = _generated_key_readiness_schema(key_readiness)
+    active_pin_schema_path = (
+        "packages/contracts/generated/implementation-locks/"
+        "synthetic-key-provider-v1.schema.json"
+    )
+    active_pin_schema = schemas[active_pin_schema_path]
+    _validate_schema_definition(
+        key_readiness_schema, key_readiness_schema_path
+    )
+    _validate_schema_definition(active_pin_schema, active_pin_schema_path)
+    _validate_schema_instance(
+        key_readiness, key_readiness_schema, key_readiness_path
+    )
+    _validate_generated_key_readiness(key_readiness)
+    outputs[key_readiness_schema_path] = _pretty(key_readiness_schema)
+    outputs[key_readiness_path] = _jcs(key_readiness)
+    outputs[active_pin_schema_path] = _pretty(active_pin_schema)
+
+    root = GENERATED_EVIDENCE_SCHEMA_ROOT
+    closure_path = f"{root}/release-teardown-controller-closure-v1.schema.json"
+    inventory_path = f"{root}/release-teardown-inventory-v1.schema.json"
+    handoff_path = (
+        f"{root}/release-final-evidence-handoff-readiness-v1.schema.json"
+    )
+    trigger_path = (
+        f"{root}/release-teardown-trigger-installation-v1.schema.json"
+    )
+    static_path = f"{root}/release-static-route-probe-set-v1.schema.json"
+    gone_path = f"{root}/release-dynamic-gone-probe-set-v1.schema.json"
+    purge_path = (
+        f"{root}/release-application-identity-purge-receipt-set-v1.schema.json"
+    )
+    archive_path = (
+        f"{root}/release-history-archive-reverification-v1.schema.json"
+    )
+    observation_path = (
+        f"{root}/release-real-teardown-observation-v1.schema.json"
+    )
+    trust_path = f"{root}/final-reviewer-trust-set-v1.schema.json"
+    proof_path = (
+        f"{root}/final-review-keyholder-challenge-proof-v1.schema.json"
+    )
+    request_path = f"{root}/final-review-request-v1.schema.json"
+    verdict_path = f"{root}/final-review-verdict-v1.schema.json"
+
+    def add_bundle_case(
+        case_id: str,
+        schema_path: str,
+        diagnostic: str,
+        mutate: Any,
+    ) -> None:
+        changed = deepcopy(positive_bundle)
+        mutate(changed)
+        try:
+            _validate_generated_canonical_delta_bundle(
+                changed, schemas, positive_context
+            )
+        except FoundationError as exc:
+            if str(exc) != diagnostic:
+                raise FoundationError(
+                    f"{case_id} rejected as {exc}, expected {diagnostic}"
+                ) from exc
+        else:
+            raise FoundationError(
+                f"canonical delta semantic negative unexpectedly accepted: {case_id}"
+            )
+        cases.append(
+            {
+                "case_id": case_id,
+                "schema_path": schema_path,
+                "mutation": case_id,
+                "fixture_sha256": _sha256(_jcs(changed)),
+                "expected": "REJECT",
+                "observed": "REJECT",
+                "diagnostic": diagnostic,
+            }
+        )
+
+    def add_context_bundle_case(
+        case_id: str,
+        schema_path: str,
+        diagnostic: str,
+        mutate: Any,
+    ) -> None:
+        changed = deepcopy(positive_bundle)
+        changed_context = deepcopy(positive_context)
+        mutate(changed, changed_context)
+        try:
+            _validate_generated_canonical_delta_bundle(
+                changed, schemas, changed_context
+            )
+        except FoundationError as exc:
+            if str(exc) != diagnostic:
+                raise FoundationError(
+                    f"{case_id} rejected as {exc}, expected {diagnostic}"
+                ) from exc
+        else:
+            raise FoundationError(
+                f"canonical delta semantic negative unexpectedly accepted: {case_id}"
+            )
+        cases.append(
+            {
+                "case_id": case_id,
+                "schema_path": schema_path,
+                "mutation": case_id,
+                "fixture_sha256": _sha256(
+                    _jcs(
+                        {
+                            "bundle": changed,
+                            "caller_validation_context": changed_context,
+                        }
+                    )
+                ),
+                "expected": "REJECT",
+                "observed": "REJECT",
+                "diagnostic": diagnostic,
+            }
+        )
+
+    def set_supersedes_prior(
+        value: dict[str, Any], request_digest: str, scope: str
+    ) -> None:
+        digest = "f" * 64
+        _generated_set_final_review_verdict(
+            value, "PRIVACY", {"supersedes_digest": digest}
+        )
+        value["lifecycle"]["prior_verdicts"] = [
+            {
+                "final_review_request_sha256": request_digest,
+                "review_scope": scope,
+                "dsse_digest": digest,
+            }
+        ]
+
+    def substitute_forbidden_reviewer(
+        value: dict[str, Any],
+        context: dict[str, Any],
+        logical_key_id: str,
+    ) -> None:
+        seed = _final_review_forbidden_fixture_seed(logical_key_id)
+        _, public_key = _ed25519_keypair(seed)
+        spki = _ED25519_SPKI_PREFIX + public_key
+        row = value["artifacts"][trust_path]["reviewers"][0]
+        row.update(
+            {
+                "key_id": _sha256(spki),
+                "public_key_spki_der_b64": _generated_b64url(spki),
+            }
+        )
+        _generated_rebind_final_review_fixture(
+            value, context, {"PRIVACY": seed}
+        )
+
+    def corrupt_final_review_signature(value: dict[str, Any]) -> None:
+        signature = value["verdict_envelopes"][0]["signatures"][0]
+        raw = _dsse_base64_raw(
+            signature["sig"], "FINAL_REVIEW_VERDICT_SIGNATURE"
+        )
+        signature["sig"] = _dsse_base64(
+            raw[:-1] + bytes([raw[-1] ^ 1])
+        )
+
+    def cross_scope_final_review_signer(value: dict[str, Any]) -> None:
+        payload = _generated_final_review_verdict_payload(
+            value["verdict_envelopes"][0],
+            "FINAL_REVIEW_VERDICT_CROSS_SCOPE_FIXTURE",
+        )
+        security_row = value["artifacts"][trust_path]["reviewers"][1]
+        value["verdict_envelopes"][0] = (
+            _generated_final_review_verdict_envelope(
+                payload,
+                _final_review_reviewer_seed("SECURITY"),
+                security_row["key_id"],
+            )
+        )
+
+    def forbidden_final_review_signer(value: dict[str, Any]) -> None:
+        logical_key_id = "evidence-dsse-signer"
+        seed = _final_review_forbidden_fixture_seed(logical_key_id)
+        forbidden_row = next(
+            row
+            for row in positive_context["forbidden_signers"]
+            if row["logical_key_id"] == logical_key_id
+        )
+        payload = _generated_final_review_verdict_payload(
+            value["verdict_envelopes"][0],
+            "FINAL_REVIEW_VERDICT_FORBIDDEN_SIGNER_FIXTURE",
+        )
+        value["verdict_envelopes"][0] = (
+            _generated_final_review_verdict_envelope(
+                payload, seed, forbidden_row["key_id"]
+            )
+        )
+
+    def forge_identity_reviewer(
+        value: dict[str, Any], context: dict[str, Any]
+    ) -> None:
+        identity_public_key = b"\x01" + b"\x00" * 31
+        identity_spki = _ED25519_SPKI_PREFIX + identity_public_key
+        row = value["artifacts"][trust_path]["reviewers"][0]
+        row.update(
+            {
+                "key_id": _sha256(identity_spki),
+                "public_key_spki_der_b64": _generated_b64url(identity_spki),
+            }
+        )
+        _generated_rebind_final_review_fixture(value, context)
+        forged_signature = _ed25519_encode(_ED25519_B) + (
+            1
+        ).to_bytes(32, "little")
+        value["keyholder_proofs"][0]["signature_b64"] = (
+            _generated_b64url(forged_signature)
+        )
+        value["verdict_envelopes"][0]["signatures"][0].update(
+            {
+                "keyid": row["key_id"],
+                "sig": _dsse_base64(forged_signature),
+            }
+        )
+
+    def cross_run_keyholder_proof(value: dict[str, Any]) -> None:
+        proof = value["keyholder_proofs"][0]
+        proof["run_id"] = "AQEBAQEBAQEBAQEBAQEBAQ"
+        projection = {
+            field: proof[field] for field in _KEYHOLDER_SIGNED_FIELDS
+        }
+        proof["signature_b64"] = _generated_b64url(
+            _ed25519_sign(
+                _final_review_reviewer_seed("PRIVACY"),
+                _jcs(projection),
+            )
+        )
+
+    def cross_run_final_review_trust(
+        value: dict[str, Any], context: dict[str, Any]
+    ) -> None:
+        changed_run_id = "AQEBAQEBAQEBAQEBAQEBAQ"
+        value["artifacts"][trust_path]["run_id"] = changed_run_id
+        for proof in value["keyholder_proofs"]:
+            proof["run_id"] = changed_run_id
+        value["artifacts"][request_path]["run_id"] = changed_run_id
+        _generated_rebind_final_review_fixture(value, context)
+        for scope in FINAL_REVIEW_SCOPES:
+            _generated_set_final_review_verdict(
+                value, scope, {"run_id": changed_run_id}
+            )
+
+    def rebind_final_review_request_verdicts(
+        value: dict[str, Any],
+    ) -> None:
+        request_digest = _sha256(_jcs(value["artifacts"][request_path]))
+        for scope in FINAL_REVIEW_SCOPES:
+            _generated_set_final_review_verdict(
+                value,
+                scope,
+                {"final_review_request_sha256": request_digest},
+            )
+
+    def change_final_review_request_lineage(
+        value: dict[str, Any], field: str, changed_value: str
+    ) -> None:
+        value["artifacts"][request_path][field] = changed_value
+        rebind_final_review_request_verdicts(value)
+
+    def cross_run_teardown_observation(value: dict[str, Any]) -> None:
+        observation = value["artifacts"][observation_path]
+        observation["run_id"] = "AQEBAQEBAQEBAQEBAQEBAQ"
+        value["artifacts"][request_path][
+            "real_teardown_observation_digest"
+        ] = _sha256(_jcs(observation))
+        rebind_final_review_request_verdicts(value)
+
+    def omit_and_substitute_forbidden_reviewer(
+        value: dict[str, Any], context: dict[str, Any]
+    ) -> None:
+        context["forbidden_signers"] = [
+            row
+            for row in context["forbidden_signers"]
+            if row["logical_key_id"] != "evidence-dsse-signer"
+        ]
+        substitute_forbidden_reviewer(
+            value, context, "evidence-dsse-signer"
+        )
+
+    semantic_cases = [
+        (
+            "MOBILE_ASSESSMENT_ARTIFACT_MAPPING_CHANGED",
+            f"{root}/mobile-static-assessment-request-v1.schema.json",
+            "MOBILE_ASSESSMENT_ARTIFACT_MAPPING_INVALID",
+            lambda value: value["artifacts"][
+                f"{root}/mobile-static-assessment-request-v1.schema.json"
+            ].__setitem__(
+                "artifact_filename", "android-wallet-apk.apk"
+            ),
+        ),
+        (
+            "MOBILE_ASSESSMENT_FINDING_ID_CHANGED",
+            f"{root}/mobile-static-assessment-result-v1.schema.json",
+            "MOBILE_ASSESSMENT_FINDING_ID_INVALID",
+            lambda value: value["artifacts"][
+                f"{root}/mobile-static-assessment-result-v1.schema.json"
+            ]["findings"][0].__setitem__("finding_id", "f" * 64),
+        ),
+        (
+            "MOBILE_ASSESSMENT_COUNTS_CHANGED",
+            f"{root}/mobile-static-assessment-result-v1.schema.json",
+            "MOBILE_ASSESSMENT_COUNTS_OR_ALLOWLIST_INVALID",
+            lambda value: value["artifacts"][
+                f"{root}/mobile-static-assessment-result-v1.schema.json"
+            ]["counts"].__setitem__("INFO", 0),
+        ),
+        (
+            "ANDROID_SOURCE_INPUT_MAPPING_CHANGED",
+            (
+                "packages/contracts/generated/implementation-locks/"
+                "android-qualification-v1.schema.json"
+            ),
+            "ANDROID_SOURCE_INPUT_MAPPING_INVALID",
+            lambda value: value["artifacts"][
+                (
+                    "packages/contracts/generated/implementation-locks/"
+                    "android-qualification-v1.schema.json"
+                )
+            ]["source_inputs"][0].__setitem__(
+                "root_path", "apps/android-wallet"
+            ),
+        ),
+        (
+            "APPLE_VERIFIER_TOOL_ORDER_CHANGED",
+            (
+                "packages/contracts/generated/implementation-locks/"
+                "apple-development-signing-v1.schema.json"
+            ),
+            "APPLE_VERIFIER_TOOL_SET_INVALID",
+            lambda value: value["artifacts"][
+                (
+                    "packages/contracts/generated/implementation-locks/"
+                    "apple-development-signing-v1.schema.json"
+                )
+            ].__setitem__(
+                "verifier_tools",
+                list(
+                    reversed(
+                        value["artifacts"][
+                            (
+                                "packages/contracts/generated/"
+                                "implementation-locks/"
+                                "apple-development-signing-v1.schema.json"
+                            )
+                        ]["verifier_tools"]
+                    )
+                ),
+            ),
+        ),
+        (
+            "CLOSURE_OPERATION_SET_CHANGED",
+            closure_path,
+            "CLOSURE_ADAPTER_OPERATION_SET_INVALID",
+            lambda value: value["artifacts"][closure_path][
+                "controller_adapters"
+            ][0].__setitem__("operations", list(reversed(TEARDOWN_OPERATIONS))),
+        ),
+        (
+            "CLOSURE_SURFACE_ORDER_CHANGED",
+            closure_path,
+            "CLOSURE_ADAPTER_SURFACE_ORDER_INVALID",
+            lambda value: value["artifacts"][closure_path][
+                "controller_adapters"
+            ][0].__setitem__(
+                "supported_surface_kinds",
+                list(
+                    reversed(
+                        value["artifacts"][closure_path][
+                            "controller_adapters"
+                        ][0]["supported_surface_kinds"]
+                    )
+                ),
+            ),
+        ),
+        (
+            "CLOSURE_ENTRYPOINT_DIGEST_CHANGED",
+            closure_path,
+            "CLOSURE_ADAPTER_ENTRYPOINT_LINK_INVALID",
+            lambda value: value["artifacts"][closure_path][
+                "controller_adapters"
+            ][0].__setitem__("entrypoint_sha256", "f" * 64),
+        ),
+        (
+            "INVENTORY_STATIC_ORDER_CHANGED",
+            inventory_path,
+            "INVENTORY_STATIC_ORDER_CARDINALITY_INVALID",
+            lambda value: value["artifacts"][inventory_path].__setitem__(
+                "static_routes",
+                list(
+                    reversed(
+                        value["artifacts"][inventory_path]["static_routes"]
+                    )
+                ),
+            ),
+        ),
+        (
+            "INVENTORY_DYNAMIC_CASE_BIJECTION_CHANGED",
+            inventory_path,
+            "INVENTORY_DYNAMIC_CASE_BIJECTION_INVALID",
+            lambda value: value["artifacts"][inventory_path][
+                "dynamic_route_cases"
+            ][0].__setitem__("case_kind", "NONALLOWLISTED_PATH"),
+        ),
+        (
+            "INVENTORY_PURGE_ADAPTER_LINK_CHANGED",
+            inventory_path,
+            "INVENTORY_PURGE_ADAPTER_LINK_INVALID",
+            lambda value: value["artifacts"][inventory_path][
+                "purge_surfaces"
+            ][0].__setitem__("controller_adapter_id", "MISSING_ADAPTER"),
+        ),
+        (
+            "HANDOFF_STORE_UNREACHABLE",
+            handoff_path,
+            "HANDOFF_STORE_LIFECYCLE_INVALID",
+            lambda value: value["lifecycle"].__setitem__(
+                "store_reachable", False
+            ),
+        ),
+        (
+            "HANDOFF_RETENTION_TOO_SHORT",
+            handoff_path,
+            "HANDOFF_STORE_LIFECYCLE_INVALID",
+            lambda value: value["lifecycle"].__setitem__(
+                "store_immutable_days", 179
+            ),
+        ),
+        (
+            "HANDOFF_CONTROLLER_CAPABILITY_OVERBROAD",
+            handoff_path,
+            "HANDOFF_CONTROLLER_CAPABILITY_INVALID",
+            lambda value: value["lifecycle"].__setitem__(
+                "controller_capability_operations",
+                [*TEARDOWN_OPERATIONS, "LIST"],
+            ),
+        ),
+        (
+            "HANDOFF_OBSERVER_CAPABILITY_OVERBROAD",
+            handoff_path,
+            "HANDOFF_OBSERVER_CAPABILITY_INVALID",
+            lambda value: value["lifecycle"][
+                "observer_capability_media_types"
+            ].append("application/octet-stream"),
+        ),
+        (
+            "HANDOFF_CAPABILITY_SECRET_PERSISTED",
+            handoff_path,
+            "HANDOFF_CAPABILITY_SECRET_PERSISTENCE",
+            lambda value: value["lifecycle"].__setitem__(
+                "capability_secrets_persisted", True
+            ),
+        ),
+        (
+            "TRIGGER_INSTALLATION_AFTER_ACTIVATION",
+            trigger_path,
+            "TRIGGER_HORIZON_OR_INSTALLATION_ORDER_INVALID",
+            lambda value: value["artifacts"][trigger_path].__setitem__(
+                "installed_at", value["lifecycle"]["activation_at"]
+            ),
+        ),
+        (
+            "INVENTORY_SEAL_SECOND_TRANSITION",
+            trigger_path,
+            "INVENTORY_ONE_WAY_SEAL_INVALID",
+            lambda value: value["lifecycle"].__setitem__(
+                "inventory_seal_transition_count", 2
+            ),
+        ),
+        (
+            "STATIC_PROBE_ROW_MISSING",
+            static_path,
+            "STATIC_PROBE_BIJECTION_OR_CONTENT_INVALID",
+            lambda value: value["artifacts"][static_path]["rows"].pop(),
+        ),
+        (
+            "STATIC_PROBE_BODY_CHANGED",
+            static_path,
+            "STATIC_PROBE_BIJECTION_OR_CONTENT_INVALID",
+            lambda value: value["artifacts"][static_path]["rows"][0].update(
+                {
+                    "expected_body_sha256": "f" * 64,
+                    "actual_body_sha256": "f" * 64,
+                }
+            ),
+        ),
+        (
+            "GONE_PROBE_ORDER_CHANGED",
+            gone_path,
+            "GONE_PROBE_BIJECTION_OR_CONTENT_INVALID",
+            lambda value: value["artifacts"][gone_path].__setitem__(
+                "rows",
+                list(reversed(value["artifacts"][gone_path]["rows"])),
+            ),
+        ),
+        (
+            "GONE_PROBE_BODY_CHANGED",
+            gone_path,
+            "GONE_PROBE_BIJECTION_OR_CONTENT_INVALID",
+            lambda value: value["artifacts"][gone_path]["rows"][0].update(
+                {
+                    "expected_body_sha256": "f" * 64,
+                    "actual_body_sha256": "f" * 64,
+                }
+            ),
+        ),
+        (
+            "PURGE_RECEIPT_ROW_MISSING",
+            purge_path,
+            "PURGE_RECEIPT_BIJECTION_INVALID",
+            lambda value: value["artifacts"][purge_path]["rows"].pop(),
+        ),
+        (
+            "PURGE_RECEIPT_ADAPTER_LINK_CHANGED",
+            purge_path,
+            "PURGE_RECEIPT_ADAPTER_LINK_INVALID",
+            lambda value: value["artifacts"][purge_path]["rows"][0][
+                "absence_receipt"
+            ].__setitem__("controller_adapter_id", "MISSING_ADAPTER"),
+        ),
+        (
+            "PURGE_RECEIPT_DEADLINE_CHANGED",
+            purge_path,
+            "PURGE_RECEIPT_DEADLINE_INVALID",
+            lambda value: value["artifacts"][purge_path]["rows"][0].__setitem__(
+                "target_delete_by", "2026-08-02T01:10:01Z"
+            ),
+        ),
+        (
+            "PURGE_ACCESS_DESTROYED_TOO_EARLY",
+            purge_path,
+            "PURGE_INTERNAL_ACCESS_LIFECYCLE_INVALID",
+            lambda value: value["artifacts"][purge_path].__setitem__(
+                "one_shot_internal_access_destroyed_at",
+                "2026-08-02T01:00:01Z",
+            ),
+        ),
+        (
+            "ARCHIVE_FULL_READ_CHANGED",
+            archive_path,
+            "ARCHIVE_FULL_READ_MISMATCH",
+            lambda value: value["artifacts"][archive_path].__setitem__(
+                "post_teardown_full_read_sha256", "f" * 64
+            ),
+        ),
+        (
+            "TEARDOWN_OBSERVATION_TERMINAL_DIGEST_CHANGED",
+            observation_path,
+            "TEARDOWN_OBSERVATION_TERMINAL_DIGEST_MISMATCH",
+            lambda value: value["artifacts"][observation_path].__setitem__(
+                "static_route_probe_set_sha256", "f" * 64
+            ),
+        ),
+        (
+            "FINAL_REVIEW_TRUST_SCOPE_ORDER_CHANGED",
+            trust_path,
+            "FINAL_REVIEW_TRUST_SCOPE_ORDER_INVALID",
+            lambda value: value["artifacts"][trust_path].__setitem__(
+                "reviewers",
+                list(reversed(value["artifacts"][trust_path]["reviewers"])),
+            ),
+        ),
+        (
+            "FINAL_REVIEW_TRUST_KEY_BINDING_CHANGED",
+            trust_path,
+            "FINAL_REVIEW_TRUST_KEY_BINDING_INVALID",
+            lambda value: value["artifacts"][trust_path]["reviewers"][
+                0
+            ].__setitem__("key_id", "f" * 64),
+        ),
+        (
+            "KEYHOLDER_RESERVED_HORIZON_CHANGED",
+            proof_path,
+            "KEYHOLDER_PROOF_RESERVED_HORIZON_MISMATCH",
+            lambda value: value["keyholder_proofs"][0].__setitem__(
+                "reserved_run_start", "2026-08-01T01:00:01Z"
+            ),
+        ),
+        (
+            "KEYHOLDER_PROOF_EXPIRY_CHANGED",
+            proof_path,
+            "KEYHOLDER_PROOF_TIME_WINDOW_INVALID",
+            lambda value: value["keyholder_proofs"][0].__setitem__(
+                "expires_at", "2026-08-01T00:05:01Z"
+            ),
+        ),
+        (
+            "KEYHOLDER_CROSS_SCOPE_REVIEWER",
+            proof_path,
+            "KEYHOLDER_PROOF_CROSS_SCOPE_OR_KEY_MISMATCH",
+            lambda value: value["keyholder_proofs"][0].__setitem__(
+                "reviewer_id", "urn:bgow:reviewer:security"
+            ),
+        ),
+        (
+            "KEYHOLDER_NONCE_REPLAY",
+            proof_path,
+            "KEYHOLDER_PROOF_NONCE_REPLAY",
+            lambda value: value["keyholder_proofs"].__setitem__(
+                1, deepcopy(value["keyholder_proofs"][0])
+            ),
+        ),
+        (
+            "KEYHOLDER_ACTIVATION_AT_EXPIRY",
+            proof_path,
+            "KEYHOLDER_ACTIVATION_AT_OR_AFTER_EXPIRY",
+            lambda value: value["lifecycle"].update(
+                {
+                    "activation_at": value["keyholder_proofs"][0][
+                        "expires_at"
+                    ],
+                    "context_lock_written_at": value["keyholder_proofs"][0][
+                        "expires_at"
+                    ],
+                }
+            ),
+        ),
+        (
+            "FINAL_REVIEW_REQUEST_SCOPE_ORDER_CHANGED",
+            request_path,
+            "FINAL_REVIEW_REQUEST_BINDING_INVALID",
+            lambda value: value["artifacts"][request_path].__setitem__(
+                "review_scopes",
+                list(
+                    reversed(
+                        value["artifacts"][request_path]["review_scopes"]
+                    )
+                ),
+            ),
+        ),
+        (
+            "FINAL_REVIEW_REQUEST_SOURCE_COMMIT_CHANGED",
+            request_path,
+            "FINAL_REVIEW_REQUEST_BINDING_INVALID",
+            lambda value: change_final_review_request_lineage(
+                value, "source_commit", "2" * 40
+            ),
+        ),
+        (
+            "FINAL_REVIEW_REQUEST_MANIFEST_DIGEST_CHANGED",
+            request_path,
+            "FINAL_REVIEW_REQUEST_BINDING_INVALID",
+            lambda value: change_final_review_request_lineage(
+                value, "release_manifest_digest", "2" * 64
+            ),
+        ),
+        (
+            "FINAL_REVIEW_REQUEST_INDEX_PAYLOAD_DIGEST_CHANGED",
+            request_path,
+            "FINAL_REVIEW_REQUEST_BINDING_INVALID",
+            lambda value: change_final_review_request_lineage(
+                value, "evidence_index_payload_digest", "2" * 64
+            ),
+        ),
+        (
+            "FINAL_REVIEW_REQUEST_INDEX_DSSE_DIGEST_CHANGED",
+            request_path,
+            "FINAL_REVIEW_REQUEST_BINDING_INVALID",
+            lambda value: change_final_review_request_lineage(
+                value, "evidence_index_dsse_digest", "2" * 64
+            ),
+        ),
+        (
+            "FINAL_REVIEW_REQUEST_RELEASE_BINDING_DIGEST_CHANGED",
+            request_path,
+            "FINAL_REVIEW_REQUEST_BINDING_INVALID",
+            lambda value: change_final_review_request_lineage(
+                value, "release_binding_dsse_digest", "2" * 64
+            ),
+        ),
+        (
+            "FINAL_REVIEW_REQUEST_CROSS_RUN_OBSERVATION",
+            observation_path,
+            "FINAL_REVIEW_REQUEST_BINDING_INVALID",
+            cross_run_teardown_observation,
+        ),
+        (
+            "FINAL_REVIEW_VERDICT_RETENTION_CHANGED",
+            verdict_path,
+            "FINAL_REVIEW_VERDICT_BINDING_INVALID",
+            lambda value: _generated_set_final_review_verdict(
+                value,
+                "PRIVACY",
+                {"retention_until": "2027-02-01T00:00:00Z"},
+            ),
+        ),
+        (
+            "FINAL_REVIEW_VERDICT_UNKNOWN_SUPERSEDES",
+            verdict_path,
+            "FINAL_REVIEW_VERDICT_SUPERSEDES_INVALID",
+            lambda value: _generated_set_final_review_verdict(
+                value, "PRIVACY", {"supersedes_digest": "f" * 64}
+            ),
+        ),
+        (
+            "FINAL_REVIEW_VERDICT_CROSS_REQUEST_SUPERSEDES",
+            verdict_path,
+            "FINAL_REVIEW_VERDICT_SUPERSEDES_INVALID",
+            lambda value: set_supersedes_prior(
+                value, "e" * 64, value["artifacts"][verdict_path][
+                    "review_scope"
+                ]
+            ),
+        ),
+        (
+            "FINAL_REVIEW_VERDICT_CROSS_SCOPE_SUPERSEDES",
+            verdict_path,
+            "FINAL_REVIEW_VERDICT_SUPERSEDES_INVALID",
+            lambda value: set_supersedes_prior(
+                value,
+                value["artifacts"][verdict_path][
+                    "final_review_request_sha256"
+                ],
+                "SECURITY",
+            ),
+        ),
+    ]
+    for case_id, schema_path, diagnostic, mutate in semantic_cases:
+        add_bundle_case(case_id, schema_path, diagnostic, mutate)
+
+    add_context_bundle_case(
+        "KEYHOLDER_RUNTIME_OR_SHARED_KEY",
+        proof_path,
+        "FINAL_REVIEW_FORBIDDEN_SIGNER",
+        lambda value, context: substitute_forbidden_reviewer(
+            value, context, "evidence-dsse-signer"
+        ),
+    )
+    add_context_bundle_case(
+        "KEYHOLDER_OPS_KEYS_KEY",
+        proof_path,
+        "FINAL_REVIEW_FORBIDDEN_SIGNER",
+        lambda value, context: substitute_forbidden_reviewer(
+            value, context, "wp-wia-signer"
+        ),
+    )
+    add_context_bundle_case(
+        "FINAL_REVIEW_CALLER_TRUST_PIN_CHANGED",
+        trust_path,
+        "FINAL_REVIEW_CALLER_TRUST_PIN_MISMATCH",
+        lambda _value, context: context.__setitem__(
+            "expected_final_reviewer_trust_set_sha256", "f" * 64
+        ),
+    )
+    add_context_bundle_case(
+        "FINAL_REVIEW_IDENTITY_KEY_FORGERY",
+        trust_path,
+        "KEYHOLDER_ED25519_PUBLIC_KEY_INVALID",
+        forge_identity_reviewer,
+    )
+    add_bundle_case(
+        "KEYHOLDER_CROSS_RUN_PROOF",
+        proof_path,
+        "KEYHOLDER_PROOF_RUN_MISMATCH",
+        cross_run_keyholder_proof,
+    )
+    add_context_bundle_case(
+        "FINAL_REVIEW_CROSS_RUN_TRUST_SET",
+        trust_path,
+        "FINAL_REVIEW_RUN_BINDING_INVALID",
+        cross_run_final_review_trust,
+    )
+    add_context_bundle_case(
+        "FINAL_REVIEW_FORBIDDEN_SIGNER_OMITTED",
+        trust_path,
+        "FINAL_REVIEW_VALIDATION_CONTEXT_INVALID",
+        omit_and_substitute_forbidden_reviewer,
+    )
+    add_bundle_case(
+        "FINAL_REVIEW_VERDICT_SIGNATURE_CHANGED",
+        verdict_path,
+        "FINAL_REVIEW_VERDICT_SIGNATURE_INVALID",
+        corrupt_final_review_signature,
+    )
+    add_bundle_case(
+        "FINAL_REVIEW_VERDICT_KEY_ID_CHANGED",
+        verdict_path,
+        "FINAL_REVIEW_VERDICT_SIGNER_INVALID",
+        lambda value: value["verdict_envelopes"][0]["signatures"][
+            0
+        ].__setitem__("keyid", "f" * 64),
+    )
+    add_bundle_case(
+        "FINAL_REVIEW_VERDICT_PAYLOAD_CHANGED",
+        verdict_path,
+        "FINAL_REVIEW_VERDICT_BINDING_INVALID",
+        lambda value: _generated_set_final_review_verdict(
+            value,
+            "PRIVACY",
+            {"final_candidate_commit": "2" * 40},
+        ),
+    )
+    add_bundle_case(
+        "FINAL_REVIEW_VERDICT_ZERO_SIGNATURES",
+        verdict_path,
+        "FINAL_REVIEW_VERDICT_SIGNATURE_CARDINALITY_INVALID",
+        lambda value: value["verdict_envelopes"][0].__setitem__(
+            "signatures", []
+        ),
+    )
+    add_bundle_case(
+        "FINAL_REVIEW_VERDICT_MULTIPLE_SIGNATURES",
+        verdict_path,
+        "FINAL_REVIEW_VERDICT_SIGNATURE_CARDINALITY_INVALID",
+        lambda value: value["verdict_envelopes"][0]["signatures"].append(
+            deepcopy(value["verdict_envelopes"][0]["signatures"][0])
+        ),
+    )
+    add_bundle_case(
+        "FINAL_REVIEW_VERDICT_CROSS_SCOPE_SIGNER",
+        verdict_path,
+        "FINAL_REVIEW_VERDICT_SIGNER_INVALID",
+        cross_scope_final_review_signer,
+    )
+    add_bundle_case(
+        "FINAL_REVIEW_VERDICT_FORBIDDEN_RUNTIME_SIGNER",
+        verdict_path,
+        "FINAL_REVIEW_FORBIDDEN_SIGNER",
+        forbidden_final_review_signer,
+    )
+    add_bundle_case(
+        "FINAL_REVIEW_VERDICT_DUPLICATE_CURRENT",
+        verdict_path,
+        "FINAL_REVIEW_VERDICT_SUPERSEDES_INVALID",
+        lambda value: value["lifecycle"]["prior_verdicts"].append(
+            {
+                "final_review_request_sha256": value["artifacts"][
+                    verdict_path
+                ]["final_review_request_sha256"],
+                "review_scope": "PRIVACY",
+                "dsse_digest": "f" * 64,
+            }
+        ),
+    )
+
+    trivy_schema_path = (
+        "packages/contracts/generated/implementation-locks/"
+        "trivy-trust-lock.schema.json"
+    )
+
+    def add_trivy_contract_case(case_id: str, mutate: Any) -> None:
+        changed_schemas = deepcopy(schemas)
+        contract = changed_schemas[trivy_schema_path][
+            "x-bgow-vulnerability-feed-contract"
+        ]
+        mutate(contract)
+        try:
+            _validate_generated_canonical_delta_bundle(
+                positive_bundle, changed_schemas, positive_context
+            )
+        except FoundationError as exc:
+            if str(exc) != "TRIVY_OFFICIAL_FEED_CONTRACT_INVALID":
+                raise FoundationError(
+                    f"{case_id} rejected as {exc}"
+                ) from exc
+        else:
+            raise FoundationError(
+                f"Trivy feed contract mutation unexpectedly accepted: {case_id}"
+            )
+        cases.append(
+            {
+                "case_id": case_id,
+                "schema_path": trivy_schema_path,
+                "mutation": case_id,
+                "fixture_sha256": _sha256(
+                    _pretty(changed_schemas[trivy_schema_path])
+                ),
+                "expected": "REJECT",
+                "observed": "REJECT",
+                "diagnostic": "TRIVY_OFFICIAL_FEED_CONTRACT_INVALID",
+            }
+        )
+
+    add_trivy_contract_case(
+        "TRIVY_OSV_SCHEMA_SIZE_CHANGED",
+        lambda contract: contract["osv"].__setitem__(
+            "schema_bytes", 16752
+        ),
+    )
+    add_trivy_contract_case(
+        "TRIVY_OCI_CONFIG_SIZE_CHANGED",
+        lambda contract: contract["oci_manifest"]["config"].__setitem__(
+            "size", 3
+        ),
+    )
+    add_trivy_contract_case(
+        "TRIVY_OCI_LAYER_LIMIT_CHANGED",
+        lambda contract: contract["oci_manifest"].__setitem__(
+            "maximum_layer_bytes", 2147483647
+        ),
+    )
+    add_trivy_contract_case(
+        "TRIVY_DB_LAYER_MEDIA_TYPE_CHANGED",
+        lambda contract: contract["oci_feeds"]["TRIVY_DB"].__setitem__(
+            "layer_media_type", "application/octet-stream"
+        ),
+    )
+
+    def corrupt_signature(value: dict[str, Any]) -> None:
+        signature = _base64url_raw(
+            value["keyholder_proofs"][0]["signature_b64"],
+            "KEYHOLDER_SIGNATURE",
+        )
+        value["keyholder_proofs"][0]["signature_b64"] = _generated_b64url(
+            signature[:-1] + bytes([signature[-1] ^ 1])
+        )
+
+    add_bundle_case(
+        "KEYHOLDER_SIGNATURE_INPUT_CHANGED",
+        proof_path,
+        "KEYHOLDER_SIGNATURE_INVALID",
+        corrupt_signature,
+    )
+
+    duplicate_raw = (
+        b'{"domain":"BGOW_FINAL_REVIEW_KEYHOLDER_CHALLENGE_V1",'
+        b'"domain":"BGOW_FINAL_REVIEW_KEYHOLDER_CHALLENGE_V1"}'
+    )
+    try:
+        _strict_load_json(
+            duplicate_raw, "jcs", "duplicate-member-negative-fixture"
+        )
+    except FoundationError:
+        pass
+    else:
+        raise FoundationError("DUPLICATE_RAW_JSON_MEMBER_ACCEPTED")
+    cases.append(
+        {
+            "case_id": "DUPLICATE_RAW_JSON_MEMBER",
+            "schema_path": proof_path,
+            "mutation": "DUPLICATE_RAW_JSON_MEMBER",
+            "fixture_sha256": _sha256(duplicate_raw),
+            "expected": "REJECT",
+            "observed": "REJECT",
+            "diagnostic": "DUPLICATE_RAW_JSON_MEMBER_REJECTED",
+        }
+    )
+
+    bounded_schema_path = (
+        f"{root}/final-review-keyholder-challenge-proof-v1.schema.json"
+    )
+    oversized = b"x" * (
+        CANONICAL_SCHEMA_MAXIMUM_BYTES[bounded_schema_path] + 1
+    )
+    try:
+        _validate_generated_artifact_bytes(
+            oversized, schemas[bounded_schema_path], bounded_schema_path
+        )
+    except FoundationError as exc:
+        if str(exc) != "CANONICAL_ARTIFACT_MAXIMUM_BYTES_EXCEEDED":
+            raise
+    else:
+        raise FoundationError("CANONICAL_ARTIFACT_MAXIMUM_BYTES_ACCEPTED")
+    cases.append(
+        {
+            "case_id": "CANONICAL_ARTIFACT_MAXIMUM_BYTES_EXCEEDED",
+            "schema_path": bounded_schema_path,
+            "mutation": "CANONICAL_ARTIFACT_MAXIMUM_BYTES_EXCEEDED",
+            "fixture_sha256": _sha256(oversized),
+            "expected": "REJECT",
+            "observed": "REJECT",
+            "diagnostic": "CANONICAL_ARTIFACT_MAXIMUM_BYTES_EXCEEDED",
+        }
+    )
+
+    unresolved = deepcopy(key_readiness)
+    unresolved["active_runtime_pin_validator_fixture"]["pin_state"] = (
+        "UNRESOLVED"
+    )
+    try:
+        _validate_generated_key_readiness(unresolved)
+    except FoundationError as exc:
+        if str(exc) != "UNPINNED_ACTIVE_EXECUTION_INPUT":
+            raise
+    else:
+        raise FoundationError("UNPINNED_ACTIVE_EXECUTION_INPUT_ACCEPTED")
+    cases.append(
+        {
+            "case_id": "UNPINNED_ACTIVE_EXECUTION_INPUT",
+            "schema_path": active_pin_schema_path,
+            "mutation": "UNPINNED_ACTIVE_EXECUTION_INPUT",
+            "fixture_sha256": _sha256(_jcs(unresolved)),
+            "expected": "REJECT",
+            "observed": "REJECT",
+            "diagnostic": "UNPINNED_ACTIVE_EXECUTION_INPUT",
+        }
+    )
+    registry_reordered = deepcopy(key_readiness)
+    registry_reordered["negative_oracle_registry"] = list(
+        reversed(KEY_NEGATIVE_ORACLE_REGISTRY)
+    )
+    try:
+        _validate_generated_key_readiness(registry_reordered)
+    except FoundationError as exc:
+        if str(exc) != "KEY_NEGATIVE_ORACLE_REGISTRY_MISMATCH":
+            raise
+    else:
+        raise FoundationError("KEY_NEGATIVE_ORACLE_REGISTRY_MUTATION_ACCEPTED")
+    cases.append(
+        {
+            "case_id": "KEY_NEGATIVE_ORACLE_REGISTRY_ORDER_CHANGED",
+            "schema_path": active_pin_schema_path,
+            "mutation": "KEY_NEGATIVE_ORACLE_REGISTRY_ORDER_CHANGED",
+            "fixture_sha256": _sha256(_jcs(registry_reordered)),
+            "expected": "REJECT",
+            "observed": "REJECT",
+            "diagnostic": "KEY_NEGATIVE_ORACLE_REGISTRY_MISMATCH",
+        }
+    )
+    vector_path = (
+        "packages/testkit/onboarding/reference-traces/"
+        "canonical-delta-contract-vectors-v1.json"
+    )
+    vector_schema_path = vector_path.removesuffix(".json") + ".schema.json"
+    vector_schema = _generated_contract_vector_schema(len(cases))
+    vectors = {
+        "schema_version": 1,
+        "profile_id": PROFILE_ID,
+        "profile_sha256": PROFILE_SHA256,
+        "canonical_input_set_sha256": CANONICAL_SNAPSHOT_SHA256,
+        "fixture_scope": "NONDEPLOYABLE_G1_SCHEMA_AND_SEMANTIC_NEGATIVES",
+        "provider_runtime_execution": "PROHIBITED",
+        "cases": cases,
+    }
+    _validate_schema_definition(vector_schema, vector_schema_path)
+    _validate_schema_instance(vectors, vector_schema, vector_path)
+    outputs[vector_schema_path] = _pretty(vector_schema)
+    outputs[vector_path] = _jcs(vectors)
+    return outputs
+
+
 def build_outputs(repo: Path) -> dict[str, bytes]:
     descriptor, snapshot_digest = _canonical_snapshot(repo)
     profile_sha = _sha256(_read(repo, PROFILE_PATH))
@@ -22693,6 +27873,7 @@ def build_outputs(repo: Path) -> dict[str, bytes]:
     traceability_sha = _sha256(_read(repo, TRACEABILITY_PATH))
     sources = _contract_sources(repo)
     outputs: dict[str, bytes] = {}
+    outputs.update(_generated_canonical_delta_outputs())
 
     controls = _traceability_controls(repo, snapshot_digest)
     control_plan = {
@@ -23535,10 +28716,53 @@ def _reject_placeholder_digests(value: Any, path: tuple[str, ...] = ()) -> None:
             digest_field = key == "sha256" or key.endswith("_sha256") or key.endswith("_digest")
             # A schema-validated optional digest uses JSON null to state that no
             # digest exists (for example, no rights challenge absent reasonable
-            # doubt).  Null is not a placeholder; every present digest remains
-            # subject to the strict non-zero SHA-256 check.
+            # doubt).  Final-review verdicts additionally use the canonical
+            # sixty-four-zero ``supersedes_digest`` sentinel for "no prior
+            # verdict".  Neither case relaxes any executable digest.
             if digest_field and child is not None:
-                if not isinstance(child, str) or not SHA256_RE.fullmatch(child) or child == "0" * 64:
+                zero_supersedes = (
+                    key == "supersedes_digest" and child == "0" * 64
+                )
+                digest_array_valid = (
+                    isinstance(child, list)
+                    and bool(child)
+                    and all(
+                        isinstance(item, str)
+                        and (
+                            (
+                                bool(SHA256_RE.fullmatch(item))
+                                and item != "0" * 64
+                            )
+                            or (
+                                bool(
+                                    re.fullmatch(
+                                        r"sha256:[0-9a-f]{64}", item
+                                    )
+                                )
+                                and item != "sha256:" + "0" * 64
+                            )
+                        )
+                        for item in child
+                    )
+                )
+                digest_scalar_valid = (
+                    isinstance(child, str)
+                    and (
+                        (
+                            bool(SHA256_RE.fullmatch(child))
+                            and (child != "0" * 64 or zero_supersedes)
+                        )
+                        or (
+                            bool(
+                                re.fullmatch(
+                                    r"sha256:[0-9a-f]{64}", child
+                                )
+                            )
+                            and child != "sha256:" + "0" * 64
+                        )
+                    )
+                )
+                if not digest_array_valid and not digest_scalar_valid:
                     raise FoundationError(f"placeholder, zero or malformed executable digest at {'.'.join(next_path)}")
             _reject_placeholder_digests(child, next_path)
     elif isinstance(value, list):

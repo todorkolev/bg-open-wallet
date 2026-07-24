@@ -1,0 +1,212 @@
+{
+  "$id": "urn:bgow:generated:release-teardown-inventory-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "dynamic_route_cases": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "authority": {
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$",
+            "type": "string"
+          },
+          "case_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$",
+            "type": "string"
+          },
+          "case_kind": {
+            "enum": [
+              "DECLARED_DYNAMIC_ROUTE",
+              "NONALLOWLISTED_AUTHORITY",
+              "NONALLOWLISTED_PATH",
+              "NONALLOWLISTED_METHOD"
+            ],
+            "type": "string"
+          },
+          "method": {
+            "enum": [
+              "DELETE",
+              "GET",
+              "HEAD",
+              "OPTIONS",
+              "PATCH",
+              "POST",
+              "PUT"
+            ],
+            "type": "string"
+          },
+          "path": {
+            "pattern": "^/(?:[A-Za-z0-9._~!$&'()*+,;=:@%-]+/?)*$",
+            "type": "string"
+          },
+          "request_body_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "route_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "route_id",
+          "case_kind",
+          "authority",
+          "path",
+          "method",
+          "request_body_sha256"
+        ],
+        "type": "object"
+      },
+      "maxItems": 100000,
+      "minItems": 4,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "purge_surfaces": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "component_id": {
+            "pattern": "^(?:APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$",
+            "type": "string"
+          },
+          "controller_adapter_id": {
+            "pattern": "^[A-Z0-9_]{1,128}$",
+            "type": "string"
+          },
+          "hard_delete_seconds": {
+            "const": 86400,
+            "type": "integer"
+          },
+          "restore_probe_required": {
+            "const": true,
+            "type": "boolean"
+          },
+          "surface_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$",
+            "type": "string"
+          },
+          "surface_kind": {
+            "enum": [
+              "APPLICATION_STORE",
+              "IDENTITY_STORE",
+              "QUEUE",
+              "DEAD_LETTER_QUEUE",
+              "CACHE",
+              "PERSISTENT_VOLUME",
+              "BACKUP_OR_RESTORE_SURFACE"
+            ],
+            "type": "string"
+          },
+          "target_delete_seconds": {
+            "maximum": 900,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "surface_id",
+          "component_id",
+          "surface_kind",
+          "controller_adapter_id",
+          "target_delete_seconds",
+          "hard_delete_seconds",
+          "restore_probe_required"
+        ],
+        "type": "object"
+      },
+      "maxItems": 100000,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "static_routes": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "authority": {
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$",
+            "type": "string"
+          },
+          "get_body_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "get_status": {
+            "maximum": 599,
+            "minimum": 100,
+            "type": "integer"
+          },
+          "path": {
+            "pattern": "^/(?:[A-Za-z0-9._~!$&'()*+,;=:@%-]+/?)*$",
+            "type": "string"
+          },
+          "response_headers_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "route_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "route_id",
+          "authority",
+          "path",
+          "get_status",
+          "get_body_sha256",
+          "response_headers_sha256"
+        ],
+        "type": "object"
+      },
+      "maxItems": 10000,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "teardown_controller_artifact_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "execution_overlay",
+    "teardown_controller_artifact_sha256",
+    "static_routes",
+    "dynamic_route_cases",
+    "purge_surfaces"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-maximum-bytes": 4194304,
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "CONTROLLER_DIGEST_EQUALS_ACCEPTED_CONTEXT_AND_EXACT_CANDIDATE_CLOSURE",
+    "STATIC_ROUTE_ROWS_ARE_THE_EXACT_SOURCE_BIJECTION_AND_CANONICAL_ORDER",
+    "DYNAMIC_CASE_ROWS_ARE_THE_EXACT_SOURCE_BIJECTION_PLUS_THREE_NONALLOWLISTED_CASES_AND_CANONICAL_ORDER",
+    "PURGE_SURFACE_ROWS_ARE_THE_EXACT_DATA_AND_DEPLOYMENT_BIJECTION_AND_CANONICAL_ORDER",
+    "EVERY_PURGE_ADAPTER_RESOLVES_THE_CLOSURE_SURFACE_KIND_AND_COMPLETE_OPERATION_SET",
+    "INVENTORY_IS_SEALED_BY_ONE_WAY_COMPARE_AND_SET_BEFORE_CANDIDATE_FREEZE"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

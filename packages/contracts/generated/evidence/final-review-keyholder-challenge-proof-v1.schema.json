@@ -1,0 +1,119 @@
+{
+  "$id": "urn:bgow:generated:final-review-keyholder-challenge-proof-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "domain": {
+      "const": "BGOW_FINAL_REVIEW_KEYHOLDER_CHALLENGE_V1",
+      "type": "string"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1",
+      "type": "string"
+    },
+    "expires_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "final_reviewer_trust_set_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "issued_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "key_id": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "nonce": {
+      "maxLength": 43,
+      "minLength": 43,
+      "pattern": "^[A-Za-z0-9_-]{43}$",
+      "type": "string",
+      "x-bgow-decoded-octets": 32
+    },
+    "outcome": {
+      "const": "PASS",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "reserved_expires_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "reserved_run_start": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "review_scope": {
+      "enum": [
+        "PRIVACY",
+        "SECURITY",
+        "TECHNICAL"
+      ],
+      "type": "string"
+    },
+    "reviewer_id": {
+      "maxLength": 256,
+      "pattern": "^urn:[a-z0-9][a-z0-9-]{0,31}:[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]{1,220}$",
+      "type": "string"
+    },
+    "run_id": {
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "signature_b64": {
+      "maxLength": 86,
+      "minLength": 86,
+      "pattern": "^[A-Za-z0-9_-]{86}$",
+      "type": "string",
+      "x-bgow-decoded-octets": 64
+    },
+    "verified_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "domain",
+    "profile_id",
+    "execution_overlay",
+    "run_id",
+    "reserved_run_start",
+    "reserved_expires_at",
+    "final_reviewer_trust_set_sha256",
+    "review_scope",
+    "reviewer_id",
+    "key_id",
+    "nonce",
+    "issued_at",
+    "expires_at",
+    "signature_b64",
+    "verified_at",
+    "outcome"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-maximum-bytes": 65536,
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "SIGNED_PROJECTION_IS_EXACT_FIRST_FOURTEEN_FIELDS_THROUGH_PROOF_EXPIRES_AT",
+    "RESERVED_RUN_START_AND_RESERVED_EXPIRES_AT_EQUAL_BOOTSTRAP_AND_CONTEXT_HORIZON_AND_ARE_DISTINCT_FROM_PROOF_EXPIRES_AT",
+    "PROOF_EXPIRES_AT_EQUALS_ISSUED_AT_PLUS_300_SECONDS",
+    "DIRECT_ED25519_VERIFIES_EXACT_RFC8785_JCS_PROJECTION_WITH_MATCHING_SCOPE_ROW_ONLY",
+    "NONCE_IS_ONE_USE_PER_RUN_TRUST_SET_AND_SCOPE_AND_IS_ATOMICALLY_CONSUMED_AT_ACTIVATION",
+    "BOOTSTRAP_SIGNATURE_ACTIVATION_AND_CONTEXT_LOCK_WRITE_ARE_STRICTLY_BEFORE_EVERY_PROOF_EXPIRY",
+    "RUNTIME_RUN_SHARED_CROSS_SCOPE_OR_OPS_KEYS_KEY_IS_REJECTED"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

@@ -1,0 +1,434 @@
+{
+  "$id": "urn:bgow:generated:trivy-trust-lock:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "baseline_versions_lock_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_E2E_V1",
+          "type": "string"
+        },
+        "image_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "owner_task": {
+          "const": "BGOW-001.04",
+          "type": "string"
+        },
+        "preactivation_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "profile_id": {
+          "const": "onboarding-synthetic-v1",
+          "type": "string"
+        },
+        "rebuild_recipe_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "review_evidence_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1,
+          "type": "integer"
+        },
+        "source_commit": {
+          "pattern": "^[0-9a-f]{40}$",
+          "type": "string"
+        },
+        "source_diff_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "status": {
+          "const": "PENDING_PROJECT_SIGNATURE",
+          "type": "string"
+        },
+        "tool_id": {
+          "const": "TRIVY",
+          "type": "string"
+        },
+        "vulnerability_feed_bundle_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "vulnerability_feed_snapshot_at": {
+          "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "profile_id",
+        "execution_overlay",
+        "owner_task",
+        "baseline_versions_lock_sha256",
+        "tool_id",
+        "source_commit",
+        "image_digest",
+        "preactivation_digest",
+        "rebuild_recipe_digest",
+        "source_diff_digest",
+        "review_evidence_digest",
+        "vulnerability_feed_bundle_digest",
+        "vulnerability_feed_snapshot_at",
+        "status"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "activated_at": {
+          "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+          "type": "string"
+        },
+        "baseline_versions_lock_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_E2E_V1",
+          "type": "string"
+        },
+        "image_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "key_version_id": {
+          "pattern": "^[A-Za-z0-9._:-]{1,256}$",
+          "type": "string"
+        },
+        "owner_task": {
+          "const": "BGOW-001.04",
+          "type": "string"
+        },
+        "preactivation_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "profile_id": {
+          "const": "onboarding-synthetic-v1",
+          "type": "string"
+        },
+        "rebuild_recipe_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "release_run_context_lock_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "review_evidence_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "run_id": {
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": 1,
+          "type": "integer"
+        },
+        "signature_bundle_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "source_commit": {
+          "pattern": "^[0-9a-f]{40}$",
+          "type": "string"
+        },
+        "source_diff_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "status": {
+          "const": "ACCEPTED_RELEASE_TRUST_INPUT",
+          "type": "string"
+        },
+        "tool_id": {
+          "const": "TRIVY",
+          "type": "string"
+        },
+        "vulnerability_feed_bundle_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "vulnerability_feed_snapshot_at": {
+          "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "profile_id",
+        "execution_overlay",
+        "owner_task",
+        "baseline_versions_lock_sha256",
+        "tool_id",
+        "source_commit",
+        "image_digest",
+        "preactivation_digest",
+        "rebuild_recipe_digest",
+        "source_diff_digest",
+        "review_evidence_digest",
+        "vulnerability_feed_bundle_digest",
+        "vulnerability_feed_snapshot_at",
+        "status",
+        "run_id",
+        "release_run_context_lock_sha256",
+        "signature_bundle_digest",
+        "key_version_id",
+        "activated_at"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "activated_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "baseline_versions_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1",
+      "type": "string"
+    },
+    "image_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "key_version_id": {
+      "pattern": "^[A-Za-z0-9._:-]{1,256}$",
+      "type": "string"
+    },
+    "owner_task": {
+      "const": "BGOW-001.04",
+      "type": "string"
+    },
+    "preactivation_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "rebuild_recipe_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "release_run_context_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "review_evidence_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "run_id": {
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "signature_bundle_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "source_commit": {
+      "pattern": "^[0-9a-f]{40}$",
+      "type": "string"
+    },
+    "source_diff_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "PENDING_PROJECT_SIGNATURE",
+        "ACCEPTED_RELEASE_TRUST_INPUT"
+      ],
+      "type": "string"
+    },
+    "tool_id": {
+      "const": "TRIVY",
+      "type": "string"
+    },
+    "vulnerability_feed_bundle_digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "vulnerability_feed_snapshot_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "execution_overlay",
+    "owner_task",
+    "baseline_versions_lock_sha256",
+    "tool_id",
+    "source_commit",
+    "image_digest",
+    "preactivation_digest",
+    "rebuild_recipe_digest",
+    "source_diff_digest",
+    "review_evidence_digest",
+    "vulnerability_feed_bundle_digest",
+    "vulnerability_feed_snapshot_at",
+    "status"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-maximum-bytes": 33554432,
+  "x-bgow-owner-path": "scripts/release/supply-chain/trivy-trust-lock.json",
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
+    "G1_MATERIALIZES_SCHEMA_AND_EXECUTED_NONDEPLOYABLE_FIXTURES_ONLY",
+    "ISSUED_ARTIFACT_SIGNING_PROVIDER_RUNTIME_PASS_AND_PRODUCTION_ADMISSION_ARE_PROHIBITED",
+    "PENDING_TO_ACCEPTED_CHANGES_ONLY_STATUS_AND_ADDS_EXACT_FIVE_ACCEPTED_FIELDS",
+    "PREACTIVATION_OBJECT_EXCLUDES_STATUS_PREACTIVATION_DIGEST_AND_ACCEPTED_ONLY_FIELDS",
+    "FEEDS_ARE_EXACT_OFFICIAL_OSV_AND_DIGEST_PINNED_TRIVY_OCI_CONTRACTS"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da",
+  "x-bgow-vulnerability-feed-contract": {
+    "bundle": {
+      "exact_fields": [
+        "schema_version",
+        "generated_at",
+        "generated_at_time_proof_jws_sha256",
+        "feeds"
+      ],
+      "maximum_bytes": 33554432,
+      "media_type": "application/vnd.bg-open-wallet.vulnerability-feed-bundle.v1+jcs",
+      "schema_version": 1
+    },
+    "feed_row": {
+      "exact_fields": [
+        "feed_id",
+        "source_uri",
+        "fetched_at",
+        "fetched_at_time_proof_jws_sha256",
+        "object_sha256"
+      ],
+      "feed_ids_ordered_exact": [
+        "OSV",
+        "TRIVY_DB",
+        "TRIVY_JAVA_DB"
+      ],
+      "object_digest": "BARE_LOWERCASE_HEX_64",
+      "timestamp": "RFC3339_UTC_SECONDS_Z"
+    },
+    "oci_archive": {
+      "allowed_type": "REGULAR_FILE_ONLY",
+      "gzip_member_count": 1,
+      "maximum_compression_ratio": 64,
+      "maximum_entry_bytes": 17179869184,
+      "maximum_total_uncompressed_bytes": 17179869184,
+      "metadata_filename": "metadata.json",
+      "regular_file_count": 2
+    },
+    "oci_feeds": {
+      "TRIVY_DB": {
+        "database_filename": "trivy.db",
+        "layer_media_type": "application/vnd.aquasec.trivy.db.layer.v1.tar+gzip",
+        "layer_title": "db.tar.gz",
+        "source_uri": "oci://ghcr.io/aquasecurity/trivy-db:2"
+      },
+      "TRIVY_JAVA_DB": {
+        "database_filename": "trivy-java.db",
+        "layer_media_type": "application/vnd.aquasec.trivy.javadb.layer.v1.tar+gzip",
+        "layer_title": "javadb.tar.gz",
+        "source_uri": "oci://ghcr.io/aquasecurity/trivy-java-db:1"
+      }
+    },
+    "oci_manifest": {
+      "applicable_feed_ids": [
+        "TRIVY_DB",
+        "TRIVY_JAVA_DB"
+      ],
+      "artifactType": "application/vnd.aquasec.trivy.config.v1+json",
+      "config": {
+        "data": "e30=",
+        "decoded_bytes_utf8": "{}",
+        "digest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "mediaType": "application/vnd.oci.empty.v1+json",
+        "size": 2
+      },
+      "config_exact_fields": [
+        "mediaType",
+        "digest",
+        "size",
+        "data"
+      ],
+      "exact_fields": [
+        "schemaVersion",
+        "mediaType",
+        "artifactType",
+        "config",
+        "layers",
+        "annotations"
+      ],
+      "layer_annotation_exact_fields": [
+        "org.opencontainers.image.title"
+      ],
+      "layer_cardinality": 1,
+      "layer_exact_fields": [
+        "mediaType",
+        "digest",
+        "size",
+        "annotations"
+      ],
+      "layer_size_minimum": 1,
+      "manifest_annotation_exact_fields": [
+        "org.opencontainers.image.created"
+      ],
+      "maximum_layer_bytes": 2147483648,
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "response_media_type": "application/vnd.oci.image.manifest.v1+json",
+      "schemaVersion": 2
+    },
+    "osv": {
+      "maximum_entries": 2000000,
+      "maximum_entry_bytes": 67108864,
+      "maximum_total_uncompressed_bytes": 17179869184,
+      "maximum_zip_bytes": 4294967296,
+      "required_entry_suffix": ".json",
+      "schema_bytes": 16751,
+      "schema_commit": "b4f3e11785fd0e13636bcff3884766866d6dc8c6",
+      "schema_dialect": "https://json-schema.org/draft/2020-12/schema",
+      "schema_path": "validation/schema.json",
+      "schema_references": "LOCAL_FRAGMENT_ONLY",
+      "schema_repository": "https://github.com/ossf/osv-schema",
+      "schema_sha256": "c57d4dbbed4351e44b70c9dc959d4234e3806a7100bdec24fabeb0aaf74a8531",
+      "schema_tag": "v1.8.0",
+      "schema_uri": "https://raw.githubusercontent.com/ossf/osv-schema/b4f3e11785fd0e13636bcff3884766866d6dc8c6/validation/schema.json",
+      "source_uri": "https://storage.googleapis.com/osv-vulnerabilities/all.zip"
+    },
+    "timing": {
+      "acquisition_window_maximum_seconds": 900,
+      "candidate_freshness_exclusive_seconds": 86400,
+      "generated_after_latest_fetch_maximum_seconds": 300
+    }
+  }
+}

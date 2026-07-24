@@ -1,0 +1,169 @@
+{
+  "$id": "urn:bgow:generated:synthetic-key-provider-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "baseline_versions_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1",
+      "type": "string"
+    },
+    "negative_oracle_registry": {
+      "const": [
+        "UNBOUND_OR_MISMATCHED_ARTEFACT_KEY_REFERENCE_REJECTED",
+        "UNKNOWN_KEY_CLASS_OWNER_OR_DOMAIN_REJECTED",
+        "TRANSPORT_TLS_EDGE_BROKER_BOUNDARY_OR_NON_EDGE_DIRECT_PKCS11_BOUNDARY_REJECTED",
+        "SHARED_WITNESS_IDENTITY_POLICY_CONTROL_OR_ADMIN_DOMAIN_REJECTED",
+        "VERIFICATION_MATERIAL_REMOVED_BEFORE_MAX_REFERENCED_ARTEFACT_EXPIRY_REJECTED",
+        "RELEASE_VERIFICATION_HISTORY_DELETION_REJECTED",
+        "STABLE_ARTEFACT_ID_USED_AS_JOSE_KID_REJECTED",
+        "UNKNOWN_NOT_PREPUBLISHED_OR_NON_CURRENT_SIGNING_KEY_VERSION_REJECTED",
+        "WRONG_ARTEFACT_ID_AND_DSSE_PAYLOAD_TYPE_PAIR_REJECTED",
+        "BOOTSTRAP_SPKI_DIGEST_SIGNATURE_OR_RELEASE_BINDING_MISMATCH_REJECTED",
+        "RUNTIME_INVENTORY_PROJECTION_DRIFT_REJECTED",
+        "AMBIGUOUS_OR_EXCESS_DECRYPT_OVERLAP_REJECTED",
+        "PLAINTEXT_OR_PRIVATE_EXPORT_REJECTED",
+        "WRONG_CALLER_PURPOSE_DOMAIN_OR_TOKEN_REJECTED",
+        "DUPLICATE_PUBLIC_KEY_ACROSS_PURPOSES_REJECTED",
+        "DETERMINISTIC_RUNTIME_KEY_MATERIAL_REJECTED",
+        "AES_GCM_NONCE_REUSE_REJECTED",
+        "DISABLED_EXPIRED_REVOKED_OR_DESTROYED_KEY_REJECTED",
+        "ROTATION_WITHOUT_DISTINCT_APPROVAL_REJECTED",
+        "OLD_KEY_SIGNING_AFTER_CUTOVER_REJECTED",
+        "DECRYPT_AFTER_BOUNDED_OVERLAP_REJECTED",
+        "RESTORE_OR_PROVIDER_FALLBACK_REJECTED",
+        "DIRECT_APPLICATION_OR_WRAPPER_PKCS11_ACCESS_REJECTED",
+        "OPENBAO_PLUGIN_GENERAL_SIGNING_ROUTE_REJECTED",
+        "SEAL_INITIALIZER_OR_PLUGIN_TOKEN_PARTITION_ESCAPE_REJECTED",
+        "SEAL_PIN_PERSISTENCE_EXPOSURE_OR_NON_0600_TMPFS_DELIVERY_REJECTED",
+        "MISSING_WRONG_OR_LOST_SEAL_PIN_REQUIRES_WHOLE_RUN_REBUILD",
+        "FINAL_STATUS_TOMBSTONE_MISSING_LATE_RESIGNED_OR_NONIDENTICAL_REJECTED",
+        "POST_TEARDOWN_STATUS_SIGN_ALLOCATE_ISSUE_OR_REACTIVATE_REJECTED",
+        "PROJECT_EXTERNAL_C2SP_KEY_OR_PRIVATE_OBJECT_REUSE_REJECTED",
+        "WRONG_C2SP_KEY_NAME_TYPE_KEY_ID_VERSION_OR_TIMESTAMP_REJECTED",
+        "FEWER_THAN_TWO_VALID_WITNESS_DOMAINS_BLOCKS_RELEASE",
+        "SYNTHETIC_KEY_OR_ROOT_IN_NON_SYNTHETIC_PROFILE_REJECTED"
+      ]
+    },
+    "owner_task": {
+      "const": "BGOW-001.22",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "provider_profile_id": {
+      "const": "synthetic-key-provider-v1",
+      "type": "string"
+    },
+    "runtime_pins": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "pin_id": {
+            "pattern": "^[A-Z][A-Z0-9_]{0,127}$",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "state": {
+            "const": "RESOLVED",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pin_id",
+          "sha256",
+          "state"
+        ],
+        "type": "object"
+      },
+      "maxItems": 1000,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "runtime_test_registry": {
+      "const": [
+        "P256_AND_ED25519_BROKER_SIGN_VERIFY",
+        "APPLICATION_AND_WRAPPER_PKCS11_EXCLUSION",
+        "OPENBAO_NON_SIGNING_ENFORCEMENT",
+        "EMPTY_STATE_SEAL_BOOTSTRAP",
+        "SAME_RUN_RESTART",
+        "LOST_OR_WRONG_SEAL_PIN_WHOLE_RUN_REBUILD",
+        "PARTITION_ISOLATION",
+        "EDGE_ONLY_TLS13_CERTIFICATE_VERIFY",
+        "MISSING_EDGE_PIN_PROVIDER_TOKEN_OR_KEY_FAIL_CLOSED"
+      ]
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "stage_ownership": {
+      "const": [
+        {
+          "owner_task": "BGOW-001.01",
+          "responsibility": "SCHEMA_STAGE_OWNERS_REGISTRY_AND_NEGATIVE_SELF_TESTS",
+          "stage": "G1_SCHEMA_FIXTURE"
+        },
+        {
+          "owner_task": "BGOW-001.03",
+          "responsibility": "NONDEPLOYABLE_PORTABLE_SEMANTIC_MODEL_ORACLES",
+          "stage": "G2_PORTABLE_MODEL"
+        },
+        {
+          "owner_task": "BGOW-001.22",
+          "responsibility": "RESOLVE_PROVIDER_PINS_AND_EXECUTE_PROVIDER_RUNTIME_TESTS",
+          "stage": "COMPONENT_ACTIVE_RUNTIME"
+        },
+        {
+          "owner_task": "BGOW-001.09",
+          "responsibility": "EXECUTE_STARTUP_PARTITION_FALLBACK_AND_TEARDOWN_MATRIX",
+          "stage": "INTEGRATED_ACTIVE_RUNTIME"
+        }
+      ]
+    },
+    "status": {
+      "const": "ACCEPTED_KEY_PROVIDER_INPUT",
+      "type": "string"
+    },
+    "transport_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "execution_overlay",
+    "owner_task",
+    "status",
+    "baseline_versions_lock_sha256",
+    "provider_profile_id",
+    "transport_lock_sha256",
+    "runtime_pins",
+    "stage_ownership",
+    "negative_oracle_registry",
+    "runtime_test_registry"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-maximum-bytes": 33554432,
+  "x-bgow-owner-path": "infra/key-management/locks/synthetic-key-provider-v1.lock.json",
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "OWNER_PATH_IS_INFRA_KEY_MANAGEMENT_LOCKS_SYNTHETIC_KEY_PROVIDER_V1_LOCK_JSON",
+    "COMMON_OWNER_ENVELOPE_BASELINE_DIGEST_STATUS_AND_EXACT_STAGE_OWNERS_ARE_REQUIRED",
+    "THE_ACCEPTED_RUNTIME_LOCK_VALUE_AND_ALL_EXACT_PINS_ARE_OWNED_AND_RESOLVED_ONLY_BY_BGOW_001_22",
+    "ACTIVE_RUNTIME_WITH_AN_UNRESOLVED_PIN_REJECTS_AS_UNPINNED_ACTIVE_EXECUTION_INPUT",
+    "G1_EMITS_NO_PROVIDER_RUNTIME_PASS_OR_ACCEPTED_LOCK_INSTANCE"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

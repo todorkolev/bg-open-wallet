@@ -1,0 +1,98 @@
+{
+  "$id": "urn:bgow:generated:final-review-verdict-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "created_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "domain": {
+      "const": "BGOW_FINAL_REVIEW_VERDICT_V1",
+      "type": "string"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1",
+      "type": "string"
+    },
+    "final_candidate_commit": {
+      "pattern": "^[0-9a-f]{40}$",
+      "type": "string"
+    },
+    "final_review_request_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "outcome": {
+      "enum": [
+        "FAIL",
+        "PASS"
+      ],
+      "type": "string"
+    },
+    "privacy_classification": {
+      "const": "D0_NON_IDENTITY_REVIEW_METADATA",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "retention_until": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "review_scope": {
+      "enum": [
+        "PRIVACY",
+        "SECURITY",
+        "TECHNICAL"
+      ],
+      "type": "string"
+    },
+    "reviewer_id": {
+      "maxLength": 256,
+      "pattern": "^urn:[a-z0-9][a-z0-9-]{0,31}:[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]{1,220}$",
+      "type": "string"
+    },
+    "run_id": {
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "supersedes_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "domain",
+    "profile_id",
+    "execution_overlay",
+    "run_id",
+    "review_scope",
+    "reviewer_id",
+    "final_review_request_sha256",
+    "final_candidate_commit",
+    "created_at",
+    "outcome",
+    "supersedes_digest",
+    "retention_until",
+    "privacy_classification"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "DSSE_HAS_EXACTLY_ONE_ED25519_SIGNATURE_FROM_THE_MATCHING_CALLER_PINNED_SCOPE_ROW",
+    "RUNTIME_RUN_EVIDENCE_RELEASE_AUDIT_OR_OPS_KEYS_SIGNER_IS_REJECTED",
+    "VERDICT_BINDS_EXACT_REQUEST_DIGEST_AND_FINAL_CANDIDATE_CONTAINING_THE_REQUEST",
+    "SUPERSEDES_DIGEST_IS_SIXTY_FOUR_ZEROES_OR_EXACT_PRIOR_SAME_REQUEST_SCOPE_DSSE_DIGEST",
+    "RETENTION_UNTIL_EQUALS_CREATED_AT_PLUS_180_DAYS"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

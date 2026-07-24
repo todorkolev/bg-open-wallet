@@ -22,6 +22,7 @@ from backlog_state import (
     TASK_ID_RE,
     Task,
     load_backlog,
+    load_task_snapshot,
     validate_task_contract_transition,
 )
 from decisions import load_decisions, task_blocking_decisions
@@ -151,8 +152,8 @@ def _previous_attempt(repo: Path, parent: str, task_id: str, task_path: str) -> 
     except UnicodeError as exc:
         raise BacklogError("cannot read active-task checkpoint history") from exc
     for commit in commits:
-        prior = load_backlog(repo, ref=commit).tasks.get(task_id)
-        if prior is None:
+        prior = load_task_snapshot(repo, task_path, ref=commit)
+        if prior.id != task_id:
             continue
         attempts = {
             int(value)

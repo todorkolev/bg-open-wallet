@@ -1,0 +1,442 @@
+{
+  "$id": "urn:bgow:generated:apple-development-signing-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "apple_trust_anchors": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "certificate_der_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "not_after": {
+            "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+            "type": "string"
+          },
+          "not_before": {
+            "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+            "type": "string"
+          },
+          "spki_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "certificate_der_sha256",
+          "spki_sha256",
+          "not_before",
+          "not_after"
+        ],
+        "type": "object"
+      },
+      "maxItems": 16,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "apple_trust_source_bundle_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "apple_trust_source_review_dsse_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "application_identifier_prefix": {
+      "pattern": "^[A-Z0-9]{10}$",
+      "type": "string"
+    },
+    "baseline_versions_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "bundle_id": {
+      "pattern": "^bg\\.openwallet\\.synthetic\\.r[0-9a-f]+\\.wallet$",
+      "type": "string"
+    },
+    "certificate_signature_algorithm": {
+      "pattern": "^[0-9]+(?:\\.[0-9]+)+:(?:ABSENT|[0-9a-f]+)$",
+      "type": "string"
+    },
+    "code_signing_eku": {
+      "items": {
+        "pattern": "^[0-9]+(?:\\.[0-9]+)+$",
+        "type": "string"
+      },
+      "maxItems": 64,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "device_scope_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1",
+      "type": "string"
+    },
+    "expected_code_objects": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "bundle_id": {
+            "pattern": "^[A-Za-z0-9.-]{1,255}$",
+            "type": "string"
+          },
+          "expected_entitlements_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "relative_path": {
+            "maxLength": 4096,
+            "pattern": "^Payload/[A-Za-z0-9._/-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "relative_path",
+          "bundle_id",
+          "expected_entitlements_sha256"
+        ],
+        "type": "object"
+      },
+      "maxItems": 1000,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "export_options_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "input_qualified_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "input_qualified_at_time_proof_jws_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "leaf_certificate_der_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "leaf_not_after": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "leaf_not_before": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "leaf_public_key_algorithm": {
+      "pattern": "^[0-9]+(?:\\.[0-9]+)+$",
+      "type": "string"
+    },
+    "leaf_public_key_parameters": {
+      "pattern": "^(?:ABSENT|[0-9a-f]+)$",
+      "type": "string"
+    },
+    "leaf_spki_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "macos_version": {
+      "pattern": "^[0-9]+(?:\\.[0-9]+)*$",
+      "type": "string"
+    },
+    "ordered_chain_der_sha256": {
+      "items": {
+        "pattern": "^[0-9a-f]{64}$",
+        "type": "string"
+      },
+      "maxItems": 10,
+      "minItems": 2,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "owner_task": {
+      "const": "BGOW-001.49",
+      "type": "string"
+    },
+    "package_resolved_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "provisioning_profile_cms_ordered_chain_der_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "provisioning_profile_cms_signer_der_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "provisioning_profile_cms_signer_info_der_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "provisioning_profile_created_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "provisioning_profile_encapsulated_plist_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "provisioning_profile_entitlements_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "provisioning_profile_expires_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "provisioning_profile_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "provisioning_profile_type": {
+      "enum": [
+        "AD_HOC",
+        "DEVELOPMENT"
+      ],
+      "type": "string"
+    },
+    "provisioning_profile_uuid": {
+      "pattern": "^[0-9A-F]{8}-[0-9A-F]{4}-[1-5][0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}$",
+      "type": "string"
+    },
+    "qualified_device_id_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "release_run_context_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "run_id": {
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "static_assessment_tool": {
+      "additionalProperties": false,
+      "properties": {
+        "assessment_request_schema_path": {
+          "const": "packages/contracts/generated/evidence/mobile-static-assessment-request-v1.schema.json",
+          "type": "string"
+        },
+        "assessment_request_schema_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "command_path": {
+          "const": "scripts/build/mobile-static-assessment/mobsf-command-v1.jcs.json",
+          "type": "string"
+        },
+        "command_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "config_path": {
+          "const": "scripts/build/mobile-static-assessment/mobsf-config-v1.jcs.json",
+          "type": "string"
+        },
+        "config_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "container_manifest_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "normalized_result_schema_path": {
+          "const": "packages/contracts/generated/evidence/mobile-static-assessment-result-v1.schema.json",
+          "type": "string"
+        },
+        "normalized_result_schema_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "policy_path": {
+          "const": "scripts/build/mobile-static-assessment/mobsf-policy-v1.jcs.json",
+          "type": "string"
+        },
+        "policy_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "rule_data_path": {
+          "const": "scripts/build/mobile-static-assessment/mobsf-rule-data-v1.jcs.json",
+          "type": "string"
+        },
+        "rule_data_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "tool_id": {
+          "const": "MOBSF",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^[0-9]+(?:\\.[0-9]+)*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool_id",
+        "version",
+        "container_manifest_sha256",
+        "policy_path",
+        "policy_sha256",
+        "config_path",
+        "config_sha256",
+        "command_path",
+        "command_sha256",
+        "rule_data_path",
+        "rule_data_sha256",
+        "assessment_request_schema_path",
+        "assessment_request_schema_sha256",
+        "normalized_result_schema_path",
+        "normalized_result_schema_sha256"
+      ],
+      "type": "object"
+    },
+    "status": {
+      "const": "ACCEPTED_QUALIFICATION_INPUT",
+      "type": "string"
+    },
+    "swift_package_tools_version": {
+      "pattern": "^[0-9]+(?:\\.[0-9]+)*$",
+      "type": "string"
+    },
+    "swift_version": {
+      "pattern": "^[0-9]+(?:\\.[0-9]+)*$",
+      "type": "string"
+    },
+    "team_id": {
+      "pattern": "^[A-Z0-9]{10}$",
+      "type": "string"
+    },
+    "toolchains_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "verifier_tools": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "executable_or_container_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "tool_id": {
+            "enum": [
+              "codesign",
+              "otool",
+              "plutil",
+              "security",
+              "xcodebuild",
+              "xcrun"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 256,
+            "pattern": "^[^\\x00-\\x1f]{1,256}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id",
+          "version",
+          "executable_or_container_sha256"
+        ],
+        "type": "object"
+      },
+      "maxItems": 6,
+      "minItems": 6,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "xcode_build_id": {
+      "maxLength": 64,
+      "pattern": "^[!-~]{1,64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "execution_overlay",
+    "run_id",
+    "release_run_context_lock_sha256",
+    "owner_task",
+    "status",
+    "baseline_versions_lock_sha256",
+    "toolchains_lock_sha256",
+    "macos_version",
+    "xcode_build_id",
+    "swift_version",
+    "swift_package_tools_version",
+    "package_resolved_sha256",
+    "verifier_tools",
+    "static_assessment_tool",
+    "input_qualified_at",
+    "input_qualified_at_time_proof_jws_sha256",
+    "leaf_certificate_der_sha256",
+    "leaf_spki_sha256",
+    "leaf_public_key_algorithm",
+    "leaf_public_key_parameters",
+    "certificate_signature_algorithm",
+    "apple_trust_source_bundle_sha256",
+    "apple_trust_source_review_dsse_sha256",
+    "apple_trust_anchors",
+    "leaf_not_before",
+    "leaf_not_after",
+    "ordered_chain_der_sha256",
+    "code_signing_eku",
+    "team_id",
+    "application_identifier_prefix",
+    "bundle_id",
+    "provisioning_profile_sha256",
+    "provisioning_profile_type",
+    "provisioning_profile_uuid",
+    "provisioning_profile_created_at",
+    "provisioning_profile_expires_at",
+    "provisioning_profile_encapsulated_plist_sha256",
+    "provisioning_profile_cms_signer_info_der_sha256",
+    "provisioning_profile_cms_signer_der_sha256",
+    "provisioning_profile_cms_ordered_chain_der_sha256",
+    "device_scope_sha256",
+    "qualified_device_id_sha256",
+    "provisioning_profile_entitlements_sha256",
+    "expected_code_objects",
+    "export_options_sha256"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-maximum-bytes": 1048576,
+  "x-bgow-owner-path": "integration/mobile/ios-qualification/locks/apple-development-signing-v1.lock.json",
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
+    "G1_MATERIALIZES_SCHEMA_AND_EXECUTED_NONDEPLOYABLE_FIXTURES_ONLY",
+    "ISSUED_ARTIFACT_SIGNING_PROVIDER_RUNTIME_PASS_AND_PRODUCTION_ADMISSION_ARE_PROHIBITED",
+    "OWNER_PATH_IS_INTEGRATION_MOBILE_IOS_QUALIFICATION_LOCKS_APPLE_DEVELOPMENT_SIGNING_V1_LOCK_JSON",
+    "LOCK_BINDS_EXACT_TOOLCHAIN_VERIFIERS_MOBSF_TIME_PROOF_APPLE_REVIEWED_TRUST_CHAIN_PROFILE_DEVICE_SCOPE_AND_ENTITLEMENTS",
+    "EXPECTED_CODE_OBJECTS_ARE_THE_COMPLETE_PRODUCTS_APPLICATIONS_TO_PAYLOAD_PROJECTION_SORTED_UNIQUE"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

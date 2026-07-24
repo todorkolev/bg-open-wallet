@@ -1,0 +1,109 @@
+{
+  "$id": "urn:bgow:generated:release-real-teardown-observation-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "application_identity_purge_receipt_set_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "dynamic_gone_probe_set_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "evidence_index_dsse_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "evidence_index_payload_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1",
+      "type": "string"
+    },
+    "final_trust_projection_jws_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "observed_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "outcome": {
+      "const": "PASS",
+      "type": "string"
+    },
+    "planned_environment_teardown_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "release_binding_dsse_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "release_history_archive_reverification_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "release_manifest_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "release_run_context_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "run_id": {
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "source_commit": {
+      "pattern": "^[0-9a-f]{40}$",
+      "type": "string"
+    },
+    "static_route_probe_set_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "execution_overlay",
+    "run_id",
+    "source_commit",
+    "release_run_context_lock_sha256",
+    "release_manifest_digest",
+    "evidence_index_payload_digest",
+    "evidence_index_dsse_digest",
+    "release_binding_dsse_digest",
+    "planned_environment_teardown_at",
+    "final_trust_projection_jws_sha256",
+    "static_route_probe_set_sha256",
+    "dynamic_gone_probe_set_sha256",
+    "application_identity_purge_receipt_set_sha256",
+    "release_history_archive_reverification_sha256",
+    "observed_at",
+    "outcome"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-maximum-bytes": 4194304,
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "PARENT_BINDS_EXACTLY_THE_FOUR_EXTERNAL_TERMINAL_OBJECT_DIGESTS_WITH_NO_URI_OR_INLINE_OBJECT",
+    "ALL_RUN_SOURCE_CONTEXT_RELEASE_INDEX_AND_FINAL_TRUST_BINDINGS_MATCH_ACCEPTED_BYTES",
+    "NO_RUNTIME_SIGNATURE_OR_POST_TEARDOWN_TRUSTED_TIME_REFRESH"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}

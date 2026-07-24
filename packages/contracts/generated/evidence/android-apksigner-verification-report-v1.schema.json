@@ -1,0 +1,99 @@
+{
+  "$id": "urn:bgow:generated:android-apksigner-verification-report-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "artifact_id": {
+      "enum": [
+        "android-verifier-apk",
+        "android-wallet-apk"
+      ],
+      "type": "string"
+    },
+    "artifact_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "outcome": {
+      "const": "PASS",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "onboarding-synthetic-v1",
+      "type": "string"
+    },
+    "run_id": {
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "signer_certificate_der_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "signer_key_version_id": {
+      "pattern": "^[A-Za-z0-9._:-]{1,256}$",
+      "type": "string"
+    },
+    "signer_spki_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "verified_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "verified_checks": {
+      "items": {
+        "enum": [
+          "APK_V2_OR_V3_SIGNATURE_VALID",
+          "EXACT_APPLICATION_ID_VERSION_CODE_AND_VERSION_NAME",
+          "EXACT_SIGNER_CERTIFICATE_DER_SHA256"
+        ],
+        "type": "string"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "verifier_tool_id": {
+      "const": "APKSIGNER",
+      "type": "string"
+    },
+    "verifier_tool_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "run_id",
+    "artifact_id",
+    "artifact_sha256",
+    "verifier_tool_id",
+    "verifier_tool_sha256",
+    "signer_key_version_id",
+    "signer_certificate_der_sha256",
+    "signer_spki_sha256",
+    "verified_checks",
+    "verified_at",
+    "outcome"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-maximum-bytes": 1048576,
+  "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+  "x-bgow-semantic-rules": [
+    "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
+    "G1_MATERIALIZES_SCHEMA_AND_EXECUTED_NONDEPLOYABLE_FIXTURES_ONLY",
+    "ISSUED_ARTIFACT_SIGNING_PROVIDER_RUNTIME_PASS_AND_PRODUCTION_ADMISSION_ARE_PROHIBITED",
+    "REPORT_BINDS_EXACT_ARTIFACT_TOOL_SIGNER_AND_TIME_WITHOUT_RESULT_OR_NATIVE_EVIDENCE_BACK_REFERENCE",
+    "VERIFIED_CHECKS_CONTAIN_THE_EXACT_REQUIRED_SIGNATURE_IDENTITY_AND_VERSION_CHECKS"
+  ],
+  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+}
