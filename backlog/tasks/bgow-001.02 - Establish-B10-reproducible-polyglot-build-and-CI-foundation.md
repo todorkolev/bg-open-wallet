@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.02
 title: Establish B10 reproducible polyglot build and CI foundation
-status: In Progress
+status: To Do
 assignee:
   - '@codex-b10-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-24 11:50'
+updated_date: '2026-07-24 13:18'
 labels:
   - foundation
   - implementation
@@ -36,6 +36,7 @@ modified_files:
   - .devcontainer
   - .github/workflows/implementation.yml
   - scripts/build
+  - scripts/check-docs
   - adapters/identity-proofing/COMPONENT.yaml
   - adapters/incident-notifications/COMPONENT.yaml
   - adapters/identity-matching/COMPONENT.yaml
@@ -110,7 +111,7 @@ delivery_gate_ids: DOR-009; DOR-011; DOD-001; DOD-002; DOD-004–DOD-006
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Create minimal polyglot workspaces and consume current G1 contracts. Materialize all 38 registry COMPONENT.yaml files in their exact paths, then discover root-direct/exact-prefix Git-index native locks with exclusions and classification precedence and fixture-test the five kinds/53 fixed rows. Materialize toolchains.lock.json and exactly one authoritative MobSF row; produce four digest-bound policy/config/no-shell-command/rule-inventory files, reference both G1 request/result schemas, and wire the exact request/artifact/qualification/toolchains/time-proof command dataflow with zero allowlist and complete offline OCI closure. Pin devcontainer, CI/security tools, execute the bounded Trivy foundation diagnostic, SBOM/licence/provenance and clean rebuild tests. Never edit baseline or claim release trust; .04 validates publication, .48/.49 consume the row, .44 activates final release inputs.
+Create minimal polyglot workspaces and consume current G1 contracts. Materialize all 38 registry COMPONENT.yaml files in their exact paths, then discover root-direct/exact-prefix Git-index native locks with exclusions and classification precedence and fixture-test the five kinds/53 fixed rows. Materialize toolchains.lock.json and exactly one authoritative MobSF row; produce four digest-bound policy/config/no-shell-command/rule-inventory files, reference both G1 request/result schemas, and wire the exact request/artifact/qualification/toolchains/time-proof command dataflow with zero allowlist and complete offline OCI closure. Pin devcontainer and CI/security tools, then execute SBOM/licence/provenance and clean rebuild tests. B10 emits no Trivy verdict: the optional non-reusable FOUNDATION_DIAGNOSTIC is omitted here because .04 owns the locked Trivy input and .44 owns activation of final release inputs. Never edit baseline or claim release trust; .04 validates publication, .48/.49 consume the row, .44 activates final release inputs.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -129,4 +130,8 @@ Worker branch: codex/bgow-001-02-attempt-2
 Reuse source: preserved uncommitted attempt-1 worktree at /home/user/work/bg-open-wallet-worktrees/bgow-001-02-attempt-1; inspect and reuse only still-current declared-scope implementation bytes.
 Implementation focus: finish the pinned polyglot build, Docker entry point, CI, exact 38 COMPONENT.yaml registry, native-lock discovery, and authoritative offline MobSF contract from the current G1 outputs. No documentation or baseline changes.
 Verification commands: make verify && git diff --check
+
+Attempt 2 base refresh: exact RFC-8785 JCS artifacts exposed a repository text-gate contradiction. Scope is expanded only with scripts/check-docs so ordinary authored text still requires a final LF while canonical *.jcs.json and scripts/build/toolchains.lock.json require no trailing LF. This is the same attempt and preserves the existing candidate bytes. Trivy scope decision: canonical architecture section 8.1 makes FOUNDATION_DIAGNOSTIC optional and non-reusable; B10 makes no Trivy verdict because .04 owns its locked input/feed/schema and .44 owns release activation.
+
+Plan refresh P: attempt-2 implementation is preserved unchanged at temporary commit 303e4ac6dfb322778eee7db1ecbb5f0e67882958 and will be rebased/reused after this exact scope correction passes clean validation and fresh semantic review. This correction does not restart the implementation.
 <!-- SECTION:NOTES:END -->
