@@ -14,7 +14,7 @@
     "ghcr.io/devcontainers/features/docker-in-docker:4.0.0": {
       "version": "29.6.2",
       "moby": false,
-      "dockerDashComposeVersion": "v2",
+      "dockerDashComposeVersion": "none",
       "installDockerBuildx": true,
       "installDockerComposeSwitch": false
     }
@@ -35,8 +35,8 @@
     ".venv"
   ],
   "postCreateCommand": [
-    "make",
-    "install-dev"
+    "bash",
+    ".devcontainer/scripts/post-create.sh"
   ],
   "postStartCommand": [
     "bash",

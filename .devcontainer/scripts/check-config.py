@@ -87,7 +87,7 @@ def main() -> None:
     )
     require_equal(
         config.get("postCreateCommand"),
-        ["make", "install-dev"],
+        ["bash", ".devcontainer/scripts/post-create.sh"],
         "postCreateCommand",
     )
     require_equal(
@@ -106,7 +106,7 @@ def main() -> None:
         {
             "version": "29.6.2",
             "moby": False,
-            "dockerDashComposeVersion": "v2",
+            "dockerDashComposeVersion": "none",
             "installDockerBuildx": True,
             "installDockerComposeSwitch": False,
         },

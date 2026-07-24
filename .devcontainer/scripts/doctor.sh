@@ -2,6 +2,8 @@
 set -euo pipefail
 
 readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly claude_code_version_expected="2.1.218"
+readonly codex_cli_version_expected="0.145.0"
 
 require_command() {
   if ! command -v "$1" >/dev/null 2>&1; then
@@ -10,7 +12,7 @@ require_command() {
   fi
 }
 
-for command_name in git make python3 node npm docker; do
+for command_name in git make python3 node npm docker claude codex; do
   require_command "$command_name"
 done
 
@@ -38,12 +40,30 @@ fi
 
 python3 -c 'import yaml'
 
-"$script_dir/wait-for-docker.sh"
+bash "$script_dir/wait-for-docker.sh"
 
 python_version="$(python3 -c 'import platform; print(platform.python_version())')"
 node_version="$(node --version)"
 docker_version="$(docker version --format '{{.Server.Version}}')"
 docker_root="$(docker info --format '{{.DockerRootDir}}')"
+claude_version_output="$(claude --version)"
+codex_version_output="$(codex --version)"
+
+if [[ "$claude_version_output" =~ ^([0-9]+\.[0-9]+\.[0-9]+)([[:space:]]|$) ]]; then
+  claude_version="${BASH_REMATCH[1]}"
+else
+  printf >&2 'Could not parse Claude Code version from: %s\n' \
+    "$claude_version_output"
+  exit 1
+fi
+
+if [[ "$codex_version_output" =~ ^codex-cli[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+)([[:space:]]|$) ]]; then
+  codex_version="${BASH_REMATCH[1]}"
+else
+  printf >&2 'Could not parse Codex CLI version from: %s\n' \
+    "$codex_version_output"
+  exit 1
+fi
 
 [[ "$python_version" == 3.13.* ]] || {
   printf >&2 'Expected Python 3.13.x, got %s.\n' "$python_version"
@@ -57,6 +77,16 @@ docker_root="$(docker info --format '{{.DockerRootDir}}')"
   printf >&2 'Expected Docker Engine 29.6.2, got %s.\n' "$docker_version"
   exit 1
 }
+[[ "$claude_version" == "$claude_code_version_expected" ]] || {
+  printf >&2 'Expected Claude Code %s, got %s.\n' \
+    "$claude_code_version_expected" "$claude_version"
+  exit 1
+}
+[[ "$codex_version" == "$codex_cli_version_expected" ]] || {
+  printf >&2 'Expected Codex CLI %s, got %s.\n' \
+    "$codex_cli_version_expected" "$codex_version"
+  exit 1
+}
 [[ "$docker_root" == "/var/lib/docker" ]] || {
   printf >&2 'Expected inner Docker root /var/lib/docker, got %s.\n' "$docker_root"
   exit 1
@@ -64,5 +94,6 @@ docker_root="$(docker info --format '{{.DockerRootDir}}')"
 
 docker compose version
 docker buildx version
-printf 'Development container is ready (Python %s, Node %s, Docker %s).\n' \
-  "$python_version" "$node_version" "$docker_version"
+printf 'Development container is ready (Python %s, Node %s, Docker %s, Claude Code %s, Codex CLI %s).\n' \
+  "$python_version" "$node_version" "$docker_version" "$claude_version" \
+  "$codex_version"
