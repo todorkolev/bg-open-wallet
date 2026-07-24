@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-24 08:48'
+updated_date: '2026-07-24 11:01'
 labels:
   - foundation
   - implementation
@@ -271,9 +271,18 @@ Superseded verification result: PASS_FOUNDATION_CHECK_TEST_53_UNIT_137_AUTOMATIO
 Superseded integration result: NOT_INTEGRATED
 Supersession reason: final-review verdict fixture was an unsigned payload and forbidden runtime or OPS key use was controlled only by a mutable self-asserted Boolean.
 
-Attempt: 9
-Worker branch: codex/bgow-001-01-attempt-9
-Reuse source: exact candidate b44e9724582fa4855559e3a662e4649bc07b6a3f; preserve all unrelated implementation bytes.
-Repair focus: add standard DSSE v1 PAE verification for all three scope verdicts, bind an independently supplied caller trust pin, exact candidate commit and authenticated forbidden signer set, and replace Boolean-only negatives with cryptographic signer/signature/envelope mutations. No canonical documentation or baseline changes.
+Superseded attempt: 9
+Superseded base: 03611cc883471ce03d5d39e1c9ae920492bb430f
+Superseded candidate: aa00de180a1de5420b20073fca31e44e3b082a8f
+Superseded reviewed candidate: aa00de180a1de5420b20073fca31e44e3b082a8f
+Superseded review verdict: REWORK
+Superseded verification result: PASS_GENERATE_540_FOUNDATION_TEST_54_UNIT_137_AUTOMATION_MAKE_VERIFY_GIT_DIFF_VERIFY_CANDIDATE
+Superseded integration result: NOT_INTEGRATED
+Supersession reason: final-review request validation omitted exact request/observation source, manifest, index and binding lineage equalities and accepted a cross-run teardown observation.
+
+Attempt: 10
+Worker branch: codex/bgow-001-01-attempt-10
+Reuse source: exact candidate aa00de180a1de5420b20073fca31e44e3b082a8f; preserve all unrelated implementation bytes.
+Repair focus: require observation and request run equality plus exact request/observation source, manifest, index-payload, index-DSSE and release-binding equality; add one executed negative vector per omitted binding. No canonical documentation or baseline changes.
 Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
