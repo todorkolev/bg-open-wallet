@@ -28,7 +28,8 @@
   },
   "mounts": [
     "source=bgow-claude-home,target=/home/vscode/.claude,type=volume",
-    "source=bgow-codex-home,target=/home/vscode/.codex,type=volume"
+    "source=bgow-codex-home,target=/home/vscode/.codex,type=volume",
+    "source=${localEnv:HOME}/.ssh,target=/home/vscode/.ssh,type=bind,readonly"
   ],
   "remoteEnv": {
     "VIRTUAL_ENV": "${containerWorkspaceFolder}/.venv",

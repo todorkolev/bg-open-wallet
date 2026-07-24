@@ -33,9 +33,34 @@ VS Code командата **Dev Containers: Reopen in Container** използ�
 `postStartCommand` чака bounded време за вътрешния Docker daemon.
 
 Main Codex/Claude client-ът се стартира или attach-ва в този shell от избрания
-provider. Image-ът умишлено не съдържа provider credentials и не mount-ва
-лична host credential директория. Exact client/model и authentication остават
-campaign preflight факт, както изисква `baseline/versions.lock`.
+provider. Image-ът умишлено не съдържа provider credentials. Exact client/model
+и authentication остават campaign preflight факт, както изисква
+`baseline/versions.lock`.
+
+## Git достъп до `origin`
+
+`origin` е SSH remote, а `.devcontainer/devcontainer.json` mount-ва host
+`~/.ssh` read-only върху `/home/vscode/.ssh`, за да работи `git fetch/push`
+вътре в контейнера. Private key не влиза в image-а, в named volume или в Git.
+`remoteUser` е `vscode` (UID 1000) като host developer-а, така че `0600`
+режимът на ключа и `known_hosts` записът се пренасят непроменени.
+
+Git identity-то (`user.name`, `user.email`) не идва оттам: VS Code Dev
+Containers копира host `~/.gitconfig` при старт на контейнера. Ако на host-а
+няма глобален `~/.gitconfig`, в контейнера липсва identity и commit-ите падат —
+затова го настройте веднъж на host-а:
+
+```bash
+git config --global user.name "<име>"
+git config --global user.email "<адрес>"
+```
+
+Проверка вътре в контейнера: `ssh -T git@github.com` и
+`git ls-remote origin main`.
+
+Компромисът е записан в ADR-002: read-only `~/.ssh` дава на всеки процес в
+контейнера, включително на автономните агенти, пряк read достъп до ключа. Това
+е приемливо само при dedicated-VPS trust model-а.
 `BGOW_DEVCONTAINER=1` е изричният environment marker за attach contract-а;
 `make dev-doctor` го проверява заедно с non-root user-а, workspace `.venv`,
 repository Python dependencies и двата agent state mount-а.
