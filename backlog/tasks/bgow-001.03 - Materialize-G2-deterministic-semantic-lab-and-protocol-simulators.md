@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.03
 title: Materialize G2 deterministic semantic lab and protocol simulators
-status: In Progress
+status: Rework
 assignee:
   - '@codex-g2-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-24 18:38'
+updated_date: '2026-07-24 19:18'
 labels:
   - foundation
   - implementation
@@ -76,8 +76,8 @@ Implement a versioned semantic lab in packages/testkit (under packages/testkit/o
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-03-attempt-2
-Implementation focus: materialize the complete headless G2 semantic lab per the reviewed plan at commit 34fcf297a5163474fa6e1b0dc1fa1396d7799495: versioned zero-dependency Node lab under packages/testkit/onboarding/ over the G1 readiness ledger (34 READY / 10 DISABLED_GATE contracts) and the 146-control plan; seven portable oracle classes per READY contract with typed NOT_APPLICABLE rationale rows; fail-closed DISABLED_GATE routes; reproducible non-security fixtures; unseeded OS CSPRNG for security material; immutable typed digest-bound results (JCS RFC 8785, lowercase-hex SHA-256); execution wired into scripts/build/container-entrypoint.sh (contract-test, integration-test, security-test, verify) with digest-bound lab-manifest refusal of a missing or corrupt lab, keeping expected_lock_sha256 intact; scripts/build/test_g2_semantic_lab.py regression proving verification refuses without a valid lab. Attempt 1 was never dispatched; attempt numbering continues at 2 per the monotonic attempt validator while reusing the reviewed plan unchanged.
+Attempt: 3
+Worker branch: codex/bgow-001-03-attempt-3
+Rework of unintegrated candidate 007ad4764f4ac2792fdf215941bb857e69adf004 (attempt 2, base ab20d113ae5fbae063ec2120d6f9e192a53abcc0). Both fresh independent reviews returned REWORK bound to that exact SHA; manager-side swarm verify-candidate and full make verify (including in-container G2 execution and reproducibility) were green, so the wiring stands and the rework must preserve it. Reviewed contract (Plan, scope, AC/DoD) is unchanged; all findings fit the declared scope. Findings to fix, building on the previous work: (1) AC#1 High: replace expected/observed label comparison with contract-specific evaluators that derive outcomes from fixture bytes, contract schemas, semantic rules, state graphs and the G1 vectors; never trust fixture-provided observed_* as oracle output; a digest-consistent fixture with a prohibited payload must fail. (2) AC#2 High: exercise every DISABLED_GATE contract and control through an instrumented route harness where configuration/negotiation/mock/fallback attempts reach actual admission logic and zero external-call/egress/queue/durable-state/capability effects are independently observed, not self-asserted by an always-reject simulator. (3) AC#4 Medium: fully type contract_results, disabled_contract_results and summary in semantic-lab-result-v1.schema.json (required members, enums/patterns, additionalProperties false) and validate the final report against that committed schema before writing. (4) Security BLOCKING: verify-integrity.mjs must recursively enumerate the lab directory and require exact manifest/file-set equality (an unlisted file must fail), reject symlinks in entries and path components with realpath containment beneath the lab root, validate entry types and size bounds before reading, and gain runtime regressions for an unlisted file and an escaping symlink; genuinely inapplicable oracle classes must be typed NOT_APPLICABLE rows with recorded rationale instead of tautological EXECUTED rows.
 Verification commands: make verify && git diff --check
 <!-- SECTION:NOTES:END -->
