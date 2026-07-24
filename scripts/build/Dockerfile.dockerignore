@@ -1,0 +1,5 @@
+**
+!scripts
+!scripts/build
+!scripts/build/container-entrypoint.sh
+!scripts/build/toolchains.lock.json

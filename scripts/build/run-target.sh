@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly repository_root="$(cd -- "$script_dir/../.." && pwd)"
+readonly target="${1:-}"
+readonly required_targets="bootstrap format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
+readonly gradle_image="docker.io/library/gradle@sha256:03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6"
+readonly node_image="docker.io/library/node@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d"
+readonly go_image="docker.io/library/golang@sha256:b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b"
+
+cd "$repository_root"
+export PYTHONDONTWRITEBYTECODE=1
+
+fail() {
+  printf >&2 'build runner error: %s\n' "$1"
+  exit 1
+}
+
+case " $required_targets " in
+  *" $target "*) ;;
+  *) fail "unknown target '$target'" ;;
+esac
+
+for command_name in docker mktemp python3 realpath sha256sum; do
+  command -v "$command_name" >/dev/null 2>&1 || fail "required command is missing: $command_name"
+done
+"$script_dir/check-manager-runtime.sh"
+python3 -B "$script_dir/verify_lock.py"
+python3 -B "$script_dir/component_registry.py"
+
+for image_reference in "$gradle_image" "$node_image" "$go_image"; do
+  if ! docker image inspect "$image_reference" >/dev/null 2>&1; then
+    printf 'Pulling exact build input %s\n' "$image_reference"
+    docker pull --platform linux/amd64 "$image_reference"
+  fi
+done
+
+image_input_digest="$({
+  sha256sum \
+    scripts/build/Dockerfile \
+    scripts/build/Dockerfile.dockerignore \
+    scripts/build/container-entrypoint.sh \
+    scripts/build/toolchains.lock.json
+} | sha256sum | awk '{print $1}')"
+image_tag="${BGOW_BUILD_IMAGE_TAG:-bgow-build-foundation:${image_input_digest:0:24}}"
+cache_key="$(printf '%s' "$repository_root" | sha256sum | awk '{print substr($1, 1, 16)}')"
+cache_name="${BGOW_BUILD_CACHE_NAME:-bgow-b10-cache-$cache_key}"
+output_dir="$(mktemp -d /tmp/bgow-b10-output.XXXXXXXX)"
+metadata_file="$output_dir/build-metadata.json"
+
+cleanup() {
+  if [[ "$output_dir" =~ ^/tmp/bgow-b10-output\.[A-Za-z0-9]{8}$ ]]; then
+    rm -r "$output_dir"
+  fi
+}
+trap cleanup EXIT
+
+[[ "$image_tag" =~ ^bgow-build-foundation:[a-z0-9_.-]+$ ]] || fail "unsafe image tag: $image_tag"
+[[ "$cache_name" =~ ^bgow-b10-[a-z0-9_.-]+$ ]] || fail "unsafe cache volume name: $cache_name"
+[[ "$(realpath --canonicalize-existing "$output_dir/..")" == "/tmp" ]] || fail "output path is outside /tmp"
+
+build_arguments=(
+  --build-arg "BUILD_INPUT_SHA256=$image_input_digest"
+  --build-arg SOURCE_DATE_EPOCH=0
+  --file "$script_dir/Dockerfile"
+  --network none
+  --output type=image,rewrite-timestamp=true,unpack=false
+  --platform linux/amd64
+  --provenance=false
+  --sbom=false
+  --tag "$image_tag"
+  --metadata-file "$metadata_file"
+)
+if [[ "${BGOW_FORCE_REBUILD:-0}" == "1" ]]; then
+  build_arguments+=(--no-cache)
+fi
+BUILDX_METADATA_PROVENANCE=disabled docker buildx build "${build_arguments[@]}" "$repository_root"
+image_digest="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$metadata_file")"
+config_digest="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["containerimage.config.digest"])' "$metadata_file")"
+[[ "$image_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "invalid built image manifest digest"
+[[ "$config_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "invalid built image config digest"
+[[ "$(docker image inspect --format '{{.Descriptor.digest}}' "$image_tag")" == "$image_digest" ]] || fail "loaded image descriptor drift"
+[[ "$(docker image inspect --format '{{.Config.User}}' "$image_tag")" == "1000:1000" ]] || fail "foundation image user drift"
+[[ "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$image_tag")" == '["/opt/bgow/bin/build-entrypoint"]' ]] || fail "foundation image entrypoint drift"
+[[ "$(docker image inspect --format '{{index .Config.Labels "bgow.build.input-sha256"}}' "$image_tag")" == "$image_input_digest" ]] || fail "foundation image input binding drift"
+
+docker volume inspect "$cache_name" >/dev/null 2>&1 \
+  || docker volume create --label bgow.owner=build-foundation "$cache_name" >/dev/null
+printf 'build_image=%s image_digest=%s config_digest=%s cache_volume=%s\n' \
+  "$image_tag" "$image_digest" "$config_digest" "$cache_name"
+
+docker run \
+  --rm \
+  --platform linux/amd64 \
+  --network none \
+  --read-only \
+  --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --pids-limit 512 \
+  --user 1000:1000 \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777,size=1073741824 \
+  --tmpfs /work:rw,exec,nosuid,nodev,mode=0700,uid=1000,gid=1000,size=1073741824 \
+  --mount "type=bind,src=$repository_root,dst=/workspace,readonly" \
+  --mount "type=volume,src=$cache_name,dst=/cache" \
+  "$image_tag" "$target"
+
+if [[ "$target" == "sbom" || "$target" == "provenance" ]]; then
+  evidence_dir="$output_dir/evidence"
+  python3 -B "$script_dir/generate_evidence.py" \
+    --output "$evidence_dir" --image-digest "$image_digest" --config-digest "$config_digest"
+  python3 -B "$script_dir/generate_evidence.py" \
+    --output "$evidence_dir" --image-digest "$image_digest" --config-digest "$config_digest" --check
+fi

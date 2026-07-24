@@ -1,0 +1,1 @@
+{"component_id":"PKG-TESTKIT","execution_overlays":["SYNTHETIC_E2E_V1"],"implementation_locks":[{"lock_kind":"NATIVE_LOCK","path":"scripts/build/requirements.lock"}],"profile_id":"onboarding-synthetic-v1","schema_version":1}

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly repository_root="$(cd -- "$script_dir/../.." && pwd)"
+
+export PYTHONDONTWRITEBYTECODE=1
+
+fail() {
+  printf >&2 'build foundation error: %s\n' "$1"
+  exit 1
+}
+
+required_files=(
+  "$repository_root/Makefile"
+  "$repository_root/.github/workflows/implementation.yml"
+  "$script_dir/Dockerfile"
+  "$script_dir/Dockerfile.dockerignore"
+  "$script_dir/check-manager-runtime.sh"
+  "$script_dir/component_registry.py"
+  "$script_dir/container-entrypoint.sh"
+  "$script_dir/provision-manager-runtime.sh"
+  "$script_dir/run-target.sh"
+  "$script_dir/test-reproducibility.sh"
+  "$script_dir/toolchains.lock.json"
+  "$script_dir/verify-mobile-static-image.py"
+  "$script_dir/verify-mobile-static-image.sh"
+  "$script_dir/verify-security.sh"
+  "$script_dir/verify_lock.py"
+)
+for path in "${required_files[@]}"; do
+  [[ -f "$path" && ! -L "$path" ]] || fail "missing or non-regular input: ${path#"$repository_root/"}"
+done
+
+while IFS= read -r shell_script; do
+  bash -n "$shell_script"
+done < <(find "$script_dir" -type f -name '*.sh' -print | LC_ALL=C sort)
+
+python3 -B "$script_dir/verify_lock.py"
+python3 -B "$script_dir/component_registry.py"
+python3 -B -m unittest discover -s "$script_dir" -p 'test_*.py'
+bash "$script_dir/verify-security.sh"
+bash "$script_dir/check-manager-runtime.sh"
+bash "$script_dir/verify-mobile-static-image.sh"
+
+printf 'B10 build-foundation structural, registry, lock, security and OCI-closure checks passed.\n'

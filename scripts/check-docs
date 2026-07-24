@@ -2290,23 +2290,47 @@ def validate_text_format(errors: list[str]) -> None:
     for path in authored_text_files():
         content = path.read_bytes()
         relative = path.relative_to(ROOT)
-        if b"\x00" in content:
-            errors.append(f"{relative}: NUL byte in project-authored text file")
+        validate_authored_text_bytes(relative, content, errors)
+
+
+def is_exact_rfc8785_path(relative: Path) -> bool:
+    """Return whether a task-owned path stores exact canonical JSON octets."""
+
+    parts = relative.parts
+    in_build_tree = len(parts) >= 3 and parts[:2] == ("scripts", "build")
+    return (
+        relative.as_posix() == "scripts/build/toolchains.lock.json"
+        or (in_build_tree and relative.name.endswith(".jcs.json"))
+    )
+
+
+def validate_authored_text_bytes(
+    relative: Path, content: bytes, errors: list[str]
+) -> None:
+    """Validate one authored file without weakening canonical JCS byte rules."""
+
+    if b"\x00" in content:
+        errors.append(f"{relative}: NUL byte in project-authored text file")
+        return
+    if is_exact_rfc8785_path(relative):
+        if content.endswith(b"\n"):
+            errors.append(
+                f"{relative}: exact RFC8785 JCS must not have a trailing newline"
+            )
+    elif content and not content.endswith(b"\n"):
+        errors.append(f"{relative}: missing final newline")
+    text = content.decode("utf-8", errors="replace")
+    if "\ufffd" in text:
+        errors.append(f"{relative}: invalid UTF-8")
+    for number, line in enumerate(text.splitlines(), 1):
+        suffix_match = re.search(r"[ \t]+$", line)
+        if not suffix_match:
             continue
-        if content and not content.endswith(b"\n"):
-            errors.append(f"{relative}: missing final newline")
-        text = content.decode("utf-8", errors="replace")
-        if "\ufffd" in text:
-            errors.append(f"{relative}: invalid UTF-8")
-        for number, line in enumerate(text.splitlines(), 1):
-            suffix_match = re.search(r"[ \t]+$", line)
-            if not suffix_match:
-                continue
-            suffix = suffix_match.group(0)
-            # Exactly two spaces are a deliberate CommonMark hard break.
-            if path.suffix.lower() == ".md" and suffix == "  ":
-                continue
-            errors.append(f"{relative}:{number}: disallowed trailing whitespace")
+        suffix = suffix_match.group(0)
+        # Exactly two spaces are a deliberate CommonMark hard break.
+        if relative.suffix.lower() == ".md" and suffix == "  ":
+            continue
+        errors.append(f"{relative}:{number}: disallowed trailing whitespace")
 
 
 def git_output(arguments: list[str], errors: list[str], context: str) -> str | None:

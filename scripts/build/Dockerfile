@@ -1,0 +1,52 @@
+ARG SOURCE_DATE_EPOCH=0
+ARG BUILD_INPUT_SHA256
+FROM docker.io/library/node@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d AS node
+FROM docker.io/library/golang@sha256:b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b AS go
+FROM docker.io/library/gradle@sha256:03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6
+
+ARG BUILD_INPUT_SHA256
+
+USER root
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=node /usr/local/LICENSE /opt/bgow/licenses/node-LICENSE
+COPY --from=go /usr/local/go /usr/local/go
+COPY --from=go /usr/local/go/LICENSE /opt/bgow/licenses/go-LICENSE
+
+RUN mkdir -p /cache /opt/bgow/bin /opt/bgow/licenses \
+    && chown 1000:1000 /cache \
+    && ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+RUN --mount=type=bind,source=scripts/build/toolchains.lock.json,target=/tmp/bgow-toolchains.lock.json,ro \
+    --mount=type=bind,source=scripts/build/container-entrypoint.sh,target=/tmp/bgow-build-entrypoint,ro \
+    install -o 0 -g 0 -m 0444 /tmp/bgow-toolchains.lock.json /opt/bgow/toolchains.lock.json \
+    && install -o 0 -g 0 -m 0555 /tmp/bgow-build-entrypoint /opt/bgow/bin/build-entrypoint \
+    && touch --date=@0 /opt/bgow/toolchains.lock.json /opt/bgow/bin/build-entrypoint /opt/bgow/bin /opt/bgow
+
+ENV GOCACHE=/cache/go-build \
+    GOMODCACHE=/cache/go-mod \
+    GOPROXY=off \
+    GOSUMDB=off \
+    GOTOOLCHAIN=local \
+    GRADLE_USER_HOME=/cache/gradle \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    NPM_CONFIG_AUDIT=false \
+    NPM_CONFIG_CACHE=/cache/npm \
+    NPM_CONFIG_ENGINE_STRICT=true \
+    NPM_CONFIG_FUND=false \
+    NPM_CONFIG_OFFLINE=true \
+    PATH=/opt/java/openjdk/bin:/opt/gradle/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin \
+    SOURCE_DATE_EPOCH=0 \
+    TZ=UTC
+
+LABEL org.opencontainers.image.source="https://github.com/bg-open-wallet/bg-open-wallet" \
+      org.opencontainers.image.title="BG Open Wallet B10 build foundation" \
+      org.opencontainers.image.version="1" \
+      bgow.build.input-sha256="$BUILD_INPUT_SHA256"
+
+USER 1000:1000
+WORKDIR /workspace
+ENTRYPOINT ["/opt/bgow/bin/build-entrypoint"]

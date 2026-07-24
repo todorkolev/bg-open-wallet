@@ -1,0 +1,8 @@
+**
+!scripts/build/mobile-static-assessment/mobsf-offline-assess.py
+!scripts/build/mobile-static-assessment/mobsf-command-v1.jcs.json
+!scripts/build/mobile-static-assessment/source-availability.txt
+!packages/contracts/generated/evidence/mobile-static-assessment-request-v1.schema.json
+!packages/contracts/generated/evidence/mobile-static-assessment-result-v1.schema.json
+!packages/contracts/generated/implementation-locks/android-qualification-v1.schema.json
+!packages/contracts/generated/implementation-locks/apple-development-signing-v1.schema.json

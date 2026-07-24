@@ -1,0 +1,9 @@
+MobSF source corresponding to this image is available under GPL-3.0-only at:
+https://github.com/MobSF/Mobile-Security-Framework-MobSF
+
+Upstream release: v4.5.1
+Upstream source commit: 62563ca429a75b3e5d47a13b958e1d2e7d5e2bbf
+Upstream linux/amd64 OCI manifest: sha256:8f58f86f26c3ec0cf1f727d115ce3167254d1afa0fce27a26d028bd2472bfe6a
+
+The BG Open Wallet wrapper and deterministic build recipe are shipped in the
+bg-open-wallet source tree that produced the derived image.
