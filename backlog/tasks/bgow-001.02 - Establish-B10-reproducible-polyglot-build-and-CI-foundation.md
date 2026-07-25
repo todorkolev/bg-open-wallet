@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@codex-b10-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-25 00:46'
+updated_date: '2026-07-25 13:36'
 labels:
   - foundation
   - implementation
@@ -163,4 +163,6 @@ Current canonical input-set digest: bc88a3f97c20083158240a909a8e53f570ceb11c7c91
 Current ADR-002 SHA-256: 7287e5cb58bfebb7e0e28e77847cb8381baa718ad37ef4cd7bc4751185d885f4
 Replan focus after canonical refresh: after refreshed G1 is Done, create attempt 5 from a fresh task-only checkpoint and rebuild and revalidate every exact G1 schema, digest and registry binding consumed by B10. Preserve prior implementation only where it is proven compatible with the regenerated G1 output; publish a fresh candidate and obtain a fresh review.
 Verification commands after reactivation: make verify && git diff --check
+
+Independent security finding carried over from the BGOW-001.01 attempt-12 review of candidate 1fa4a55dd415ee18f0688e5639deca457698fcba: scripts/build/component_registry.py does not prove exact component-to-native-lock attribution. validate_manifest and the global native-lock union accept a manifest whose native lock is valid but wrong for that component; the reviewer reassigned PKG-CONTRACTS from gradle/verification-metadata.xml to package-lock.json in memory and schema validation, manifest validation and the exact 38/29/9 global union all still passed. Carefully wrong manifest content therefore misattributes dependency provenance while satisfying every current registry check. Required fix in this task: bind each registry path and component to its exact expected native-lock set, or to a separately trusted per-component mapping digest, enforce that mapping in the registry, and add negative tests for a valid-but-misattributed lock. Registry attribution semantics are BGOW-001.02-owned; BGOW-001.01 owns only the manifest-schema digest pin at scripts/build/component_registry.py line 22.
 <!-- SECTION:NOTES:END -->
