@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: In Progress
+status: To Do
 assignee:
   - '@codex-g1-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-25 01:41'
+updated_date: '2026-07-25 10:10'
 labels:
   - foundation
   - implementation
@@ -155,6 +155,10 @@ modified_files:
   - packages/testkit/onboarding/manifests
   - packages/testkit/onboarding/reference-traces
   - scripts/contracts
+  - scripts/build/verify_lock.py
+  - scripts/build/component_registry.py
+  - scripts/build/toolchains.lock.json
+  - scripts/build/container-entrypoint.sh
   - automation/backlog_state.py
   - automation/verify_candidate.py
   - automation/tests/test_candidate.py
@@ -208,7 +212,7 @@ All active contracts receive exact READY candidates and every disabled or promot
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Build canonical snapshot and contract/profile/source digest locks first, not executable pins; implement JSON Schema/OpenAPI/AsyncAPI and typed policy artifacts, generate control/readiness outputs and deterministic vectors. Materialize the common owner envelope, seven lock/schema registry, common five-field component-manifest schema and registry validators, root-direct/exact-prefix native discovery with classification precedence, five index kinds and exact two provenance ResourceDescriptors. Generate exact Trivy state/preactivation and pinned OSV plus literal Trivy DB/Java DB feed schemas; Android/iOS pre-build/pre-sign, raw apksigner and DSSE result schemas; separate MobSF request/result schemas; external candidate-cut-record, final-review-request, final-reviewer-trust-set and final-review-verdict schemas; external-handoff readiness, canonical teardown controller-closure and trigger-installation schemas; finite teardown inventory and four terminal probe/receipt/reverification schemas with embedded purge receipts and separate external upload lifecycles; and the one-use final-review keyholder challenge-proof schema with exact reserved horizon binding and activation deadline. Enforce caller-pinned out-of-run scope keys and all negative fixtures. Keep CTR-036 provider-neutral, execute unresolved-pin negatives and do not claim provider, broker, Apple signing, artifacts or qualified-runner evidence. As a manager-owned controlled change, replace whole-ledger validation during attempt-history discovery with fail-closed validation of only the exact historical task blob, and cover version-skew, malformed, missing and ambiguous history cases.
+Build canonical snapshot and contract/profile/source digest locks first, not executable pins; implement JSON Schema/OpenAPI/AsyncAPI and typed policy artifacts, generate control/readiness outputs and deterministic vectors. Materialize the common owner envelope, seven lock/schema registry, common five-field component-manifest schema and registry validators, root-direct/exact-prefix native discovery with classification precedence, five index kinds and exact two provenance ResourceDescriptors. Generate exact Trivy state/preactivation and pinned OSV plus literal Trivy DB/Java DB feed schemas; Android/iOS pre-build/pre-sign, raw apksigner and DSSE result schemas; separate MobSF request/result schemas; external candidate-cut-record, final-review-request, final-reviewer-trust-set and final-review-verdict schemas; external-handoff readiness, canonical teardown controller-closure and trigger-installation schemas; finite teardown inventory and four terminal probe/receipt/reverification schemas with embedded purge receipts and separate external upload lifecycles; and the one-use final-review keyholder challenge-proof schema with exact reserved horizon binding and activation deadline. Enforce caller-pinned out-of-run scope keys and all negative fixtures. Keep CTR-036 provider-neutral, execute unresolved-pin negatives and do not claim provider, broker, Apple signing, artifacts or qualified-runner evidence. As a manager-owned controlled change, replace whole-ledger validation during attempt-history discovery with fail-closed validation of only the exact historical task blob, and cover version-skew, malformed, missing and ambiguous history cases. G1 owns the digest pins that bind its own generated artifacts, so when a canonical refresh changes those artifacts G1 migrates every consumer binding in the same reviewed candidate: scripts/build/verify_lock.py, scripts/build/component_registry.py, scripts/build/toolchains.lock.json and the scripts/build/container-entrypoint.sh lock digest, including the transitive MobSF OCI manifest and toolchains-lock cascades. B10 keeps ownership of the 38 physical COMPONENT.yaml manifests per docs/delivery/work-packages.md; G1 must never delete or alter them. The generated-file-set validator therefore permits exactly those declared B10-owned component manifests inside G1 roots while still rejecting every other unlisted path, and carries regressions for both the permitted-manifest and unknown-extra cases. Full make verify remains a declared verification command.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -301,7 +305,15 @@ Current canonical input-set digest: bc88a3f97c20083158240a909a8e53f570ceb11c7c91
 Current ADR-002 SHA-256: 7287e5cb58bfebb7e0e28e77847cb8381baa718ad37ef4cd7bc4751185d885f4
 Regeneration focus after current canonical change: preserve accepted G1 semantics and protections; regenerate the canonical input-set descriptor and every derived digest-bound contract, control-plan, registry, schema, fixture and reference-trace artifact from the exact current canonical inputs; add focused regression evidence for the amended ADR-002 semantics. Do not edit canonical docs, baseline, .gitmodules or upstream.
 Verification commands after reactivation: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
-Attempt: 11
-Worker branch: codex/bgow-001-01-attempt-11
-Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
+Superseded attempt: 11
+Superseded base: b9551af3dc7f3468388f16cc16fc4df53224c4ff
+Superseded candidate: 07e0865842e88248594353851f4b2a12b944e203
+Superseded worker branch: codex/bgow-001-01-attempt-11
+Superseded review verdict: REWORK
+Superseded security review verdict: BLOCKED
+Superseded verification result: foundation check 540 files PASS, foundation test PASS, unittest 54 PASS, swarm verify-candidate valid, verify-docs PASS, verify-automation 137 PASS, verify-devcontainer PASS, verify-build-foundation FAIL
+Superseded integration result: NOT_INTEGRATED
+Supersession reason: the canonical regeneration itself was independently confirmed correct and reusable (AC #1, #2, #4-#9 PASS; descriptor bc88a3f9, 252 records, ADR-002 7287e5cb; 41169 changed scalar leaves all classified as digest or source-commit replacements with zero structural change), but the candidate deleted the two B10-owned component manifests and left six downstream digest pins stale, so AC #3 and DoD #1 failed.
+
+Replan P2 focus: reuse the verified attempt-11 regeneration rather than redoing it. Restore packages/contracts/COMPONENT.yaml and packages/policy-model/COMPONENT.yaml so the registry keeps exactly 38 manifests with 29 active and 9 inactive. Correct the generated-file-set validator so it permits exactly those two declared B10-owned manifests inside G1 roots while still rejecting every other unlisted path, with regressions for both cases. Migrate every consumer pin of a regenerated G1 artifact in the same candidate: scripts/build/verify_lock.py lines 18, 31, 32 and 39; scripts/build/component_registry.py line 22; scripts/build/toolchains.lock.json; and the scripts/build/container-entrypoint.sh lock digest, including the MobSF OCI manifest rebuild and the resulting toolchains-lock digest cascade. Full make verify must pass on the exact candidate; narrowing the declared verification commands was ruled an unacceptable weakening by both independent reviews and must not be attempted.
 <!-- SECTION:NOTES:END -->
