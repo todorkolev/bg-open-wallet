@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
+status: In Progress
 assignee:
   - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-25 22:23'
+updated_date: '2026-07-25 22:37'
 labels:
   - foundation
   - implementation
@@ -359,4 +359,8 @@ Superseded integration result: NOT_INTEGRATED
 Supersession reason: both independent reviews found the same blocking defect. _validated_output_parts builds a PurePosixPath, which silently drops empty and dot components, but then tests the ORIGINAL unnormalized string against the generated roots and the externally owned set while returning the NORMALIZED parts for writing. Both reviewers observed that packages/contracts/./COMPONENT.yaml, packages/contracts//COMPONENT.yaml and packages/contracts/COMPONENT.yaml/ are all accepted and all resolve to the exact owned path, which is then truncated and overwritten; the explicit empty and dot component checks are dead for those spellings. The guard added specifically to stop an owned file being overwritten is bypassed by one extra separator, so acceptance criterion 3 fails. The integrity review additionally found that the final output open uses O_TRUNC without O_EXCL: after pruning and before the write, a hard link placed at a generated output name aliases an inode outside the repository, and O_NOFOLLOW does not protect against hard links, so the outside inode is truncated and rewritten. Both reviews also found that the two interruption regressions are not independent: the injected failure fires on the first unlink globally and root iteration always begins with packages/contracts, so the policy-model test never interrupts inside policy-model, and pre-failure fingerprints are discarded so the post-failure state becomes the baseline instead of being compared against it. The namespace-replacement regression covers only deletion traversal in one protected root, with no output-writing case and no unprotected root. A minor finding: the descriptor cleanup loops abandon the remaining descriptors if one os.close raises. Everything else was accepted: acceptance criteria 1, 2, 4, 5, 6, 7 and 8 satisfied, the preserved MobSF control intact with the three-document equality and both named-lock bindings executing, no structural weakening across the changed generated files, and no key escape for absolute, dot-dot or out-of-root spellings.
 
 Replan P13 focus: keep candidate ec053dc717b24a0d1d745840c9ab2f2956a8261b unintegrated and repair only the output writer and its regressions; everything else in attempt 14 was accepted and must be preserved. Normalize first and validate the normalized form: derive the path components, reconstruct the canonical relative path from those components, and apply the plain-relative, strictly-below-a-generated-root and not-externally-owned rules to that reconstructed path, never to the caller's raw string. Validating one spelling while writing another is the defect, so any check that inspects a string the writer does not use is by definition ineffective. Reject two distinct keys that normalize to the same target. Open each generated output with O_CREAT and O_EXCL rather than O_TRUNC, because pruning has already removed every generated path and a name that still exists at write time is an anomaly rather than something to overwrite; this also removes the hard-link aliasing window that O_NOFOLLOW cannot close. Make descriptor cleanup complete even when one close fails. The interruption regressions must fire the injected failure on the first deletion INSIDE the root under test rather than the first deletion globally, must capture the owned-file fingerprints BEFORE the failure and compare the post-failure and post-rerun states against those, and must exist independently for both protected roots. Add the missing namespace-replacement cases: one during output writing and one in a root that holds no externally owned file.
+
+Attempt: 15
+Worker branch: codex/bgow-001-01-attempt-15
+Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
