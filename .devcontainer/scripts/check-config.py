@@ -27,6 +27,10 @@ AGENT_STATE_MOUNTS = [
     "source=bgow-claude-home,target=/home/vscode/.claude,type=volume",
     "source=bgow-codex-home,target=/home/vscode/.codex,type=volume",
 ]
+HOST_SSH_MOUNT = (
+    "source=${localEnv:HOME}/.ssh,target=/home/vscode/.ssh,type=bind,readonly"
+)
+EXPECTED_MOUNTS = [*AGENT_STATE_MOUNTS, HOST_SSH_MOUNT]
 AGENT_STATE_DIR_CREATION = re.compile(
     r"install -d -o vscode -g vscode -m 0700 \\\n"
     r"\s+/home/vscode/\.claude \\\n"
@@ -169,14 +173,20 @@ def main() -> None:
     )
 
     # Agent CLI state (settings, credentials and session history) survives a
-    # rebuild on container-scoped named volumes. ADR-002 still forbids baking
-    # credentials into the image and mounting personal host credential
-    # directories, so every mount must stay a named volume with a literal
-    # source: a bind type or a `${localEnv:...}` source would reach into the
-    # host filesystem.
+    # rebuild on container-scoped named volumes. ADR-002 point 7, as amended on
+    # 24.07.2026, still forbids baking credentials into the image and mounting
+    # personal host credential directories, with exactly one narrow exception:
+    # `~/.ssh` bound read-only so git-over-SSH reaches `origin` from inside the
+    # container. Every other mount must stay a named volume with a literal
+    # source, because any further bind type or `${localEnv:...}` source would
+    # reach into the host filesystem beyond that accepted exception.
+    if "readonly" not in HOST_SSH_MOUNT.split(","):
+        fail("the host SSH mount must stay read-only")
     mounts = config.get("mounts")
-    require_equal(mounts, AGENT_STATE_MOUNTS, "mounts")
+    require_equal(mounts, EXPECTED_MOUNTS, "mounts")
     for mount in mounts:
+        if mount == HOST_SSH_MOUNT:
+            continue
         if "type=volume" not in mount:
             fail(f"mount must be a named volume: {mount}")
         if "type=bind" in mount or "${localEnv:" in mount:
