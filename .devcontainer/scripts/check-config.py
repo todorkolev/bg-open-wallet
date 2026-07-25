@@ -17,6 +17,21 @@ CONFIG_PATH = DEVCONTAINER_DIR / "devcontainer.json"
 LOCK_PATH = DEVCONTAINER_DIR / "devcontainer-lock.json"
 DOCKERFILE_PATH = DEVCONTAINER_DIR / "Dockerfile"
 
+ALLOWED_CONFIG_PROPERTIES = {
+    "name",
+    "build",
+    "customizations",
+    "features",
+    "init",
+    "remoteUser",
+    "containerEnv",
+    "mounts",
+    "remoteEnv",
+    "onCreateCommand",
+    "postCreateCommand",
+    "postStartCommand",
+    "waitFor",
+}
 BASE_IMAGE = (
     "mcr.microsoft.com/devcontainers/python:2-3.13-bookworm@"
     "sha256:aae1ce44a694c591a6a4c3b8979aa8bf53b03f24ff319479fbca61bd91cf3192"
@@ -104,6 +119,13 @@ def require_equal(actual: Any, expected: Any, field: str) -> None:
 def main() -> None:
     config = load_json(CONFIG_PATH)
     lock = load_json(LOCK_PATH)
+
+    # Dev Container properties can expose additional host paths or execute
+    # commands on the host without appearing in `mounts`. ADR-002 permits only
+    # the canonical configuration surface above, so fail closed when the spec
+    # gains a property or this file declares any unreviewed escape hatch.
+    for field in sorted(set(config) - ALLOWED_CONFIG_PROPERTIES):
+        fail(f"top-level property is not allowed: {field}")
 
     require_equal(config.get("remoteUser"), "vscode", "remoteUser")
     require_equal(config.get("init"), True, "init")
