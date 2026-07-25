@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@codex-b10-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-25 14:40'
+updated_date: '2026-07-25 14:57'
 labels:
   - foundation
   - implementation
@@ -20,6 +20,7 @@ references:
   - docs/delivery/quality-gates.md
   - docs/drafts/development-environment-and-agent-isolation.md
   - baseline/versions.lock
+  - docs/components/ops-platform.md
 modified_files:
   - Makefile
   - settings.gradle.kts
@@ -75,6 +76,35 @@ modified_files:
   - services/witness-service/COMPONENT.yaml
   - services/wallet-provider/COMPONENT.yaml
   - services/wallet-unit-services/COMPONENT.yaml
+  - adapters/authentic-sources/compose.yaml
+  - adapters/identity-proofing/compose.yaml
+  - adapters/incident-notifications/compose.yaml
+  - adapters/rp-access-ca/compose.yaml
+  - adapters/support-reporting/compose.yaml
+  - apps/android-wallet/compose.yaml
+  - apps/ios-wallet/compose.yaml
+  - apps/selfcare-portal/compose.yaml
+  - apps/verifier/compose.yaml
+  - infra/evidence/compose.yaml
+  - infra/iam/compose.yaml
+  - infra/key-management/compose.yaml
+  - infra/observability/compose.yaml
+  - infra/platform/compose.yaml
+  - packages/contracts/compose.yaml
+  - packages/policy-model/compose.yaml
+  - packages/rp-sdk/compose.yaml
+  - packages/testkit/compose.yaml
+  - services/attestation-provider/compose.yaml
+  - services/incident-orchestration/compose.yaml
+  - services/pid-provider/compose.yaml
+  - services/rp-registry/compose.yaml
+  - services/status-service/compose.yaml
+  - services/transparency-service/compose.yaml
+  - services/trust-publication/compose.yaml
+  - services/validation-service/compose.yaml
+  - services/verifier/compose.yaml
+  - services/wallet-provider/compose.yaml
+  - services/witness-service/compose.yaml
 parent_task_id: BGOW-001
 type: task
 ordinal: 3000
@@ -100,6 +130,7 @@ delivery_gate_ids: DOR-009; DOR-011; DOD-001; DOD-002; DOD-004–DOD-006
 - [ ] #3 Materialize exactly one tracked regular RFC-8785-JCS/YAML-1.2-JSON-subset COMPONENT.yaml at every one of the 38 machine-registry paths within this task's declared scope. Exactly 29 active rows carry SYNTHETIC_E2E_V1 and at least one normalized native-lock row; 9 inactive rows carry empty overlay/lock arrays. Discovery, common-schema validation and five-kind/53-fixed-row fixture checks reject missing, unknown, duplicate, wrong ID/path/activation, symlink, untracked, non-JCS, shared-kind or native-registration drift.
 - [ ] #4 scripts/build/toolchains.lock.json validates against its indexed schema/common owner header and records the sole authoritative MobSF row. The row binds the complete image closure, four .02-owned policy/config/command/rule files, and exact path/digests of both G1-owned mobile-static-assessment-request-v1.schema.json and mobile-static-assessment-result-v1.schema.json. The no-shell offline command mounts exact artifact, request, accepted qualification/toolchains locks and trusted-time proof; wrapper validates all digests and copies only an allowlisted .apk/.ipa filename into tmpfs. Config covers exactly two Android APKs and the physical iOS IPA, allowlist is empty, Critical/High/Medium/Unknown fails, raw output is deleted, and unresolved closure/schema/request/rule/config/redaction/count drift, floating input or runtime network rejects.
 - [ ] #5 Every one of the 38 registry components binds to its exact expected native-lock set through a separately trusted per-component mapping or mapping digest enforced in scripts/build/component_registry.py. Validation rejects a manifest whose native lock is individually valid but attributed to the wrong component; the exact 38/29/9 counts and the global native-lock union are not sufficient evidence of attribution. Executed negative fixtures cover at least one valid-but-misattributed native lock.
+- [ ] #6 Exactly one repository-owned scaffold-level compose.yaml exists at each of the 29 active registry component roots and is structurally verified over the empty component skeleton by a repository-owned check that runs in local and CI verification, satisfying the WP-10 build-foundation READY prerequisite before the G2 task. The nine inactive components have no profile. These are bounded skeleton profiles only: they are not DOD-011 deployable runtime evidence, they do not require component inner images to exist yet, and they do not implement the isolated transport, network or admission plane owned by BGOW-001.05.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -112,7 +143,7 @@ delivery_gate_ids: DOR-009; DOR-011; DOD-001; DOD-002; DOD-004–DOD-006
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Create minimal polyglot workspaces and consume current G1 contracts. Materialize all 38 registry COMPONENT.yaml files in their exact paths, then discover root-direct/exact-prefix Git-index native locks with exclusions and classification precedence and fixture-test the five kinds/53 fixed rows. Materialize toolchains.lock.json and exactly one authoritative MobSF row; produce four digest-bound policy/config/no-shell-command/rule-inventory files, reference both G1 request/result schemas, and wire the exact request/artifact/qualification/toolchains/time-proof command dataflow with zero allowlist and complete offline OCI closure. Pin devcontainer and CI/security tools, then execute SBOM/licence/provenance and clean rebuild tests. B10 emits no Trivy verdict: the optional non-reusable FOUNDATION_DIAGNOSTIC is omitted here because .04 owns the locked Trivy input and .44 owns activation of final release inputs. Never edit baseline or claim release trust; .04 validates publication, .48/.49 consume the row, .44 activates final release inputs. Registry validation must prove exact component-to-native-lock attribution, not merely that every active component carries some valid lock and that the global lock union matches: bind each registry path and component ID to its exact expected native-lock set through a separately trusted per-component mapping or mapping digest, enforce that mapping in scripts/build/component_registry.py, and execute negative fixtures in which an individually valid native lock is attributed to the wrong component. OPEN QUESTION to resolve at this task's own plan commit, before any implementation attempt: docs/delivery/work-packages.md lines 120 to 128 include repository-owned component Docker Compose profiles in the WP-10 build-foundation READY set, and that milestone unlocks only the G2 task, so such profiles must exist before BGOW-001.03; no task currently delivers them. They would be scaffold-level artifacts verified over the empty component skeleton, explicitly not DOD-011 deployable runtime evidence and not the isolated transport and admission plane owned by BGOW-001.05. Three things block writing an implementable acceptance criterion today and must be settled first. No current document under docs/ or baseline/ states a component Compose filename or directory convention, so any path is derived rather than quoted. A root-local convention, which is what docs/components/ops-platform.md lines 29 to 35 and docs/architecture/implementation-technology-stack.md lines 92 to 99 most naturally imply, collides with BGOW-001.01: the PKG-CONTRACTS and PKG-POLICY roots packages/contracts and packages/policy-model are G1 generated roots whose contents G1 deletes and repopulates, preserving only the two declared COMPONENT.yaml manifests, so profiles placed there would be deleted or rejected on any G1 reopen. And no document states which of the 29 active registry components are actually deployable; PKG-CONTRACTS and PKG-POLICY are artifact packages rather than runnable services, so the correct component subset is itself underdetermined. Resolving this requires choosing the exact filename and exact paths, adding every one of them to this task's modified_files so automation/verify_candidate.py accepts them, and either selecting a convention outside G1-owned roots or amending BGOW-001.01's preservation contract in the same reviewed change. docs/components/ops-platform.md must also be added to this task's references, and the adjacent per-component Dockerfile and inner-image requirement in those same passages must be scoped to an owner rather than silently dropped. ADR-002 lines 94 to 95 forbid inventing component Compose content before component scaffold and contracts exist, which this task satisfies once it creates the skeleton, so the blocker is path ownership and component scope, not timing.
+Create minimal polyglot workspaces and consume current G1 contracts. Materialize all 38 registry COMPONENT.yaml files in their exact paths, then discover root-direct/exact-prefix Git-index native locks with exclusions and classification precedence and fixture-test the five kinds/53 fixed rows. Materialize toolchains.lock.json and exactly one authoritative MobSF row; produce four digest-bound policy/config/no-shell-command/rule-inventory files, reference both G1 request/result schemas, and wire the exact request/artifact/qualification/toolchains/time-proof command dataflow with zero allowlist and complete offline OCI closure. Pin devcontainer and CI/security tools, then execute SBOM/licence/provenance and clean rebuild tests. B10 emits no Trivy verdict: the optional non-reusable FOUNDATION_DIAGNOSTIC is omitted here because .04 owns the locked Trivy input and .44 owns activation of final release inputs. Never edit baseline or claim release trust; .04 validates publication, .48/.49 consume the row, .44 activates final release inputs. Registry validation must prove exact component-to-native-lock attribution, not merely that every active component carries some valid lock and that the global lock union matches: bind each registry path and component ID to its exact expected native-lock set through a separately trusted per-component mapping or mapping digest, enforce that mapping in scripts/build/component_registry.py, and execute negative fixtures in which an individually valid native lock is attributed to the wrong component. docs/delivery/work-packages.md lines 120 to 128 include repository-owned component Docker Compose profiles in the WP-10 build-foundation READY set, and that milestone unlocks only the G2 task, so this task delivers them before BGOW-001.03. docs/components/ops-platform.md lines 29 to 35 and docs/architecture/implementation-technology-stack.md lines 92 to 99 say every component owns a bounded repository-owned Compose profile, and docs/delivery/work-packages.md lines 521 to 524 exempt the nine inactive components, which fixes the population at the 29 active registry components. No current document states a filename, so this task adopts the Docker Compose default name at the component root: exactly one compose.yaml at each of the 29 active component roots, all of which are declared in modified_files. These are scaffold-level profiles verified structurally over the empty component skeleton; they are not DOD-011 deployable runtime evidence and do not implement the isolated transport, network or admission plane owned by BGOW-001.05, whose exact paths under infra/platform/local remain that task's. Two of the 29 roots, packages/contracts and packages/policy-model, lie inside BGOW-001.01 generated roots that G1 deletes and repopulates, so BGOW-001.01 preserves exactly four declared externally owned paths there rather than two: both COMPONENT.yaml manifests and both compose.yaml profiles. G1 preserving a path that does not yet exist is a no-op, so the ordering .01 before .02 is sound. The adjacent per-component Dockerfile and inner-image requirement in those same passages is not part of the WP-10 build-foundation READY list and stays with each component's own implementation task; B10 profiles must therefore be structurally verifiable without requiring those images to exist yet. ADR-002 lines 94 to 95 permit this because the contracts come from BGOW-001.01 and this task creates the component scaffold before its own profiles.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
