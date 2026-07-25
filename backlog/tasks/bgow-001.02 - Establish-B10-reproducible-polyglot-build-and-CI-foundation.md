@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.02
 title: Establish B10 reproducible polyglot build and CI foundation
-status: Done
+status: To Do
 assignee:
   - '@codex-b10-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-24 15:16'
+updated_date: '2026-07-25 00:46'
 labels:
   - foundation
   - implementation
@@ -95,17 +95,17 @@ delivery_gate_ids: DOR-009; DOR-011; DOD-001; DOD-002; DOD-004–DOD-006
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 Pinned JDK/Gradle/npm/Node/Go toolchains build and test from a clean checkout through repository-owned Docker entry points
-- [x] #2 GitHub Actions verifies or provisions its locked manager runtime, executes the same locked root commands, and keeps the existing Backlog, automation and generated-agent drift checks green
-- [x] #3 Materialize exactly one tracked regular RFC-8785-JCS/YAML-1.2-JSON-subset COMPONENT.yaml at every one of the 38 machine-registry paths within this task's declared scope. Exactly 29 active rows carry SYNTHETIC_E2E_V1 and at least one normalized native-lock row; 9 inactive rows carry empty overlay/lock arrays. Discovery, common-schema validation and five-kind/53-fixed-row fixture checks reject missing, unknown, duplicate, wrong ID/path/activation, symlink, untracked, non-JCS, shared-kind or native-registration drift.
-- [x] #4 scripts/build/toolchains.lock.json validates against its indexed schema/common owner header and records the sole authoritative MobSF row. The row binds the complete image closure, four .02-owned policy/config/command/rule files, and exact path/digests of both G1-owned mobile-static-assessment-request-v1.schema.json and mobile-static-assessment-result-v1.schema.json. The no-shell offline command mounts exact artifact, request, accepted qualification/toolchains locks and trusted-time proof; wrapper validates all digests and copies only an allowlisted .apk/.ipa filename into tmpfs. Config covers exactly two Android APKs and the physical iOS IPA, allowlist is empty, Critical/High/Medium/Unknown fails, raw output is deleted, and unresolved closure/schema/request/rule/config/redaction/count drift, floating input or runtime network rejects.
+- [ ] #1 Pinned JDK/Gradle/npm/Node/Go toolchains build and test from a clean checkout through repository-owned Docker entry points
+- [ ] #2 GitHub Actions verifies or provisions its locked manager runtime, executes the same locked root commands, and keeps the existing Backlog, automation and generated-agent drift checks green
+- [ ] #3 Materialize exactly one tracked regular RFC-8785-JCS/YAML-1.2-JSON-subset COMPONENT.yaml at every one of the 38 machine-registry paths within this task's declared scope. Exactly 29 active rows carry SYNTHETIC_E2E_V1 and at least one normalized native-lock row; 9 inactive rows carry empty overlay/lock arrays. Discovery, common-schema validation and five-kind/53-fixed-row fixture checks reject missing, unknown, duplicate, wrong ID/path/activation, symlink, untracked, non-JCS, shared-kind or native-registration drift.
+- [ ] #4 scripts/build/toolchains.lock.json validates against its indexed schema/common owner header and records the sole authoritative MobSF row. The row binds the complete image closure, four .02-owned policy/config/command/rule files, and exact path/digests of both G1-owned mobile-static-assessment-request-v1.schema.json and mobile-static-assessment-result-v1.schema.json. The no-shell offline command mounts exact artifact, request, accepted qualification/toolchains locks and trusted-time proof; wrapper validates all digests and copies only an allowlisted .apk/.ipa filename into tmpfs. Config covers exactly two Android APKs and the physical iOS IPA, allowlist is empty, Critical/High/Medium/Unknown fails, raw output is deleted, and unresolved closure/schema/request/rule/config/redaction/count drift, floating input or runtime network rejects.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [x] #1 Declared verification commands pass
-- [x] #2 Independent review passes for the exact candidate commit
-- [x] #3 Accepted commit is integrated and recorded
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -117,44 +117,50 @@ Create minimal polyglot workspaces and consume current G1 contracts. Materialize
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Superseded evidence (immutable; not current acceptance):
 Superseded attempt: 1
 Superseded base: 8f26355d6bfaa62c2deaafa755cb139e968631f4
 Superseded review verdict: STALE_TASK_NO_CANDIDATE
 Supersession reason: canonical Trivy trust staging changed before B10 dispatch.
 
 Superseded attempt: 2
-Assigned base: 571f1f65b2494db0c69d1ad52ed3ab0cc2b4fd2c
-Preserved candidate: 303e4ac6dfb322778eee7db1ecbb5f0e67882958
+Superseded base: 571f1f65b2494db0c69d1ad52ed3ab0cc2b4fd2c
+Superseded candidate: 303e4ac6dfb322778eee7db1ecbb5f0e67882958
 Supersession reason: full make verify exposed the pre-existing final-LF gate contradiction for exact RFC-8785 JCS bytes; implementation was preserved unchanged.
 
-Plan refresh P: ef014963e89348883a333e044256b9be4ff147dd
-Fresh semantic plan review: PASS bound to ef014963e89348883a333e044256b9be4ff147dd
+Superseded plan refresh P: ef014963e89348883a333e044256b9be4ff147dd
+Superseded fresh semantic plan review: PASS bound to ef014963e89348883a333e044256b9be4ff147dd
 
 Superseded attempt: 3
-Assigned base: f3481ea00854acdef4bae12892ef432dac3e2b86
-Candidate commit: a4e5aedbc02b25b772188a6a2faa242f2e458f7b
-Reviewed candidate: a4e5aedbc02b25b772188a6a2faa242f2e458f7b
-Review verdict: REWORK
-Verification result: make verify and git diff --check PASS
+Superseded base: f3481ea00854acdef4bae12892ef432dac3e2b86
+Superseded candidate: a4e5aedbc02b25b772188a6a2faa242f2e458f7b
+Superseded reviewed candidate: a4e5aedbc02b25b772188a6a2faa242f2e458f7b
+Superseded review verdict: REWORK
+Superseded verification result: make verify and git diff --check PASS
 Supersession reason: independent review found MobSF process termination and WORK_ROOT deletion failures were suppressed, allowing accepted output without mandatory confirmed shutdown/raw-state deletion.
 
-Attempt: 4
-Worker branch: codex/bgow-001-02-attempt-4
-Reuse source: rebase and amend the complete verified attempt-3 candidate a4e5aedbc02b25b772188a6a2faa242f2e458f7b; do not recreate any accepted functionality.
-Implementation focus: make MobSF shutdown and raw-state cleanup fail closed before publication, remove partial result/redaction output on cleanup failure, and add negative termination/deletion tests.
-Verification commands: make verify && git diff --check
+Superseded attempt: 4
+Superseded worker branch: codex/bgow-001-02-attempt-4
+Superseded reuse source: rebase and amend the complete verified attempt-3 candidate a4e5aedbc02b25b772188a6a2faa242f2e458f7b; do not recreate any accepted functionality.
+Superseded implementation focus: make MobSF shutdown and raw-state cleanup fail closed before publication, remove partial result/redaction output on cleanup failure, and add negative termination/deletion tests.
+Superseded verification commands: make verify && git diff --check
+Superseded base: 0512d4134ce4a54affccf24a4c5ee66daa6a2526
+Superseded candidate: 955aee133b2f36c26056cca022306402de78fab2
+Superseded reviewed candidate: 955aee133b2f36c26056cca022306402de78fab2
+Superseded review verdict: PASS
+Superseded verification result: PASS
+Superseded integration commit: 955aee133b2f36c26056cca022306402de78fab2
+Superseded Done state commit: 97ce01c61b8e8fe30d387bc88673f245b7687e57
+Superseded canonical input-set digest: 546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301
+Superseded canonical source base: 4c19af0ece16521cf13024162bb8da96723da9da
+Superseded ADR-002 SHA-256: 3bcd9e39f4063896eb0b0b56cf74f8cc59dfa2e4648fafe14a2948e02e3e7086
+Superseded final-summary narrative: Verified on the exact candidate with make verify and git diff --check. Independent review reconfirmed all four acceptance criteria, 38 component manifests with 29 active and 9 inactive rows, 53 fixed registrations and 3 native locks, exact pinned G1 schema bindings, MobSF fail-closed cleanup and 24-layer OCI closure, real polyglot workloads, deterministic evidence, and strengthened cold/warm/alternate/no-cache reproducibility.
+Supersession reason: the accepted B10 result consumes stale G1 bindings after ADR-002 changed; the former candidate and verification remain immutable history but are no longer current acceptance.
+
+Post-acceptance devcontainer repairs already on the campaign branch (preserve, do not revert): 7948b9cbd1c94dd3582cb6a4be226bad8fd1e9ed aligned the executable devcontainer mount contract with amended ADR-002 point 7, and 10b8875d687d95351e23b6b3adbdcf66a2c14d58 added a top-level property allowlist after an independent adversarial review found runArgs, workspaceMount and initializeCommand bypassed the mount contract. The reactivated attempt must keep both and must keep the two agent-state volumes, the read-only host SSH mount, the VS Code customizations and the seeded first-run defaults working.
+
+Current canonical input-set digest: bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078
+Current ADR-002 SHA-256: 7287e5cb58bfebb7e0e28e77847cb8381baa718ad37ef4cd7bc4751185d885f4
+Replan focus after canonical refresh: after refreshed G1 is Done, create attempt 5 from a fresh task-only checkpoint and rebuild and revalidate every exact G1 schema, digest and registry binding consumed by B10. Preserve prior implementation only where it is proven compatible with the regenerated G1 output; publish a fresh candidate and obtain a fresh review.
+Verification commands after reactivation: make verify && git diff --check
 <!-- SECTION:NOTES:END -->
-
-## Final Summary
-
-<!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Attempt: 4
-Assigned base: 0512d4134ce4a54affccf24a4c5ee66daa6a2526
-Candidate commit: 955aee133b2f36c26056cca022306402de78fab2
-Reviewed candidate: 955aee133b2f36c26056cca022306402de78fab2
-Review verdict: PASS
-Verification result: PASS
-Integration commit: 955aee133b2f36c26056cca022306402de78fab2
-
-Verified on the exact candidate with make verify and git diff --check. Independent review reconfirmed all four acceptance criteria, 38 component manifests with 29 active and 9 inactive rows, 53 fixed registrations and 3 native locks, exact pinned G1 schema bindings, MobSF fail-closed cleanup and 24-layer OCI closure, real polyglot workloads, deterministic evidence, and strengthened cold/warm/alternate/no-cache reproducibility.
-<!-- SECTION:FINAL_SUMMARY:END -->

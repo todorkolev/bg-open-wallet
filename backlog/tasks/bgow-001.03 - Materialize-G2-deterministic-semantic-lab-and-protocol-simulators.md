@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.03
 title: Materialize G2 deterministic semantic lab and protocol simulators
-status: Rework
+status: To Do
 assignee:
   - '@codex-g2-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-24 19:18'
+updated_date: '2026-07-25 00:46'
 labels:
   - foundation
   - implementation
@@ -76,8 +76,27 @@ Implement a versioned semantic lab in packages/testkit (under packages/testkit/o
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-03-attempt-3
+Superseded evidence (immutable; not current acceptance):
+Superseded attempt: 3
+Superseded base: df228285fb4cb10b5289fbcc015d9682e0b25288
+Superseded candidate: f54e42ae42449e00e8ef8d86f5287f5b42c8175f
+Superseded worker branch: codex/bgow-001-03-attempt-3
+Superseded review verdict: NOT_REVIEWED_CANONICAL_DOCS_CHANGED
+Superseded verification result: NOT_REVALIDATED_AFTER_CANONICAL_DOCS_CHANGED
+Superseded integration result: NOT_INTEGRATED
+Superseded canonical input-set digest: 546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301
+Superseded canonical source base: 4c19af0ece16521cf13024162bb8da96723da9da
+Superseded ADR-002 SHA-256: 3bcd9e39f4063896eb0b0b56cf74f8cc59dfa2e4648fafe14a2948e02e3e7086
+Supersession reason: canonical input docs changed after the attempt-3 checkpoint and candidate; the unintegrated candidate is stale and is not current acceptance.
+
+Superseded attempt-3 dispatch notes:
 Rework of unintegrated candidate 007ad4764f4ac2792fdf215941bb857e69adf004 (attempt 2, base ab20d113ae5fbae063ec2120d6f9e192a53abcc0). Both fresh independent reviews returned REWORK bound to that exact SHA; manager-side swarm verify-candidate and full make verify (including in-container G2 execution and reproducibility) were green, so the wiring stands and the rework must preserve it. Reviewed contract (Plan, scope, AC/DoD) is unchanged; all findings fit the declared scope. Findings to fix, building on the previous work: (1) AC#1 High: replace expected/observed label comparison with contract-specific evaluators that derive outcomes from fixture bytes, contract schemas, semantic rules, state graphs and the G1 vectors; never trust fixture-provided observed_* as oracle output; a digest-consistent fixture with a prohibited payload must fail. (2) AC#2 High: exercise every DISABLED_GATE contract and control through an instrumented route harness where configuration/negotiation/mock/fallback attempts reach actual admission logic and zero external-call/egress/queue/durable-state/capability effects are independently observed, not self-asserted by an always-reject simulator. (3) AC#4 Medium: fully type contract_results, disabled_contract_results and summary in semantic-lab-result-v1.schema.json (required members, enums/patterns, additionalProperties false) and validate the final report against that committed schema before writing. (4) Security BLOCKING: verify-integrity.mjs must recursively enumerate the lab directory and require exact manifest/file-set equality (an unlisted file must fail), reject symlinks in entries and path components with realpath containment beneath the lab root, validate entry types and size bounds before reading, and gain runtime regressions for an unlisted file and an escaping symlink; genuinely inapplicable oracle classes must be typed NOT_APPLICABLE rows with recorded rationale instead of tautological EXECUTED rows.
-Verification commands: make verify && git diff --check
+Superseded verification commands: make verify && git diff --check
+
+Independent defect map of the superseded candidate f54e42ae42449e00e8ef8d86f5287f5b42c8175f (retain for the next attempt): both blocking findings were confirmed from the candidate bytes and are broader than previously recorded. AC#1: 99 schema-valid SEMANTIC_NEGATIVE vectors, not 4, reach the circular branch at oracle.mjs:392-429 and receive their result from vectorCase.expected_error_code; 8 further semantic negatives reject at the schema layer; 228 vectors declare expected_rejection_layer SEMANTIC. CTR-001 carries 22 rules and CTR-002 carries 52. semantic_rule_id values originate in CONTRACT_SEMANTIC_CASES in scripts/contracts/foundation.py and are not members of contract-model.json invariants; the invariant ledger marks them DECLARED_ONLY_NO_BEHAVIORAL_PASS, so each schema-valid rule needs an explicit executable evaluator that fails closed when unregistered. scripts/contracts is not copied into the Docker lab, so the logic must be materialized under packages/testkit. AC#2: 10 DISABLED_GATE contracts and 15 DISABLED_GATE controls carry authoritative dispositions in the input bytes, but InstrumentedRouteHarness receives a hardcoded disposition plus a caller-supplied finished decision, and the four enablement attempt types are labels only. Additional confirmed weaknesses to fix in the same pass: schema-error classification is also circular at oracle.mjs:350-367; runStatefulProtocolChecks is generic and self-confirming yet its digest is attached to every READY contract row; CTR-020 SUCCESS is unconditionally true; RETRY is omitted from the disabled-control forbidden-effect check; contract and control input reads follow symlinks in jcs.mjs:63-103 unlike verify-integrity.mjs; and cli.mjs modes are labels that all execute the identical report.
+
+Current canonical input-set digest: bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078
+Current ADR-002 SHA-256: 7287e5cb58bfebb7e0e28e77847cb8381baa718ad37ef4cd7bc4751185d885f4
+Replan focus after canonical refresh: preserve f54e42ae42449e00e8ef8d86f5287f5b42c8175f as immutable historical evidence only. After refreshed G1 and B10 are Done, create attempt 4 from a fresh task-only checkpoint and implement and verify G2 against the current regenerated G1/B10 inputs; do not integrate, rebase or claim the stale candidate.
+Verification commands after reactivation: make verify && git diff --check
 <!-- SECTION:NOTES:END -->
