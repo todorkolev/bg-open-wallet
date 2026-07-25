@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
+status: In Progress
 assignee:
-  - '@codex-manager'
+  - '@codex-g1-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-25 00:47'
+updated_date: '2026-07-25 01:41'
 labels:
   - foundation
   - implementation
@@ -301,4 +301,7 @@ Current canonical input-set digest: bc88a3f97c20083158240a909a8e53f570ceb11c7c91
 Current ADR-002 SHA-256: 7287e5cb58bfebb7e0e28e77847cb8381baa718ad37ef4cd7bc4751185d885f4
 Regeneration focus after current canonical change: preserve accepted G1 semantics and protections; regenerate the canonical input-set descriptor and every derived digest-bound contract, control-plan, registry, schema, fixture and reference-trace artifact from the exact current canonical inputs; add focused regression evidence for the amended ADR-002 semantics. Do not edit canonical docs, baseline, .gitmodules or upstream.
 Verification commands after reactivation: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
+Attempt: 11
+Worker branch: codex/bgow-001-01-attempt-11
+Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
