@@ -3,9 +3,9 @@ id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
 status: To Do
 assignee:
-  - '@codex-g1-worker'
+  - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-25 10:10'
+updated_date: '2026-07-25 10:45'
 labels:
   - foundation
   - implementation
