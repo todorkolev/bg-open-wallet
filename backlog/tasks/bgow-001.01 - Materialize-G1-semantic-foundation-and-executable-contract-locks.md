@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
+status: In Progress
 assignee:
   - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-25 10:45'
+updated_date: '2026-07-25 10:59'
 labels:
   - foundation
   - implementation
@@ -316,4 +316,7 @@ Superseded integration result: NOT_INTEGRATED
 Supersession reason: the canonical regeneration itself was independently confirmed correct and reusable (AC #1, #2, #4-#9 PASS; descriptor bc88a3f9, 252 records, ADR-002 7287e5cb; 41169 changed scalar leaves all classified as digest or source-commit replacements with zero structural change), but the candidate deleted the two B10-owned component manifests and left six downstream digest pins stale, so AC #3 and DoD #1 failed.
 
 Replan P2 focus: reuse the verified attempt-11 regeneration rather than redoing it. Restore packages/contracts/COMPONENT.yaml and packages/policy-model/COMPONENT.yaml so the registry keeps exactly 38 manifests with 29 active and 9 inactive. Correct the generated-file-set validator so it permits exactly those two declared B10-owned manifests inside G1 roots while still rejecting every other unlisted path, with regressions for both cases. Migrate every consumer pin of a regenerated G1 artifact in the same candidate: scripts/build/verify_lock.py lines 18, 31, 32 and 39; scripts/build/component_registry.py line 22; scripts/build/toolchains.lock.json; and the scripts/build/container-entrypoint.sh lock digest, including the MobSF OCI manifest rebuild and the resulting toolchains-lock digest cascade. Full make verify must pass on the exact candidate; narrowing the declared verification commands was ruled an unacceptable weakening by both independent reviews and must not be attempted.
+Attempt: 12
+Worker branch: codex/bgow-001-01-attempt-12
+Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
