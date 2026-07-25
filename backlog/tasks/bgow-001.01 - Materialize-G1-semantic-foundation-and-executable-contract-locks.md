@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
+status: In Progress
 assignee:
   - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-25 19:59'
+updated_date: '2026-07-25 20:16'
 labels:
   - foundation
   - implementation
@@ -345,4 +345,8 @@ Superseded integration result: NOT_INTEGRATED
 Supersession reason: the MobSF repair is correct and both reviews accepted acceptance criterion 7. Result-only and qualification-only row mutations reject on every field, both lock-digest bindings reject, a non-PASS outcome rejects, Android and iOS both execute the comparison and the unselected platform lock is correctly irrelevant, and the comparison is on canonical bytes rather than parsed objects. The reviews also confirmed the exemption list matches exactly with no collisions and cannot conceal a missing generated output, and that no assertion, pin, enum, pattern, cardinality or negative vector was weakened anywhere in the 463 changed generated files. The candidate fails on the output containment code written for this attempt. _checked_path rejects the empty, dot and dot-dot path components but not the POSIX root component, and Path.__truediv__ discards its base when the right operand is absolute, so an absolute output key resolves outside the repository and the pre-deletion containment loop accepts it; a reviewer probe returned _checked_path(repo, "/etc/passwd") -> /etc/passwd, contained False. The containment proof required by acceptance criterion 3 therefore does not hold. Two further defects in the same code: the symlink protection is check-then-use rather than anchored to directory file descriptors, so a concurrent replacement of an intermediate component after the check redirects rmtree, mkdir and os.open, since O_NOFOLLOW protects only the final component; and preservation is held only in process memory while restoration begins after all five roots are deleted, so an interruption loses the externally owned files and a rerun treats their absence as the intentional no-op and cannot restore them. Hard links are also accepted as regular files, so an allowlisted path hard-linked to an outside pathname is read and re-materialised as repository content, which is exactly what the safety comment claims to prevent. Finally the MOBSF_ALL_ROWS_COHERENTLY_CHANGED vector changes only the qualification and result rows, never the toolchains row, so its name and the matching test assertion overstate coverage; a genuine three-row coherent rewrite is accepted, which both reviews ruled consistent with the relational equality rule because the toolchains lock is the named authority and the real anchor is external, so no generator constants are required.
 
 Replan P9 focus: keep candidate d6cabebba81cfb4fd2a53cf44ee8386a30f53ccb unintegrated and repair the output containment code only; the MobSF, source-base, regeneration and consumer-pin work of attempt 13 is accepted by both reviews and must be preserved. Reject absolute output keys and any key whose resolved path is not strictly inside the repository, and prove containment by comparing resolved paths rather than by inspecting components alone. Replace check-then-use with directory-file-descriptor anchored operations, or an equivalent approach that is not defeated by replacing an intermediate component between the check and the use. Make preservation crash-safe so an interruption cannot destroy an externally owned file that the generator does not own and cannot recreate: stage the preserved bytes durably before the first deletion, or delete root contents selectively instead of removing whole roots. Reject preserved paths with a link count greater than one so the safety comment matches the behaviour. Rename MOBSF_ALL_ROWS_COHERENTLY_CHANGED to describe the two-row divergence it actually exercises, and add an executed case for the genuine three-row coherent rewrite recording that it is accepted, with the reason stated where a later reader will find it. Add the missing regressions the plan already required: an absolute-path escape attempt, an explicit symlink-to-directory preserved path, and a preserved-file read failure.
+
+Attempt: 14
+Worker branch: codex/bgow-001-01-attempt-14
+Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
