@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
+status: In Progress
 assignee:
   - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-25 14:57'
+updated_date: '2026-07-25 15:13'
 labels:
   - foundation
   - implementation
@@ -331,4 +331,8 @@ Supersession reason: every declared verification command passed, but two indepen
 Replan P4 focus: keep the attempt-12 candidate 1fa4a55dd415ee18f0688e5639deca457698fcba unintegrated and repair four defects in one new candidate. First, regenerate with SOURCE_BASE_COMMIT set to the exact attempt-13 checkpoint commit and migrate every resulting consumer digest; a reused earlier regeneration must never carry an earlier attempt's source-base literal. Second, satisfy AC #7: the authoritative row's normalized_result_schema_sha256 is the digest of the result schema itself, so it cannot be a schema const without a fixed point; bind every non-self-referential field of static_assessment_tool to the authoritative toolchains and qualification row, enforce the self-referential digest through external validation context, keep the request-to-result-to-lock direction acyclic, and add executed negatives for a changed version, a changed container manifest, each changed input digest, cross-lock disagreement and reverse or self-cycle bindings. Third, make the _write_outputs preservation symlink-safe: lstat every root, ancestor and preserved path before deletion, reject non-regular preserved files, enforce resolved containment, and cover absent, broken-symlink, symlink-to-file, symlink-to-directory, symlinked-ancestor and read-failure cases. Fourth, add the plan-required regressions proving both permitted manifests survive generation unchanged and an unlisted third path is rejected, plus an assertion that the allowlist equals exactly the registry intersection. Per-component native-lock attribution inside scripts/build/component_registry.py is BGOW-001.02-owned logic and is explicitly out of G1 scope; it is recorded against BGOW-001.02 instead. Full make verify remains a declared verification command and must not be narrowed.
 
 Replan P6 correction: the AC #7 design prescribed in P4 was wrong and is replaced. P4 required binding every non-self-referential field of static_assessment_tool as a schema constant. That is structurally impossible and would also be harmful. It is impossible because scripts/build/mobile-static-assessment/Dockerfile lines 10 to 13 copy the request, result, android-qualification and apple-development-signing schemas into the MobSF image, so a const container_manifest_sha256 inside those schemas would have to name the digest of an image whose own contents include those schemas, which is a second fixed point independent of the known normalized_result_schema_sha256 one. It is harmful because pinning the MobSF version and container digest into canonical generated schemas would make every future MobSF bump force a full G1 regeneration and consumer-pin cascade, recreating the coupling class that caused this reopen. The canonical rule at baseline/test-profiles/onboarding-synthetic-v1.yaml line 6140 asks for byte equality between the result row, the accepted platform qualification lock row and the toolchains lock row, which no standalone schema can express because the qualification lock is runtime evidence and the repository schema subset at scripts/contracts/foundation.py line 650 has no $ref resolver. B10 already enforces exactly this equality at runtime at scripts/build/mobile-static-assessment/mobsf-offline-assess.py line 432; the real G1 gap is that downstream validation of a submitted result document never performs it. The corrected design therefore adds no constants and enforces the equality in _validate_generated_canonical_delta_bundle against the already schema-validated artifact map, rebuilds the positive fixture bundle so the three rows agree, and adds the executed negatives. A prior plan review ruled the P4 design a weakening of AC #7 and demanded literal schema constants; that finding is overruled on the evidence above, which shows the demanded design cannot exist.
+
+Attempt: 13
+Worker branch: codex/bgow-001-01-attempt-13
+Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
