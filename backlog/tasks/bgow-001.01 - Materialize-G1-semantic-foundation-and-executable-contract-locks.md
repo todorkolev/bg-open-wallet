@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-26 15:43'
+updated_date: '2026-07-26 20:24'
 labels:
   - foundation
   - implementation
@@ -432,7 +432,16 @@ Superseded replan P22 focus (its openat2 prescription was disproved by the plan 
 
 Replan P23 focus: implement three bounded repairs and record the residual rather than chasing it. Fix the descriptor ownership so a helper that returns a descriptor still closes it when cleanup of an ancestor fails, and apply the same correction to the policy loaders and their generated equivalents. Check st_nlink when reading a generated output, because a hard link at a final component is not a path-resolution problem and no resolution flag covers it. Move the replacement regressions inside the prune recursion, and scope them to substitution of a component not yet opened, since containment after an opened inode is relocated is unachievable and is now recorded as a limitation rather than required. Do NOT implement an openat2 shim: a plan review established with kernel documentation that RESOLVE_BENEATH constrains a single pathname resolution only and cannot bind resolution to a later unlinkat, rmdir or listdir.
 
-Attempt: 20
-Worker branch: codex/bgow-001-01-attempt-20
+
+Superseded attempt: 20
+Superseded candidate: 13aef12f9405f84de1202f018e3813bddc2948ba
+Superseded verification result: foundation check 540 files PASS, foundation test PASS, unittest 83 PASS, swarm verify-candidate valid, all eight make verify targets PASS, git diff --check clean
+Superseded integration result: NOT_INTEGRATED
+Supersession reason: both independent reviews returned REWORK. All four planned repairs were independently CONFIRMED, including descriptor ownership on cleanup failure, st_nlink refusal on generated-output reads, complete policy-loader cleanup inlined into the emitted runtime, and substitution timing that fires before the component is opened. Every digest pin was recomputed independently and agreed. The blocking defects were coverage rather than logic. The replacement probe swallows any OSError and FoundationError and asserts no specific refusal, so it passes even when generation succeeds, which is exactly what the plan forbids; and _prune_complement treats the substituted component as an ordinary non-directory and unlinks it, so no refusal occurs at all. The output-writing substitution case required separately from the deletion case was dropped without replacement when three older probes were rewritten into two. No checked-in regression injects a close failure into _anchored_dir_fd, either policy loader or the emitted runtime, and _anchored_read has no direct hard-link regression. Three regressions mutate the live repository rather than a temporary clone, one of which moves the whole packages/policy-model root out and replaces it with a symlink. The scoped-limitation comment at foundation.py 28714 still prescribes openat2 with RESOLVE_BENEATH, which this task already established cannot close that gap.
+
+Replan P25 focus: repair the coverage mechanism itself, not only the seven findings. The recurring failure across attempts 11 to 20 is not wrong logic but missing or vacuous coverage that leaves the suite green, so the plan is discharged by reading a 47-clause prose specification with no machine check that every clause still has a live test. Add an explicit obligation-to-test table and a meta-regression that fails when a named covering test is absent or renamed, and an AST-level regression that fails when a test wraps the system under test in an exception handler that swallows OSError or FoundationError without asserting a specific failure. Both controls must fail on the attempt-20 tree to be considered effective. Then make _prune_complement refuse a symbolic link found anywhere inside a generated root with a specific error rather than unlinking it, since a generated root legitimately contains no symbolic links and a component substituted between listing and descent is an anomaly to fail closed on. Rewrite the substitution regressions to assert that exact refusal and to assert the repository state afterwards, and cover deletion traversal and output writing as separate cases including an unprotected root. Add checked-in close-failure injections for _anchored_dir_fd, both policy loaders and the emitted runtime, and a direct hard-link regression for _anchored_read. Move every regression that mutates the live repository onto a temporary clone, following the pattern already used by test_uncommitted_canonical_change_cannot_change_generation. Correct the scoped-limitation comment to state that no Linux mechanism closes the relocation gap for a multi-step tree operation, rather than naming openat2. SOURCE_BASE_COMMIT must equal the attempt-21 checkpoint, not the attempt-20 one.
+
+Attempt: 21
+Worker branch: codex/bgow-001-01-attempt-21
 Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
