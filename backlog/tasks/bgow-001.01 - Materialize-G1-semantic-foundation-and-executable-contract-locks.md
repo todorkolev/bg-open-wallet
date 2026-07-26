@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
+status: In Progress
 assignee:
-  - '@codex-manager'
+  - '@claude-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-26 21:53'
+updated_date: '2026-07-26 22:06'
 labels:
   - foundation
   - implementation
@@ -466,7 +466,10 @@ Supersession reason: both independent reviews returned REWORK. All four planned 
 
 Replan P25 focus: repair the coverage mechanism itself, not only the seven findings. The recurring failure across attempts 11 to 20 is not wrong logic but missing or vacuous coverage that leaves the suite green, so the plan is discharged by reading a 47-clause prose specification with no machine check that every clause still has a live test. Add an explicit obligation-to-test table and a meta-regression that fails when a named covering test is absent or renamed, and an AST-level regression that fails when a test wraps the system under test in an exception handler that swallows OSError or FoundationError without asserting a specific failure. Both controls must fail on the attempt-20 tree to be considered effective. Then make _prune_complement refuse a symbolic link found anywhere inside a generated root with a specific error rather than unlinking it, since a generated root legitimately contains no symbolic links and a component substituted between listing and descent is an anomaly to fail closed on. Rewrite the substitution regressions to assert that exact refusal and to assert the repository state afterwards, and cover deletion traversal and output writing as separate cases including an unprotected root. Add checked-in close-failure injections for _anchored_dir_fd, both policy loaders and the emitted runtime, and a direct hard-link regression for _anchored_read. Move every regression that mutates the live repository onto a temporary clone, following the pattern already used by test_uncommitted_canonical_change_cannot_change_generation. Correct the scoped-limitation comment to state that no Linux mechanism closes the relocation gap for a multi-step tree operation, rather than naming openat2. SOURCE_BASE_COMMIT must equal the attempt-21 checkpoint, not the attempt-20 one.
 
-Attempt: 21
-Worker branch: codex/bgow-001-01-attempt-21
+Superseded attempt: 21
+Superseded outcome: NOT_DISPATCHED. Abandoned mid-implementation when the plan was rewritten from prescribed mechanism to twelve outcomes; no candidate was produced.
+
+Attempt: 22
+Worker branch: codex/bgow-001-01-attempt-22
 Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
