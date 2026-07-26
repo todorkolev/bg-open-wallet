@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
+status: In Progress
 assignee:
   - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-26 15:33'
+updated_date: '2026-07-26 15:43'
 labels:
   - foundation
   - implementation
@@ -431,4 +431,8 @@ Supersession reason: eight of nine acceptance criteria passed again and MobSF ro
 Superseded replan P22 focus (its openat2 prescription was disproved by the plan review of c0a615f and must not be implemented): four bounded repairs and no fifth approximation. Fix the descriptor ownership in _anchored_dir_fd so the returned descriptor is closed when cleanup of an ancestor fails, and apply the same correction to the policy loaders and their generated equivalents. Check st_nlink when reading a generated output, because O_NOFOLLOW does not stop a hard link placed at the final component. Make the deletion-time replacement regressions inject INSIDE the prune recursion rather than after the real prune returns, so a case named for replacement during traversal actually exercises it. And resolve paths with openat2 and RESOLVE_BENEATH through a small ctypes shim rather than approximating that guarantee: four attempts have now established empirically, and an independent review has stated, that no pure-Python construction satisfies replacement-after-check-cannot-escape, because holding a descriptor does not stop relocation and re-resolving does not stop substitution. The kernel refuses escape atomically during resolution; this environment runs Linux 6.12 and the flag exists since 5.6. Provide a documented fallback to the current anchored traversal where the syscall is unavailable, state clearly in the code which guarantee each path provides, and skip rather than silently weaken the corresponding regression when the syscall is missing.
 
 Replan P23 focus: implement three bounded repairs and record the residual rather than chasing it. Fix the descriptor ownership so a helper that returns a descriptor still closes it when cleanup of an ancestor fails, and apply the same correction to the policy loaders and their generated equivalents. Check st_nlink when reading a generated output, because a hard link at a final component is not a path-resolution problem and no resolution flag covers it. Move the replacement regressions inside the prune recursion, and scope them to substitution of a component not yet opened, since containment after an opened inode is relocated is unachievable and is now recorded as a limitation rather than required. Do NOT implement an openat2 shim: a plan review established with kernel documentation that RESOLVE_BENEATH constrains a single pathname resolution only and cannot bind resolution to a later unlinkat, rmdir or listdir.
+
+Attempt: 20
+Worker branch: codex/bgow-001-01-attempt-20
+Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
