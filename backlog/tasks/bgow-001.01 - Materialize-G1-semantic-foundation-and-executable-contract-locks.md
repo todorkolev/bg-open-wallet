@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
+status: In Progress
 assignee:
   - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-26 05:01'
+updated_date: '2026-07-26 05:21'
 labels:
   - foundation
   - implementation
@@ -387,4 +387,8 @@ Superseded integration result: NOT_INTEGRATED
 Supersession reason: eight of nine acceptance criteria passed again, including the MobSF three-document equality for a fourth consecutive review, the 137 canonical-delta negatives, and a structural audit finding no weakened key, enum, pattern, required field or bound. All six attempt-15 repairs work at the leaf: owned-prefix rejection, NUL and over-length components, O_EXCL, and the hardened final-component checks. Acceptance criterion 3 fails on ANCESTOR components, which every repair so far has left unprotected. The preflight added in this attempt passes a multi-component relative path to os.stat with follow_symlinks=False, which suppresses following only for the FINAL component; a reviewer replaced packages/policy-model with a symlink to an outside directory holding a valid single-linked COMPONENT.yaml, watched the preflight pass, watched packages/contracts/stale.json get deleted, and only then saw traversal fail, so the refusal did not precede deletion after all. The read-only check path has the identical defect: it walks each root with rglob from repo / root, so a symlinked root is followed; a reviewer moved the whole packages/policy-model tree outside the repository, replaced it with a directory symlink, and the validator returned ACCEPTED over bytes outside the repository. The integrity review separately found that descriptor anchoring does not survive relocation of the opened directory itself: a concurrent rename moves the inode outside the root and operations through the held descriptor follow it, so the absolute containment claim in the comment is stronger than the implementation. It also found that the namespace-replacement tests inject during the new preflight rather than during deletion traversal, because they patch global os.stat and the preflight now runs first, and that they still accept any OSError or FoundationError without asserting the specific failure or the in-repository state.
 
 Replan P19 focus: keep candidate 336682ece2107b240b681ad31fec1175c93b1e56 unintegrated and repair ancestor handling, which is the single root cause of both blocking findings; everything else in attempt 16 is accepted and must be preserved. The writer already resolves every path component individually with O_NOFOLLOW through open directory descriptors, and that is the correct primitive; the defect is that the preflight and the read-only check path do not use it. Extract that anchored traversal into one helper and use it in all three places, so a symlink at any component of a generated root or of an externally owned path is refused rather than followed, and refuse before any deletion has begun. Replace the rglob walk in the read-only check with the same anchored traversal so a symlinked root cannot present outside bytes as repository content. Do not claim more than the mechanism gives: descriptor anchoring prevents re-resolution and symlink substitution but does not survive a concurrent rename of an already-opened directory, because that would require openat2 with RESOLVE_BENEATH, which CPython does not expose; state that limit in the code comment rather than asserting absolute containment, exactly as the never-opened proof states its own scope. Fix the namespace-replacement regressions to inject during deletion traversal rather than during preflight, by tracking entry into the prune recursion instead of patching global os.stat, and assert the specific failure and the expected in-repository state rather than accepting any OSError or FoundationError.
+
+Attempt: 17
+Worker branch: codex/bgow-001-01-attempt-17
+Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
