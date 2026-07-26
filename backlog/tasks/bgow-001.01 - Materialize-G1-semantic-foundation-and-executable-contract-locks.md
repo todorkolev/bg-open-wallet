@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
+status: In Progress
 assignee:
   - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-26 12:33'
+updated_date: '2026-07-26 12:35'
 labels:
   - foundation
   - implementation
@@ -415,4 +415,8 @@ Superseded integration result: NOT_INTEGRATED
 Supersession reason: eight of nine acceptance criteria passed and MobSF row equality was accepted by a sixth consecutive review. Both reviewers confirmed that every STATIC link case now refuses with zero prune calls, so the remaining defect is narrower than before: the preflight opened each generated root and closed the descriptor, and the destructive loop reopened it, so a replacement between the two let four roots enter pruning before the refusal. Separately the read-only check still performed six reads and one owned-path lstat through joined paths after its anchored passes, and the artifact reader did the same.
 
 Replan P21 focus: hold the generated-root descriptors from preflight through pruning so the prune operates on the inode that was proven, rather than reopening. Convert every remaining repository-relative joined-path read in the generator, not only the sites a review names: enumerate them mechanically across the whole file and re-enumerate after the change until the count is zero, because fixing the named sites is what produced three consecutive rejections in the same class.
+
+Attempt: 19
+Worker branch: codex/bgow-001-01-attempt-19
+Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
