@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: In Progress
+status: To Do
 assignee:
   - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-26 08:38'
+updated_date: '2026-07-26 12:33'
 labels:
   - foundation
   - implementation
@@ -402,7 +402,17 @@ Supersession reason: eight of nine acceptance criteria passed and the MobSF thre
 
 Decision pending from the repository owner on how to proceed. Three options were put: repair the read-only path fully inside this task with a descriptor-based read-only walker; narrow deletion so the externally owned files are never inside a deleted tree; or split, repairing the destructive path here and moving adversarial containment of the read-only check into its own task with an openat2 RESOLVE_BENEATH shim made a hard dependency of the release-candidate gate. Two repairs are required under every option and are not contested: preflight every generated root before the destructive loop begins, and restore drift detection so an unlisted symlink to an outside file is reported rather than skipped, because the current state is strictly worse than before this attempt.
 
-Attempt: 18
-Worker branch: codex/bgow-001-01-attempt-18
-Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest scripts/contracts/test_foundation.py && make verify && git diff --check
+Superseded attempt: 18
+Superseded worker branch: codex/bgow-001-01-attempt-18
+Superseded verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest scripts/contracts/test_foundation.py && make verify && git diff --check
+Superseded base: 8b4adab97b637f14f1e5f561e17539a799a13f28
+Superseded candidate: 932491d1f59508b4e1222da70c9ca44f404596c2
+Superseded reviewed candidate: 932491d1f59508b4e1222da70c9ca44f404596c2
+Superseded review verdict: REWORK
+Superseded security review verdict: REWORK
+Superseded verification result: foundation check 540 files PASS, foundation test PASS, unittest 84 PASS, swarm verify-candidate valid, all make verify targets PASS, git diff --check clean
+Superseded integration result: NOT_INTEGRATED
+Supersession reason: eight of nine acceptance criteria passed and MobSF row equality was accepted by a sixth consecutive review. Both reviewers confirmed that every STATIC link case now refuses with zero prune calls, so the remaining defect is narrower than before: the preflight opened each generated root and closed the descriptor, and the destructive loop reopened it, so a replacement between the two let four roots enter pruning before the refusal. Separately the read-only check still performed six reads and one owned-path lstat through joined paths after its anchored passes, and the artifact reader did the same.
+
+Replan P21 focus: hold the generated-root descriptors from preflight through pruning so the prune operates on the inode that was proven, rather than reopening. Convert every remaining repository-relative joined-path read in the generator, not only the sites a review names: enumerate them mechanically across the whole file and re-enumerate after the change until the count is zero, because fixing the named sites is what produced three consecutive rejections in the same class.
 <!-- SECTION:NOTES:END -->
