@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
+status: In Progress
 assignee:
   - '@codex-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-26 08:37'
+updated_date: '2026-07-26 08:38'
 labels:
   - foundation
   - implementation
@@ -401,4 +401,8 @@ Superseded integration result: NOT_INTEGRATED
 Supersession reason: eight of nine acceptance criteria passed and the MobSF three-document equality was accepted by a fourth and fifth consecutive review. Acceptance criterion 3 failed on three blocking findings, all one class. The shared anchored helper is called and then its descriptors are closed, after which the work is done through path-resolving APIs: the expected-file read uses Path.read_bytes, the inventory uses rglob, and the final owned-name inspection uses a joined-path lstat. Both reviewers demonstrated reads and walks resolving outside the repository through a component replaced after the helper returned, so the candidate reintroduced check-then-use inside the code whose purpose is to remove it. The generated roots are also not preflighted at all, only the externally owned paths, so a link at packages/testkit removed the contents of packages/contracts and packages/policy-model before refusing, and a link at the final component of reference-traces pruned four roots first. Most seriously the change made an existing control weaker: the previous is_file walk counted an unlisted symlink to an outside regular file as drift and rejected it, while the new lstat walk skips non-regular entries and therefore accepts it. I reproduced this directly: previous walk sees packages/contracts/stray.json and reports drift, new walk sees nothing and reports clean. The namespace regressions now execute after the real prune call so the deletion-phase names are accurate, but their oracle still accepts any OSError or FoundationError without asserting the exact diagnostic or the post-failure repository state.
 
 Decision pending from the repository owner on how to proceed. Three options were put: repair the read-only path fully inside this task with a descriptor-based read-only walker; narrow deletion so the externally owned files are never inside a deleted tree; or split, repairing the destructive path here and moving adversarial containment of the read-only check into its own task with an openat2 RESOLVE_BENEATH shim made a hard dependency of the release-candidate gate. Two repairs are required under every option and are not contested: preflight every generated root before the destructive loop begins, and restore drift detection so an unlisted symlink to an outside file is reported rather than skipped, because the current state is strictly worse than before this attempt.
+
+Attempt: 18
+Worker branch: codex/bgow-001-01-attempt-18
+Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
