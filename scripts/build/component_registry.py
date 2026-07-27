@@ -33,52 +33,73 @@ COMPONENT_ID = re.compile(r"^(?:APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$")
 SAFE_PATH = re.compile(r"^(?!/)(?!.*(?:^|/)\.\.(?:/|$))(?!.*\\)[A-Za-z0-9._/-]+$")
 
 
+# The three native dependency locks this profile currently tracks. They are
+# named here so that the per-component attribution below reads as an explicit
+# repository-owned decision rather than as a repeated literal.
+GRADLE_LOCK = "gradle/verification-metadata.xml"
+NPM_LOCK = "package-lock.json"
+PYTHON_LOCK = "scripts/build/requirements.lock"
+NO_LOCKS: tuple[str, ...] = ()
+
+
 @dataclass(frozen=True)
 class Component:
     component_id: str
     path: str
     active: bool
+    native_locks: tuple[str, ...]
 
 
+# This tuple is the sole authority for which native dependency lock belongs to
+# which component. It is a repository-owned declaration: no COMPONENT.yaml, and
+# no function of any set of COMPONENT.yaml files, contributes to it.
+#
+# validate_manifest pins every manifest field against the row below and
+# load_jcs requires exact RFC-8785 octets, so the only COMPONENT.yaml that
+# validates for a component is canonical_bytes(expected_manifest(component)).
+# A manifest therefore carries no information of its own: it cannot assert an
+# attribution, correct or otherwise. This is why the hazard is removed rather
+# than merely detected. What remains guarded is this declaration itself, which
+# is reviewable in one place instead of spread across 38 tracked files.
 COMPONENTS = (
-    Component("ADP-IDPROOF", "adapters/identity-proofing/COMPONENT.yaml", True),
-    Component("ADP-INCIDENT-NOTIF", "adapters/incident-notifications/COMPONENT.yaml", True),
-    Component("ADP-MATCH", "adapters/identity-matching/COMPONENT.yaml", False),
-    Component("ADP-NOTIF", "adapters/notifications/COMPONENT.yaml", False),
-    Component("ADP-PROVIDER-NOTIF", "adapters/provider-notifications/COMPONENT.yaml", False),
-    Component("ADP-QTSP", "adapters/qtsp/COMPONENT.yaml", False),
-    Component("ADP-REG", "adapters/authentic-sources/COMPONENT.yaml", True),
-    Component("ADP-RP-ACCESS-CA", "adapters/rp-access-ca/COMPONENT.yaml", True),
-    Component("ADP-RP-REGCERT-CA", "adapters/rp-registration-ca/COMPONENT.yaml", False),
-    Component("ADP-SCA", "adapters/payment-sca/COMPONENT.yaml", False),
-    Component("ADP-SUPPORT", "adapters/support-reporting/COMPONENT.yaml", True),
-    Component("APP-AND", "apps/android-wallet/COMPONENT.yaml", True),
-    Component("APP-IOS", "apps/ios-wallet/COMPONENT.yaml", True),
-    Component("APP-SELFCARE", "apps/selfcare-portal/COMPONENT.yaml", True),
-    Component("APP-VERIFIER", "apps/verifier/COMPONENT.yaml", True),
-    Component("OPS-EVIDENCE", "infra/evidence/COMPONENT.yaml", True),
-    Component("OPS-IAM", "infra/iam/COMPONENT.yaml", True),
-    Component("OPS-KEYS", "infra/key-management/COMPONENT.yaml", True),
-    Component("OPS-OBS", "infra/observability/COMPONENT.yaml", True),
-    Component("OPS-PLATFORM", "infra/platform/COMPONENT.yaml", True),
-    Component("PKG-CONTRACTS", "packages/contracts/COMPONENT.yaml", True),
-    Component("PKG-POLICY", "packages/policy-model/COMPONENT.yaml", True),
-    Component("PKG-RP-SDK", "packages/rp-sdk/COMPONENT.yaml", True),
-    Component("PKG-TESTKIT", "packages/testkit/COMPONENT.yaml", True),
-    Component("SVC-ATTEST", "services/attestation-provider/COMPONENT.yaml", True),
-    Component("SVC-CATALOG", "services/catalogue/COMPONENT.yaml", False),
-    Component("SVC-INCIDENT", "services/incident-orchestration/COMPONENT.yaml", True),
-    Component("SVC-PID", "services/pid-provider/COMPONENT.yaml", True),
-    Component("SVC-PREG", "services/provider-registry/COMPONENT.yaml", False),
-    Component("SVC-RPREG", "services/rp-registry/COMPONENT.yaml", True),
-    Component("SVC-STATUS", "services/status-service/COMPONENT.yaml", True),
-    Component("SVC-TLOG", "services/transparency-service/COMPONENT.yaml", True),
-    Component("SVC-TRUST", "services/trust-publication/COMPONENT.yaml", True),
-    Component("SVC-VAL", "services/validation-service/COMPONENT.yaml", True),
-    Component("SVC-VERIFIER", "services/verifier/COMPONENT.yaml", True),
-    Component("SVC-WIT", "services/witness-service/COMPONENT.yaml", True),
-    Component("SVC-WP", "services/wallet-provider/COMPONENT.yaml", True),
-    Component("SVC-WUS", "services/wallet-unit-services/COMPONENT.yaml", False),
+    Component("ADP-IDPROOF", "adapters/identity-proofing/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("ADP-INCIDENT-NOTIF", "adapters/incident-notifications/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("ADP-MATCH", "adapters/identity-matching/COMPONENT.yaml", False, NO_LOCKS),
+    Component("ADP-NOTIF", "adapters/notifications/COMPONENT.yaml", False, NO_LOCKS),
+    Component("ADP-PROVIDER-NOTIF", "adapters/provider-notifications/COMPONENT.yaml", False, NO_LOCKS),
+    Component("ADP-QTSP", "adapters/qtsp/COMPONENT.yaml", False, NO_LOCKS),
+    Component("ADP-REG", "adapters/authentic-sources/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("ADP-RP-ACCESS-CA", "adapters/rp-access-ca/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("ADP-RP-REGCERT-CA", "adapters/rp-registration-ca/COMPONENT.yaml", False, NO_LOCKS),
+    Component("ADP-SCA", "adapters/payment-sca/COMPONENT.yaml", False, NO_LOCKS),
+    Component("ADP-SUPPORT", "adapters/support-reporting/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("APP-AND", "apps/android-wallet/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("APP-IOS", "apps/ios-wallet/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("APP-SELFCARE", "apps/selfcare-portal/COMPONENT.yaml", True, (NPM_LOCK,)),
+    Component("APP-VERIFIER", "apps/verifier/COMPONENT.yaml", True, (NPM_LOCK,)),
+    Component("OPS-EVIDENCE", "infra/evidence/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("OPS-IAM", "infra/iam/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("OPS-KEYS", "infra/key-management/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("OPS-OBS", "infra/observability/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("OPS-PLATFORM", "infra/platform/COMPONENT.yaml", True, (PYTHON_LOCK,)),
+    Component("PKG-CONTRACTS", "packages/contracts/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("PKG-POLICY", "packages/policy-model/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("PKG-RP-SDK", "packages/rp-sdk/COMPONENT.yaml", True, (NPM_LOCK,)),
+    Component("PKG-TESTKIT", "packages/testkit/COMPONENT.yaml", True, (PYTHON_LOCK,)),
+    Component("SVC-ATTEST", "services/attestation-provider/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("SVC-CATALOG", "services/catalogue/COMPONENT.yaml", False, NO_LOCKS),
+    Component("SVC-INCIDENT", "services/incident-orchestration/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("SVC-PID", "services/pid-provider/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("SVC-PREG", "services/provider-registry/COMPONENT.yaml", False, NO_LOCKS),
+    Component("SVC-RPREG", "services/rp-registry/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("SVC-STATUS", "services/status-service/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("SVC-TLOG", "services/transparency-service/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("SVC-TRUST", "services/trust-publication/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("SVC-VAL", "services/validation-service/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("SVC-VERIFIER", "services/verifier/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("SVC-WIT", "services/witness-service/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("SVC-WP", "services/wallet-provider/COMPONENT.yaml", True, (GRADLE_LOCK,)),
+    Component("SVC-WUS", "services/wallet-unit-services/COMPONENT.yaml", False, NO_LOCKS),
 )
 
 OWNER_LOCKS = (
@@ -308,6 +329,44 @@ def require_tracked_regular(root: Path, tracked: dict[str, str], path: str) -> N
         raise RegistryError(f"path is symlink or non-regular: {path}")
 
 
+def expected_manifest(component: Component) -> dict[str, object]:
+    """Render the exact manifest that the declared registration authorizes."""
+
+    return {
+        "schema_version": 1,
+        "component_id": component.component_id,
+        "profile_id": PROFILE_ID,
+        "execution_overlays": [OVERLAY] if component.active else [],
+        "implementation_locks": [
+            {"path": path, "lock_kind": "NATIVE_LOCK"} for path in component.native_locks
+        ],
+    }
+
+
+def validate_declaration() -> set[str]:
+    """Validate the manifest-independent per-component native-lock mapping.
+
+    This inspects only the repository-owned COMPONENTS declaration. It reads no
+    manifest, so a manifest cannot influence the mapping it is checked against.
+    """
+
+    declared: set[str] = set()
+    for component in COMPONENTS:
+        locks = list(component.native_locks)
+        if locks != sorted(set(locks)):
+            raise RegistryError(f"{component.path}: declared native locks are not sorted unique")
+        for path in locks:
+            normalized_path(path)
+            if index_kind(path) != "NATIVE_LOCK":
+                raise RegistryError(f"{component.path}: declared native lock has a shared kind: {path}")
+        if component.active and not locks:
+            raise RegistryError(f"{component.path}: active component declares no native lock")
+        if not component.active and locks:
+            raise RegistryError(f"{component.path}: inactive component must declare no native lock")
+        declared.update(locks)
+    return declared
+
+
 def validate_manifest(value: dict[str, object], component: Component, native_locks: set[str]) -> set[str]:
     expected_fields = {"schema_version", "component_id", "profile_id", "execution_overlays", "implementation_locks"}
     if set(value) != expected_fields:
@@ -339,6 +398,16 @@ def validate_manifest(value: dict[str, object], component: Component, native_loc
         registered.append(lock_path)
     if registered != sorted(set(registered)):
         raise RegistryError(f"{component.path}: native locks are not sorted unique")
+    # Membership in the repository-wide discovered lock set and equality of the
+    # global lock union are both permutation-invariant, so neither can see a
+    # swap between two components that each register an individually valid
+    # lock. Attribution is therefore decided only against the declaration.
+    expected_locks = list(component.native_locks)
+    if registered != expected_locks:
+        raise RegistryError(
+            f"{component.path}: native-lock attribution mismatch; "
+            f"declared={expected_locks}, manifest={registered}"
+        )
     return set(registered)
 
 
@@ -372,6 +441,7 @@ def validate_repository(root: Path, tracked: dict[str, str] | None = None) -> di
     if tuple(component.component_id for component in COMPONENTS) != tuple(sorted(component.component_id for component in COMPONENTS)):
         raise RegistryError("canonical component registry is not component-ID ordered")
     fixed_index_rows()
+    validate_declaration()
     tracked = git_index(root) if tracked is None else tracked
     require_tracked_regular(root, tracked, SCHEMA_PATH)
     common_schema = validate_common_schema(root / SCHEMA_PATH)

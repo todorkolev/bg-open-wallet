@@ -1,0 +1,20 @@
+# Repository-owned BGOW scaffold Compose profile for OPS-PLATFORM.
+# Bounded skeleton over the empty component skeleton: it declares the future
+# inner image build binding only. It is not DOD-011 deployable runtime
+# evidence, it does not require the component Dockerfile or inner image to
+# exist yet, and it implements no transport, network or admission plane.
+name: bgow-ops-platform
+services:
+  ops-platform:
+    build:
+      context: "."
+      dockerfile: "Dockerfile"
+    profiles:
+      - "scaffold"
+    network_mode: "none"
+    read_only: true
+    user: "1000:1000"
+    cap_drop:
+      - "ALL"
+    security_opt:
+      - "no-new-privileges:true"

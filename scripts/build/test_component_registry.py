@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import component_registry as registry
 
@@ -68,6 +69,58 @@ FIXED_ROWS_GOLDEN = (
 )
 
 
+# The exact repository-owned per-component native-lock attribution. It is
+# restated here so that an unintended edit to the declaration in
+# component_registry.py fails a test instead of silently redefining which
+# dependency provenance belongs to which component.
+DECLARED_ATTRIBUTION_GOLDEN = (
+    ("ADP-IDPROOF", ("gradle/verification-metadata.xml",)),
+    ("ADP-INCIDENT-NOTIF", ("gradle/verification-metadata.xml",)),
+    ("ADP-MATCH", ()),
+    ("ADP-NOTIF", ()),
+    ("ADP-PROVIDER-NOTIF", ()),
+    ("ADP-QTSP", ()),
+    ("ADP-REG", ("gradle/verification-metadata.xml",)),
+    ("ADP-RP-ACCESS-CA", ("gradle/verification-metadata.xml",)),
+    ("ADP-RP-REGCERT-CA", ()),
+    ("ADP-SCA", ()),
+    ("ADP-SUPPORT", ("gradle/verification-metadata.xml",)),
+    ("APP-AND", ("gradle/verification-metadata.xml",)),
+    ("APP-IOS", ("gradle/verification-metadata.xml",)),
+    ("APP-SELFCARE", ("package-lock.json",)),
+    ("APP-VERIFIER", ("package-lock.json",)),
+    ("OPS-EVIDENCE", ("gradle/verification-metadata.xml",)),
+    ("OPS-IAM", ("gradle/verification-metadata.xml",)),
+    ("OPS-KEYS", ("gradle/verification-metadata.xml",)),
+    ("OPS-OBS", ("gradle/verification-metadata.xml",)),
+    ("OPS-PLATFORM", ("scripts/build/requirements.lock",)),
+    ("PKG-CONTRACTS", ("gradle/verification-metadata.xml",)),
+    ("PKG-POLICY", ("gradle/verification-metadata.xml",)),
+    ("PKG-RP-SDK", ("package-lock.json",)),
+    ("PKG-TESTKIT", ("scripts/build/requirements.lock",)),
+    ("SVC-ATTEST", ("gradle/verification-metadata.xml",)),
+    ("SVC-CATALOG", ()),
+    ("SVC-INCIDENT", ("gradle/verification-metadata.xml",)),
+    ("SVC-PID", ("gradle/verification-metadata.xml",)),
+    ("SVC-PREG", ()),
+    ("SVC-RPREG", ("gradle/verification-metadata.xml",)),
+    ("SVC-STATUS", ("gradle/verification-metadata.xml",)),
+    ("SVC-TLOG", ("gradle/verification-metadata.xml",)),
+    ("SVC-TRUST", ("gradle/verification-metadata.xml",)),
+    ("SVC-VAL", ("gradle/verification-metadata.xml",)),
+    ("SVC-VERIFIER", ("gradle/verification-metadata.xml",)),
+    ("SVC-WIT", ("gradle/verification-metadata.xml",)),
+    ("SVC-WP", ("gradle/verification-metadata.xml",)),
+    ("SVC-WUS", ()),
+)
+
+TRACKED_NATIVE_LOCKS = (
+    "gradle/verification-metadata.xml",
+    "package-lock.json",
+    "scripts/build/requirements.lock",
+)
+
+
 class ComponentRegistryTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -76,8 +129,12 @@ class ComponentRegistryTest(unittest.TestCase):
         schema_target = self.root / registry.SCHEMA_PATH
         schema_target.parent.mkdir(parents=True)
         shutil.copyfile(schema_source, schema_target)
-        self.tracked = {registry.SCHEMA_PATH: "100644", "package-lock.json": "100644"}
-        (self.root / "package-lock.json").write_bytes(b"{}")
+        self.tracked = {registry.SCHEMA_PATH: "100644"}
+        for lock in TRACKED_NATIVE_LOCKS:
+            target = self.root / lock
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"{}")
+            self.tracked[lock] = "100644"
         for component in registry.COMPONENTS:
             target = self.root / component.path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -90,13 +147,31 @@ class ComponentRegistryTest(unittest.TestCase):
 
     @staticmethod
     def manifest(component: registry.Component) -> dict[str, object]:
-        return {
-            "schema_version": 1,
-            "component_id": component.component_id,
-            "profile_id": registry.PROFILE_ID,
-            "execution_overlays": [registry.OVERLAY] if component.active else [],
-            "implementation_locks": [{"path": "package-lock.json", "lock_kind": "NATIVE_LOCK"}] if component.active else [],
-        }
+        # The fixture renders manifests from the declaration on purpose: the
+        # declaration is the authority, so a faithful manifest has no freedom.
+        return registry.expected_manifest(component)
+
+    def component(self, component_id: str) -> registry.Component:
+        return next(item for item in registry.COMPONENTS if item.component_id == component_id)
+
+    def assign(self, component_id: str, lock_paths: tuple[str, ...]) -> None:
+        """Write a structurally valid manifest with a chosen lock attribution."""
+
+        component = self.component(component_id)
+        value = self.manifest(component)
+        value["implementation_locks"] = [
+            {"path": path, "lock_kind": "NATIVE_LOCK"} for path in sorted(lock_paths)
+        ]
+        self.rewrite(component, value)
+
+    def registered_union(self) -> set[str]:
+        """Collect the global native-lock union exactly as the old check did."""
+
+        union: set[str] = set()
+        for component in registry.COMPONENTS:
+            value = json.loads((self.root / component.path).read_text(encoding="utf-8"))
+            union.update(row["path"] for row in value["implementation_locks"])
+        return union
 
     def rewrite(self, component: registry.Component, value: dict[str, object], *, canonical: bool = True) -> None:
         path = self.root / component.path
@@ -237,6 +312,143 @@ class ComponentRegistryTest(unittest.TestCase):
         self.rewrite(component, value)
         with self.assertRaisesRegex(registry.RegistryError, "not sorted unique"):
             registry.validate_repository(self.root, self.tracked)
+
+    def test_declared_attribution_matches_the_exact_golden_mapping(self) -> None:
+        actual = tuple(
+            (component.component_id, tuple(component.native_locks))
+            for component in registry.COMPONENTS
+        )
+        self.assertEqual(actual, DECLARED_ATTRIBUTION_GOLDEN)
+        self.assertEqual(registry.validate_declaration(), set(TRACKED_NATIVE_LOCKS))
+
+    def test_misattributed_valid_native_lock_swap_rejects(self) -> None:
+        """The reported attack: swap two components' individually valid locks.
+
+        PKG-CONTRACTS is a Gradle component and APP-SELFCARE is an npm one.
+        Exchanging their locks keeps every row individually valid, keeps the
+        exact 38/29/9 counts, and keeps the global native-lock union identical,
+        so only per-component attribution can reject it.
+        """
+
+        self.assign("PKG-CONTRACTS", ("package-lock.json",))
+        self.assign("APP-SELFCARE", ("gradle/verification-metadata.xml",))
+        self.assertEqual(self.registered_union(), set(TRACKED_NATIVE_LOCKS))
+        with self.assertRaisesRegex(registry.RegistryError, "native-lock attribution mismatch"):
+            registry.validate_repository(self.root, self.tracked)
+
+    def test_single_component_native_lock_substitution_rejects(self) -> None:
+        self.assign("SVC-PID", ("package-lock.json",))
+        with self.assertRaisesRegex(registry.RegistryError, "native-lock attribution mismatch"):
+            registry.validate_repository(self.root, self.tracked)
+
+    def test_globally_consistent_lock_permutation_rejects(self) -> None:
+        """A mapping derived from all 38 manifests collectively would accept this.
+
+        Rotating the attribution across every active component preserves the
+        multiset of registered locks, so any authority computed from the set of
+        manifests reproduces the permutation and calls it correct.
+        """
+
+        active = [component for component in registry.COMPONENTS if component.active]
+        locks = [tuple(component.native_locks) for component in active]
+        rotated = locks[1:] + locks[:1]
+        for component, lock_paths in zip(active, rotated, strict=True):
+            self.assign(component.component_id, lock_paths)
+        self.assertEqual(self.registered_union(), set(TRACKED_NATIVE_LOCKS))
+        self.assertNotEqual(rotated, locks)
+        with self.assertRaisesRegex(registry.RegistryError, "native-lock attribution mismatch"):
+            registry.validate_repository(self.root, self.tracked)
+
+    def test_manifest_carrying_extra_valid_lock_rejects(self) -> None:
+        self.assign("PKG-RP-SDK", ("package-lock.json", "gradle/verification-metadata.xml"))
+        with self.assertRaisesRegex(registry.RegistryError, "native-lock attribution mismatch"):
+            registry.validate_repository(self.root, self.tracked)
+
+    def test_every_component_accepts_only_its_declared_native_lock_set(self) -> None:
+        """Exhaustive attribution proof over all 38 components and 3 locks."""
+
+        discovered = set(TRACKED_NATIVE_LOCKS)
+        for component in registry.COMPONENTS:
+            declared = registry.expected_manifest(component)
+            self.assertEqual(
+                registry.validate_manifest(declared, component, discovered),
+                set(component.native_locks),
+            )
+            for lock in TRACKED_NATIVE_LOCKS:
+                if (lock,) == tuple(component.native_locks):
+                    continue
+                candidate = dict(declared)
+                candidate["implementation_locks"] = [{"path": lock, "lock_kind": "NATIVE_LOCK"}]
+                expected = (
+                    "inactive component locks must be empty"
+                    if not component.active
+                    else "native-lock attribution mismatch"
+                )
+                with self.assertRaisesRegex(registry.RegistryError, expected):
+                    registry.validate_manifest(candidate, component, discovered)
+
+    def test_declaration_rejects_active_component_without_declared_lock(self) -> None:
+        components = tuple(
+            registry.Component(item.component_id, item.path, item.active, ())
+            if item.component_id == "SVC-PID"
+            else item
+            for item in registry.COMPONENTS
+        )
+        with patch.object(registry, "COMPONENTS", components):
+            with self.assertRaisesRegex(registry.RegistryError, "active component declares no native lock"):
+                registry.validate_declaration()
+
+    def test_declaration_rejects_inactive_component_with_declared_lock(self) -> None:
+        components = tuple(
+            registry.Component(item.component_id, item.path, item.active, ("package-lock.json",))
+            if item.component_id == "SVC-CATALOG"
+            else item
+            for item in registry.COMPONENTS
+        )
+        with patch.object(registry, "COMPONENTS", components):
+            with self.assertRaisesRegex(registry.RegistryError, "inactive component must declare no native lock"):
+                registry.validate_declaration()
+
+    def test_declaration_rejects_shared_kind_declared_lock(self) -> None:
+        components = tuple(
+            registry.Component(
+                item.component_id, item.path, item.active, ("scripts/build/toolchains.lock.json",)
+            )
+            if item.component_id == "SVC-PID"
+            else item
+            for item in registry.COMPONENTS
+        )
+        with patch.object(registry, "COMPONENTS", components):
+            with self.assertRaisesRegex(registry.RegistryError, "declared native lock has a shared kind"):
+                registry.validate_declaration()
+
+    def test_declaration_rejects_unsorted_or_duplicate_declared_locks(self) -> None:
+        for locks in (
+            ("scripts/build/requirements.lock", "package-lock.json"),
+            ("package-lock.json", "package-lock.json"),
+        ):
+            components = tuple(
+                registry.Component(item.component_id, item.path, item.active, locks)
+                if item.component_id == "SVC-PID"
+                else item
+                for item in registry.COMPONENTS
+            )
+            with patch.object(registry, "COMPONENTS", components):
+                with self.assertRaisesRegex(
+                    registry.RegistryError, "declared native locks are not sorted unique"
+                ):
+                    registry.validate_declaration()
+
+    def test_declaration_is_enforced_by_full_repository_validation(self) -> None:
+        components = tuple(
+            registry.Component(item.component_id, item.path, item.active, ())
+            if item.component_id == "SVC-PID"
+            else item
+            for item in registry.COMPONENTS
+        )
+        with patch.object(registry, "COMPONENTS", components):
+            with self.assertRaisesRegex(registry.RegistryError, "active component declares no native lock"):
+                registry.validate_repository(self.root, self.tracked)
 
 
 if __name__ == "__main__":

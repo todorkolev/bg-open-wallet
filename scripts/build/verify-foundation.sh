@@ -17,6 +17,7 @@ required_files=(
   "$script_dir/Dockerfile"
   "$script_dir/Dockerfile.dockerignore"
   "$script_dir/check-manager-runtime.sh"
+  "$script_dir/component_compose.py"
   "$script_dir/component_registry.py"
   "$script_dir/container-entrypoint.sh"
   "$script_dir/provision-manager-runtime.sh"
@@ -38,9 +39,10 @@ done < <(find "$script_dir" -type f -name '*.sh' -print | LC_ALL=C sort)
 
 python3 -B "$script_dir/verify_lock.py"
 python3 -B "$script_dir/component_registry.py"
+python3 -B "$script_dir/component_compose.py"
 python3 -B -m unittest discover -s "$script_dir" -p 'test_*.py'
 bash "$script_dir/verify-security.sh"
 bash "$script_dir/check-manager-runtime.sh"
 bash "$script_dir/verify-mobile-static-image.sh"
 
-printf 'B10 build-foundation structural, registry, lock, security and OCI-closure checks passed.\n'
+printf 'B10 build-foundation structural, registry, compose-profile, lock, security and OCI-closure checks passed.\n'
