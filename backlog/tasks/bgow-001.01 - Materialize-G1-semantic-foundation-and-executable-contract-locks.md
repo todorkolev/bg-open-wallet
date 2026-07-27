@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: In Progress
+status: Done
 assignee:
   - '@claude-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-27 09:19'
+updated_date: '2026-07-27 14:21'
 labels:
   - foundation
   - implementation
@@ -191,22 +191,22 @@ All active contracts receive exact READY candidates and every disabled or promot
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 All 146 canonical atomic controls appear exactly once with exact row digest, canonical snapshot digest, concrete accountable component, acceptance mapping, executable oracle, expected evidence and stage disposition.
-- [ ] #2 All CTR-001–CTR-044 entries have versioned artifacts, immutable profile digests, owners, compatibility results and honest READY, DISABLED_GATE or PROMOTION_BLOCKED state with no invoked unresolved contract; CTR-036 G1 readiness is explicitly provider-neutral schema/fixture readiness and never a runtime-pin or provider-execution claim.
-- [ ] #3 The exact adopted machine profile, versions lock, upstream gitlinks and canonical files are reproducibly digest-locked as read-only inputs; G1 emits only contract/profile/source locks plus the common owner envelope, exact seven-path lock/schema producer/acceptance registry, exact 29-active/9-inactive component registry, root-direct/exact-prefix native discovery with fixed-owner precedence, normalized path/digest/kind index schema and exact two-descriptor provenance contract, and never resolves executable runtime/tool pins or edits docs, baseline, .gitmodules or upstream.
-- [ ] #4 G1 materializes only the iOS qualification schema, its owner binding and its rejection cases, per docs/requirements/services.md SRV-014 which states that for iOS G1 locks the qualification schema, owner and rejection alone. Those public schemas carry digest-only fields under additionalProperties false, so plaintext IPA, provisioning-profile and device bytes cannot appear. The protected physical-IPA retrieval/storage/retention class and the unlinkable Apple review approvals with their 180-day workforce mapping are owned by BGOW-001.23 under WP-90 per docs/delivery/work-packages.md line 203, are carried by that task's acceptance criteria 1 to 3, and are deliberately not materialized here.
-- [ ] #5 Schemas and validators reject duplicate, missing, stale, cross-profile/run, placeholder or production-overclaim input. Materialize all seven indexed path-specific owner schemas and the common Draft-2020-12 component-manifest schema; exact Trivy pending/accepted and official OSV/Trivy DB/Trivy Java DB feed contracts including the pinned OSV v1.8.0 validation schema and literal OCI layer shapes; Android/iOS immutable input/result and acyclic raw-apksigner schemas; mobile-static-assessment request/result schemas; release-candidate-cut-record, release-final-evidence-handoff-readiness, release-teardown-trigger-installation and real-teardown-observation schemas; final-reviewer-trust-set-v1 and final-review-verdict-v1 schemas with three pairwise-distinct external Ed25519 rows and runtime-key rejection fixtures; Android source/toolchain/runner bindings; Apple trusted-time/path/device/CMS/entitlement contracts; and the key negative-oracle registry. Execute real unresolved-active-input negatives without issued values, artifacts, signing, PASS or provider-runtime claim.
-- [ ] #6 G1 materializes packages/contracts/generated/evidence/final-review-request-v1.schema.json with exact request fields, trust-set digest and no future candidate SHA or verdict; .23 validator fixtures reject missing, extra, wrong-lineage or self-referential request bytes before FINAL.
-- [ ] #7 The mobile normalized-result schema fixes static_assessment_tool to the byte-identical authoritative MobSF row from both accepted qualification and toolchains locks and fixes outcome to PASS; wrong tool bytes, any non-PASS outcome or reverse-cycle evidence binding rejects.
-- [ ] #8 G1 materializes release-teardown-controller-closure-v1, release-teardown-inventory-v1, release-static-route-probe-set-v1, release-dynamic-gone-probe-set-v1, release-application-identity-purge-receipt-set-v1 and release-history-archive-reverification-v1 schemas with exact executable-file/controller-adapter closure, finite-source bijections, row fields/order/cardinality, embedded bounded non-identity absence/restart/restore receipts, separate controller and final-observer write-once capability lifecycles, external URI/digest-before-parse/retention rules, one-way inventory seal and negative fixtures. It also materializes final-review-keyholder-challenge-proof-v1 with duplicate-free exact fields and signed projection containing reserved_run_start and reserved_expires_at separately from five-minute proof expires_at, exact bootstrap/context horizon equality, matching-row Ed25519 verification, activation-before-all-expiries and replay/changed-horizon/cross-scope/runtime-key rejection.
-- [ ] #9 Attempt discovery reads and validates only the exact historical task snapshot, remains fail-closed for malformed or ambiguous target-task history, and is not blocked by unrelated historical ledger rules introduced later.
+- [x] #1 All 146 canonical atomic controls appear exactly once with exact row digest, canonical snapshot digest, concrete accountable component, acceptance mapping, executable oracle, expected evidence and stage disposition.
+- [x] #2 All CTR-001–CTR-044 entries have versioned artifacts, immutable profile digests, owners, compatibility results and honest READY, DISABLED_GATE or PROMOTION_BLOCKED state with no invoked unresolved contract; CTR-036 G1 readiness is explicitly provider-neutral schema/fixture readiness and never a runtime-pin or provider-execution claim.
+- [x] #3 The exact adopted machine profile, versions lock, upstream gitlinks and canonical files are reproducibly digest-locked as read-only inputs; G1 emits only contract/profile/source locks plus the common owner envelope, exact seven-path lock/schema producer/acceptance registry, exact 29-active/9-inactive component registry, root-direct/exact-prefix native discovery with fixed-owner precedence, normalized path/digest/kind index schema and exact two-descriptor provenance contract, and never resolves executable runtime/tool pins or edits docs, baseline, .gitmodules or upstream.
+- [x] #4 G1 materializes only the iOS qualification schema, its owner binding and its rejection cases, per docs/requirements/services.md SRV-014 which states that for iOS G1 locks the qualification schema, owner and rejection alone. Those public schemas carry digest-only fields under additionalProperties false, so plaintext IPA, provisioning-profile and device bytes cannot appear. The protected physical-IPA retrieval/storage/retention class and the unlinkable Apple review approvals with their 180-day workforce mapping are owned by BGOW-001.23 under WP-90 per docs/delivery/work-packages.md line 203, are carried by that task's acceptance criteria 1 to 3, and are deliberately not materialized here.
+- [x] #5 Schemas and validators reject duplicate, missing, stale, cross-profile/run, placeholder or production-overclaim input. Materialize all seven indexed path-specific owner schemas and the common Draft-2020-12 component-manifest schema; exact Trivy pending/accepted and official OSV/Trivy DB/Trivy Java DB feed contracts including the pinned OSV v1.8.0 validation schema and literal OCI layer shapes; Android/iOS immutable input/result and acyclic raw-apksigner schemas; mobile-static-assessment request/result schemas; release-candidate-cut-record, release-final-evidence-handoff-readiness, release-teardown-trigger-installation and real-teardown-observation schemas; final-reviewer-trust-set-v1 and final-review-verdict-v1 schemas with three pairwise-distinct external Ed25519 rows and runtime-key rejection fixtures; Android source/toolchain/runner bindings; Apple trusted-time/path/device/CMS/entitlement contracts; and the key negative-oracle registry. Execute real unresolved-active-input negatives without issued values, artifacts, signing, PASS or provider-runtime claim.
+- [x] #6 G1 materializes packages/contracts/generated/evidence/final-review-request-v1.schema.json with exact request fields, trust-set digest and no future candidate SHA or verdict; .23 validator fixtures reject missing, extra, wrong-lineage or self-referential request bytes before FINAL.
+- [x] #7 The mobile normalized-result schema fixes static_assessment_tool to the byte-identical authoritative MobSF row from both accepted qualification and toolchains locks and fixes outcome to PASS; wrong tool bytes, any non-PASS outcome or reverse-cycle evidence binding rejects.
+- [x] #8 G1 materializes release-teardown-controller-closure-v1, release-teardown-inventory-v1, release-static-route-probe-set-v1, release-dynamic-gone-probe-set-v1, release-application-identity-purge-receipt-set-v1 and release-history-archive-reverification-v1 schemas with exact executable-file/controller-adapter closure, finite-source bijections, row fields/order/cardinality, embedded bounded non-identity absence/restart/restore receipts, separate controller and final-observer write-once capability lifecycles, external URI/digest-before-parse/retention rules, one-way inventory seal and negative fixtures. It also materializes final-review-keyholder-challenge-proof-v1 with duplicate-free exact fields and signed projection containing reserved_run_start and reserved_expires_at separately from five-minute proof expires_at, exact bootstrap/context horizon equality, matching-row Ed25519 verification, activation-before-all-expiries and replay/changed-horizon/cross-scope/runtime-key rejection.
+- [x] #9 Attempt discovery reads and validates only the exact historical task snapshot, remains fail-closed for malformed or ambiguous target-task history, and is not blocked by unrelated historical ledger rules introduced later.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -480,3 +480,29 @@ Attempt: 23
 Worker branch: codex/bgow-001-01-attempt-23
 Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Attempt: 23
+Assigned base: b1ed628a24f96a0d31ec7c24656df3d6fd5d8a87
+Candidate commit: db19d16ab8c392cd9acd832b284bf506bdad6a50
+Reviewed candidate: db19d16ab8c392cd9acd832b284bf506bdad6a50
+Review verdict: PASS
+Verification result: PASS
+Integration commit: db19d16ab8c392cd9acd832b284bf506bdad6a50
+
+Two independent reviews of the exact candidate returned PASS with zero blocking findings. Both ran the full declared chain in fully populated worktrees, so make verify was demonstrated end to end rather than recorded UNPROVEN as in every earlier round: all eight targets green, including a from-scratch MobSF image rebuild whose manifest sha256:c3d13ab88f1dff3be11fc44892d2705e85074e4ed9d0e198dc500d345ef4d2c0 matched the pin, and the reproducibility target across cold bootstrap, warm cache, restart, a different checkout path and mtime, and a no-cache rebuild. foundation.py check validated 540 files; foundation.py test passed; 83 unit tests passed; automation reported 137 tests; git diff --check was clean.
+
+The outcome that closed this task was structural rather than another guard. Deletion authority is confined to 53 directories G1 owns entirely, so the files BGOW-001.02 owns at component roots are unreachable rather than protected, and the preservation contract that ten consecutive reviews rejected no longer exists. Detection is derived from those roots rather than enumerated, which closed a hole where packages/testkit was never walked. A reviewer ran a real 540-output generation with files planted at all three component roots: all six declared neighbours survived byte-identical, including three compose.yaml files that do not exist yet, while undeclared foreign files survived and were reported by path.
+
+SOURCE_BASE_COMMIT now names the commit that last changed a canonical input rather than the attempt checkpoint. No canonical document required the checkpoint, and pinning it there rewrote 438 of 540 artifacts on every attempt. A code-only change now rewrites one artifact and a checkpoint change rewrites none.
+
+Independent verification of provenance: CANONICAL_SNAPSHOT_SHA256 was recomputed from scratch by a reviewer using its own JCS implementation and matched; all 539 reproducibility rows matched their bytes; every consumer pin was recomputed against the artifact it names; toolchains.lock.json is 2167 exact JCS bytes with no trailing newline and its digest is on container-entrypoint.sh line 4. Acceptance criterion 7 was proven with fifteen and twenty-seven reviewer-built violating bundles across the two reviews, including proof that the compared rows provably belong to the locks the request and result name.
+
+Coverage accounting across seven candidate revisions found no silently dropped regression. The sixteen removals happened in a single redesign step and each property is impossible by construction or covered by a named stronger successor; sixteen tests were added across the chain. Two meta-regressions now fail when a covering test disappears or when a test discards the failure it is named for, the second accepting proof only from statements that run whenever the handler runs.
+
+Recorded non-blocking findings for follow-up, none of which put an outcome at risk: expect_call_reject accepts any FoundationError where expect_reject now asserts its exact diagnostic, and is pre-existing and unchanged by this candidate; the generator digest covers three of the hand-written generator inputs rather than all of them; test_owned_paths_are_never_opened_at_python_level was removed without replacement and no outcome requires a read prohibition; test_existing_output_name_is_refused_rather_than_overwritten does not pin errno to EEXIST; the drift exemption subtracts by path without asserting entry type; the swallowed-failure detector is a lexical heuristic with known blind spots that have zero live exposure today; and no checked-in regression injects a descriptor close failure, though both reviewers verified that behaviour directly.
+
+Reviewer PASS is a procedural, unauthenticated assessment. This is engineering completion of the task, not certification, conformity or production approval.
+<!-- SECTION:FINAL_SUMMARY:END -->
