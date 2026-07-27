@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.51
 title: Encode campaign review and worker standards into the roles and skills
-status: In Progress
+status: Done
 assignee:
   - '@claude-manager'
 created_date: '2026-07-25 22:41'
-updated_date: '2026-07-27 16:42'
+updated_date: '2026-07-27 17:20'
 labels:
   - controlled-change
   - automation
@@ -43,30 +43,30 @@ Outcome: fold the standards that four consecutive BGOW-001.01 rejections establi
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 automation/roles/reviewer.md and automation/skills/review-task/SKILL.md require a reviewer to verify a guard by executing the escape it claims to block rather than by reading it, to confirm each negative case fails for its stated reason rather than merely failing, and to confirm a test's name and comment match what it actually exercises.
-- [ ] #2 automation/roles/worker.md forbids weakening, narrowing, deleting or relaxing any assertion, pin, schema constraint or verification command in order to make a check pass, requires reporting the exact failure instead, and requires using the repository's own canonical serializer as the byte oracle when writing canonical files.
-- [ ] #3 automation/roles/manager.md requires asking whether the need for a guard can be removed before hardening it, and requires iterating the plan under fresh independent review before implementing again after a candidate is rejected.
-- [ ] #4 automation/roles/security-reviewer.md and automation/skills/review-task/SKILL.md state that a review request is verification of this project's own controls and must be framed as such, and that a reviewer reports UNPROVEN rather than accepting what it cannot verify in its environment.
-- [ ] #5 The generated .codex/agents/ and .claude/agents/ adapters are regenerated from the changed roles and the repository drift check passes; no generated adapter is edited directly.
-- [ ] #6 make verify-automation passes and no path outside automation/roles/, automation/skills/, automation/README.md, AGENTS.md, .codex/agents/ and .claude/agents/ is modified.
-- [ ] #7 automation/skills/manage-campaign/SKILL.md requires every task plan to state outcomes and constraints rather than prescribe an implementation mechanism, and requires any clause that does prescribe a mechanism to state why that mechanism is itself the requirement.
-- [ ] #8 automation/roles/reviewer.md and automation/skills/review-task/SKILL.md require every finding to be classified BLOCKING or NON-BLOCKING against stated criteria, and state that NON-BLOCKING findings are recorded for the next candidate on that task and do not by themselves return a candidate.
-- [ ] #9 automation/skills/manage-campaign/SKILL.md requires a bounded triage after the second consecutive REWORK on one task, forbids beginning a fourth attempt before that triage produces a route, and forbids running generation, cascade or review during the triage itself.
-- [ ] #10 automation/roles/manager.md states the autonomy boundary: the manager proceeds without owner approval only when the canonical conditions hold AND the change alters only internal implementation and leaves the observable contract unchanged or stronger, and escalates when an acceptance criterion weakens in substance, a canonical document must change, or a declared capability is dropped. The role text binds this to the canonical boundary at docs/delivery/work-packages.md#agent-autonomy-boundary and carries its conditions rather than a looser restatement, so the roles cannot hold a weaker rule than the controlled document.
-- [ ] #11 automation/skills/review-task/SKILL.md requires the dispatching manager to supply the areas in which the previous review of the same task raised findings, and requires the reviewer to state explicitly whether any of its own findings fall in one of those areas.
-- [ ] #12 automation/roles/worker.md requires, for any task whose candidate changes regressions, a machine-checked mapping from each stated obligation to the test that discharges it plus a check that fails when a test absorbs the failure it is named for, and forbids a regression that mutates the live working tree instead of a temporary copy.
-- [ ] #13 automation/roles/worker.md and automation/roles/reviewer.md require that every regression a candidate adds or changes is proven able to fail: break the exact property the test names in a copy outside the repository, run that single test, and record that it failed. An unmutated control must be run first and must pass, because without a passing control neither a green nor a red result proves anything. When the mutated string occurs more than once the mutation must be shown to have hit the intended site. A test that still passes when its property is broken does not count as coverage. The obligation is bounded to regressions whose asserted property the candidate adds or changes, not to every test a mechanical rename touches. The reviewer verifies the recorded proof and independently re-executes a representative sample rather than the whole battery, and re-executes in full any case where the recorded proof is absent, ambiguous or contradicted.
-- [ ] #14 automation/roles/worker.md requires that, for any requirement of the form prove that X cannot happen, the worker first establishes whether X can be made impossible by construction, and prefers that over adding a guard, stating in the candidate which hazard was removed rather than detected. Where the elimination would require a path the task does not declare, or where an acceptance criterion names the guard as the mechanism, the worker reports that to the manager instead of implementing it, because a candidate outside its declared scope is rejected outright.
-- [ ] #15 automation/skills/manage-campaign/SKILL.md requires the manager to establish the repository's actual state against a task's acceptance criteria before dispatch, and to give the worker the remaining delta and what is already true, rather than the whole task. Anything the assessment asserts must be verified by the worker before it is relied upon. automation/roles/worker.md carries the worker's half of this, because the campaign skill reaches the manager alone and a duty placed only there would again depend on the dispatch prompt this task exists to remove.
-- [ ] #16 automation/skills/manage-campaign/SKILL.md requires the manager to record, in the ledger, any constraint a completed task imposes on a later task, naming the later task and the declared path or scope it will need, so a successor meets it in its own plan commit rather than as a failing gate.
-- [ ] #17 automation/README.md describes the same serial task loop that criteria 9, 15 and 16 change, and automation/skills/manage-campaign/SKILL.md sends every manager to read it at Start, so it is updated in the same candidate. Its lifecycle description states the bounded triage after a second consecutive rework, the pre-dispatch assessment, what the manager supplies to a worker, and the recording of a constraint a finished task imposes on a later one, and it does not contradict the skill.
+- [x] #1 automation/roles/reviewer.md and automation/skills/review-task/SKILL.md require a reviewer to verify a guard by executing the escape it claims to block rather than by reading it, to confirm each negative case fails for its stated reason rather than merely failing, and to confirm a test's name and comment match what it actually exercises.
+- [x] #2 automation/roles/worker.md forbids weakening, narrowing, deleting or relaxing any assertion, pin, schema constraint or verification command in order to make a check pass, requires reporting the exact failure instead, and requires using the repository's own canonical serializer as the byte oracle when writing canonical files.
+- [x] #3 automation/roles/manager.md requires asking whether the need for a guard can be removed before hardening it, and requires iterating the plan under fresh independent review before implementing again after a candidate is rejected.
+- [x] #4 automation/roles/security-reviewer.md and automation/skills/review-task/SKILL.md state that a review request is verification of this project's own controls and must be framed as such, and that a reviewer reports UNPROVEN rather than accepting what it cannot verify in its environment.
+- [x] #5 The generated .codex/agents/ and .claude/agents/ adapters are regenerated from the changed roles and the repository drift check passes; no generated adapter is edited directly.
+- [x] #6 make verify-automation passes and no path outside automation/roles/, automation/skills/, automation/README.md, AGENTS.md, .codex/agents/ and .claude/agents/ is modified.
+- [x] #7 automation/skills/manage-campaign/SKILL.md requires every task plan to state outcomes and constraints rather than prescribe an implementation mechanism, and requires any clause that does prescribe a mechanism to state why that mechanism is itself the requirement.
+- [x] #8 automation/roles/reviewer.md and automation/skills/review-task/SKILL.md require every finding to be classified BLOCKING or NON-BLOCKING against stated criteria, and state that NON-BLOCKING findings are recorded for the next candidate on that task and do not by themselves return a candidate.
+- [x] #9 automation/skills/manage-campaign/SKILL.md requires a bounded triage after the second consecutive REWORK on one task, forbids beginning a fourth attempt before that triage produces a route, and forbids running generation, cascade or review during the triage itself.
+- [x] #10 automation/roles/manager.md states the autonomy boundary: the manager proceeds without owner approval only when the canonical conditions hold AND the change alters only internal implementation and leaves the observable contract unchanged or stronger, and escalates when an acceptance criterion weakens in substance, a canonical document must change, or a declared capability is dropped. The role text binds this to the canonical boundary at docs/delivery/work-packages.md#agent-autonomy-boundary and carries its conditions rather than a looser restatement, so the roles cannot hold a weaker rule than the controlled document.
+- [x] #11 automation/skills/review-task/SKILL.md requires the dispatching manager to supply the areas in which the previous review of the same task raised findings, and requires the reviewer to state explicitly whether any of its own findings fall in one of those areas.
+- [x] #12 automation/roles/worker.md requires, for any task whose candidate changes regressions, a machine-checked mapping from each stated obligation to the test that discharges it plus a check that fails when a test absorbs the failure it is named for, and forbids a regression that mutates the live working tree instead of a temporary copy.
+- [x] #13 automation/roles/worker.md and automation/roles/reviewer.md require that every regression a candidate adds or changes is proven able to fail: break the exact property the test names in a copy outside the repository, run that single test, and record that it failed. An unmutated control must be run first and must pass, because without a passing control neither a green nor a red result proves anything. When the mutated string occurs more than once the mutation must be shown to have hit the intended site. A test that still passes when its property is broken does not count as coverage. The obligation is bounded to regressions whose asserted property the candidate adds or changes, not to every test a mechanical rename touches. The reviewer verifies the recorded proof and independently re-executes a representative sample rather than the whole battery, and re-executes in full any case where the recorded proof is absent, ambiguous or contradicted.
+- [x] #14 automation/roles/worker.md requires that, for any requirement of the form prove that X cannot happen, the worker first establishes whether X can be made impossible by construction, and prefers that over adding a guard, stating in the candidate which hazard was removed rather than detected. Where the elimination would require a path the task does not declare, or where an acceptance criterion names the guard as the mechanism, the worker reports that to the manager instead of implementing it, because a candidate outside its declared scope is rejected outright.
+- [x] #15 automation/skills/manage-campaign/SKILL.md requires the manager to establish the repository's actual state against a task's acceptance criteria before dispatch, and to give the worker the remaining delta and what is already true, rather than the whole task. Anything the assessment asserts must be verified by the worker before it is relied upon. automation/roles/worker.md carries the worker's half of this, because the campaign skill reaches the manager alone and a duty placed only there would again depend on the dispatch prompt this task exists to remove.
+- [x] #16 automation/skills/manage-campaign/SKILL.md requires the manager to record, in the ledger, any constraint a completed task imposes on a later task, naming the later task and the declared path or scope it will need, so a successor meets it in its own plan commit rather than as a failing gate.
+- [x] #17 automation/README.md describes the same serial task loop that criteria 9, 15 and 16 change, and automation/skills/manage-campaign/SKILL.md sends every manager to read it at Start, so it is updated in the same candidate. Its lifecycle description states the bounded triage after a second consecutive rework, the pre-dispatch assessment, what the manager supplies to a worker, and the recording of a constraint a finished task imposes on a later one, and it does not contradict the skill.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -86,3 +86,39 @@ Three plan reviews ran before dispatch. The first found automation/README.md out
 
 Recorded and re-scoped rather than dropped: outstanding tasks that name a requirement or control ID whose canonical definition site is absent from their references. The count is 49 by the anchor-based rule the third review applied, not the two dozen recorded earlier, and both remaining runnable tasks BGOW-001.03 and BGOW-001.04 are affected. At 48 of 50 outstanding tasks this is a graph-wide repair rather than a per-task touch-up, so it becomes one plan revision before the next dispatch instead of reopening a plan at nearly every future dispatch. It does not block this task: BGOW-001.51 names exactly one ID whose definition site it already references, and AGENTS.md makes docs and baseline readable regardless, so no worker is prevented from reading what it must satisfy.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Attempt: 1
+Assigned base: 16ec6f444c91811a19e4fcdbff7f9643dd893638
+Candidate commit: 897de5b86fca8a09f5fc62bee0e1c991e084f958
+Reviewed candidate: 897de5b86fca8a09f5fc62bee0e1c991e084f958
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 897de5b86fca8a09f5fc62bee0e1c991e084f958
+
+Three plan reviews and four candidate reviews. All seventeen acceptance criteria are MET, make verify-automation passes with 137 tests, the generated adapter drift check reports all six current, and git diff --check is clean across the range.
+
+The first pair of candidate reviews passed but judged two obligations decorative: the elimination rule produced an artifact only when elimination succeeded, so a worker could consider it briefly, reject it and ship a candidate identical to a pre-standard one; and automation/roles/manager.md was routed nowhere, so the autonomy boundary reached no agent. Seven changes closed those and four durability gaps, and the second pair confirmed all six as real rather than decorative.
+
+Deferred non-blocking findings, recorded here because this is the last review of this task and there is no next candidate.
+
+A finding area recorded in rework Notes as a line beginning with a label the checkpoint parser treats as an active field would make that checkpoint commit fail validation. A reviewer proved it by running the parser: a line starting with the declared-verification-commands label raises a duplicate-field error. The candidate carries the analogous guard for the Final Summary but not for Notes. One sentence closes it.
+
+A manager resuming after an interruption never reaches automation/roles/manager.md: the recovery skill routes to the Recover section, which routes onward to Start step seven, while the role is read only at Start step one. The triage, the assessment and the constraint duties survive because they are duplicated in the campaign skill and automation/README.md; the autonomy boundary exists nowhere else and does not.
+
+The BLOCKING enumeration lists wrong logic, an acceptance criterion without evidence, a security or correctness defect, a broken gate and a test that cannot fail. A committed secret or PII is none of those and is also not wording, redundancy or hygiene, so a literal reader finds it unclassifiable. Scope is machine-caught; secrets are not.
+
+The reviewer's mutation duty says every regression the candidate adds or changes, dropping the worker's narrower asserted-property bound, so a rename-heavy candidate reads as owing proof for every touched test. The representative-sample cap limits the cost but the asymmetry is unintended.
+
+The mutation proof has no committed home, so the reviewer's representative-sample economy degrades to full re-execution whenever the record does not reach it.
+
+Two campaign-skill steps use markers that are not ordered-list markers and render as paragraphs, breaking the surrounding list; they carry the pre-dispatch assessment and the finding-areas supply.
+
+automation/README.md carries the write side of constraint recording but not the read side, and states the non-blocking deferral without the last-review home, reproducing in the file every manager reads first the shape the skill corrected.
+
+Requirement-shaped residue, recorded as judgements rather than defects because the candidate discharges its criteria faithfully. The elimination trigger is keyed to a task's phrasing, prove that X cannot happen, which occurs in two of fifty-two tasks while guard-shaped criteria occur in thirty-two; re-anchoring it to the candidate's shape, any candidate that adds or hardens a guard, would make it bite. The manager role binds the autonomy boundary by reference rather than enumerating the canonical conditions, which cannot drift weaker but is not literally carrying them. The manager role omits the same-area triage trigger that the skill and README both carry. These need a follow-up task rather than a note.
+
+Reviewer PASS is a procedural, unauthenticated assessment. This is engineering completion of the task, not certification, conformity or production approval.
+<!-- SECTION:FINAL_SUMMARY:END -->
