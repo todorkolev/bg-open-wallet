@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.03
 title: Materialize G2 deterministic semantic lab and protocol simulators
-status: To Do
+status: In Progress
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-27 23:31'
+updated_date: '2026-07-27 23:33'
 labels:
   - foundation
   - implementation
@@ -204,4 +204,10 @@ The plan therefore withdraws the capability instead of testing for its absence, 
 The four sweeps stay. They bound behaviour under byte mutation, which the handle does not, and they are cheap. The replay class remains the single enumerated exemption, and it is now the entire residual attack surface, which is 43 cases and small enough to reason about directly.
 
 I am recording this as the closing revision because the argument for it is structural rather than another patch: the previous four rounds each removed one key and left the space open, and this one removes the space. If a candidate is defeated again in this area, the finding to look for is a leak of case identity into the evaluator rather than a fifth channel.
+
+Active attempt metadata. The counter below is derived by the ledger from committed history and is not the number of times this task has been implemented; the three superseded attempts are recorded above as prose and a discarded checkpoint consumed a further value.
+
+Attempt: 5
+Worker branch: codex/bgow-001-03-attempt-4
+Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
