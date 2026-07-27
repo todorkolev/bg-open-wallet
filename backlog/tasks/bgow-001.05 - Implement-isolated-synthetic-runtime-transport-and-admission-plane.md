@@ -4,7 +4,7 @@ title: 'Implement isolated synthetic runtime, transport and admission plane'
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-23 18:44'
+updated_date: '2026-07-27 17:33'
 labels:
   - implementation
   - security
@@ -13,16 +13,24 @@ dependencies:
   - BGOW-001.03
   - BGOW-001.04
 references:
-  - docs/architecture/deployment.md
-  - docs/architecture/implementation-technology-stack.md
-  - docs/architecture/security-and-privacy.md
-  - docs/delivery/operations.md
-  - docs/delivery/work-packages.md
-  - docs/components/ops-platform.md
-  - docs/integrations/ext-distribution.md
-  - docs/integrations/ext-hsm-kms.md
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/architecture/capabilities.md
+  - docs/architecture/deployment.md
+  - docs/architecture/implementation-technology-stack.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
+  - docs/architecture/security-and-privacy.md
+  - docs/components/ops-platform.md
+  - docs/delivery/operations.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/governance/risks.md
+  - docs/integrations/ext-distribution.md
+  - docs/integrations/ext-hsm-kms.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/services.md
 modified_files:
   - infra/platform/local
   - scripts/platform

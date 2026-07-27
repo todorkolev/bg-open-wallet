@@ -4,7 +4,7 @@ title: Implement Wallet Provider account activation and per-issuance WIA/KA
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-07-22 09:07'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -16,17 +16,21 @@ dependencies:
   - BGOW-001.06
   - BGOW-001.22
 references:
-  - docs/components/svc-wp.md
-  - docs/components/svc-wus.md
-  - docs/requirements/wallet.md
-  - docs/requirements/services.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/architecture/capabilities.md
   - docs/architecture/interfaces.md
   - docs/architecture/journeys.md
-  - docs/integrations/ext-device.md
+  - docs/components/svc-wp.md
+  - docs/components/svc-wus.md
+  - docs/delivery/work-packages.md
   - docs/governance/decisions/DEC-004.md
   - docs/governance/decisions/DEC-007.md
   - docs/governance/decisions/DEC-029.md
-  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/governance/risks.md
+  - docs/integrations/ext-device.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/services.md
+  - docs/requirements/wallet.md
 modified_files:
   - services/wallet-provider
 parent_task_id: BGOW-001

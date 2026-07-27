@@ -4,7 +4,7 @@ title: Implement immutable typed synthetic evidence runtime
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:07'
-updated_date: '2026-07-23 22:40'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -15,15 +15,20 @@ dependencies:
   - BGOW-001.07
   - BGOW-001.22
 references:
-  - docs/components/ops-evidence.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
   - docs/architecture/data-and-events.md
-  - docs/architecture/security-and-privacy.md
   - docs/architecture/interfaces.md
-  - docs/evidence/README.md
+  - docs/architecture/journeys.md
+  - docs/architecture/security-and-privacy.md
+  - docs/components/ops-evidence.md
   - docs/delivery/operations.md
   - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/evidence/README.md
   - docs/governance/risks.md
-  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/services.md
 modified_files:
   - infra/evidence
   - integration/control-plane/observability-evidence

@@ -4,7 +4,7 @@ title: Activate the immutable release qualification run context
 status: To Do
 assignee: []
 created_date: '2026-07-23 18:40'
-updated_date: '2026-07-23 22:43'
+updated_date: '2026-07-27 17:33'
 labels:
   - implementation
   - integration
@@ -21,11 +21,16 @@ references:
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
   - docs/architecture/deployment.md
   - docs/architecture/implementation-technology-stack.md
-  - docs/delivery/work-packages.md
-  - docs/delivery/quality-gates.md
-  - docs/components/ops-platform.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
   - docs/components/ops-keys.md
+  - docs/components/ops-platform.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/governance/risks.md
   - docs/integrations/ext-distribution.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
 modified_files:
   - infra/platform/local
   - integration/release/run-context

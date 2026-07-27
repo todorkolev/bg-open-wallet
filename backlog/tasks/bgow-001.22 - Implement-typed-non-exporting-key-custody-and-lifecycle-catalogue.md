@@ -4,7 +4,7 @@ title: Implement typed non-exporting key custody and lifecycle catalogue
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:07'
-updated_date: '2026-07-23 18:44'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -15,15 +15,21 @@ dependencies:
   - BGOW-001.05
   - BGOW-001.06
 references:
-  - docs/components/ops-keys.md
-  - docs/architecture/implementation-technology-stack.md
-  - docs/architecture/security-and-privacy.md
-  - docs/architecture/interfaces.md
-  - docs/integrations/ext-hsm-kms.md
-  - docs/governance/decisions/DEC-009.md
-  - docs/delivery/operations.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
   - baseline/versions.lock
+  - docs/architecture/implementation-technology-stack.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
+  - docs/architecture/security-and-privacy.md
+  - docs/components/ops-keys.md
+  - docs/delivery/operations.md
+  - docs/delivery/work-packages.md
+  - docs/governance/decisions/DEC-009.md
+  - docs/governance/risks.md
+  - docs/integrations/ext-hsm-kms.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/services.md
 modified_files:
   - infra/key-management
 parent_task_id: BGOW-001

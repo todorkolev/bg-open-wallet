@@ -4,7 +4,7 @@ title: Verify coordinated teardown and post-run static publication
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-23 22:42'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -20,13 +20,18 @@ dependencies:
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
-  - docs/delivery/work-packages.md
-  - docs/delivery/quality-gates.md
   - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
   - docs/architecture/release-profiles.md
-  - docs/delivery/operations.md
-  - docs/components/svc-trust.md
   - docs/components/svc-status.md
+  - docs/components/svc-trust.md
+  - docs/delivery/operations.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/governance/risks.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/services.md
+  - docs/requirements/wallet.md
 modified_files:
   - integration/presentation/lifecycle
 parent_task_id: BGOW-001

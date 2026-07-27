@@ -4,7 +4,7 @@ title: 'Prove disabled QES, seal, preservation and payment boundaries'
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:12'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -17,15 +17,22 @@ dependencies:
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
-  - docs/delivery/work-packages.md
-  - docs/delivery/quality-gates.md
+  - docs/architecture/capabilities.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
   - docs/architecture/qes.md
   - docs/architecture/qtsp.md
   - docs/components/adp-qtsp.md
   - docs/components/adp-sca.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/governance/risks.md
   - docs/integrations/ext-payment.md
   - docs/integrations/ext-qtsp.md
   - docs/integrations/ext-ts2.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/services.md
+  - docs/requirements/wallet.md
 modified_files:
   - integration/qes/disabled-capabilities
 parent_task_id: BGOW-001

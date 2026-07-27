@@ -4,7 +4,7 @@ title: Implement synthetic support and security-report handoff
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:35'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -18,12 +18,18 @@ dependencies:
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
-  - docs/delivery/work-packages.md
-  - docs/delivery/quality-gates.md
-  - docs/components/adp-support.md
-  - docs/integrations/ext-support.md
   - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
   - docs/architecture/security-and-privacy.md
+  - docs/components/adp-support.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/governance/risks.md
+  - docs/integrations/ext-support.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/services.md
+  - docs/requirements/wallet.md
 modified_files:
   - adapters/support-reporting
 parent_task_id: BGOW-001

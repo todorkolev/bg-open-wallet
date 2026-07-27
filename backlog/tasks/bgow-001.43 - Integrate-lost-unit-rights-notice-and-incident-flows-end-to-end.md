@@ -4,7 +4,7 @@ title: 'Integrate lost-unit, rights, notice and incident flows end to end'
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-23 13:20'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -24,27 +24,31 @@ dependencies:
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
-  - docs/delivery/work-packages.md
-  - docs/delivery/quality-gates.md
-  - docs/architecture/journeys.md
   - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
   - docs/architecture/security-and-privacy.md
-  - docs/components/app-selfcare.md
-  - docs/components/app-and.md
-  - docs/components/app-ios.md
-  - docs/components/svc-wp.md
-  - docs/components/svc-status.md
-  - docs/components/svc-rpreg.md
+  - docs/components/adp-incident-notif.md
   - docs/components/adp-notif.md
   - docs/components/adp-support.md
-  - docs/components/svc-incident.md
-  - docs/components/adp-incident-notif.md
+  - docs/components/app-and.md
+  - docs/components/app-ios.md
+  - docs/components/app-selfcare.md
   - docs/components/pkg-testkit.md
-  - docs/integrations/ext-notify.md
-  - docs/integrations/ext-support.md
-  - docs/integrations/ext-rp.md
-  - docs/integrations/ext-dpa.md
+  - docs/components/svc-incident.md
+  - docs/components/svc-rpreg.md
+  - docs/components/svc-status.md
+  - docs/components/svc-wp.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/governance/risks.md
   - docs/integrations/ext-ciras-spoc.md
+  - docs/integrations/ext-dpa.md
+  - docs/integrations/ext-notify.md
+  - docs/integrations/ext-rp.md
+  - docs/integrations/ext-support.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/services.md
+  - docs/requirements/wallet.md
 modified_files:
   - integration/recovery-migration-incidents
 parent_task_id: BGOW-001

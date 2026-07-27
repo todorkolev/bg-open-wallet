@@ -4,7 +4,7 @@ title: 'Integrate active synthetic trust, status and time for issuance lifecycle
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-07-22 09:13'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -15,13 +15,17 @@ dependencies:
   - BGOW-001.19
   - BGOW-001.20
 references:
-  - docs/architecture/journeys.md
-  - docs/architecture/interfaces.md
-  - docs/architecture/security-and-privacy.md
-  - docs/components/svc-trust.md
-  - docs/components/svc-status.md
-  - docs/requirements/acceptance-criteria.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
+  - docs/architecture/security-and-privacy.md
+  - docs/components/svc-status.md
+  - docs/components/svc-trust.md
+  - docs/delivery/work-packages.md
+  - docs/governance/risks.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/services.md
+  - docs/requirements/wallet.md
 modified_files:
   - integration/presentation/trust-status
 parent_task_id: BGOW-001

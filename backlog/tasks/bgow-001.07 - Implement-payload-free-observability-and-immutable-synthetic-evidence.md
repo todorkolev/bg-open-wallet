@@ -4,7 +4,7 @@ title: Implement payload-free observability and deterministic detection
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-07-23 14:14'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -15,16 +15,21 @@ dependencies:
   - BGOW-001.06
   - BGOW-001.22
 references:
-  - docs/components/ops-obs.md
-  - docs/components/ops-keys.md
-  - docs/architecture/data-and-events.md
-  - docs/architecture/security-and-privacy.md
-  - docs/architecture/implementation-technology-stack.md
-  - docs/architecture/interfaces.md
-  - docs/delivery/operations.md
-  - docs/governance/risks.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
   - baseline/versions.lock
+  - docs/architecture/data-and-events.md
+  - docs/architecture/implementation-technology-stack.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
+  - docs/architecture/security-and-privacy.md
+  - docs/components/ops-keys.md
+  - docs/components/ops-obs.md
+  - docs/delivery/operations.md
+  - docs/delivery/work-packages.md
+  - docs/governance/risks.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/services.md
 modified_files:
   - infra/observability
 parent_task_id: BGOW-001

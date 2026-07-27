@@ -4,7 +4,7 @@ title: Implement Wallet Provider terminal lifecycle and replacement gate
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-07-22 09:01'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -13,13 +13,16 @@ milestone: m-0
 dependencies:
   - BGOW-001.10
 references:
-  - docs/components/svc-wp.md
-  - docs/requirements/services.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
   - docs/architecture/interfaces.md
   - docs/architecture/journeys.md
   - docs/components/app-selfcare.md
+  - docs/components/svc-wp.md
+  - docs/delivery/work-packages.md
   - docs/governance/decisions/DEC-029.md
-  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/governance/risks.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/services.md
 modified_files:
   - services/wallet-provider
 parent_task_id: BGOW-001

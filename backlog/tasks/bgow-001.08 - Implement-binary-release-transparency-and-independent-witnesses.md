@@ -4,7 +4,7 @@ title: Implement binary release transparency and independent witnesses
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-07-22 09:26'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -16,16 +16,22 @@ dependencies:
   - BGOW-001.22
   - BGOW-001.23
 references:
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - baseline/versions.lock
+  - docs/architecture/capabilities.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
+  - docs/architecture/release-profiles.md
+  - docs/architecture/transparency.md
   - docs/components/svc-tlog.md
   - docs/components/svc-wit.md
-  - docs/architecture/transparency.md
-  - docs/architecture/interfaces.md
-  - docs/architecture/release-profiles.md
+  - docs/delivery/work-packages.md
   - docs/governance/decisions/DEC-008.md
   - docs/governance/decisions/DEC-017.md
   - docs/governance/risks.md
-  - baseline/test-profiles/onboarding-synthetic-v1.yaml
-  - baseline/versions.lock
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/services.md
 modified_files:
   - services/transparency-service
   - services/witness-service

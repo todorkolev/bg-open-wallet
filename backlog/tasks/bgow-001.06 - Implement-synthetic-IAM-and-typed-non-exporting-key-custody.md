@@ -4,7 +4,7 @@ title: 'Implement synthetic IAM, workload identity and privileged governance'
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-07-23 13:41'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -14,16 +14,21 @@ dependencies:
   - BGOW-001.03
   - BGOW-001.05
 references:
-  - docs/components/ops-iam.md
-  - docs/architecture/security-and-privacy.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - baseline/versions.lock
   - docs/architecture/implementation-technology-stack.md
   - docs/architecture/interfaces.md
   - docs/architecture/journeys.md
+  - docs/architecture/security-and-privacy.md
+  - docs/components/ops-iam.md
+  - docs/delivery/operations.md
+  - docs/delivery/work-packages.md
   - docs/governance/decisions/DEC-009.md
   - docs/governance/decisions/DEC-029.md
-  - docs/delivery/operations.md
-  - baseline/test-profiles/onboarding-synthetic-v1.yaml
-  - baseline/versions.lock
+  - docs/governance/risks.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/services.md
 modified_files:
   - infra/iam
 parent_task_id: BGOW-001

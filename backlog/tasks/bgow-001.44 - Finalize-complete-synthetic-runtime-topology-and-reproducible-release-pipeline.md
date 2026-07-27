@@ -4,7 +4,7 @@ title: Finalize complete synthetic runtime topology and reproducible release pip
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-23 22:43'
+updated_date: '2026-07-27 17:33'
 labels:
   - implementation
   - integration
@@ -25,15 +25,23 @@ dependencies:
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
-  - docs/delivery/work-packages.md
-  - docs/delivery/quality-gates.md
+  - baseline/versions.lock
   - docs/architecture/deployment.md
   - docs/architecture/implementation-technology-stack.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
   - docs/architecture/release-profiles.md
-  - docs/delivery/operations.md
-  - docs/delivery/README.md
   - docs/components/ops-keys.md
-  - baseline/versions.lock
+  - docs/delivery/README.md
+  - docs/delivery/operations.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/governance/risks.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/incidents.md
+  - docs/requirements/services.md
+  - docs/requirements/wallet.md
 modified_files:
   - Makefile
   - package.json

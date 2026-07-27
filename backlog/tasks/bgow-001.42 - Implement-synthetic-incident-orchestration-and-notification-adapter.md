@@ -4,7 +4,7 @@ title: Implement synthetic incident orchestration and notification adapter
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-23 13:20'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -20,14 +20,19 @@ dependencies:
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
-  - docs/delivery/work-packages.md
-  - docs/delivery/quality-gates.md
-  - docs/components/svc-incident.md
-  - docs/components/adp-incident-notif.md
-  - docs/requirements/incidents.md
+  - docs/architecture/interfaces.md
   - docs/architecture/journeys.md
   - docs/architecture/security-and-privacy.md
+  - docs/components/adp-incident-notif.md
+  - docs/components/svc-incident.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/governance/risks.md
   - docs/integrations/ext-ciras-spoc.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/incidents.md
+  - docs/requirements/services.md
 modified_files:
   - services/incident-orchestration
   - adapters/incident-notifications

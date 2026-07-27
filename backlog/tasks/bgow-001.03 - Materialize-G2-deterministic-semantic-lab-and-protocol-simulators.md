@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@codex-g2-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-25 00:46'
+updated_date: '2026-07-27 17:33'
 labels:
   - foundation
   - implementation
@@ -15,18 +15,23 @@ dependencies:
   - BGOW-001.01
   - BGOW-001.02
 references:
-  - docs/components/pkg-testkit.md
-  - docs/components/pkg-contracts.md
-  - docs/components/pkg-policy.md
-  - docs/delivery/onboarding-implementation-plan.md
-  - docs/delivery/work-packages.md
+  - baseline/conformance-profile.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/architecture/capabilities.md
   - docs/architecture/interfaces.md
   - docs/architecture/journeys.md
   - docs/architecture/release-profiles.md
   - docs/architecture/security-and-privacy.md
+  - docs/components/pkg-contracts.md
+  - docs/components/pkg-policy.md
+  - docs/components/pkg-testkit.md
+  - docs/delivery/onboarding-implementation-plan.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
   - docs/requirements/acceptance-criteria.md
-  - baseline/test-profiles/onboarding-synthetic-v1.yaml
-  - baseline/conformance-profile.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/services.md
+  - docs/requirements/wallet.md
 modified_files:
   - packages/testkit
   - scripts/build/container-entrypoint.sh

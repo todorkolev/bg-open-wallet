@@ -4,7 +4,7 @@ title: Materialize and verify the exact SYNTHETIC_E2E_V1 release candidate
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-26 21:52'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -61,16 +61,24 @@ dependencies:
   - BGOW-001.50
   - BGOW-001.51
 references:
-  - baseline/conformance-profile.md
-  - baseline/test-profiles/onboarding-synthetic-v1.yaml
   - baseline/change-watch.md
+  - baseline/conformance-profile.md
   - baseline/legal-sources.md
-  - docs/delivery/work-packages.md
-  - docs/delivery/quality-gates.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
   - docs/architecture/release-profiles.md
   - docs/architecture/transparency.md
   - docs/delivery/operations.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
   - docs/evidence/README.md
+  - docs/governance/risks.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/incidents.md
+  - docs/requirements/services.md
+  - docs/requirements/wallet.md
 modified_files:
   - integration/release
 parent_task_id: BGOW-001

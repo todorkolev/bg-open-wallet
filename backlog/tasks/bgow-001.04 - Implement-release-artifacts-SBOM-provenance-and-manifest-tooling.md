@@ -4,7 +4,7 @@ title: 'Implement release artifacts, SBOM, provenance and manifest tooling'
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-23 21:28'
+updated_date: '2026-07-27 17:33'
 labels:
   - implementation
   - security
@@ -12,17 +12,23 @@ milestone: m-0
 dependencies:
   - BGOW-001.02
 references:
-  - docs/components/ops-platform.md
-  - docs/components/ops-keys.md
-  - docs/architecture/implementation-technology-stack.md
-  - docs/architecture/interfaces.md
-  - docs/architecture/release-profiles.md
-  - docs/integrations/ext-distribution.md
-  - docs/delivery/work-packages.md
-  - docs/governance/decisions/DEC-017.md
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
   - baseline/versions.lock
+  - docs/architecture/capabilities.md
+  - docs/architecture/implementation-technology-stack.md
+  - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
+  - docs/architecture/release-profiles.md
+  - docs/components/ops-keys.md
+  - docs/components/ops-platform.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/governance/decisions/DEC-017.md
+  - docs/governance/risks.md
+  - docs/integrations/ext-distribution.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
 modified_files:
   - infra/platform/release
   - scripts/release

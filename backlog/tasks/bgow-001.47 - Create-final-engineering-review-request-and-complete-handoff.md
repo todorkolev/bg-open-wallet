@@ -4,7 +4,7 @@ title: Create final engineering review request and complete handoff
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-23 22:42'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - controlled-change
@@ -15,10 +15,14 @@ dependencies:
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
-  - docs/delivery/work-packages.md
-  - docs/delivery/quality-gates.md
-  - docs/evidence/README.md
+  - docs/architecture/interfaces.md
   - docs/architecture/release-profiles.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/evidence/README.md
+  - docs/governance/risks.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
 modified_files:
   - docs/evidence/artifacts/synthetic-e2e-v1/real-teardown-observation.json
   - docs/evidence/artifacts/synthetic-e2e-v1/final-review-request.json

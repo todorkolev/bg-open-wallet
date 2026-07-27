@@ -4,7 +4,7 @@ title: Integrate synthetic device-held PAdES signing
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:35'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -19,14 +19,17 @@ dependencies:
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
-  - docs/delivery/work-packages.md
-  - docs/delivery/quality-gates.md
-  - docs/architecture/qes.md
-  - docs/architecture/journeys.md
   - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
+  - docs/architecture/qes.md
   - docs/components/app-and.md
   - docs/components/app-ios.md
   - docs/components/svc-val.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/governance/risks.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/wallet.md
 modified_files:
   - integration/qes/device-signing
 parent_task_id: BGOW-001

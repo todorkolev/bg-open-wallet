@@ -4,7 +4,7 @@ title: 'Qualify Android APKs, managed-device and hardware-key boundaries'
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:26'
-updated_date: '2026-07-23 21:28'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -21,16 +21,22 @@ references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
   - baseline/versions.lock
-  - docs/delivery/work-packages.md
-  - docs/delivery/quality-gates.md
-  - docs/components/app-and.md
-  - docs/components/app-verifier.md
   - docs/architecture/implementation-technology-stack.md
   - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
   - docs/architecture/release-profiles.md
   - docs/architecture/security-and-privacy.md
+  - docs/components/app-and.md
+  - docs/components/app-verifier.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/governance/risks.md
   - docs/integrations/ext-device.md
   - docs/integrations/ext-distribution.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/services.md
+  - docs/requirements/wallet.md
 modified_files:
   - apps/android-wallet
   - apps/verifier

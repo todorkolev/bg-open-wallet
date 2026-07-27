@@ -4,7 +4,7 @@ title: Verify Proof-of-Age issuance and replenishment end to end
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-07-22 09:01'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -14,12 +14,16 @@ dependencies:
   - BGOW-001.16
   - BGOW-001.17
 references:
-  - docs/architecture/release-profiles.md
-  - docs/architecture/journeys.md
-  - docs/architecture/interfaces.md
-  - docs/components/pkg-testkit.md
-  - docs/requirements/acceptance-criteria.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
+  - docs/architecture/release-profiles.md
+  - docs/components/pkg-testkit.md
+  - docs/delivery/work-packages.md
+  - docs/governance/risks.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/services.md
+  - docs/requirements/wallet.md
 modified_files:
   - integration/attestation
 parent_task_id: BGOW-001

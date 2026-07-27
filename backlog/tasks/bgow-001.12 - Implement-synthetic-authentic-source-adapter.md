@@ -4,7 +4,7 @@ title: Implement synthetic authentic-source adapter
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-07-22 09:01'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -14,15 +14,19 @@ dependencies:
   - BGOW-001.03
   - BGOW-001.05
 references:
-  - docs/components/adp-reg.md
-  - docs/integrations/ext-auth-source.md
-  - docs/integrations/ext-ts11.md
-  - docs/requirements/services.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/architecture/capabilities.md
   - docs/architecture/interfaces.md
   - docs/architecture/journeys.md
+  - docs/components/adp-reg.md
+  - docs/delivery/work-packages.md
   - docs/governance/decisions/DEC-005.md
   - docs/governance/decisions/DEC-014.md
-  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/governance/risks.md
+  - docs/integrations/ext-auth-source.md
+  - docs/integrations/ext-ts11.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/services.md
 modified_files:
   - adapters/authentic-sources
 parent_task_id: BGOW-001

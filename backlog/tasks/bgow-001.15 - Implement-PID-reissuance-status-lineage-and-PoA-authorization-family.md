@@ -4,7 +4,7 @@ title: 'Implement PID reissuance, status lineage and PoA authorization family'
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-07-22 09:01'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -14,15 +14,19 @@ dependencies:
   - BGOW-001.14
   - BGOW-001.11
 references:
-  - docs/components/svc-pid.md
-  - docs/components/svc-status.md
-  - docs/requirements/services.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/architecture/capabilities.md
   - docs/architecture/interfaces.md
   - docs/architecture/journeys.md
   - docs/architecture/release-profiles.md
+  - docs/components/svc-pid.md
+  - docs/components/svc-status.md
+  - docs/delivery/work-packages.md
   - docs/governance/decisions/DEC-003.md
   - docs/governance/decisions/DEC-006.md
-  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/governance/risks.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/services.md
 modified_files:
   - services/pid-provider
 parent_task_id: BGOW-001

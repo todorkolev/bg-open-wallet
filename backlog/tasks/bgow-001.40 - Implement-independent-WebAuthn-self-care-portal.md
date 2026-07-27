@@ -4,7 +4,7 @@ title: Implement independent WebAuthn self-care portal
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-23 17:36'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -19,13 +19,17 @@ dependencies:
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
-  - docs/delivery/work-packages.md
-  - docs/delivery/quality-gates.md
-  - docs/components/app-selfcare.md
-  - docs/architecture/journeys.md
   - docs/architecture/interfaces.md
+  - docs/architecture/journeys.md
   - docs/architecture/security-and-privacy.md
+  - docs/components/app-selfcare.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
   - docs/governance/decisions/DEC-029.md
+  - docs/governance/risks.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/services.md
+  - docs/requirements/wallet.md
 modified_files:
   - apps/selfcare-portal
   - package-lock.json

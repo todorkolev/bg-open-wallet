@@ -4,7 +4,7 @@ title: Implement verifier backend and framework-neutral RP SDK
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-22 09:35'
+updated_date: '2026-07-27 17:33'
 labels:
   - feature
   - implementation
@@ -19,13 +19,18 @@ dependencies:
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
-  - docs/delivery/work-packages.md
-  - docs/delivery/quality-gates.md
-  - docs/components/svc-verifier.md
-  - docs/components/pkg-rp-sdk.md
   - docs/architecture/interfaces.md
   - docs/architecture/journeys.md
   - docs/architecture/security-and-privacy.md
+  - docs/components/pkg-rp-sdk.md
+  - docs/components/svc-verifier.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - docs/governance/risks.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/services.md
+  - docs/requirements/wallet.md
 modified_files:
   - services/verifier
   - packages/rp-sdk
