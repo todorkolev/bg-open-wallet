@@ -12,8 +12,9 @@ approval. Never delegate campaign ownership or create a supervisor service.
 
 ## Start
 
-1. Read `AGENTS.md`, `automation/README.md`, `backlog/README.md`, then inspect
-   the current `docs/`, `baseline/`, repository and toolchains directly.
+1. Read `AGENTS.md`, `automation/roles/manager.md`, `automation/README.md` and
+   `backlog/README.md`, then inspect the current `docs/`, `baseline/`,
+   repository and toolchains directly.
 2. Run `git status -sb`, `automation/bin/swarm status` and
    `automation/bin/swarm preflight --phase plan`. Create a dedicated campaign
    branch/worktree before task state. This repository preflight does not inspect
@@ -130,6 +131,15 @@ approval. Never delegate campaign ownership or create a supervisor service.
    commit `A` and only now read its full SHA; `A` cannot self-reference itself
    inside the checkpoint. Candidate verification rejects a mixed-file, merge,
    executable-mode or planning-contract-changing checkpoint before reviewing C.
+2a. Before dispatch, establish the repository's actual state against this task's
+   acceptance criteria rather than trusting its notes or a superseded attempt.
+   Give the worker the remaining delta and what is already true, not the whole
+   task; state that the assessment is your reading and must be verified before
+   it is relied upon. An assessment costs one pass and routinely removes work
+   that a superseded note still describes as outstanding.
+2b. Supply the reviewer with the areas in which the previous review of this task
+   raised findings, so a repeat is visible to someone who cannot see the
+   history.
 3. For an ordinary task, dispatch one native worker with `$implement-task` and
    give it the exact task at `A`, base `A` and allowed paths. For a task labelled
    `controlled-change`, the main manager creates `C` in an isolated worktree;
@@ -164,9 +174,31 @@ approval. Never delegate campaign ownership or create a supervisor service.
    authority by itself.
 5. On `REWORK`, keep `C` unintegrated, preserve the reviewed contract and
    replace Notes with the next monotonic attempt/branch/verification dispatch
-   data, then commit a new `Rework` checkpoint/base. A needed Plan/scope/AC
+   data, then commit a new `Rework` checkpoint/base. Carry into those Notes the
+   areas in which this review raised findings: they are the input the next
+   reviewer needs to see a repeat, and nothing else persists them across a
+   recovery. A needed Plan/scope/AC
    change requires a new `To Do` plan commit `P`, validation and fresh semantic
-   plan review before activation. On `PASS`, rerun applicable checks, verify
+   plan review before activation.
+   A `NON-BLOCKING` finding does not by itself return a candidate: record it for
+   the next candidate on that task and integrate on `BLOCKING`-free reviews.
+   Where the integrating review is the last one there is no next candidate, so
+   record the deferred finding in the Final Summary, or as a task when it needs
+   work; a deferral with no home is a finding discarded.
+   After a SECOND consecutive rework on one task, or when two consecutive
+   reviews raise findings in the same area, run a bounded triage before starting
+   another attempt, and never begin a fourth attempt without one. The triage is
+   one analysis, not a cycle: run no generation, no cascade and no review during
+   it. Ask, in order, whether the requirement is proportionate to its threat
+   model; whether the cause is an ownership or boundary overlap; whether a
+   canonical document is the cause; whether the property is achievable at all;
+   and only then whether it is a genuine defect against a proportionate
+   requirement. Only the last is yours to settle alone. The first four change
+   scope, architecture, a controlled document or a claim, so propose and wait
+   rather than attempting again while you wait.
+   Before every candidate, diff the test names against the previous candidate. A
+   count that fell while the suite stayed green is a lost regression.
+   On `PASS`, rerun applicable checks, verify
    campaign `HEAD` is still `A`, and fast-forward exactly `A` to `C`. If `HEAD`
    moved, reject `C` as stale and create/review a new attempt; do not silently
    rebase an already reviewed SHA.
@@ -181,6 +213,22 @@ approval. Never delegate campaign ownership or create a supervisor service.
    directly on `C` which changes only the assigned `100644` task file. If a task
    is blocked, record it and continue other eligible work serially. Do not ask
    the user to make normal execution choices.
+   Record in that Final Summary any constraint this task now imposes on a later
+   one, naming the later task and the declared path or scope it will need. The
+   successor meets it in its own plan commit, which is the only place another
+   task's file may change, rather than discovering it as a failing gate. Before
+   planning any task, read the Final Summaries of the tasks it depends on for
+   constraints recorded against it: a write with no reader is not a hand-off.
+   Extra
+   prose there must not create a second match of the active evidence fields
+   above, each of which must appear exactly once.
+
+Every task plan states outcomes and constraints rather than prescribing an
+implementation mechanism. Where a clause does prescribe one, it says why that
+mechanism is itself the requirement. A plan that mandates the how forecloses a
+better design and turns an improvement into an apparent scope violation. No plan
+prescribes another task's mechanism at all: state the cross-task invariant and
+leave the means to the task that owns it.
 
 Before dispatching any outstanding task, ensure its referenced docs still match
 the current campaign branch. If canonical docs changed, stop that dispatch,

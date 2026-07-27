@@ -226,15 +226,34 @@ can hide work or bypass the evidence-bearing `task edit` transition.
 The first lean runtime deliberately executes one implementation task at a time:
 
 ```text
-task edit → commit checkpoint A → worker creates candidate C from A
+assess repository against the task's criteria → task edit → commit checkpoint A
+          → worker creates candidate C from A
              campaign HEAD stays A while C is validated and reviewed
           PASS → fast-forward A to exact C → task edit Done → state commit
         REWORK → keep C unintegrated → new attempt checkpoint → new candidate
+   2nd REWORK → bounded triage before any further attempt
 ```
+
+Before dispatch the manager establishes what is already true in the repository
+against this task's acceptance criteria, rather than trusting its notes or a
+superseded attempt, and dispatches the remaining delta. That assessment is the
+manager's reading and the worker verifies anything it relies upon.
+
+A `NON-BLOCKING` review finding is recorded for the next candidate on that task
+and does not by itself return a candidate. After a second consecutive rework, or
+when two consecutive reviews raise findings in the same area, a bounded triage
+runs before any further attempt, and no fourth attempt begins without one. The
+triage is one analysis and runs no generation, cascade or review.
+
+When a finished task imposes a constraint on a later one, the manager records it
+in the completing task's Final Summary, naming the later task and the declared
+path or scope it will need, so the successor meets it in its own plan commit
+instead of meeting it as a failing gate.
 
 `A` cannot be written into the task before it exists: it is the commit produced
 by the active-task checkpoint. The manager reads the resulting SHA and supplies
-it to the worker and reviewer. The first attempt is exactly `1`; each later
+it to the worker and reviewer, together with the areas in which the previous
+review of that task raised findings. The first attempt is exactly `1`; each later
 checkpoint is exactly the previous durable attempt plus one. Every active or
 Rework checkpoint is one non-merge, task-file-only commit. Its reviewed parent
 already contains the nonempty Plan and full task contract. The checkpoint may

@@ -12,14 +12,28 @@ description: Implement exactly one manager-assigned BGOW Backlog.md task at an e
 2. Read the task's current `docs/` and `baseline/` references at that base. If
    they are missing, contradictory or stale relative to the campaign branch,
    return `BLOCKED`/`STALE_TASK`; do not reinterpret them.
-3. Inspect affected code and tests. Implement the smallest complete result
+3. Treat any dispatch statement about what is already true as orientation, not
+   fact. Verify anything you rely on before relying on it, and say so if the
+   assessment is wrong.
+4. For any requirement of the form *prove that X cannot happen*, first establish
+   whether X can be made impossible by construction and prefer that to adding a
+   guard, saying which hazard you removed rather than detected. Where that would
+   need a path the task does not declare, or where a criterion names the guard
+   as the mechanism, report it to the manager instead of implementing it.
+5. Inspect affected code and tests. Implement the smallest complete result
    within `modified_files`, including required positive, negative and failure
    behavior.
-4. Run every applicable task verification command. Never weaken an oracle to
+6. Prove every regression this candidate adds or changes can fail. Copy the tree
+   outside the repository, break the exact property the test names, run that
+   single test and record the failure, always after an unmutated control that
+   passes. Show the mutation hit the intended site when the string occurs more
+   than once. A test that still passes when its property is broken is not
+   coverage. No regression may mutate the live working tree.
+7. Run every applicable task verification command. Never weaken an oracle to
    obtain a pass.
-5. Inspect the diff for out-of-scope files, secrets, PII, temporary bypasses and
+8. Inspect the diff for out-of-scope files, secrets, PII, temporary bypasses and
    unpinned dependencies. Create one Conventional Commit candidate.
-6. Return task ID, attempt, base/candidate SHAs, changed paths, command results,
+9. Return task ID, attempt, base/candidate SHAs, changed paths, command results,
    evidence and blockers. Return `READY_FOR_REVIEW`, never `PASS`, `DONE` or
    `COMPLETE`.
 

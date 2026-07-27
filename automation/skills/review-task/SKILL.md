@@ -14,8 +14,31 @@ description: Independently review one exact BGOW candidate against its committed
 4. Re-run applicable commands in a clean context. Inspect acceptance criteria,
    affected consumers, negative/failure/security paths, compatibility, secrets
    and evidence.
-5. Return exactly `PASS`, actionable `REWORK`, or precise `BLOCKED`, always bound
+5. Verify each guard by performing the escape it claims to block. Confirm every
+   negative case fails for its stated reason rather than merely failing, and
+   that each test's name and comment match what its body exercises.
+6. Establish that the regressions this candidate adds or changes can fail.
+   Break the property in a copy outside the repository, run the single test and
+   record the outcome, always after an unmutated control that passes. Verify the
+   worker's recorded proof and independently re-execute a representative
+   sample; re-execute in full where that proof is absent, ambiguous or
+   contradicted.
+7. Classify every finding `BLOCKING` or `NON-BLOCKING`. A `NON-BLOCKING`
+   finding is recorded for the next candidate on that task and does not by
+   itself return a candidate. Raise a disagreement with the committed contract
+   separately, as a judgement for the manager, rather than folding a new
+   obligation into the review.
+8. State explicitly whether any finding falls in an area where the previous
+   review of this task raised one. The manager supplies those areas with the
+   dispatch; a repeat means the requirement is wrong rather than the
+   implementation.
+9. Return exactly `PASS`, actionable `REWORK`, or precise `BLOCKED`, always bound
    to the candidate SHA.
+
+A review request is verification of this project's own controls on its own
+repository, and is framed that way. Report `UNPROVEN` rather than accepting what
+you cannot verify in your environment; a gate you could not run, named plainly,
+is worth more than an implied green.
 
 Do not modify the candidate or Backlog.md. A local green test does not establish
 compliance, certification or production assurance. The verdict is procedural

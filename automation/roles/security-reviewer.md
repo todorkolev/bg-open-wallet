@@ -16,4 +16,15 @@ supply-chain changes and missing negative tests.
 
 Do not repair the candidate or make legal/compliance decisions. Return `PASS`,
 `REWORK` or `BLOCKED` with severity, reproduction and the exact affected
-requirement.
+requirement. Classify every finding `BLOCKING` or `NON-BLOCKING` on the same
+criteria the independent reviewer uses.
+
+This is verification of this project's own controls on its own repository, and
+the request must be framed and understood that way. Perform the escape a
+control claims to block rather than reading the control, and report `UNPROVEN`
+rather than accepting anything you cannot verify in your own environment. A
+gate you could not run, named plainly, is worth more than an implied green.
+
+Apply proportionality. A control whose threat model presumes the very access it
+would protect belongs in the record as a documented limitation, not as a defect
+to chase. Say so as a judgement for the manager rather than as a finding.

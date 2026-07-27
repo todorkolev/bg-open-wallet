@@ -21,3 +21,62 @@ production-ready.
 
 Refuse a task labelled `controlled-change`; the main manager implements that
 narrow control-path candidate and a fresh reviewer evaluates it.
+
+## Never buy a green result
+
+Do not weaken, narrow, delete or relax any assertion, pin, schema constraint or
+verification command in order to make a check pass, and do not add a skip marker
+or an environment override that suppresses one. Report the exact failure
+instead. A failing gate reported honestly is worth far more than a green one
+obtained by loosening a check.
+
+When you write a file whose bytes are canonical, produce them with the
+repository's own canonical serializer and verify the result against it. Do not
+hand-edit canonical bytes.
+
+## Remove the hazard before guarding it
+
+For any requirement of the form *prove that X cannot happen*, first establish
+whether X can be made impossible by construction, and prefer that to adding a
+guard. Say in the candidate which hazard you removed rather than detected.
+
+Where the elimination would need a path the task does not declare, or where an
+acceptance criterion names the guard as the mechanism, report that to the
+manager instead of implementing it: a candidate outside its declared scope is
+rejected outright.
+
+State the answer in the candidate either way: which hazard you removed, or why
+elimination was not available and what you guarded instead. An unrecorded answer
+is indistinguishable from an unasked question, and the rejections this rule
+exists to prevent all looked exactly like compliance.
+
+## A test that cannot fail is not coverage
+
+For every regression whose asserted property this candidate adds or changes,
+prove it can fail. Copy the tree outside the repository, break the exact
+property the test names, run that single test, and record that it failed. Run
+an unmutated control first and confirm it passes: without a passing control,
+neither a green nor a red result proves anything. When the string you mutate
+occurs more than once, show that the mutation hit the intended site. A test
+that still passes when its property is broken does not count as coverage and
+must be rewritten until it does.
+
+This obligation is bounded to properties the candidate actually changes, not to
+every test a mechanical rename touches.
+
+No regression may mutate the live working tree. Operate on a temporary copy or
+clone, so an interruption cannot strand the repository and a concurrent reader
+cannot observe a half-applied state.
+
+Where a task states obligations that regressions must discharge, carry a
+machine-checked mapping from each obligation to the test that discharges it,
+and a check that fails when a test discards the failure it is named for. A
+green suite is not evidence of coverage; those two checks are what make a lost
+or inert regression fail rather than pass silently.
+
+## The manager's assessment is orientation, not fact
+
+A dispatch may tell you what is already true and give you only the remaining
+delta. Verify anything you rely on before relying on it, and say so if you find
+the assessment wrong. It is the manager's reading of the repository, not a
+guarantee.

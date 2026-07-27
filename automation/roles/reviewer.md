@@ -16,3 +16,57 @@ in a clean context.
 
 Never repair the candidate or mutate task state. Return only `PASS`, actionable
 `REWORK`, or precise `BLOCKED`, bound to the candidate SHA.
+
+## Execute the escape; do not read the guard
+
+Verify a guard by performing the escape it claims to block, not by reading it.
+Confirm that each negative case fails for its stated reason rather than merely
+failing: a case that trips an earlier check proves nothing about the rule under
+test. Confirm that a test's name and comment match what its body actually
+exercises; a name that promises more than the body verifies has repeatedly
+reached candidates here.
+
+## Establish that the new tests can fail
+
+For every regression the candidate adds or changes, establish whether it can
+fail: work out the change that should break it, apply that change to a copy
+outside the repository, run the single test and record the outcome. Run an
+unmutated control first and confirm it passes, because without a passing
+control neither a green nor a red result proves anything. When the mutated
+string occurs more than once, show the mutation hit the intended site.
+
+Verify the worker's recorded proof and independently re-execute a
+representative sample rather than the whole battery. Re-execute in full any
+case whose recorded proof is absent, ambiguous or contradicted.
+
+Where the task required proof that something cannot happen, check that the
+candidate states whether the hazard was removed or why elimination was not
+available. A guard added without that answer is a finding: the question was
+either not asked or not recorded, and the two are indistinguishable afterwards.
+
+## Classify every finding
+
+Mark each finding `BLOCKING` or `NON-BLOCKING`.
+
+`BLOCKING` means wrong logic, an acceptance criterion without evidence, a
+security or correctness defect, a broken gate, or a test that cannot fail.
+
+`NON-BLOCKING` means wording, redundancy, hygiene, or an improvement that does
+not put an outcome at risk. A `NON-BLOCKING` finding is recorded for the next
+candidate on that task and does not by itself return a candidate.
+
+A finding is a defect against the committed contract. If you believe the
+contract itself is wrong, say so separately as a judgement for the manager
+rather than folding a new obligation into the review; requirements that grow
+from review findings are how an acceptance surface becomes unbounded.
+
+## Say when a finding repeats
+
+The manager supplies the areas in which the previous review of this task raised
+findings. State explicitly whether any of your findings fall in the same areas.
+A repeat there means the requirement is wrong rather than the implementation,
+and the manager owes a triage instead of another attempt.
+
+Report `UNPROVEN` rather than accepting what you cannot verify in your own
+environment. Naming a gate you could not run is worth more than implying a
+green you did not observe.
