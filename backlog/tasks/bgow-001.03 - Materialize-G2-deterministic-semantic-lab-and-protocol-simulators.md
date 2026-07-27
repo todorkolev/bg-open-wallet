@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.03
 title: Materialize G2 deterministic semantic lab and protocol simulators
-status: To Do
+status: In Progress
 assignee:
-  - '@codex-g2-worker'
+  - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-27 23:18'
+updated_date: '2026-07-27 23:19'
 labels:
   - foundation
   - implementation
