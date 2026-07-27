@@ -4,7 +4,7 @@ title: 'Implement Android wallet shell, secure domain core and distribution iden
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-07-27 22:32'
 labels:
   - feature
   - implementation
@@ -61,6 +61,7 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 - [ ] #2 Implement physical hardware-backed and manifest-selected synthetic opaque key adapters with fresh authorization, non-exportability through contract, NONE assurance for synthetic and no runtime fallback; platform hardware evidence is owned by the late qualification task
 - [ ] #3 Implement exact synthetic-history-export-v1 JWE, KDF fixture, bounded streaming import/export and zero temp/share/cache/WAL residue for success, cancellation and every failure
 - [ ] #4 Produce the exact run-derived application ID and signed APK policy consumer under Docker/KVM Android-emulator verification; cross-run upgrade, wrong signer/digest/template, stale/blocked/below-minimum and store/self-update paths reject
+- [ ] #5 No official EU Digital Identity Wallet Trust Mark, certification information or live certification status link is rendered anywhere in the shell, and synthetic or self-asserted certification never authorizes rendering one; the certified-solution fixture that would enable it belongs to a separately approved promotion profile and is absent here
 <!-- AC:END -->
 
 ## Definition of Done

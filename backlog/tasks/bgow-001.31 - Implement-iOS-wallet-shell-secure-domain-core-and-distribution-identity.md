@@ -4,7 +4,7 @@ title: 'Implement iOS wallet shell, secure domain core and distribution identity
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-07-27 22:32'
 labels:
   - feature
   - implementation
@@ -61,6 +61,7 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 - [ ] #2 Implement Secure Enclave physical and manifest-selected synthetic opaque key adapters with fresh authorization, non-exportability through contract, NONE assurance for synthetic and no runtime fallback; Apple platform evidence is owned by the late qualification task
 - [ ] #3 Implement byte-compatible synthetic-history-export-v1 JWE/KDF/bounds plus streamed no-temp import/export and zero Files/share/cache/database residue for all outcomes
 - [ ] #4 Implement exact run-derived bundle/project configuration and deterministic simulator-app-tar/physical-IPA verification byte contracts with hostile archive fixtures; actual Xcode build, codesign, simctl and device evidence are deferred to the late qualified-runner task
+- [ ] #5 No official EU Digital Identity Wallet Trust Mark, certification information or live certification status link is rendered anywhere in the shell, and synthetic or self-asserted certification never authorizes rendering one; the certified-solution fixture that would enable it belongs to a separately approved promotion profile and is absent here
 <!-- AC:END -->
 
 ## Definition of Done

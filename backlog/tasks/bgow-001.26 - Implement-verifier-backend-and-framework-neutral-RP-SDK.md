@@ -4,7 +4,7 @@ title: Implement verifier backend and framework-neutral RP SDK
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-07-27 22:32'
 labels:
   - feature
   - implementation
@@ -61,6 +61,7 @@ risk_ids: R-03; R-04; R-14; R-17; R-19; R-24
 - [ ] #2 Enforce request five-minute, raw response fifteen-minute one-time, typed result fifteen-minute one-time and replay-cache twenty-four-hour limits with no backup or raw-result retention
 - [ ] #3 Return distinct typed invalid, indeterminate and unsupported outcomes; the TypeScript SDK has no React runtime dependency and never coerces non-success to valid
 - [ ] #4 Browser/DC API, combined, intermediary, ZKP, representation and payment-SCA routes have no entry point, resolver, call or state and fail before request creation
+- [ ] #5 RP-pseudonym generation, storage, selection and presentation are absent: no entry point, resolver, call or state exists, a request for a pseudonym rejects before any disclosure, and no PID, account or unit key and no protocol metadata is accepted as a substitute for one
 <!-- AC:END -->
 
 ## Definition of Done
