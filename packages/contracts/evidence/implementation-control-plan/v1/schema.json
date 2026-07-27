@@ -7,7 +7,7 @@
       "const": 252
     },
     "canonical_input_set_digest": {
-      "const": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301"
+      "const": "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078"
     },
     "canonical_input_set_version": {
       "const": "bgow-canonical-input-set-v1"
@@ -30,7 +30,7 @@
             "type": "string"
           },
           "canonical_input_set_digest": {
-            "const": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301"
+            "const": "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078"
           },
           "canonical_row_digest_algorithm": {
             "const": "SHA256_UTF8_EXACT_CSV_RECORD_WITHOUT_LINE_TERMINATOR"
@@ -22458,7 +22458,7 @@
       "const": "1.0.0"
     },
     "source_base_commit": {
-      "const": "4c19af0ece16521cf13024162bb8da96723da9da"
+      "const": "a07edf279119508028c878bcc6a599f2724eeeba"
     },
     "traceability_sha256": {
       "const": "83d7fbe20703b543442bbe3f4c2517be878149d5b02a3917bc8c3c121245f73a"

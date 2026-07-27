@@ -61,7 +61,7 @@
     "implementation_locks"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-canonical-input-set-sha256": "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078",
   "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
   "x-bgow-semantic-rules": [
     "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
@@ -70,5 +70,5 @@
     "ACTIVE_REGISTRY_COMPONENTS_HAVE_EXACT_OVERLAY_AND_AT_LEAST_ONE_SORTED_UNIQUE_NATIVE_LOCK_INACTIVE_HAVE_BOTH_ARRAYS_EMPTY",
     "EXACTLY_ONE_MANIFEST_EXISTS_AT_EACH_OF_THE_38_CANONICAL_REGISTRY_PATHS"
   ],
-  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+  "x-bgow-source-base-commit": "a07edf279119508028c878bcc6a599f2724eeeba"
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly expected_lock_sha256="fde0fb8a9cbebdbe5d64b2911fb85e3bf6c28516e35cc4ab0a1147f974c81a8e"
+readonly expected_lock_sha256="cf9cd23d75db8bf987655efc51c68e510e3a5d8cf79ac1ca948fb386a71b3bd6"
 readonly required_targets="bootstrap format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
 readonly target="${1:-}"
 

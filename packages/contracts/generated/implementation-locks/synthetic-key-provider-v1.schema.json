@@ -154,7 +154,7 @@
     "runtime_test_registry"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-canonical-input-set-sha256": "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078",
   "x-bgow-maximum-bytes": 33554432,
   "x-bgow-owner-path": "infra/key-management/locks/synthetic-key-provider-v1.lock.json",
   "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
@@ -165,5 +165,5 @@
     "ACTIVE_RUNTIME_WITH_AN_UNRESOLVED_PIN_REJECTS_AS_UNPINNED_ACTIVE_EXECUTION_INPUT",
     "G1_EMITS_NO_PROVIDER_RUNTIME_PASS_OR_ACCEPTED_LOCK_INSTANCE"
   ],
-  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+  "x-bgow-source-base-commit": "a07edf279119508028c878bcc6a599f2724eeeba"
 }

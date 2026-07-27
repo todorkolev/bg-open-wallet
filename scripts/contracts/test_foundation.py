@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import ast
+import errno
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -153,7 +156,7 @@ class FoundationTests(unittest.TestCase):
     def test_canonical_snapshot_is_exact(self) -> None:
         descriptor, digest = foundation._canonical_snapshot(REPO)
         self.assertEqual(252, len(descriptor["records"]))
-        self.assertEqual("546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301", digest)
+        self.assertEqual("bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078", digest)
         self.assertEqual(115, sum(row["kind"] == "upstream_gitlink" for row in descriptor["records"]))
 
     def test_uncommitted_canonical_change_cannot_change_generation(self) -> None:
@@ -2483,13 +2486,30 @@ class FoundationTests(unittest.TestCase):
         )
 
         cases = {row["case_id"]: row for row in vectors["cases"]}
-        self.assertEqual(124, len(cases))
+        self.assertEqual(137, len(cases))
         for case_id in (
             "MOBILE_ASSESSMENT_ARTIFACT_MAPPING_CHANGED",
             "MOBILE_ASSESSMENT_FINDING_ID_CHANGED",
             "MOBILE_ASSESSMENT_COUNTS_CHANGED",
             "ANDROID_SOURCE_INPUT_MAPPING_CHANGED",
             "APPLE_VERIFIER_TOOL_ORDER_CHANGED",
+            # AC #7: every byte of the authoritative MobSF row, the two lock
+            # bindings that prove the compared documents are the named ones,
+            # the two-row divergence from the authoritative toolchains row, and a
+            # non-PASS outcome.
+            "MOBSF_RESULT_ROW_VERSION_CHANGED",
+            "MOBSF_RESULT_ROW_CONTAINER_MANIFEST_CHANGED",
+            "MOBSF_RESULT_ROW_POLICY_DIGEST_CHANGED",
+            "MOBSF_RESULT_ROW_CONFIG_DIGEST_CHANGED",
+            "MOBSF_RESULT_ROW_COMMAND_DIGEST_CHANGED",
+            "MOBSF_RESULT_ROW_RULE_DATA_DIGEST_CHANGED",
+            "MOBSF_RESULT_ROW_REQUEST_SCHEMA_DIGEST_CHANGED",
+            "MOBSF_RESULT_ROW_RESULT_SCHEMA_DIGEST_CHANGED",
+            "MOBSF_QUALIFICATION_ROW_VERSION_CHANGED",
+            "MOBSF_QUALIFICATION_AND_RESULT_DIVERGE_FROM_TOOLCHAINS",
+            "MOBSF_QUALIFICATION_LOCK_DIGEST_CHANGED",
+            "MOBSF_TOOLCHAINS_LOCK_DIGEST_CHANGED",
+            "MOBILE_STATIC_ASSESSMENT_RESULT_V1_OUTCOME_NOT_PASS",
             "DUPLICATE_RAW_JSON_MEMBER",
             "INVENTORY_STATIC_ORDER_CHANGED",
             "INVENTORY_DYNAMIC_CASE_BIJECTION_CHANGED",
@@ -2711,6 +2731,946 @@ class FoundationTests(unittest.TestCase):
         for path, maximum in foundation.CANONICAL_SCHEMA_MAXIMUM_BYTES.items():
             with self.subTest(maximum_path=path):
                 self.assertEqual(maximum, schemas[path]["x-bgow-maximum-bytes"])
+
+
+class ExternallyOwnedPathTests(unittest.TestCase):
+    """Containment, deletion and drift regressions for _write_outputs.
+
+    Attempt 11 deleted the two B10-owned manifests outright. Attempt 13 then
+    introduced a containment helper that accepted an absolute key, accepted a
+    relative key inside the repository but outside every generated root, was
+    defeatable by replacing a path component after the check, and destroyed
+    files owned by another package. Deletion is now confined to directories
+    this generator owns entirely, while the coarse component roots are used
+    only for drift reporting.
+    """
+
+    def _repo(self) -> Path:
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        for name in foundation.DELETION_ROOTS:
+            (root / name).mkdir(parents=True, exist_ok=True)
+        return root
+
+    @staticmethod
+    def _seed(repo: Path, relative: str, data: bytes) -> Path:
+        target = repo / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        return target
+
+    @staticmethod
+    def _entries(repo: Path, root: str) -> list[tuple[str, str]]:
+        rows = []
+        for path in sorted((repo / root).rglob("*")):
+            rows.append(
+                (path.relative_to(repo).as_posix(), "dir" if path.is_dir() else "file")
+            )
+        return rows
+
+    def _temporary_clone_with_outputs(self) -> tuple[Path, dict[str, bytes]]:
+        canonical = self._canonical_outputs()
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        clone = root / "repo"
+        subprocess.run(
+            [
+                "git",
+                "clone",
+                "--quiet",
+                "--no-hardlinks",
+                str(REPO),
+                str(clone),
+            ],
+            check=True,
+        )
+        foundation._write_outputs(clone, canonical)
+        return clone, canonical
+
+    def test_no_non_generated_path_is_inside_any_deletion_root(self) -> None:
+        for relative in foundation.NON_GENERATED_AT_COMPONENT_ROOTS:
+            for root in foundation.DELETION_ROOTS:
+                with self.subTest(relative=relative, deletion_root=root):
+                    self.assertFalse(
+                        relative == root or relative.startswith(root + "/"),
+                        f"{root} reaches non-generated component-root path {relative}",
+                    )
+
+    def test_drift_exemptions_are_exactly_the_declared_component_root_files(
+        self,
+    ) -> None:
+        """The exemption set is subtracted from the drift report unconditionally.
+
+        It carries no preservation duty any more, but it is still an
+        allowlist: a fifth entry would make an arbitrary component-root file
+        invisible to O4's full-root drift check. The preservation contract
+        that this set replaced had an exact-set regression; that property
+        outlived the contract and is asserted here.
+        """
+        expected = {
+            "packages/contracts/COMPONENT.yaml",
+            "packages/contracts/compose.yaml",
+            "packages/policy-model/COMPONENT.yaml",
+            "packages/policy-model/compose.yaml",
+            "packages/testkit/COMPONENT.yaml",
+            "packages/testkit/compose.yaml",
+        }
+        self.assertEqual(expected, set(foundation.NON_GENERATED_AT_COMPONENT_ROOTS))
+        # One pair for every component root this generator writes into. A
+        # reviewer found packages/testkit missing from both this set and the
+        # detection roots, because the enumeration was copied from an older
+        # allowlist that named two roots.
+        self.assertEqual(
+            {root + "/COMPONENT.yaml" for root in foundation.DETECTION_ROOTS}
+            | {root + "/compose.yaml" for root in foundation.DETECTION_ROOTS},
+            set(foundation.NON_GENERATED_AT_COMPONENT_ROOTS),
+        )
+        # Every exemption names a file at a component root that another work
+        # package owns, never a path this generator could produce.
+        for relative in foundation.NON_GENERATED_AT_COMPONENT_ROOTS:
+            with self.subTest(relative=relative):
+                parent, _, name = relative.rpartition("/")
+                self.assertIn(parent, foundation.DETECTION_ROOTS)
+                self.assertIn(name, ("COMPONENT.yaml", "compose.yaml"))
+
+    def test_an_extra_drift_exemption_cannot_hide_a_component_root_file(
+        self,
+    ) -> None:
+        """Widening the exemption set must be caught, not silently honoured.
+
+        A reviewer added one entry and an undeclared file at a component root
+        became invisible. This pins the mechanism rather than only the current
+        value: with the exemption present the file is hidden, and the exact-set
+        assertion above is what refuses that state.
+        """
+        repo, canonical = self._temporary_clone_with_outputs()
+        intruder = "packages/contracts/undeclared-foreign-file.bin"
+        (repo / intruder).write_bytes(b"not generated, not owned")
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._validate_foundation_outputs_against_canonical(repo, canonical)
+        self.assertIn("generated file set drift", str(caught.exception))
+        self.assertIn(intruder, str(caught.exception))
+        widened = frozenset(foundation.NON_GENERATED_AT_COMPONENT_ROOTS | {intruder})
+        with patch.object(foundation, "NON_GENERATED_AT_COMPONENT_ROOTS", widened):
+            foundation._validate_foundation_outputs_against_canonical(repo, canonical)
+        self.assertNotEqual(
+            widened,
+            set(foundation.NON_GENERATED_AT_COMPONENT_ROOTS),
+            "the exemption set must not actually contain the intruder",
+        )
+
+    def test_unsorted_standard_impacts_are_refused_on_disk(self) -> None:
+        """The one declared negative that no executed case reached.
+
+        Its guard lives inside _validate_foundation_outputs_against_canonical,
+        after the byte-comparison of a caller-supplied output map, so the
+        generator's own self-test could never arrive at it: the mutated map was
+        refused for differing from the canonical derivation, and the self-test
+        accepted any FoundationError as success. Reaching the guard requires
+        the mutation to be on disk, which this suite can do and the generator
+        cannot. A reviewer found the vector declared REJECT with nothing
+        executing it.
+        """
+        repo, canonical = self._temporary_clone_with_outputs()
+        ready_path = "packages/contracts/readiness/synthetic-e2e-v1.json"
+        readiness = json.loads(canonical[ready_path])
+        victim = next(
+            row
+            for row in readiness["external_standard_dispositions"]
+            if len(row["impacted_contract_ids"]) > 1
+        )
+        victim["impacted_contract_ids"] = list(
+            reversed(sorted(victim["impacted_contract_ids"]))
+        )
+        mutated = foundation._jcs(readiness)
+        # Both sides, deliberately. The guard sits after an exact-bytes
+        # comparison, so mutating only the tree or only the expected map is
+        # refused as drift and the guard is never reached. Making the mutation
+        # canonical on both sides is the only way in, and is exactly why no
+        # executed case had ever arrived there.
+        expected = dict(canonical)
+        expected[ready_path] = mutated
+        (repo / ready_path).write_bytes(mutated)
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._validate_foundation_outputs_against_canonical(repo, expected)
+        self.assertIn("standard impacts not sorted/unique", str(caught.exception))
+        self.assertIn(victim["standard_id"], str(caught.exception))
+
+    def test_detection_roots_cover_every_component_root_that_is_written_into(
+        self,
+    ) -> None:
+        """Detection must reach the whole of every root G1 writes into.
+
+        The earlier hand-written list named two component roots plus three
+        deeper testkit directories, so packages/testkit itself was never
+        walked: a stray file directly under packages/testkit/onboarding was
+        neither deleted nor reported. Deriving the set removes that class.
+        """
+        for deletion_root in foundation.DELETION_ROOTS:
+            with self.subTest(deletion_root=deletion_root):
+                self.assertTrue(
+                    any(
+                        deletion_root == root or deletion_root.startswith(root + "/")
+                        for root in foundation.DETECTION_ROOTS
+                    ),
+                    f"{deletion_root} is written into but never walked for drift",
+                )
+        # Each detection root is a component root, not a deeper directory, so
+        # its top level is covered too.
+        for root in foundation.DETECTION_ROOTS:
+            with self.subTest(root=root):
+                self.assertEqual(2, len(root.split("/")), f"{root} is not a component root")
+        self.assertEqual(
+            {"/".join(d.split("/")[:2]) for d in foundation.DELETION_ROOTS},
+            set(foundation.DETECTION_ROOTS),
+        )
+
+    def test_deletion_roots_cover_exactly_the_generated_output_directories(
+        self,
+    ) -> None:
+        outputs = self._canonical_outputs()
+        # Stated without assuming a depth. An earlier version derived the
+        # expected root by taking a fixed number of path segments, which held
+        # only while every deletion root sat one level below a component root;
+        # packages/testkit has roots at two different depths and the assumption
+        # broke. The property that matters is a bijection, not a shape: every
+        # output lies in exactly one deletion root, and every declared root
+        # holds at least one output.
+        occupied: set[str] = set()
+        for relative in outputs:
+            containing = [
+                root
+                for root in foundation.DELETION_ROOTS
+                if relative.startswith(root + "/")
+            ]
+            self.assertEqual(
+                1,
+                len(containing),
+                f"output is not in exactly one deletion root: {relative} -> {containing}",
+            )
+            occupied.add(containing[0])
+            reporting = [
+                root
+                for root in foundation.DETECTION_ROOTS
+                if relative.startswith(root + "/")
+            ]
+            self.assertEqual(
+                1,
+                len(reporting),
+                f"output is not in exactly one detection root: {relative}",
+            )
+        self.assertEqual(
+            set(foundation.DELETION_ROOTS),
+            occupied,
+            "a declared deletion root holds no output, or an output escapes them",
+        )
+
+    def test_absolute_key_is_rejected(self) -> None:
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._validated_output_parts("/etc/passwd")
+        self.assertIn("unsafe output key", str(caught.exception))
+
+    def test_relative_key_outside_the_generated_roots_is_rejected(self) -> None:
+        """Inside the repository is not the same as ours to write."""
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._validated_output_parts("docs/README.md")
+        self.assertIn("outside the generated roots", str(caught.exception))
+
+    def test_alias_spellings_of_a_key_outside_the_deletion_scope_are_rejected(
+        self,
+    ) -> None:
+        target = "docs/README.md"
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._validated_output_parts(target)
+        self.assertIn("outside the generated roots", str(caught.exception))
+
+        for spelling in (
+            "docs/README.md/",
+            "docs/./README.md",
+            "docs//README.md",
+        ):
+            with self.subTest(spelling=spelling):
+                with self.assertRaises(foundation.FoundationError):
+                    foundation._validated_output_parts(spelling)
+
+    def test_dot_dot_key_is_rejected(self) -> None:
+        with self.assertRaises(foundation.FoundationError):
+            foundation._validated_output_parts("packages/contracts/../../escape")
+
+    def test_unrepresentable_components_are_rejected_before_deletion(self) -> None:
+        """An embedded NUL or an over-length component raises only at write
+        time, after pruning, so admission must catch it first."""
+        repo = self._repo()
+        stale = self._seed(
+            repo, "packages/contracts/generated/stale.json", b"{}"
+        )
+        for key in (
+            "packages/contracts/generated/a\0b.json",
+            "packages/contracts/generated/" + "a" * 256 + ".json",
+        ):
+            with self.subTest(key=key[:40]):
+                with self.assertRaises(foundation.FoundationError):
+                    foundation._write_outputs(repo, {key: b"{}"})
+                self.assertTrue(stale.exists(), "rejection must precede deletion")
+
+    def test_rejected_key_leaves_the_tree_completely_unchanged(self) -> None:
+        repo = self._repo()
+        stale = self._seed(
+            repo, "packages/contracts/generated/stale.json", b"{}"
+        )
+        before = {r: self._entries(repo, r) for r in foundation.DELETION_ROOTS}
+
+        with self.assertRaises(foundation.FoundationError):
+            foundation._write_outputs(
+                repo,
+                {
+                    "packages/contracts/generated/ok.json": b"{}",
+                    "docs/README.md": b"hijacked",
+                },
+            )
+
+        self.assertTrue(stale.exists(), "rejection must precede any deletion")
+        for root in foundation.DELETION_ROOTS:
+            self.assertEqual(before[root], self._entries(repo, root))
+
+    def test_recursive_complement_deletion_in_every_root(self) -> None:
+        """A shallow deleter passes a direct-child test; this one catches it."""
+        repo = self._repo()
+        for root in foundation.DELETION_ROOTS:
+            self._seed(repo, f"{root}/nested/stale.json", b"{}")
+            (repo / root / "empty").mkdir(parents=True, exist_ok=True)
+
+        foundation._write_outputs(
+            repo,
+            {
+                f"{root}/keep.json": b"{}"
+                for root in foundation.DELETION_ROOTS
+            },
+        )
+
+        for root in foundation.DELETION_ROOTS:
+            with self.subTest(root=root):
+                self.assertEqual(
+                    [(f"{root}/keep.json", "file")],
+                    self._entries(repo, root),
+                )
+
+    def test_two_keys_naming_the_same_target_are_rejected(self) -> None:
+        class DistinctEqualSpelling(str):
+            """Preserve two mapping keys while admission sees ordinary text."""
+
+            def __hash__(self) -> int:
+                return id(self)
+
+            def __eq__(self, other: object) -> bool:
+                if isinstance(other, DistinctEqualSpelling):
+                    return self is other
+                return super().__eq__(other)
+
+            def __ne__(self, other: object) -> bool:
+                return not self.__eq__(other)
+
+        repo = self._repo()
+        stale = self._seed(
+            repo, "packages/contracts/generated/stale.json", b"{}"
+        )
+        first = DistinctEqualSpelling("packages/contracts/generated/x.json")
+        second = DistinctEqualSpelling("packages/contracts/generated/x.json")
+        outputs = {first: b"a", second: b"b"}
+        self.assertEqual(2, len(outputs))
+        self.assertEqual(
+            foundation._validated_output_parts(first),
+            foundation._validated_output_parts(second),
+        )
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._write_outputs(repo, outputs)
+        self.assertIn("name the same target", str(caught.exception))
+        self.assertTrue(stale.exists(), "rejection must precede any deletion")
+
+    def test_existing_output_name_is_refused_rather_than_overwritten(self) -> None:
+        """O_EXCL: after pruning nothing should exist, so a name that does is an
+        anomaly, and a hard link there must not be truncated through."""
+        repo = self._repo()
+        outside = repo.parent / f"{repo.name}-linked"
+        outside.write_bytes(b"external")
+        self.addCleanup(outside.unlink, True)
+        target = repo / "packages/contracts/generated/x.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        real_prune = foundation._prune_complement
+
+        def prune_then_plant(dir_fd, relative):
+            result = real_prune(dir_fd, relative)
+            if relative == "packages/contracts/generated" and not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.link(outside, target)
+            return result
+
+        with patch.object(foundation, "_prune_complement", prune_then_plant):
+            with self.assertRaises(OSError):
+                foundation._write_outputs(
+                    repo, {"packages/contracts/generated/x.json": b"{}"}
+                )
+        self.assertEqual(b"external", outside.read_bytes())
+
+    def test_every_generated_root_is_preflighted_before_deletion(self) -> None:
+        """A link at the LAST iterated root is refused before any pruning."""
+        repo = self._repo()
+        marks = {
+            root: self._seed(repo, f"{root}/stale.json", b"{}")
+            for root in foundation.DELETION_ROOTS
+        }
+        victim = foundation.DELETION_ROOTS[-1]
+        outside = repo.parent / f"{repo.name}-lastroot"
+        outside.mkdir()
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        shutil.rmtree(repo / victim)
+        (repo / victim).symlink_to(outside, target_is_directory=True)
+
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._write_outputs(
+                repo, {"packages/contracts/generated/x.json": b"{}"}
+            )
+        self.assertIn("not a real directory", str(caught.exception))
+        for root, path in marks.items():
+            if root == victim:
+                continue
+            with self.subTest(root=root):
+                self.assertTrue(
+                    path.exists(), f"{root} was pruned before the refusal"
+                )
+
+    def test_a_symbolic_link_inside_a_deletion_root_is_refused(self) -> None:
+        repo = self._repo()
+        root = foundation.DELETION_ROOTS[0]
+        outside = repo.parent / f"{repo.name}-link-target"
+        outside.write_bytes(b"external")
+        self.addCleanup(outside.unlink, True)
+        relative = f"{root}/nested/link.json"
+        link = repo / relative
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(outside)
+
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._write_outputs(repo, {f"{root}/output.json": b"{}"})
+        self.assertIn("symbolic link", str(caught.exception))
+        self.assertIn(relative, str(caught.exception))
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(b"external", outside.read_bytes())
+
+    def test_a_hard_link_inside_a_deletion_root_is_refused(self) -> None:
+        repo = self._repo()
+        root = foundation.DELETION_ROOTS[0]
+        outside = repo.parent / f"{repo.name}-hard-link-target"
+        outside.write_bytes(b"external")
+        self.addCleanup(outside.unlink, True)
+        relative = f"{root}/nested/alias.json"
+        alias = repo / relative
+        alias.parent.mkdir(parents=True, exist_ok=True)
+        os.link(outside, alias)
+        before = outside.stat()
+
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._write_outputs(repo, {f"{root}/output.json": b"{}"})
+        self.assertEqual(
+            f"generated root contains a hard-linked file: {relative}",
+            str(caught.exception),
+        )
+        after = outside.stat()
+        self.assertTrue(alias.exists())
+        self.assertEqual(b"external", outside.read_bytes())
+        self.assertEqual(before.st_ino, alias.stat().st_ino)
+        self.assertEqual(before.st_nlink, after.st_nlink)
+        self.assertEqual(before.st_ctime_ns, after.st_ctime_ns)
+
+    def test_substitution_during_deletion_is_refused(self) -> None:
+        repo = self._repo()
+        root = foundation.DELETION_ROOTS[0]
+        nested = repo / root / "nested"
+        self._seed(repo, f"{root}/nested/deep/stale.json", b"stale")
+        outside = repo.parent / f"{repo.name}-deletion-target"
+        outside.mkdir()
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        marker = outside / "marker.json"
+        marker.write_bytes(b"external")
+        real_listdir = foundation.os.listdir
+        substituted = False
+
+        def listdir_then_substitute(dir_fd: int) -> list[str]:
+            nonlocal substituted
+            entries = real_listdir(dir_fd)
+            if not substituted and "nested" in entries:
+                substituted = True
+                shutil.rmtree(nested)
+                nested.symlink_to(outside, target_is_directory=True)
+            return entries
+
+        with patch.object(foundation.os, "listdir", listdir_then_substitute):
+            with self.assertRaises(foundation.FoundationError) as caught:
+                foundation._write_outputs(repo, {f"{root}/output.json": b"{}"})
+        self.assertTrue(substituted, "the traversal substitution did not run")
+        self.assertEqual(
+            f"generated root contains a symbolic link: {root}/nested",
+            str(caught.exception),
+        )
+        self.assertTrue(nested.is_symlink())
+        self.assertEqual(b"external", marker.read_bytes())
+
+    def test_substitution_during_output_writing_is_refused(self) -> None:
+        repo = self._repo()
+        root = foundation.DELETION_ROOTS[0]
+        parent = repo / root / "pending"
+        outside = repo.parent / f"{repo.name}-write-target"
+        outside.mkdir()
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        marker = outside / "marker.json"
+        marker.write_bytes(b"external")
+        real_write_output = foundation._write_output
+        substituted = False
+        first_output_existed = False
+
+        def write_then_substitute(
+            repo_fd: int, parts: tuple[str, ...], data: bytes
+        ) -> None:
+            nonlocal substituted, first_output_existed
+            relative = "/".join(parts)
+            if relative == f"{root}/pending/z.json":
+                first_output_existed = (parent / "a.json").is_file()
+                shutil.rmtree(parent)
+                parent.symlink_to(outside, target_is_directory=True)
+                substituted = True
+            real_write_output(repo_fd, parts, data)
+
+        with patch.object(foundation, "_write_output", write_then_substitute):
+            with self.assertRaises(OSError) as caught:
+                foundation._write_outputs(
+                    repo,
+                    {
+                        f"{root}/pending/a.json": b"a",
+                        f"{root}/pending/z.json": b"z",
+                    },
+                )
+        self.assertTrue(first_output_existed, "substitution did not follow pruning")
+        self.assertTrue(substituted, "the write substitution did not run")
+        self.assertIn(caught.exception.errno, {errno.ELOOP, errno.ENOTDIR})
+        self.assertIn("pending", str(caught.exception))
+        self.assertTrue(parent.is_symlink())
+        self.assertEqual(b"external", marker.read_bytes())
+
+    def test_symlinked_ancestor_of_a_deletion_root_is_refused_before_deletion(
+        self,
+    ) -> None:
+        repo = self._repo()
+        marks = {
+            root: self._seed(repo, f"{root}/stale.json", b"{}")
+            for root in foundation.DELETION_ROOTS
+        }
+        affected_prefix = "packages/testkit/onboarding/"
+        victim = next(
+            root
+            for root in foundation.DELETION_ROOTS
+            if root.startswith(affected_prefix)
+        )
+        ancestor = repo / "packages/testkit/onboarding"
+        outside = repo.parent / f"{repo.name}-ancestor-target"
+        outside.mkdir()
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        shutil.rmtree(ancestor)
+        ancestor.symlink_to(outside, target_is_directory=True)
+
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._write_outputs(
+                repo, {"packages/contracts/generated/output.json": b"{}"}
+            )
+        self.assertIn("not a real directory", str(caught.exception))
+        self.assertIn(victim, str(caught.exception))
+        for root, mark in marks.items():
+            if root.startswith(affected_prefix):
+                continue
+            with self.subTest(root=root):
+                self.assertTrue(
+                    mark.exists(), f"{root} was pruned before the refusal"
+                )
+
+    def test_generation_succeeds_when_deletion_roots_do_not_exist(self) -> None:
+        repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
+        outputs = {
+            f"{root}/cold-bootstrap.json": root.encode("utf-8")
+            for root in foundation.DELETION_ROOTS
+        }
+
+        foundation._write_outputs(repo, outputs)
+
+        for relative, expected in outputs.items():
+            with self.subTest(relative=relative):
+                self.assertEqual(expected, (repo / relative).read_bytes())
+
+    def test_unlisted_symlink_inside_a_root_is_reported_as_drift(self) -> None:
+        """Skipping non-regular entries silently weakened this check once; a
+        link to an outside file must still count as drift."""
+        repo, canonical = self._temporary_clone_with_outputs()
+        outside = repo.parent / f"{repo.name}-stray"
+        outside.mkdir()
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        (outside / "stray.json").write_bytes(b"{}")
+        relative = "packages/contracts/stray.json"
+        (repo / relative).symlink_to(outside / "stray.json")
+
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._validate_foundation_outputs_against_canonical(
+                repo, canonical
+            )
+        self.assertIn("generated file set drift", str(caught.exception))
+        self.assertIn(relative, str(caught.exception))
+
+    def test_expected_reads_go_through_the_held_descriptor(self) -> None:
+        """Checking with an anchored helper and then reading by path is
+        check-then-use; the read must use the descriptor the check proved."""
+        repo = self._repo()
+        self._seed(repo, "packages/contracts/generated/x.json", b"inside")
+        outside = repo.parent / f"{repo.name}-read"
+        outside.mkdir()
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        (outside / "x.json").write_bytes(b"outside")
+
+        repo_fd = os.open(repo, foundation._DIR_FLAGS)
+        try:
+            data = foundation._anchored_read(
+                repo_fd, "packages/contracts/generated/x.json"
+            )
+        finally:
+            os.close(repo_fd)
+        self.assertEqual(b"inside", data)
+
+        shutil.rmtree(repo / "packages/contracts/generated")
+        (repo / "packages/contracts/generated").symlink_to(
+            outside, target_is_directory=True
+        )
+        repo_fd = os.open(repo, foundation._DIR_FLAGS)
+        try:
+            with self.assertRaises(foundation.FoundationError):
+                foundation._anchored_read(
+                    repo_fd, "packages/contracts/generated/x.json"
+                )
+        finally:
+            os.close(repo_fd)
+
+    def test_check_path_refuses_a_symlinked_generated_root(self) -> None:
+        """rglob from repo / root resolves that root, so a directory link made
+        the validator accept bytes that are not in the repository."""
+        repo, canonical = self._temporary_clone_with_outputs()
+        root = "packages/policy-model"
+        moved = repo.parent / "moved-policy-model"
+        shutil.move(str(repo / root), str(moved))
+        (repo / root).symlink_to(moved, target_is_directory=True)
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._validate_foundation_outputs_against_canonical(
+                repo, canonical
+            )
+        self.assertIn("not a real directory", str(caught.exception))
+
+    @classmethod
+    def _canonical_outputs(cls) -> dict[str, bytes]:
+        """Build once, here. Relying on FoundationTests.setUpClass would be an
+        ordering trap: unittest loads classes alphabetically, so this class
+        runs first and that attribute does not exist yet."""
+        cached = getattr(cls, "_outputs_cache", None)
+        if cached is None:
+            cached = foundation.build_outputs(REPO)
+            cls._outputs_cache = cached
+        return cached
+
+    def test_unlisted_file_inside_a_generated_root_is_drift(self) -> None:
+        repo, canonical = self._temporary_clone_with_outputs()
+        unlisted = "packages/contracts/not-generated.json"
+        (repo / unlisted).write_bytes(b"{}")
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._validate_foundation_outputs_against_canonical(repo, canonical)
+        self.assertIn("generated file set drift", str(caught.exception))
+        self.assertIn(unlisted, str(caught.exception))
+
+    def test_stale_directory_inside_a_generated_root_is_drift(self) -> None:
+        repo, canonical = self._temporary_clone_with_outputs()
+        relative = "packages/contracts/generated/stale/empty"
+        (repo / relative).mkdir(parents=True)
+
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._validate_foundation_outputs_against_canonical(
+                repo, canonical
+            )
+        self.assertIn("generated file set drift", str(caught.exception))
+        self.assertIn("stale directories", str(caught.exception))
+        self.assertIn(relative, str(caught.exception))
+
+
+# These prove a named covering test still exists and does not swallow its own
+# failure; they do not prove that the test is adequate.
+PLAN_OBLIGATIONS = {
+    "O1": (
+        "test_exact_regeneration_and_validation",
+        "test_command_test_uses_one_frozen_canonical_build",
+        "test_canonical_snapshot_is_exact",
+        "test_generation_succeeds_when_deletion_roots_do_not_exist",
+    ),
+    "O2": (
+        "test_uncommitted_canonical_change_cannot_change_generation",
+        "test_compiled_policy_resources_are_manifest_bound_and_not_resolved",
+        "test_policy_is_minimised_and_never_promotes_itself",
+        "test_synthetic_assurance_labels_do_not_create_real_assurance_claims",
+    ),
+    "O3": (
+        "test_no_non_generated_path_is_inside_any_deletion_root",
+        "test_deletion_roots_cover_exactly_the_generated_output_directories",
+        "test_drift_exemptions_are_exactly_the_declared_component_root_files",
+    ),
+    "O4": (
+        "test_exact_regeneration_and_validation",
+        "test_recursive_complement_deletion_in_every_root",
+        "test_unlisted_file_inside_a_generated_root_is_drift",
+        "test_unlisted_symlink_inside_a_root_is_reported_as_drift",
+        "test_stale_directory_inside_a_generated_root_is_drift",
+        "test_drift_exemptions_are_exactly_the_declared_component_root_files",
+        "test_an_extra_drift_exemption_cannot_hide_a_component_root_file",
+        "test_detection_roots_cover_every_component_root_that_is_written_into",
+        "test_unsorted_standard_impacts_are_refused_on_disk",
+    ),
+    "O5": (
+        "test_absolute_key_is_rejected",
+        "test_relative_key_outside_the_generated_roots_is_rejected",
+        "test_dot_dot_key_is_rejected",
+        "test_alias_spellings_of_a_key_outside_the_deletion_scope_are_rejected",
+        "test_two_keys_naming_the_same_target_are_rejected",
+        "test_unrepresentable_components_are_rejected_before_deletion",
+        "test_rejected_key_leaves_the_tree_completely_unchanged",
+    ),
+    "O6": (
+        "test_a_symbolic_link_inside_a_deletion_root_is_refused",
+        "test_every_generated_root_is_preflighted_before_deletion",
+        "test_check_path_refuses_a_symlinked_generated_root",
+        "test_expected_reads_go_through_the_held_descriptor",
+        "test_existing_output_name_is_refused_rather_than_overwritten",
+        "test_a_hard_link_inside_a_deletion_root_is_refused",
+        "test_substitution_during_deletion_is_refused",
+        "test_substitution_during_output_writing_is_refused",
+        "test_symlinked_ancestor_of_a_deletion_root_is_refused_before_deletion",
+    ),
+    "O7": (
+        "test_canonical_snapshot_is_exact",
+        "test_uncommitted_canonical_change_cannot_change_generation",
+        "test_reproducibility_manifest_binds_generator_and_every_other_output",
+    ),
+    "O8": (
+        "test_exact_regeneration_and_validation",
+        "test_reproducibility_manifest_binds_generator_and_every_other_output",
+        "test_canonical_delta_generated_contracts_and_semantic_vectors",
+    ),
+    "O9": (
+        "test_canonical_delta_generated_contracts_and_semantic_vectors",
+        "test_canonical_supporting_schema_shapes_and_byte_ceilings",
+    ),
+    "O10": (
+        "test_every_repository_schema_is_closed_and_executable",
+        "test_contract_vectors_are_real_executed_schema_cases",
+        "test_canonical_delta_generated_contracts_and_semantic_vectors",
+    ),
+    "O11": (
+        "test_attempt_history_ignores_unrelated_historical_ledger_rules",
+        "test_historical_task_snapshot_fails_closed",
+        "test_attempt_history_rejects_ambiguous_target_snapshot",
+    ),
+    "O12": (
+        "test_plan_obligation_covering_tests_exist",
+        "test_plan_covering_tests_do_not_swallow_expected_failures",
+    ),
+}
+
+
+class PlanObligationCoverageTests(unittest.TestCase):
+    def test_plan_obligation_covering_tests_exist(self) -> None:
+        coverage_sources = (
+            Path(__file__),
+            REPO / "automation/tests/test_candidate.py",
+        )
+        functions_by_name: dict[
+            str, list[ast.FunctionDef | ast.AsyncFunctionDef]
+        ] = {}
+        for source in coverage_sources:
+            tree = ast.parse(source.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and node.name.startswith("test_")
+                ):
+                    functions_by_name.setdefault(node.name, []).append(node)
+
+        mapped_names = {
+            test_name
+            for covering_tests in PLAN_OBLIGATIONS.values()
+            for test_name in covering_tests
+        }
+        missing = {
+            obligation: sorted(
+                test_name
+                for test_name in covering_tests
+                if test_name not in functions_by_name
+            )
+            for obligation, covering_tests in PLAN_OBLIGATIONS.items()
+            if any(
+                test_name not in functions_by_name
+                for test_name in covering_tests
+            )
+        }
+        self.assertEqual({}, missing)
+        ambiguous = {
+            name: len(functions_by_name[name])
+            for name in sorted(mapped_names)
+            if len(functions_by_name.get(name, ())) != 1
+        }
+        self.assertEqual({}, ambiguous)
+
+        def is_trivial(
+            function: ast.FunctionDef | ast.AsyncFunctionDef,
+        ) -> bool:
+            body = list(function.body)
+            if (
+                body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)
+            ):
+                body = body[1:]
+            return not body or all(
+                isinstance(statement, ast.Pass)
+                or (
+                    isinstance(statement, ast.Return)
+                    and statement.value is None
+                )
+                for statement in body
+            )
+
+        trivial = sorted(
+            name
+            for name in mapped_names
+            if name in functions_by_name
+            and len(functions_by_name[name]) == 1
+            and is_trivial(functions_by_name[name][0])
+        )
+        self.assertEqual([], trivial)
+
+    def test_plan_covering_tests_do_not_swallow_expected_failures(self) -> None:
+        # Both sources, matching its sibling above. Reading only this file left
+        # the three O11 covering tests in test_candidate.py unscanned; they
+        # contain no handler today, so that was latent rather than active.
+        trees = [
+            ast.parse(source.read_text(encoding="utf-8"))
+            for source in (
+                Path(__file__),
+                REPO / "automation/tests/test_candidate.py",
+            )
+        ]
+
+        def caught_names(node: ast.expr | None) -> set[str]:
+            if isinstance(node, ast.Name):
+                return {node.id}
+            if isinstance(node, ast.Attribute):
+                return {node.attr}
+            if isinstance(node, ast.Tuple):
+                return {
+                    name
+                    for element in node.elts
+                    for name in caught_names(element)
+                }
+            return set()
+
+        def references_name(node: ast.AST, name: str | None) -> bool:
+            return bool(name) and any(
+                isinstance(child, ast.Name)
+                and isinstance(child.ctx, ast.Load)
+                and child.id == name
+                for child in ast.walk(node)
+            )
+
+        def unconditional(body: list[ast.stmt]):
+            """Statements that run whenever the handler runs.
+
+            ast.walk also reaches code that cannot execute. An earlier version
+            of this check required a re-raise to be a direct statement but left
+            the fail and assert arms on ast.walk, so a reviewer bypassed it
+            with `self.fail(...)` under `if False:`, after a `return`, and
+            inside an uncalled nested function. Everything a handler offers as
+            proof must be reachable by construction, so a conditional, a loop,
+            a nested try, a nested function and a lambda are all excluded. A
+            `with` block is not: it always enters.
+            """
+            for statement in body:
+                yield statement
+                if isinstance(statement, ast.With):
+                    yield from unconditional(statement.body)
+                if isinstance(
+                    statement, (ast.Return, ast.Continue, ast.Break, ast.Raise)
+                ):
+                    # Nothing after a transfer of control executes. Without
+                    # this, `except E: return` followed by `self.fail(...)`
+                    # offered dead code as proof; my own probe of the previous
+                    # fix found exactly that residue.
+                    return
+
+        def asserts_caught_failure(handler: ast.ExceptHandler) -> bool:
+            for statement in unconditional(handler.body):
+                if isinstance(statement, ast.Raise):
+                    return True
+                if not isinstance(statement, ast.Expr):
+                    continue
+                node = statement.value
+                if not isinstance(node, ast.Call) or not isinstance(
+                    node.func, ast.Attribute
+                ):
+                    continue
+                if node.func.attr == "fail":
+                    return True
+                if node.func.attr.startswith("assert") and references_name(
+                    node, handler.name
+                ):
+                    return True
+            return False
+
+        offenders: list[tuple[str, int]] = []
+        for function in (
+            node
+            for tree in trees
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name.startswith("test_")
+        ):
+            for attempt in (
+                node
+                for node in ast.walk(function)
+                # ast.TryStar is NOT a subclass of ast.Try, so an
+                # `except* Exception: pass` handler was never visited at all.
+                if isinstance(node, (ast.Try, ast.TryStar))
+            ):
+                for handler in attempt.handlers:
+                    # A bare `except:` and a broad `except Exception:` swallow
+                    # the same failures as the named ones, so matching only the
+                    # two exact names let `except Exception: continue` through.
+                    caught = caught_names(handler.type)
+                    relevant = handler.type is None or bool(
+                        caught
+                        & {
+                            "OSError",
+                            "FoundationError",
+                            "Exception",
+                            "BaseException",
+                            # Swallowing this discards a unittest assertion
+                            # outright, which is at least as inert as
+                            # discarding the error under test.
+                            "AssertionError",
+                        }
+                    )
+                    if relevant and not asserts_caught_failure(handler):
+                        offenders.append((function.name, handler.lineno))
+        self.assertEqual([], sorted(set(offenders)))
 
 
 if __name__ == "__main__":

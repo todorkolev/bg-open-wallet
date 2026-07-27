@@ -15,7 +15,7 @@ import component_registry as registry
 ROOT = Path(__file__).resolve().parents[2]
 LOCK_PATH = ROOT / "scripts/build/toolchains.lock.json"
 SCHEMA_PATH = ROOT / "packages/contracts/generated/implementation-locks/toolchains.schema.json"
-SCHEMA_SHA256 = "8c4864a2185be03b2fe572ad7d15c9fe226131c17dc0580c4fb7b91f098a4c1b"
+SCHEMA_SHA256 = "9090571c882bbe124a4da2deb7b3421371a63fdc965fe50d273b07834a4304a1"
 EXPECTED_TOOLS = [
     {"artifact_sha256": "b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b", "tool_id": "GO", "version": "1.26.4"},
     {"artifact_sha256": "03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6", "tool_id": "GRADLE", "version": "9.5.0"},
@@ -28,15 +28,15 @@ EXPECTED_MOBILE_INPUTS = {
     "config_path": ("scripts/build/mobile-static-assessment/mobsf-config-v1.jcs.json", "fbdfc9cf40cd25d468e48e7b3e8028cf903322b794682f5a3a1da647431bb051"),
     "command_path": ("scripts/build/mobile-static-assessment/mobsf-command-v1.jcs.json", "67c539a503a8a5149283b552fab44732459efac11bfbad949cb7fb0b09d4f665"),
     "rule_data_path": ("scripts/build/mobile-static-assessment/mobsf-rule-data-v1.jcs.json", "55996e209177a9a694f9faa697936a3683decb69bf40d54cdc23107edaa15f56"),
-    "assessment_request_schema_path": ("packages/contracts/generated/evidence/mobile-static-assessment-request-v1.schema.json", "2026b8c9c1766b2cccd4864b955252b7e65aa6fd4f6d5635c1a1091d09510704"),
-    "normalized_result_schema_path": ("packages/contracts/generated/evidence/mobile-static-assessment-result-v1.schema.json", "46af2c1bce17ca42e077ddbd259ffbd8dd7fd33e8912df359c9d618b01b403ba"),
+    "assessment_request_schema_path": ("packages/contracts/generated/evidence/mobile-static-assessment-request-v1.schema.json", "248dfc545b0af2f3fbb76d20c53e092e53077d2d293c922c2a3a53dd5c393257"),
+    "normalized_result_schema_path": ("packages/contracts/generated/evidence/mobile-static-assessment-result-v1.schema.json", "7704cd1b44900eb5d758aa47bd601cd33c733068782b19b9e15039723180d0f0"),
 }
 BUILD_IMAGES = {
     "docker.io/library/gradle@sha256:03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6",
     "docker.io/library/golang@sha256:b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b",
     "docker.io/library/node@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d",
 }
-EXPECTED_MOBSF_MANIFEST = "2290842eb817a8d2dc5ca68e468ac7589915613229f8ac3c89b6b652ade34153"
+EXPECTED_MOBSF_MANIFEST = "c3d13ab88f1dff3be11fc44892d2705e85074e4ed9d0e198dc500d345ef4d2c0"
 
 
 def fail(message: str) -> None:

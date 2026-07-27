@@ -85,7 +85,7 @@
     "outcome"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-canonical-input-set-sha256": "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078",
   "x-bgow-maximum-bytes": 1048576,
   "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
   "x-bgow-semantic-rules": [
@@ -95,5 +95,5 @@
     "REPORT_BINDS_EXACT_ARTIFACT_TOOL_SIGNER_AND_TIME_WITHOUT_RESULT_OR_NATIVE_EVIDENCE_BACK_REFERENCE",
     "VERIFIED_CHECKS_CONTAIN_THE_EXACT_REQUIRED_SIGNATURE_IDENTITY_AND_VERSION_CHECKS"
   ],
-  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+  "x-bgow-source-base-commit": "a07edf279119508028c878bcc6a599f2724eeeba"
 }

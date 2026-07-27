@@ -199,10 +199,10 @@
             "execution_overlay": "SYNTHETIC_E2E_V1",
             "platform": "ANDROID",
             "profile_id": "onboarding-synthetic-v1",
-            "qualification_lock_sha256": "dccc36e233d6bf4926a4f013e6feed206be4c066a3cdecf8cb9cbb58126c8cb4",
+            "qualification_lock_sha256": "1e5d366cae21f968f8a07fa6d53ac8a716f157ed77c50d01c8a96a0af15407ba",
             "run_id": "AQEBAQEBAQEBAQEBAQEBAQ",
             "schema_version": 1,
-            "toolchains_lock_sha256": "9cf9930e240be00ce0f9fc7dab9ff58f45109154572fad03c4408154b47e8e3e",
+            "toolchains_lock_sha256": "8120eed2631bda64e32953045d6fbce93898df8c13fa191d9296f42a390d94de",
             "trusted_time_proof_jws_sha256": "c7d0ca59b12e5761178adec4a4d4d6494dfe944333dd437f41ff34390151aab7"
           },
           "packages/contracts/generated/evidence/mobile-static-assessment-result-v1.schema.json": {
@@ -210,7 +210,7 @@
             "artifact_id": "android-verifier-apk",
             "artifact_sha256": "2bbdded560c80f9c37e4e1568e43537d88dde4d8c4a284f36796da8178a86def",
             "assessed_at": "2026-08-01T00:00:00Z",
-            "assessment_request_sha256": "7a42bc573300ab98a0aa951ff31fad4edbebc4584faa574a99eeaebaec0d078f",
+            "assessment_request_sha256": "3cd0084377f9f690c5d8f85c1cb41d141005b43abc36b291602422933a5b86de",
             "counts": {
               "ALLOWLISTED": 0,
               "CRITICAL": 0,
@@ -240,7 +240,7 @@
             "outcome": "PASS",
             "platform": "ANDROID",
             "profile_id": "onboarding-synthetic-v1",
-            "qualification_lock_sha256": "dccc36e233d6bf4926a4f013e6feed206be4c066a3cdecf8cb9cbb58126c8cb4",
+            "qualification_lock_sha256": "1e5d366cae21f968f8a07fa6d53ac8a716f157ed77c50d01c8a96a0af15407ba",
             "redaction_evidence_sha256": "67892631d3209efdc357ffd097259bff4fa3b4526ec056199f20bb854682155e",
             "run_id": "AQEBAQEBAQEBAQEBAQEBAQ",
             "schema_version": 1,
@@ -261,7 +261,7 @@
               "tool_id": "MOBSF",
               "version": "1.0"
             },
-            "toolchains_lock_sha256": "9cf9930e240be00ce0f9fc7dab9ff58f45109154572fad03c4408154b47e8e3e",
+            "toolchains_lock_sha256": "8120eed2631bda64e32953045d6fbce93898df8c13fa191d9296f42a390d94de",
             "trusted_time_proof_jws_sha256": "c7d0ca59b12e5761178adec4a4d4d6494dfe944333dd437f41ff34390151aab7"
           },
           "packages/contracts/generated/evidence/release-application-identity-purge-receipt-set-v1.schema.json": {
@@ -1633,7 +1633,7 @@
       }
     },
     "canonical_input_set_sha256": {
-      "const": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+      "const": "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078",
       "type": "string"
     },
     "fixture_scope": {
@@ -1663,7 +1663,7 @@
     "bundle"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-canonical-input-set-sha256": "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078",
   "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
   "x-bgow-semantic-rules": [
     "EVERY_FIXTURE_IS_SCHEMA_VALID_STRICT_JCS_AND_SEMANTICALLY_VALIDATED",
@@ -1672,5 +1672,5 @@
     "CALLER_TRUST_PIN_CANDIDATE_COMMIT_AND_FORBIDDEN_SIGNER_SET_ARE_SEPARATE_FROM_MUTABLE_BUNDLE_BYTES",
     "FIXTURES_ARE_NONDEPLOYABLE_AND_ARE_NOT_PROVIDER_RUNTIME_EVIDENCE"
   ],
-  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+  "x-bgow-source-base-commit": "a07edf279119508028c878bcc6a599f2724eeeba"
 }

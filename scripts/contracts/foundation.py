@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 try:
@@ -84,8 +84,48 @@ except ModuleNotFoundError:  # Direct ``python scripts/contracts/foundation.py``
 PROFILE_ID = "onboarding-synthetic-v1"
 PROFILE_SHA256 = "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98"
 OVERLAY = "SYNTHETIC_E2E_V1"
-SOURCE_BASE_COMMIT = "4c19af0ece16521cf13024162bb8da96723da9da"
-CANONICAL_SNAPSHOT_SHA256 = "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301"
+# The commit that last changed a canonical input: anything under docs/ or
+# baseline/, .gitmodules, or an upstream gitlink. It is NOT the attempt
+# checkpoint.
+#
+# Pinning it to the checkpoint made this value change on every attempt, which
+# rewrote 438 of the 540 outputs, changed four schemas that the mobile-static
+# image COPYs, and so forced a container rebuild and a full consumer-pin
+# cascade for changes that altered nothing an artifact says. No canonical
+# document requires the checkpoint here; what they require is exact lineage
+# from inputs and generator to bytes, and that is carried by this value
+# together with generator_sha256 and the per-output digest rows in
+# foundation-reproducibility-v1. Campaign commit lineage is recorded where it
+# belongs, in the implementation evidence index.
+#
+# Recompute with:
+#   git log -1 --format=%H -- docs baseline .gitmodules upstream
+SOURCE_BASE_COMMIT = "a07edf279119508028c878bcc6a599f2724eeeba"
+CANONICAL_SNAPSHOT_SHA256 = "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078"
+# Files that live inside the generated roots but are owned by another task.
+# docs/delivery/work-packages.md assigns the 38 physical COMPONENT.yaml
+# component manifests to B10, and its build-foundation READY set also gives B10
+# one scaffold compose.yaml per active component root. THREE of those roots are
+# also roots this generator populates: packages/contracts, packages/policy-model
+# and packages/testkit. An earlier version listed two, because the allowlist it
+# replaced listed two; packages/testkit was then walked only at three deeper
+# directories, so its own manifest sat outside every detection root.
+#
+# This list carries NO preservation duty. Deletion never reaches these paths,
+# because no component root is a deletion root; see DELETION_ROOTS. The list
+# exists only so the drift report stays quiet about files that are legitimately
+# present and not generated here. A path that does not exist yet is simply not
+# reported, which is the ordinary state until BGOW-001.02 creates it.
+NON_GENERATED_AT_COMPONENT_ROOTS = frozenset(
+    {
+        "packages/contracts/COMPONENT.yaml",
+        "packages/contracts/compose.yaml",
+        "packages/policy-model/COMPONENT.yaml",
+        "packages/policy-model/compose.yaml",
+        "packages/testkit/COMPONENT.yaml",
+        "packages/testkit/compose.yaml",
+    }
+)
 CANONICAL_VERSION = "bgow-canonical-input-set-v1"
 CANONICAL_DOMAIN = "BGOW_CANONICAL_INPUT_SET_V1"
 POLICY_SET_MANIFEST_PATH = (
@@ -18905,8 +18945,10 @@ def load_installed_policy_set_members(
                         raise FoundationError(
                             "POLICY_SET_MEMBER_FILE_IDENTITY_MISMATCH"
                         ) from exc
-                    os.close(cursor_fd)
-                    cursor_fd = next_fd
+                    # Hand ownership over before closing, so a failure closing
+                    # the old descriptor cannot strand the new one.
+                    previous_fd, cursor_fd = cursor_fd, next_fd
+                    os.close(previous_fd)
                 try:
                     member_fd = os.open(
                         relative.parts[-1],
@@ -18938,9 +18980,21 @@ def load_installed_policy_set_members(
                     chunks.append(chunk)
                 raw = b"".join(chunks)
             finally:
-                if member_fd is not None:
-                    os.close(member_fd)
-                os.close(cursor_fd)
+                # Close both even if the first close raises; skipping the
+                # second on failure leaks it. Written inline rather than via a
+                # helper because this block is also emitted into the generated
+                # runtime, which has no such helper.
+                failure = None
+                for descriptor in (member_fd, cursor_fd):
+                    if descriptor is None:
+                        continue
+                    try:
+                        os.close(descriptor)
+                    except OSError as error:
+                        if failure is None:
+                            failure = error
+                if failure is not None:
+                    raise failure
             if _sha256(raw) != row["sha256"]:
                 raise FoundationError("POLICY_SET_MEMBER_DIGEST_MISMATCH")
             outputs[spec["path"]] = raw
@@ -19177,8 +19231,8 @@ from typing import Any
 PROFILE_ID = "onboarding-synthetic-v1"
 PROFILE_SHA256 = "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98"
 OVERLAY = "SYNTHETIC_E2E_V1"
-CANONICAL_SNAPSHOT_SHA256 = "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301"
-SOURCE_BASE_COMMIT = "4c19af0ece16521cf13024162bb8da96723da9da"
+CANONICAL_SNAPSHOT_SHA256 = "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078"
+SOURCE_BASE_COMMIT = "a07edf279119508028c878bcc6a599f2724eeeba"
 MEMBER_SPECS = __MEMBER_SPECS__
 FUTURE_FIXTURE = json.loads(r"""__FUTURE_FIXTURE__""")
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}\Z")
@@ -19311,8 +19365,10 @@ def _load_members(manifest: dict[str, Any], repo: Path) -> dict[str, bytes]:
                         raise RuntimeError(
                             "POLICY_SET_MEMBER_FILE_IDENTITY_MISMATCH"
                         ) from exc
-                    os.close(cursor_fd)
-                    cursor_fd = next_fd
+                    # Hand ownership over before closing, so a failure closing
+                    # the old descriptor cannot strand the new one.
+                    previous_fd, cursor_fd = cursor_fd, next_fd
+                    os.close(previous_fd)
                 try:
                     member_fd = os.open(
                         relative.parts[-1],
@@ -19339,9 +19395,21 @@ def _load_members(manifest: dict[str, Any], repo: Path) -> dict[str, bytes]:
                     chunks.append(chunk)
                 raw = b"".join(chunks)
             finally:
-                if member_fd is not None:
-                    os.close(member_fd)
-                os.close(cursor_fd)
+                # Close both even if the first close raises; skipping the
+                # second on failure leaks it. Written inline rather than via a
+                # helper because this block is also emitted into the generated
+                # runtime, which has no such helper.
+                failure = None
+                for descriptor in (member_fd, cursor_fd):
+                    if descriptor is None:
+                        continue
+                    try:
+                        os.close(descriptor)
+                    except OSError as error:
+                        if failure is None:
+                            failure = error
+                if failure is not None:
+                    raise failure
             if _sha256(raw) != row["sha256"]:
                 raise RuntimeError("POLICY_SET_MEMBER_DIGEST_MISMATCH")
             outputs[spec["path"]] = raw
@@ -25412,12 +25480,38 @@ def _generated_positive_fixture_bundle(
         "synthetic-release-run-context-v1.schema.json"
     )
 
+    toolchains_lock_path = (
+        "packages/contracts/generated/implementation-locks/"
+        "toolchains.schema.json"
+    )
+
+    # Build the mobile evidence chain acyclically: the toolchains lock holds the
+    # authoritative MobSF row, both platform qualification locks repeat it
+    # byte-for-byte, the request names those two finished documents by digest,
+    # and the result names the finished request. Nothing points backwards, so
+    # every digest is taken from bytes that are already final.
+    authoritative_tool_row = artifacts[toolchains_lock_path][
+        "mobile_static_assessment"
+    ]
+    artifacts[android_lock_path]["static_assessment_tool"] = deepcopy(
+        authoritative_tool_row
+    )
+    artifacts[apple_lock_path]["static_assessment_tool"] = deepcopy(
+        authoritative_tool_row
+    )
+
     mobile_request = artifacts[mobile_request_path]
     mobile_request.update(
         {
             "platform": "ANDROID",
             "artifact_id": "android-verifier-apk",
             "artifact_filename": "android-verifier-apk.apk",
+            "qualification_lock_sha256": _sha256(
+                _jcs(artifacts[android_lock_path])
+            ),
+            "toolchains_lock_sha256": _sha256(
+                _jcs(artifacts[toolchains_lock_path])
+            ),
         }
     )
     mobile_result = artifacts[mobile_result_path]
@@ -25438,6 +25532,7 @@ def _generated_positive_fixture_bundle(
             "trusted_time_proof_jws_sha256": mobile_request[
                 "trusted_time_proof_jws_sha256"
             ],
+            "static_assessment_tool": deepcopy(authoritative_tool_row),
         }
     )
     location = {"kind": "GLOBAL", "path": "", "line": 0, "column": 0}
@@ -25899,6 +25994,103 @@ def _validate_generated_artifact_bytes(
     return value
 
 
+def _generated_ios_variant_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
+    """Retarget a positive mobile bundle from ANDROID to IOS, coherently.
+
+    Every field that names the platform has to move together, and the request
+    must then bind the Apple qualification lock rather than the Android one.
+    """
+    root = GENERATED_EVIDENCE_SCHEMA_ROOT
+    locks = "packages/contracts/generated/implementation-locks"
+    artifacts = bundle["artifacts"]
+    request = artifacts[
+        f"{root}/mobile-static-assessment-request-v1.schema.json"
+    ]
+    result = artifacts[f"{root}/mobile-static-assessment-result-v1.schema.json"]
+    apple_lock = artifacts[
+        f"{locks}/apple-development-signing-v1.schema.json"
+    ]
+
+    request.update(
+        {
+            "platform": "IOS",
+            "artifact_id": "ios-wallet-physical-ipa",
+            "artifact_filename": "ios-wallet-physical-ipa.ipa",
+            "qualification_lock_sha256": _sha256(_jcs(apple_lock)),
+        }
+    )
+    result.update(
+        {
+            "platform": request["platform"],
+            "artifact_id": request["artifact_id"],
+            "qualification_lock_sha256": request["qualification_lock_sha256"],
+            "assessment_request_sha256": _sha256(_jcs(request)),
+        }
+    )
+    # finding_id is the digest of a projection that names the platform, so
+    # every id changes with it, and the result requires findings sorted by id.
+    for finding in result["findings"]:
+        finding["finding_id"] = _sha256(
+            _jcs(
+                {
+                    "domain": "BGOW_MOBSF_FINDING_V1",
+                    "platform": result["platform"],
+                    "rule_id": finding["rule_id"],
+                    "location": finding["location"],
+                    "message_sha256": finding["message_sha256"],
+                }
+            )
+        )
+    result["findings"].sort(key=lambda finding: finding["finding_id"])
+    result["assessment_request_sha256"] = _sha256(_jcs(request))
+    return bundle
+
+
+def _mobsf_rebind(
+    bundle: dict[str, Any],
+    *,
+    qualification_row_field: tuple[str, Any] | None = None,
+    result_row_field: tuple[str, Any] | None = None,
+    request_field: tuple[str, Any] | None = None,
+) -> None:
+    """Mutate one MobSF field and rebind every digest that depends on it.
+
+    The mobile evidence chain runs toolchains -> qualification -> request ->
+    result. A naive mutation trips a binding check before the rule under test
+    is reached, so the negative would prove nothing about row equality.
+    Rebinding leaves the bundle internally coherent and isolates the rule,
+    which is also the exact attack worth defending against: change the scanner
+    and make every digest agree with the change.
+    """
+    root = GENERATED_EVIDENCE_SCHEMA_ROOT
+    locks = "packages/contracts/generated/implementation-locks"
+    artifacts = bundle["artifacts"]
+    qualification = artifacts[f"{locks}/android-qualification-v1.schema.json"]
+    toolchains = artifacts[f"{locks}/toolchains.schema.json"]
+    request = artifacts[
+        f"{root}/mobile-static-assessment-request-v1.schema.json"
+    ]
+    result = artifacts[f"{root}/mobile-static-assessment-result-v1.schema.json"]
+
+    if qualification_row_field is not None:
+        key, value = qualification_row_field
+        qualification["static_assessment_tool"][key] = value
+    if result_row_field is not None:
+        key, value = result_row_field
+        result["static_assessment_tool"][key] = value
+
+    request["qualification_lock_sha256"] = _sha256(_jcs(qualification))
+    request["toolchains_lock_sha256"] = _sha256(_jcs(toolchains))
+    if request_field is not None:
+        # Applied after recomputation so a deliberately wrong lock digest
+        # survives into validation instead of being repaired here.
+        key, value = request_field
+        request[key] = value
+    result["qualification_lock_sha256"] = request["qualification_lock_sha256"]
+    result["toolchains_lock_sha256"] = request["toolchains_lock_sha256"]
+    result["assessment_request_sha256"] = _sha256(_jcs(request))
+
+
 def _validate_generated_canonical_delta_bundle(
     bundle: dict[str, Any],
     schemas: dict[str, dict[str, Any]],
@@ -25955,6 +26147,8 @@ def _validate_generated_canonical_delta_bundle(
         != mobile_request["trusted_time_proof_jws_sha256"]
     ):
         raise FoundationError("MOBILE_ASSESSMENT_REQUEST_RESULT_BINDING_INVALID")
+
+
     finding_ids: list[str] = []
     observed_counts = {
         severity: 0
@@ -26054,6 +26248,48 @@ def _validate_generated_canonical_delta_bundle(
         ("relative_path",),
         "IOS_CODE_OBJECT_ORDER_INVALID",
     )
+    # baseline/test-profiles/onboarding-synthetic-v1.yaml requires the result's
+    # static_assessment_tool row to be JCS byte-identical to the authoritative
+    # MobSF row in BOTH the accepted platform qualification lock and the
+    # toolchains lock. That is an equality between three documents, so no
+    # standalone schema can express it: the qualification lock is runtime
+    # evidence, and pinning the row as schema constants is impossible anyway
+    # because the result schema holds its own digest and because the MobSF
+    # image embeds these schemas while the row names that image's manifest.
+    # The runtime wrapper enforces the same equality; this closes the matching
+    # gap for a result document validated downstream.
+    locks_root = "packages/contracts/generated/implementation-locks"
+    qualification_schema_by_platform = {
+        "ANDROID": f"{locks_root}/android-qualification-v1.schema.json",
+        "IOS": f"{locks_root}/apple-development-signing-v1.schema.json",
+    }
+    qualification_path = qualification_schema_by_platform.get(
+        mobile_request["platform"]
+    )
+    if qualification_path is None:
+        raise FoundationError("MOBILE_ASSESSMENT_QUALIFICATION_PLATFORM_UNKNOWN")
+    toolchains_path = f"{locks_root}/toolchains.schema.json"
+    qualification_lock = artifacts[qualification_path]
+    toolchains_lock_artifact = artifacts[toolchains_path]
+
+    # Equality is only meaningful if the compared documents really are the ones
+    # the request names, so bind both digests to the actual artifact bytes.
+    if mobile_request["qualification_lock_sha256"] != _sha256(
+        _jcs(qualification_lock)
+    ):
+        raise FoundationError("MOBILE_ASSESSMENT_QUALIFICATION_LOCK_BINDING_INVALID")
+    if mobile_request["toolchains_lock_sha256"] != _sha256(
+        _jcs(toolchains_lock_artifact)
+    ):
+        raise FoundationError("MOBILE_ASSESSMENT_TOOLCHAINS_LOCK_BINDING_INVALID")
+
+    authoritative_row = toolchains_lock_artifact["mobile_static_assessment"]
+    qualification_row = qualification_lock["static_assessment_tool"]
+    result_row = mobile_result["static_assessment_tool"]
+    if _jcs(qualification_row) != _jcs(authoritative_row):
+        raise FoundationError("MOBILE_ASSESSMENT_QUALIFICATION_TOOL_ROW_MISMATCH")
+    if _jcs(result_row) != _jcs(authoritative_row):
+        raise FoundationError("MOBILE_ASSESSMENT_RESULT_TOOL_ROW_MISMATCH")
 
     trivy_path = (
         "packages/contracts/generated/implementation-locks/"
@@ -26742,6 +26978,39 @@ def _generated_canonical_delta_outputs() -> dict[str, bytes]:
                 }
             )
 
+    # AC #7 requires any non-PASS outcome to reject. outcome is a schema const,
+    # so the rejection happens during artifact validation rather than in the
+    # semantic bundle checks; record it here where a schema-level diagnostic
+    # code is the recorded form, so the rule has executed evidence either way.
+    outcome_schema_path = (
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/"
+        "mobile-static-assessment-result-v1.schema.json"
+    )
+    outcome_schema = schemas[outcome_schema_path]
+    outcome_fixture = _generated_schema_only_fixture(outcome_schema)
+    outcome_fixture["outcome"] = "FAIL"
+    try:
+        _validate_schema_instance(
+            outcome_fixture, outcome_schema, outcome_schema_path
+        )
+    except FoundationError:
+        outcome_observed = "REJECT"
+    else:
+        raise FoundationError(
+            "mobile static assessment accepted a non-PASS outcome"
+        )
+    cases.append(
+        {
+            "case_id": "MOBILE_STATIC_ASSESSMENT_RESULT_V1_OUTCOME_NOT_PASS",
+            "schema_path": outcome_schema_path,
+            "mutation": "OUTCOME_NOT_PASS",
+            "fixture_sha256": _sha256(_jcs(outcome_fixture)),
+            "expected": "REJECT",
+            "observed": outcome_observed,
+            "diagnostic": "SCHEMA_CONST_MISMATCH",
+        }
+    )
+
     positive_bundle, positive_context = _generated_positive_fixture_bundle(
         schemas
     )
@@ -26774,6 +27043,46 @@ def _generated_canonical_delta_outputs() -> dict[str, bytes]:
     _validate_generated_canonical_delta_bundle(
         superseding_bundle, schemas, positive_context
     )
+
+    # The positive bundle is always ANDROID, so a validator wired to the
+    # Android qualification lock would satisfy every case above while never
+    # reading the Apple one. Execute an iOS bundle to prove the selection is
+    # real, then prove that a difference in the UNSELECTED platform's row is
+    # correctly irrelevant: only the selected lock participates in the rule.
+    ios_bundle = _generated_ios_variant_bundle(deepcopy(positive_bundle))
+    _validate_generated_canonical_delta_bundle(
+        ios_bundle, schemas, positive_context
+    )
+    # A coherent rewrite of ALL THREE rows is accepted, and that is correct:
+    # the rule is equality with the authoritative toolchains row, and the
+    # toolchains lock is what defines authority. Anchoring the row to real
+    # bytes is external and already enforced by scripts/build/verify_lock.py
+    # and by the runtime wrapper. Executing it here records the boundary of
+    # this control so a later reader does not mistake it for a gap, and so a
+    # future change that silently makes it reject is caught.
+    coherent_bundle = deepcopy(positive_bundle)
+    coherent_bundle["artifacts"][
+        "packages/contracts/generated/implementation-locks/"
+        "toolchains.schema.json"
+    ]["mobile_static_assessment"]["version"] = "9.9.9"
+    _mobsf_rebind(
+        coherent_bundle,
+        qualification_row_field=("version", "9.9.9"),
+        result_row_field=("version", "9.9.9"),
+    )
+    _validate_generated_canonical_delta_bundle(
+        coherent_bundle, schemas, positive_context
+    )
+
+    unselected_bundle = deepcopy(ios_bundle)
+    unselected_bundle["artifacts"][
+        "packages/contracts/generated/implementation-locks/"
+        "android-qualification-v1.schema.json"
+    ]["static_assessment_tool"]["version"] = "9.9.9"
+    _validate_generated_canonical_delta_bundle(
+        unselected_bundle, schemas, positive_context
+    )
+
     positive_path = (
         "packages/testkit/onboarding/reference-traces/"
         "canonical-delta-positive-fixtures-v1.json"
@@ -27138,6 +27447,125 @@ def _generated_canonical_delta_outputs() -> dict[str, bytes]:
             lambda value: value["artifacts"][
                 f"{root}/mobile-static-assessment-result-v1.schema.json"
             ]["counts"].__setitem__("INFO", 0),
+        ),
+        # AC #7: the result's static_assessment_tool row must be JCS
+        # byte-identical to the authoritative MobSF row in BOTH the accepted
+        # platform qualification lock and the toolchains lock. Each case below
+        # rebinds every dependent digest so the bundle stays internally
+        # coherent; only the row equality itself is broken. A case that merely
+        # corrupted one field would be caught by an existing binding check and
+        # would prove nothing about the equality rule.
+        (
+            "MOBSF_RESULT_ROW_VERSION_CHANGED",
+            f"{root}/mobile-static-assessment-result-v1.schema.json",
+            "MOBILE_ASSESSMENT_RESULT_TOOL_ROW_MISMATCH",
+            lambda value: _mobsf_rebind(
+                value,
+                result_row_field=("version", "9.9.9"),
+            ),
+        ),
+        (
+            "MOBSF_RESULT_ROW_CONTAINER_MANIFEST_CHANGED",
+            f"{root}/mobile-static-assessment-result-v1.schema.json",
+            "MOBILE_ASSESSMENT_RESULT_TOOL_ROW_MISMATCH",
+            lambda value: _mobsf_rebind(
+                value,
+                result_row_field=("container_manifest_sha256", "f" * 64),
+            ),
+        ),
+        (
+            "MOBSF_RESULT_ROW_POLICY_DIGEST_CHANGED",
+            f"{root}/mobile-static-assessment-result-v1.schema.json",
+            "MOBILE_ASSESSMENT_RESULT_TOOL_ROW_MISMATCH",
+            lambda value: _mobsf_rebind(
+                value,
+                result_row_field=("policy_sha256", "f" * 64),
+            ),
+        ),
+        (
+            "MOBSF_RESULT_ROW_CONFIG_DIGEST_CHANGED",
+            f"{root}/mobile-static-assessment-result-v1.schema.json",
+            "MOBILE_ASSESSMENT_RESULT_TOOL_ROW_MISMATCH",
+            lambda value: _mobsf_rebind(
+                value,
+                result_row_field=("config_sha256", "f" * 64),
+            ),
+        ),
+        (
+            "MOBSF_RESULT_ROW_COMMAND_DIGEST_CHANGED",
+            f"{root}/mobile-static-assessment-result-v1.schema.json",
+            "MOBILE_ASSESSMENT_RESULT_TOOL_ROW_MISMATCH",
+            lambda value: _mobsf_rebind(
+                value,
+                result_row_field=("command_sha256", "f" * 64),
+            ),
+        ),
+        (
+            "MOBSF_RESULT_ROW_RULE_DATA_DIGEST_CHANGED",
+            f"{root}/mobile-static-assessment-result-v1.schema.json",
+            "MOBILE_ASSESSMENT_RESULT_TOOL_ROW_MISMATCH",
+            lambda value: _mobsf_rebind(
+                value,
+                result_row_field=("rule_data_sha256", "f" * 64),
+            ),
+        ),
+        (
+            "MOBSF_RESULT_ROW_REQUEST_SCHEMA_DIGEST_CHANGED",
+            f"{root}/mobile-static-assessment-result-v1.schema.json",
+            "MOBILE_ASSESSMENT_RESULT_TOOL_ROW_MISMATCH",
+            lambda value: _mobsf_rebind(
+                value,
+                result_row_field=("assessment_request_schema_sha256", "f" * 64),
+            ),
+        ),
+        (
+            "MOBSF_RESULT_ROW_RESULT_SCHEMA_DIGEST_CHANGED",
+            f"{root}/mobile-static-assessment-result-v1.schema.json",
+            "MOBILE_ASSESSMENT_RESULT_TOOL_ROW_MISMATCH",
+            lambda value: _mobsf_rebind(
+                value,
+                result_row_field=("normalized_result_schema_sha256", "f" * 64),
+            ),
+        ),
+        (
+            "MOBSF_QUALIFICATION_ROW_VERSION_CHANGED",
+            (
+                "packages/contracts/generated/implementation-locks/"
+                "android-qualification-v1.schema.json"
+            ),
+            "MOBILE_ASSESSMENT_QUALIFICATION_TOOL_ROW_MISMATCH",
+            lambda value: _mobsf_rebind(
+                value,
+                qualification_row_field=("version", "9.9.9"),
+            ),
+        ),
+        (
+            "MOBSF_QUALIFICATION_AND_RESULT_DIVERGE_FROM_TOOLCHAINS",
+            f"{root}/mobile-static-assessment-result-v1.schema.json",
+            "MOBILE_ASSESSMENT_QUALIFICATION_TOOL_ROW_MISMATCH",
+            lambda value: _mobsf_rebind(
+                value,
+                qualification_row_field=("version", "9.9.9"),
+                result_row_field=("version", "9.9.9"),
+            ),
+        ),
+        (
+            "MOBSF_QUALIFICATION_LOCK_DIGEST_CHANGED",
+            f"{root}/mobile-static-assessment-request-v1.schema.json",
+            "MOBILE_ASSESSMENT_QUALIFICATION_LOCK_BINDING_INVALID",
+            lambda value: _mobsf_rebind(
+                value,
+                request_field=("qualification_lock_sha256", "e" * 64),
+            ),
+        ),
+        (
+            "MOBSF_TOOLCHAINS_LOCK_DIGEST_CHANGED",
+            f"{root}/mobile-static-assessment-request-v1.schema.json",
+            "MOBILE_ASSESSMENT_TOOLCHAINS_LOCK_BINDING_INVALID",
+            lambda value: _mobsf_rebind(
+                value,
+                request_field=("toolchains_lock_sha256", "e" * 64),
+            ),
         ),
         (
             "ANDROID_SOURCE_INPUT_MAPPING_CHANGED",
@@ -28283,22 +28711,434 @@ def build_outputs(repo: Path) -> dict[str, bytes]:
     return outputs
 
 
+# Two scopes with different authority, because conflating them is what made
+# twenty attempts necessary.
+#
+# DELETION_ROOTS are the directories this generator owns ENTIRELY and may
+# therefore delete from. packages/contracts and packages/policy-model are
+# deliberately absent: they are component roots shared with BGOW-001.02, which
+# owns COMPONENT.yaml and compose.yaml at their top level. Taking deletion
+# authority over a directory that holds another work package's files is what
+# required a preservation contract at all; not taking it removes the hazard
+# instead of guarding it. Every generated output lives inside one of these.
+DELETION_ROOTS = (
+    "packages/contracts/attestation-issuance",
+    "packages/contracts/authentic-source",
+    "packages/contracts/catalogue",
+    "packages/contracts/data-erasure",
+    "packages/contracts/data-protection-reporting",
+    "packages/contracts/device-evidence",
+    "packages/contracts/evidence",
+    "packages/contracts/external-attestation-issuer",
+    "packages/contracts/generated",
+    "packages/contracts/holder-selfcare",
+    "packages/contracts/iam",
+    "packages/contracts/identity-matching",
+    "packages/contracts/identity-proofing-provider",
+    "packages/contracts/identity-proofing-result",
+    "packages/contracts/incident-orchestration",
+    "packages/contracts/key-management",
+    "packages/contracts/meta",
+    "packages/contracts/notification",
+    "packages/contracts/observability",
+    "packages/contracts/payment-sca",
+    "packages/contracts/pid-issuance",
+    "packages/contracts/platform",
+    "packages/contracts/presentation",
+    "packages/contracts/provider-notification",
+    "packages/contracts/provider-registry",
+    "packages/contracts/qualified-preservation",
+    "packages/contracts/qualified-signature",
+    "packages/contracts/readiness",
+    "packages/contracts/regulatory-incident-notification",
+    "packages/contracts/rp-access-ca",
+    "packages/contracts/rp-registration-ca",
+    "packages/contracts/rp-registry",
+    "packages/contracts/status",
+    "packages/contracts/support",
+    "packages/contracts/synthetic-signing-ca",
+    "packages/contracts/transparency",
+    "packages/contracts/trust",
+    "packages/contracts/validation",
+    "packages/contracts/verifier",
+    "packages/contracts/verifier-validation",
+    "packages/contracts/wallet-provider",
+    "packages/contracts/wallet-unit-service",
+    "packages/contracts/witness",
+    "packages/policy-model/compatibility",
+    "packages/policy-model/core",
+    "packages/policy-model/data-rights",
+    "packages/policy-model/evidence",
+    "packages/policy-model/onboarding",
+    "packages/policy-model/privacy",
+    "packages/policy-model/runtime",
+    "packages/testkit/control-plans",
+    "packages/testkit/onboarding/manifests",
+    "packages/testkit/onboarding/reference-traces",
+)
+
+# DETECTION_ROOTS are reported over and never deleted from. Each covers a
+# component root IN FULL, including the levels deletion does not touch, so an
+# unexpected file anywhere beneath it fails the check loudly instead of being
+# removed silently. Reporting rather than deleting is deliberate: G1 does not
+# own those bytes and cannot recreate them.
+#
+# Derived, not enumerated. An earlier hand-written list named the two component
+# roots the old allowlist mentioned plus three deeper testkit directories, so
+# packages/testkit itself was never walked and a stray file directly under
+# packages/testkit/onboarding was neither deleted nor reported. Deriving the
+# set from DELETION_ROOTS means a component root cannot be forgotten: every
+# root G1 writes into is covered by construction.
+def _detection_roots() -> tuple[str, ...]:
+    roots: set[str] = set()
+    for deletion_root in DELETION_ROOTS:
+        parts = deletion_root.split("/")
+        # A component root is the two-segment prefix, e.g. packages/testkit.
+        roots.add("/".join(parts[:2]))
+    return tuple(sorted(roots))
+
+
+DETECTION_ROOTS = _detection_roots()
+
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def _anchored_lstat(repo_fd: int, relative: str) -> os.stat_result | None:
+    """lstat a repository-relative path, refusing a link at ANY component.
+
+    os.stat(..., follow_symlinks=False) suppresses following only for the FINAL
+    component: every ancestor is still resolved normally, so a symlinked
+    directory above the target silently redirects the call outside the
+    repository. Resolving one component at a time with O_NOFOLLOW is the only
+    way to make the refusal apply to the whole path, and it is the primitive
+    the writer already uses.
+
+    Returns None when the path does not exist, which callers treat as an
+    intentional absence rather than an error.
+
+    Limit, stated rather than implied: descriptor anchoring prevents
+    re-resolution and link substitution, but it does not survive another
+    process renaming an already-opened directory, because operations follow the
+    inode wherever it moves. Linux offers no way to close that for a
+    multi-step tree operation: RESOLVE_BENEATH constrains a single pathname
+    resolution and cannot bind it to a later unlinkat, rmdir or listdir, and
+    there is no unlinkat2 carrying resolve flags. It is a scoped limitation,
+    not a gap awaiting a syscall.
+
+    The same limit covers a local process that mounts something into the tree.
+    A reviewer bind-mounted a neighbouring package's directory beneath a
+    deletion root inside a private mount namespace, and the generator removed
+    the file it found there. That is the documented limitation rather than a
+    defect: a mount into this working tree requires exactly the write access
+    the check would be protecting, so the actor could delete the file outright.
+    Path scoping, link refusal and link-count refusal address what is
+    reachable through the namespace this generator actually resolves.
+    """
+    parts = PurePosixPath(relative).parts
+    opened: list[int] = []
+    current = repo_fd
+    try:
+        for part in parts[:-1]:
+            try:
+                nxt = os.open(part, _DIR_FLAGS, dir_fd=current)
+            except FileNotFoundError:
+                return None
+            except (NotADirectoryError, OSError) as error:
+                raise FoundationError(
+                    f"path component is not a real directory: {relative} ({error})"
+                ) from error
+            opened.append(nxt)
+            current = nxt
+        try:
+            return os.stat(parts[-1], dir_fd=current, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+    finally:
+        _close_all(opened)
+
+
+def _validated_output_parts(relative: str) -> tuple[str, ...]:
+    """Return the path components of an output key, or reject the key.
+
+    Every rule is applied to the NORMALIZED path, and the key must already be
+    in that normalized form. Validating the caller's spelling while writing the
+    normalized one is how an earlier attempt let
+    `packages/contracts/./COMPONENT.yaml`, a doubled separator and a trailing
+    separator all reach an externally owned file that the raw comparison
+    rejected. Demanding the canonical spelling removes the alias surface
+    entirely rather than enumerating its shapes.
+
+    Rejection happens before any deletion or write, because the exact-file
+    validator only inspects the generated roots and only after the tree has
+    been mutated.
+    """
+    path = PurePosixPath(relative)
+    if path.is_absolute():
+        raise FoundationError(f"unsafe output key: {relative}")
+    parts = path.parts
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        raise FoundationError(f"unsafe output key: {relative}")
+    normalized = "/".join(parts)
+    if normalized != relative:
+        raise FoundationError(
+            f"output key is not in normalized form: {relative} -> {normalized}"
+        )
+    if not any(normalized.startswith(root + "/") for root in DELETION_ROOTS):
+        raise FoundationError(
+            f"output key is outside the generated roots: {relative}"
+        )
+    for part in parts:
+        # A component the filesystem cannot represent would otherwise raise
+        # only at write time, after the roots have been pruned, leaving a
+        # cleared tree behind what is really a rejected key.
+        if "\0" in part:
+            raise FoundationError(f"output key has a NUL component: {relative}")
+        if len(part.encode("utf-8")) > 255:
+            raise FoundationError(
+                f"output key has an over-length component: {relative}"
+            )
+    # No separate check against the files another work package owns is needed
+    # any more. They sit at a component root, and no component root is a
+    # deletion root, so the containment check above already rejects any key
+    # that names one or descends below one.
+    return parts
+
+
+def _anchored_dir_fd(repo_fd: int, relative: str) -> int:
+    """Open a repository-relative directory, refusing a link at ANY component.
+
+    Returns an open descriptor the caller must close. Raises rather than
+    returning a descriptor that was reached through a link, so callers can do
+    their work THROUGH this descriptor instead of re-resolving the path. That
+    distinction is the whole point: checking with an anchored helper and then
+    working through Path/rglob re-resolves the string and is check-then-use.
+    """
+    opened: list[int] = []
+    current = repo_fd
+    try:
+        for part in PurePosixPath(relative).parts:
+            try:
+                nxt = os.open(part, _DIR_FLAGS, dir_fd=current)
+            except OSError as error:
+                raise FoundationError(
+                    f"path component is not a real directory: {relative} ({error})"
+                ) from error
+            opened.append(nxt)
+            current = nxt
+        keep = opened.pop() if opened else os.dup(repo_fd)
+    except BaseException:
+        _close_all(opened)
+        raise
+    # Cleanup of the ancestors must not be able to strand the descriptor this
+    # function returns: popping it from the list before _close_all runs means a
+    # failure closing an ancestor would leave it open with no owner.
+    try:
+        _close_all(opened)
+    except BaseException:
+        os.close(keep)
+        raise
+    return keep
+
+
+def _anchored_walk(dir_fd: int, relative: str):
+    """Yield (path, lstat) for every entry below dir_fd, never re-resolving.
+
+    Symlinks are yielded rather than skipped: an unlisted link to an outside
+    file is drift, and silently dropping non-regular entries would weaken the
+    very check this walk performs.
+    """
+    for entry in sorted(os.listdir(dir_fd)):
+        child = f"{relative}/{entry}" if relative else entry
+        info = os.stat(entry, dir_fd=dir_fd, follow_symlinks=False)
+        yield child, info
+        if stat.S_ISDIR(info.st_mode):
+            sub = os.open(entry, _DIR_FLAGS, dir_fd=dir_fd)
+            try:
+                yield from _anchored_walk(sub, child)
+            finally:
+                os.close(sub)
+
+
+def _anchored_read(repo_fd: int, relative: str) -> bytes:
+    """Read a repository-relative file through descriptors, never by path."""
+    parent = PurePosixPath(relative).parent.as_posix()
+    parent_fd = _anchored_dir_fd(repo_fd, "" if parent == "." else parent)
+    try:
+        descriptor = os.open(
+            PurePosixPath(relative).name,
+            os.O_RDONLY | os.O_NOFOLLOW,
+            dir_fd=parent_fd,
+        )
+        try:
+            # O_NOFOLLOW rejects a symbolic link but not a hard link, which is
+            # a second name for the same inode rather than a resolution step.
+            # Refuse it here, where the descriptor is already open, so the
+            # check cannot be raced by a later rename of the name.
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode):
+                raise FoundationError(
+                    f"generated output is not a regular file: {relative}"
+                )
+            if info.st_nlink != 1:
+                raise FoundationError(
+                    f"generated output has extra hard links: {relative}"
+                )
+            handle = os.fdopen(descriptor, "rb")
+        except BaseException:
+            os.close(descriptor)
+            raise
+        with handle:
+            return handle.read()
+    finally:
+        os.close(parent_fd)
+
+
+def _prune_complement(dir_fd: int, relative: str) -> bool:
+    """Delete everything below dir_fd, which this generator owns entirely.
+
+    dir_fd always refers to a directory inside DELETION_ROOTS, so there is no
+    file here belonging to another work package and no exception list to
+    honour. That is the point of the split: correctness comes from the scope,
+    not from every code path remembering an allowlist.
+
+    Every step is anchored to an open directory descriptor. Returns True when
+    the directory ends up empty and may itself be pruned by the caller.
+    """
+    empty = True
+    for entry in sorted(os.listdir(dir_fd)):
+        child = f"{relative}/{entry}" if relative else entry
+        info = os.stat(entry, dir_fd=dir_fd, follow_symlinks=False)
+        if stat.S_ISLNK(info.st_mode):
+            # This generator writes only regular files, through O_CREAT and
+            # O_EXCL, so a link inside a deletion root is never an output. It
+            # is either drift or a component substituted between the listing
+            # and the descent, and both are anomalies to fail closed on.
+            raise FoundationError(
+                f"generated root contains a symbolic link: {child}"
+            )
+        if stat.S_ISDIR(info.st_mode):
+            sub_fd = os.open(entry, _DIR_FLAGS, dir_fd=dir_fd)
+            try:
+                pruned = _prune_complement(sub_fd, child)
+            finally:
+                os.close(sub_fd)
+            if pruned:
+                os.rmdir(entry, dir_fd=dir_fd)
+            else:
+                empty = False
+        else:
+            if info.st_nlink != 1:
+                # Confining deletion to directories this generator owns stops
+                # a foreign file being reached BY PATH, but not by inode. A
+                # hard link planted here aliases a file that may live anywhere,
+                # including a component root, and unlinking it would change
+                # that file's link count and ctime. Refuse instead: the
+                # generator writes only single-link regular files, so an extra
+                # link is never its own output.
+                raise FoundationError(
+                    f"generated root contains a hard-linked file: {child}"
+                )
+            os.unlink(entry, dir_fd=dir_fd)
+    return empty
+
+
+def _write_output(repo_fd: int, parts: tuple[str, ...], data: bytes) -> None:
+    """Create the parents and write one output, anchored at every component."""
+    opened: list[int] = []
+    current = repo_fd
+    try:
+        for part in parts[:-1]:
+            try:
+                nxt = os.open(part, _DIR_FLAGS, dir_fd=current)
+            except FileNotFoundError:
+                os.mkdir(part, 0o755, dir_fd=current)
+                nxt = os.open(part, _DIR_FLAGS, dir_fd=current)
+            opened.append(nxt)
+            current = nxt
+        # O_EXCL, not O_TRUNC: pruning has already removed every generated
+        # path, so a name that still exists here is an anomaly to refuse rather
+        # than something to overwrite. It also closes the one alias O_NOFOLLOW
+        # cannot, since a hard link is not a symbolic link and would otherwise
+        # be truncated through to an inode outside the repository.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        descriptor = os.open(parts[-1], flags, 0o644, dir_fd=current)
+        try:
+            handle = os.fdopen(descriptor, "wb")
+        except BaseException:
+            os.close(descriptor)
+            raise
+        with handle:
+            handle.write(data)
+    finally:
+        _close_all(opened)
+
+
+def _close_all(descriptors: list[int]) -> None:
+    """Close every descriptor even if one close fails, then re-raise the first
+    failure. Abandoning the rest on the first error leaks the others."""
+    failure: BaseException | None = None
+    for descriptor in reversed(descriptors):
+        try:
+            os.close(descriptor)
+        except OSError as error:
+            if failure is None:
+                failure = error
+    if failure is not None:
+        raise failure
+
+
 def _write_outputs(repo: Path, outputs: dict[str, bytes]) -> None:
-    roots = {
-        "packages/contracts",
-        "packages/policy-model",
-        "packages/testkit/control-plans",
-        "packages/testkit/onboarding/manifests",
-        "packages/testkit/onboarding/reference-traces",
+    # Validate every key before touching anything, so a rejected key cannot
+    # leave a half-cleared tree behind.
+    validated = {
+        relative: _validated_output_parts(relative)
+        for relative in sorted(outputs)
     }
-    for root in roots:
-        target = repo / root
-        if target.exists():
-            shutil.rmtree(target)
-    for relative, data in outputs.items():
-        target = repo / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+    targets: dict[tuple[str, ...], str] = {}
+    for relative, parts in validated.items():
+        clash = targets.setdefault(parts, relative)
+        if clash != relative:
+            raise FoundationError(
+                f"output keys {clash} and {relative} name the same target"
+            )
+
+    repo_fd = os.open(repo, _DIR_FLAGS)
+    try:
+        # Open every deletion root ONCE and hold the descriptors through
+        # pruning. Preflighting and then reopening leaves a window in which a
+        # root can be replaced between the two; holding the descriptor means
+        # the prune operates on the inode that was proven. Opening them all
+        # before deleting from any of them also means a link at a later root
+        # is refused before earlier roots have been emptied.
+        #
+        # No externally owned path is preflighted here, because none is
+        # reachable: every deletion root is a directory this generator owns
+        # entirely, and the files BGOW-001.02 owns sit at component roots that
+        # are deliberately not deletion roots.
+        root_fds: dict[str, int] = {}
+        try:
+            for root in DELETION_ROOTS:
+                if _anchored_lstat(repo_fd, root) is None:
+                    # A root that does not exist yet has nothing to prune, and
+                    # _write_output creates the parents it needs. Absence is
+                    # the ordinary cold-bootstrap state, not an error.
+                    # Tested by existence rather than by catching
+                    # FileNotFoundError, because _anchored_dir_fd converts that
+                    # into FoundationError and the narrower except never fired.
+                    continue
+                root_fds[root] = _anchored_dir_fd(repo_fd, root)
+
+            for root, root_fd in root_fds.items():
+                # The root directory itself is never removed, only its
+                # contents, so a rerun finds the same structure.
+                _prune_complement(root_fd, root)
+        finally:
+            _close_all(list(root_fds.values()))
+
+        for relative, parts in validated.items():
+            _write_output(repo_fd, parts, outputs[relative])
+    finally:
+        os.close(repo_fd)
 
 
 def _assert_exact_keys(value: dict[str, Any], expected: set[str], label: str) -> None:
@@ -28312,10 +29152,16 @@ def _artifact_data(repo: Path, artifact_bytes: dict[str, bytes] | None, path: st
         if data is None:
             raise FoundationError(f"generated artifact is missing: {path}")
         return data
+    # Anchored like every other read of a repository-relative generated path:
+    # a joined read here would follow a link at any component, which is the
+    # gap that kept reappearing one call site at a time.
+    repo_fd = os.open(repo, _DIR_FLAGS)
     try:
-        return (repo / path).read_bytes()
-    except OSError as exc:
+        return _anchored_read(repo_fd, path)
+    except (OSError, FoundationError) as exc:
         raise FoundationError(f"generated artifact is missing: {path}") from exc
+    finally:
+        os.close(repo_fd)
 
 
 def validate_control_plan_semantics(repo: Path, plan: dict[str, Any]) -> None:
@@ -28775,300 +29621,355 @@ def _validate_foundation_outputs_against_canonical(
     canonical_outputs: dict[str, bytes],
     outputs: dict[str, bytes] | None = None,
 ) -> None:
-    if outputs is not None and outputs != canonical_outputs:
-        missing = sorted(set(canonical_outputs) - set(outputs))
-        extra = sorted(set(outputs) - set(canonical_outputs))
-        changed = sorted(
-            path for path in set(outputs) & set(canonical_outputs)
-            if outputs[path] != canonical_outputs[path]
-        )
-        raise FoundationError(
-            "caller-supplied output oracle differs from the canonical source-base derivation: "
-            f"missing={missing}, extra={extra}, changed={changed}"
-        )
-    expected = canonical_outputs
-    schema_ids: set[str] = set()
-    for path, data in expected.items():
-        target = repo / path
-        if not target.is_file():
-            raise FoundationError(f"missing generated output: {path}")
-        if target.read_bytes() != data:
-            raise FoundationError(f"generated output drift: {path}")
-        if path.endswith(".svg"):
-            if data != BUNDLED_BRANDING_FIXTURE_BYTES:
-                raise FoundationError(f"bundled branding byte drift: {path}")
-            if any(
-                token in data.lower()
-                for token in (b"<script", b"<animate", b"href=", b"data:", b"<metadata", b"<image")
-            ):
-                raise FoundationError(f"bundled branding contains an active or external resource: {path}")
-            continue
-        if path.endswith(".py"):
-            try:
-                compile(data.decode("utf-8"), path, "exec")
-            except (SyntaxError, UnicodeError) as exc:
-                raise FoundationError(
-                    f"generated Python helper is invalid: {path}"
-                ) from exc
-            continue
-        is_schema_or_description = path.endswith((".schema.json", ".openapi.json", ".asyncapi.json")) or path.endswith("/schema.json")
-        parsed = _strict_load_json(
-            data,
-            "pretty" if is_schema_or_description else "jcs",
-            path,
-        )
-        if not is_schema_or_description:
-            _reject_placeholder_digests(parsed)
-            _reject_synthetic_overclaims(parsed)
-        if path.endswith((".schema.json", "/schema.json")):
-            if parsed.get("$schema") != "https://json-schema.org/draft/2020-12/schema" or parsed.get("additionalProperties") is not False:
-                raise FoundationError(f"JSON Schema is not strict draft 2020-12: {path}")
-            _validate_schema_definition(parsed)
-            schema_id = parsed.get("$id")
-            if not schema_id or schema_id in schema_ids:
-                raise FoundationError(f"JSON Schema ID is empty or duplicated: {path}")
-            schema_ids.add(schema_id)
-        elif path.endswith(".openapi.json"):
-            for name, schema in parsed.get("components", {}).get("schemas", {}).items():
-                _validate_schema_definition(schema, f"{path}#/components/schemas/{name}")
-        elif path.endswith(".asyncapi.json"):
-            for name, message in parsed.get("components", {}).get("messages", {}).items():
-                _validate_schema_definition(message["payload"], f"{path}#/components/messages/{name}/payload")
-    allowed_roots = (
-        "packages/contracts/",
-        "packages/policy-model/",
-        "packages/testkit/control-plans/",
-        "packages/testkit/onboarding/manifests/",
-        "packages/testkit/onboarding/reference-traces/",
-    )
-    actual = {
-        path.relative_to(repo).as_posix()
-        for root in allowed_roots
-        for path in (repo / root).rglob("*")
-        if path.is_file()
-    }
-    if actual != set(expected):
-        raise FoundationError(f"generated file set drift: missing={sorted(set(expected)-actual)}, extra={sorted(actual-set(expected))}")
 
-    instance_schema_pairs = {
-        "packages/testkit/control-plans/synthetic-e2e-v1.json": "packages/contracts/evidence/implementation-control-plan/v1/schema.json",
-        "packages/contracts/readiness/synthetic-e2e-v1.json": "packages/contracts/readiness/contract-readiness/v1/schema.json",
-        "packages/testkit/onboarding/reference-traces/contract-readiness-candidate-results-v1.json": "packages/contracts/readiness/contract-readiness/v1/candidate-results.schema.json",
-        "packages/policy-model/onboarding/v1/policy.json": "packages/policy-model/onboarding/v1/policy.schema.json",
-        POLICY_SET_MANIFEST_PATH: POLICY_SET_MANIFEST_SCHEMA_PATH,
-        "packages/policy-model/data-rights/v1/rights-policy.json": "packages/policy-model/data-rights/v1/rights.schema.json",
-        "packages/testkit/onboarding/reference-traces/contract-readiness-vectors-v1.json": "packages/testkit/onboarding/reference-traces/contract-readiness-vectors-v1.schema.json",
-        "packages/testkit/onboarding/reference-traces/control-plan-vectors-v1.json": "packages/testkit/onboarding/reference-traces/control-plan-vectors-v1.schema.json",
-        "packages/testkit/onboarding/reference-traces/foundation-failure-vectors-v1.json": "packages/testkit/onboarding/reference-traces/foundation-failure-vectors-v1.schema.json",
-        "packages/testkit/onboarding/reference-traces/deterministic-run-vectors-v1.json": "packages/testkit/onboarding/reference-traces/deterministic-run-vectors-v1.schema.json",
-        "packages/testkit/onboarding/manifests/canonical-input-set-v1.json": "packages/testkit/onboarding/manifests/canonical-input-set-v1.schema.json",
-        "packages/testkit/onboarding/manifests/contract-schema-set-v1.json": "packages/testkit/onboarding/manifests/contract-schema-set-v1.schema.json",
-        "packages/testkit/onboarding/manifests/active-local-profile-reference-v1.json": "packages/testkit/onboarding/manifests/active-local-profile-reference-v1.schema.json",
-        "packages/testkit/onboarding/manifests/active-local-profile-reference-resource-set-v1.json": "packages/testkit/onboarding/manifests/active-local-profile-reference-resource-set-v1.schema.json",
-        "packages/testkit/onboarding/manifests/active-local-profile-reference-dependency-graph-v1.json": "packages/testkit/onboarding/manifests/active-local-profile-reference-dependency-graph-v1.schema.json",
-        "packages/testkit/onboarding/reference-traces/active-local-profile-reference-regression-v1.json": "packages/testkit/onboarding/reference-traces/active-local-profile-reference-regression-v1.schema.json",
-        "packages/testkit/onboarding/manifests/foundation-source-lock-v1.json": "packages/testkit/onboarding/manifests/foundation-source-lock-v1.schema.json",
-        "packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json": "packages/testkit/onboarding/manifests/foundation-reproducibility-v1.schema.json",
-        **{
-            path: path.removesuffix(".json") + ".schema.json"
-            for path in ACTIVE_LOCAL_PROFILE_COMPILED_PATHS.values()
-        },
-    }
-    for instance_path, schema_path in instance_schema_pairs.items():
-        _validate_schema_instance(
-            _strict_load_json(expected[instance_path], "jcs", instance_path),
-            _strict_load_json(expected[schema_path], "pretty", schema_path),
-            instance_path,
-        )
-    _validate_contract_schema_set(
-        _strict_load_json(
-            expected[
-                "packages/testkit/onboarding/manifests/contract-schema-set-v1.json"
-            ],
-            "jcs",
-            "active contract schema set",
-        ),
-        _contract_sources(repo),
-        expected,
-    )
-    policy_profile_sha = _sha256(_read(repo, PROFILE_PATH))
-    policy_models = _policy_models(repo, policy_profile_sha)
-    policy_rights_schemas = _rights_message_schemas(
-        policy_profile_sha,
-        _rights_controller_context(policy_models),
-    )
-    policy_member_specs = _policy_set_member_specs(
-        policy_models, policy_rights_schemas
-    )
-    _validate_policy_set_manifest(
-        _strict_load_json(
-            expected[POLICY_SET_MANIFEST_PATH],
-            "jcs",
-            POLICY_SET_MANIFEST_PATH,
-        ),
-        policy_profile_sha,
-        policy_member_specs,
-        expected,
-    )
-    alpm_profile_sha = _sha256(_read(repo, PROFILE_PATH))
-    alpm_resource_set_path = (
-        "packages/testkit/onboarding/manifests/"
-        "active-local-profile-reference-resource-set-v1.json"
-    )
-    alpm_path = (
-        "packages/testkit/onboarding/manifests/active-local-profile-reference-v1.json"
-    )
-    alpm_graph_path = (
-        "packages/testkit/onboarding/manifests/"
-        "active-local-profile-reference-dependency-graph-v1.json"
-    )
-    alpm_resource_set = _strict_load_json(
-        expected[alpm_resource_set_path], "jcs", alpm_resource_set_path
-    )
-    alpm = _strict_load_json(expected[alpm_path], "jcs", alpm_path)
-    alpm_graph = _strict_load_json(expected[alpm_graph_path], "jcs", alpm_graph_path)
-    _validate_active_local_profile_manifest(alpm)
-    _validate_active_local_profile_resource_set(
-        repo,
-        alpm_resource_set,
-        alpm,
-        expected,
-        alpm_profile_sha,
-    )
-    _validate_active_local_profile_dependency_graph(alpm_graph)
-    profile_schema = _strict_load_json(
-        expected["packages/contracts/meta/v1/contract-profile.schema.json"],
-        "pretty",
-        "contract profile schema",
-    )
-    profile_paths = sorted(
-        path for path in expected
-        if path.endswith("/contract-profile.json")
-    )
-    if len(profile_paths) != 44:
-        raise FoundationError(f"expected 44 contract profile artifacts, got {len(profile_paths)}")
-    for path in profile_paths:
-        _validate_schema_instance(_strict_load_json(expected[path], "jcs", path), profile_schema, path)
-
-    descriptor, snapshot_digest = _canonical_snapshot(repo)
-    if len(descriptor["records"]) != 252:
-        raise FoundationError("canonical record count is not 252")
-    lock = _strict_load_json(
-        (repo / "packages/testkit/onboarding/manifests/canonical-input-set-v1.json").read_bytes(),
-        "jcs",
-        "canonical input lock",
-    )
-    expected_lock = {
-        "descriptor": descriptor,
-        "descriptor_sha256": snapshot_digest,
-        "record_count": 252,
-        "schema_version": CANONICAL_VERSION,
-    }
-    if lock != expected_lock or _sha256(_jcs(lock["descriptor"])) != snapshot_digest:
-        raise FoundationError("canonical snapshot binding mismatch")
-
-    plan = _strict_load_json(
-        (repo / "packages/testkit/control-plans/synthetic-e2e-v1.json").read_bytes(),
-        "jcs",
-        "control plan",
-    )
-    validate_control_plan_semantics(repo, plan)
-    controls = plan["controls"]
-    control_ids = [row["control_id"] for row in controls]
-    if len(control_ids) != 146 or control_ids != sorted(control_ids) or len(set(control_ids)) != 146:
-        raise FoundationError("control plan is not a sorted 146-row bijection")
-    if any(row["canonical_input_set_digest"] != snapshot_digest for row in controls):
-        raise FoundationError("control row has a stale canonical snapshot digest")
-    for row in controls:
-        if row["disposition"] not in DISPOSITIONS:
-            raise FoundationError(f"unknown control disposition: {row['control_id']}")
-        if row["acceptance_ids"] != sorted(set(row["acceptance_ids"])):
-            raise FoundationError(f"non-canonical acceptance set: {row['control_id']}")
-        if not row["owner"] or not COMPONENT_RE.fullmatch(row["accountable_component"]):
-            raise FoundationError(f"incomplete accountable row: {row['control_id']}")
-        evidence = row["expected_evidence"]
-        if (
-            evidence["availability"] != "NOT_MATERIALIZED_G1"
-            or evidence["implementation_evidence_state"]
-            != "NOT_EXECUTED_G1"
-            or evidence["required_bindings"]
-            != list(CONTROL_EXECUTION_BINDINGS)
-            or "{" not in evidence["uri_template"]
-        ):
+    check_fd = os.open(repo, _DIR_FLAGS)
+    try:
+        if outputs is not None and outputs != canonical_outputs:
+            missing = sorted(set(canonical_outputs) - set(outputs))
+            extra = sorted(set(outputs) - set(canonical_outputs))
+            changed = sorted(
+                path for path in set(outputs) & set(canonical_outputs)
+                if outputs[path] != canonical_outputs[path]
+            )
             raise FoundationError(
-                f"invalid future evidence definition: {row['control_id']}"
+                "caller-supplied output oracle differs from the canonical source-base derivation: "
+                f"missing={missing}, extra={extra}, changed={changed}"
+            )
+        expected = canonical_outputs
+        schema_ids: set[str] = set()
+        repo_fd = os.open(repo, _DIR_FLAGS)
+        try:
+            for path, data in expected.items():
+                # Read THROUGH the descriptors rather than checking with them and
+                # then re-resolving the path: the previous shape was check-then-use
+                # and a component replaced after the check was followed.
+                info = _anchored_lstat(repo_fd, path)
+                if info is None or not stat.S_ISREG(info.st_mode):
+                    raise FoundationError(f"missing generated output: {path}")
+                if _anchored_read(repo_fd, path) != data:
+                    raise FoundationError(f"generated output drift: {path}")
+        finally:
+            os.close(repo_fd)
+        for path, data in expected.items():
+            if path.endswith(".svg"):
+                if data != BUNDLED_BRANDING_FIXTURE_BYTES:
+                    raise FoundationError(f"bundled branding byte drift: {path}")
+                if any(
+                    token in data.lower()
+                    for token in (b"<script", b"<animate", b"href=", b"data:", b"<metadata", b"<image")
+                ):
+                    raise FoundationError(f"bundled branding contains an active or external resource: {path}")
+                continue
+            if path.endswith(".py"):
+                try:
+                    compile(data.decode("utf-8"), path, "exec")
+                except (SyntaxError, UnicodeError) as exc:
+                    raise FoundationError(
+                        f"generated Python helper is invalid: {path}"
+                    ) from exc
+                continue
+            is_schema_or_description = path.endswith((".schema.json", ".openapi.json", ".asyncapi.json")) or path.endswith("/schema.json")
+            parsed = _strict_load_json(
+                data,
+                "pretty" if is_schema_or_description else "jcs",
+                path,
+            )
+            if not is_schema_or_description:
+                _reject_placeholder_digests(parsed)
+                _reject_synthetic_overclaims(parsed)
+            if path.endswith((".schema.json", "/schema.json")):
+                if parsed.get("$schema") != "https://json-schema.org/draft/2020-12/schema" or parsed.get("additionalProperties") is not False:
+                    raise FoundationError(f"JSON Schema is not strict draft 2020-12: {path}")
+                _validate_schema_definition(parsed)
+                schema_id = parsed.get("$id")
+                if not schema_id or schema_id in schema_ids:
+                    raise FoundationError(f"JSON Schema ID is empty or duplicated: {path}")
+                schema_ids.add(schema_id)
+            elif path.endswith(".openapi.json"):
+                for name, schema in parsed.get("components", {}).get("schemas", {}).items():
+                    _validate_schema_definition(schema, f"{path}#/components/schemas/{name}")
+            elif path.endswith(".asyncapi.json"):
+                for name, message in parsed.get("components", {}).get("messages", {}).items():
+                    _validate_schema_definition(message["payload"], f"{path}#/components/messages/{name}/payload")
+        # Detection deliberately covers the FULL component roots, including the
+        # top level that deletion never touches, so an unexpected file there
+        # fails this check instead of being silently removed.
+        allowed_roots = tuple(root + "/" for root in DETECTION_ROOTS)
+        # lstat, not is_file(): is_file() follows symbolic links and never
+        # inspects link counts, so a symlink or a hard link at an allowed external
+        # pathname would be silently accepted here even though the writer refuses
+        # it. Apply the same regular-file and single-link rules on this read-only
+        # path so the two agree.
+        present: set[str] = set()
+        directories: set[str] = set()
+        repo_fd = os.open(repo, _DIR_FLAGS)
+        try:
+            for root in allowed_roots:
+                name = root.rstrip("/")
+                root_fd = _anchored_dir_fd(repo_fd, name)
+                try:
+                    # Walk THROUGH the descriptor. rglob on a joined path resolves
+                    # that path again, so a component replaced after the check was
+                    # enumerated instead.
+                    for relative, info in _anchored_walk(root_fd, name):
+                        if stat.S_ISDIR(info.st_mode):
+                            # Collected, not skipped. A stale or empty directory
+                            # holds no regular file, so a file-only comparison
+                            # cannot see it, and a shallow deleter could leave
+                            # one behind while every other check passed.
+                            directories.add(relative)
+                            continue
+                        # Symlinks are counted, not skipped: an unlisted link to an
+                        # outside file is drift, and skipping non-regular entries
+                        # silently weakened this check in the previous attempt.
+                        present.add(relative)
+                finally:
+                    os.close(root_fd)
+        finally:
+            os.close(repo_fd)
+        # The files another work package owns at a component root are expected
+        # to be there, so they are excluded from the drift report. Their shape
+        # is not asserted here: G1 neither writes nor deletes them, so their
+        # link count and mode are their owner's concern, not a G1 failure.
+        actual = present - NON_GENERATED_AT_COMPONENT_ROOTS
+        if actual != set(expected):
+            raise FoundationError(f"generated file set drift: missing={sorted(set(expected)-actual)}, extra={sorted(actual-set(expected))}")
+
+        # Every directory must be on the path to something that belongs here.
+        # A directory holding no expected file and no owned file is stale, and
+        # the file-set comparison above cannot see it because it contains no
+        # regular file at all.
+        wanted_dirs: set[str] = set()
+        for relative in set(expected) | NON_GENERATED_AT_COMPONENT_ROOTS:
+            parts = PurePosixPath(relative).parts[:-1]
+            for depth in range(1, len(parts) + 1):
+                wanted_dirs.add("/".join(parts[:depth]))
+        stale_dirs = sorted(directories - wanted_dirs)
+        if stale_dirs:
+            raise FoundationError(
+                f"generated file set drift: stale directories={stale_dirs}"
             )
 
-    readiness = _strict_load_json(
-        (repo / "packages/contracts/readiness/synthetic-e2e-v1.json").read_bytes(),
-        "jcs",
-        "contract readiness",
-    )
-    _validate_readiness_semantics_against_canonical(
-        repo, readiness, expected, expected
-    )
-    contracts = readiness["contracts"]
-    expected_contract_ids = [f"CTR-{number:03d}" for number in range(1, 45)]
-    if [row["contract_id"] for row in contracts] != expected_contract_ids:
-        raise FoundationError("readiness manifest is not exact CTR-001..CTR-044 order")
-    for row in contracts:
-        if row["execution_disposition"] not in CONTRACT_DISPOSITIONS:
-            raise FoundationError(f"unknown contract disposition: {row['contract_id']}")
-        if row["active_profile_invoked"] != (row["execution_disposition"] == "READY"):
-            raise FoundationError(f"invocation/disposition mismatch: {row['contract_id']}")
-        artifact_path = row["artifact_uri"].removeprefix("repo:")
-        if not row["artifact_uri"].startswith("repo:") or _sha256((repo / artifact_path).read_bytes()) != row["artifact_sha256"]:
-            raise FoundationError(f"artifact digest mismatch: {row['contract_id']}")
-        if row["execution_profile_sha256"] != readiness["profile_sha256"]:
-            raise FoundationError(f"profile digest mismatch: {row['contract_id']}")
-        if row["compatibility_result"] != "PASS_INITIAL_MAJOR":
-            raise FoundationError(f"compatibility is not passing initial major: {row['contract_id']}")
-    standards = readiness["external_standard_dispositions"]
-    if [row["standard_id"] for row in standards] != sorted(STANDARD_IMPACTS):
-        raise FoundationError("external standard registry is incomplete or unsorted")
-    for row in standards:
-        if row["impacted_contract_ids"] != sorted(set(row["impacted_contract_ids"])):
-            raise FoundationError(f"standard impacts not sorted/unique: {row['standard_id']}")
-        if any(value not in expected_contract_ids for value in row["impacted_contract_ids"]):
-            raise FoundationError(f"unknown impacted contract: {row['standard_id']}")
-        checksum = row["artifact_checksum"]
-        if checksum != "PENDING" and not re.fullmatch(r"sha256:[0-9a-f]{64}", checksum):
-            raise FoundationError(f"malformed standard checksum: {row['standard_id']}")
-        if checksum == "PENDING" and row["implementation_disposition"] not in {"LOCKED_PROJECT_PROFILE", "DISABLED_GATE"}:
-            raise FoundationError(f"pending checksum overclaims execution: {row['standard_id']}")
+        instance_schema_pairs = {
+            "packages/testkit/control-plans/synthetic-e2e-v1.json": "packages/contracts/evidence/implementation-control-plan/v1/schema.json",
+            "packages/contracts/readiness/synthetic-e2e-v1.json": "packages/contracts/readiness/contract-readiness/v1/schema.json",
+            "packages/testkit/onboarding/reference-traces/contract-readiness-candidate-results-v1.json": "packages/contracts/readiness/contract-readiness/v1/candidate-results.schema.json",
+            "packages/policy-model/onboarding/v1/policy.json": "packages/policy-model/onboarding/v1/policy.schema.json",
+            POLICY_SET_MANIFEST_PATH: POLICY_SET_MANIFEST_SCHEMA_PATH,
+            "packages/policy-model/data-rights/v1/rights-policy.json": "packages/policy-model/data-rights/v1/rights.schema.json",
+            "packages/testkit/onboarding/reference-traces/contract-readiness-vectors-v1.json": "packages/testkit/onboarding/reference-traces/contract-readiness-vectors-v1.schema.json",
+            "packages/testkit/onboarding/reference-traces/control-plan-vectors-v1.json": "packages/testkit/onboarding/reference-traces/control-plan-vectors-v1.schema.json",
+            "packages/testkit/onboarding/reference-traces/foundation-failure-vectors-v1.json": "packages/testkit/onboarding/reference-traces/foundation-failure-vectors-v1.schema.json",
+            "packages/testkit/onboarding/reference-traces/deterministic-run-vectors-v1.json": "packages/testkit/onboarding/reference-traces/deterministic-run-vectors-v1.schema.json",
+            "packages/testkit/onboarding/manifests/canonical-input-set-v1.json": "packages/testkit/onboarding/manifests/canonical-input-set-v1.schema.json",
+            "packages/testkit/onboarding/manifests/contract-schema-set-v1.json": "packages/testkit/onboarding/manifests/contract-schema-set-v1.schema.json",
+            "packages/testkit/onboarding/manifests/active-local-profile-reference-v1.json": "packages/testkit/onboarding/manifests/active-local-profile-reference-v1.schema.json",
+            "packages/testkit/onboarding/manifests/active-local-profile-reference-resource-set-v1.json": "packages/testkit/onboarding/manifests/active-local-profile-reference-resource-set-v1.schema.json",
+            "packages/testkit/onboarding/manifests/active-local-profile-reference-dependency-graph-v1.json": "packages/testkit/onboarding/manifests/active-local-profile-reference-dependency-graph-v1.schema.json",
+            "packages/testkit/onboarding/reference-traces/active-local-profile-reference-regression-v1.json": "packages/testkit/onboarding/reference-traces/active-local-profile-reference-regression-v1.schema.json",
+            "packages/testkit/onboarding/manifests/foundation-source-lock-v1.json": "packages/testkit/onboarding/manifests/foundation-source-lock-v1.schema.json",
+            "packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json": "packages/testkit/onboarding/manifests/foundation-reproducibility-v1.schema.json",
+            **{
+                path: path.removesuffix(".json") + ".schema.json"
+                for path in ACTIVE_LOCAL_PROFILE_COMPILED_PATHS.values()
+            },
+        }
+        for instance_path, schema_path in instance_schema_pairs.items():
+            _validate_schema_instance(
+                _strict_load_json(expected[instance_path], "jcs", instance_path),
+                _strict_load_json(expected[schema_path], "pretty", schema_path),
+                instance_path,
+            )
+        _validate_contract_schema_set(
+            _strict_load_json(
+                expected[
+                    "packages/testkit/onboarding/manifests/contract-schema-set-v1.json"
+                ],
+                "jcs",
+                "active contract schema set",
+            ),
+            _contract_sources(repo),
+            expected,
+        )
+        policy_profile_sha = _sha256(_read(repo, PROFILE_PATH))
+        policy_models = _policy_models(repo, policy_profile_sha)
+        policy_rights_schemas = _rights_message_schemas(
+            policy_profile_sha,
+            _rights_controller_context(policy_models),
+        )
+        policy_member_specs = _policy_set_member_specs(
+            policy_models, policy_rights_schemas
+        )
+        _validate_policy_set_manifest(
+            _strict_load_json(
+                expected[POLICY_SET_MANIFEST_PATH],
+                "jcs",
+                POLICY_SET_MANIFEST_PATH,
+            ),
+            policy_profile_sha,
+            policy_member_specs,
+            expected,
+        )
+        alpm_profile_sha = _sha256(_read(repo, PROFILE_PATH))
+        alpm_resource_set_path = (
+            "packages/testkit/onboarding/manifests/"
+            "active-local-profile-reference-resource-set-v1.json"
+        )
+        alpm_path = (
+            "packages/testkit/onboarding/manifests/active-local-profile-reference-v1.json"
+        )
+        alpm_graph_path = (
+            "packages/testkit/onboarding/manifests/"
+            "active-local-profile-reference-dependency-graph-v1.json"
+        )
+        alpm_resource_set = _strict_load_json(
+            expected[alpm_resource_set_path], "jcs", alpm_resource_set_path
+        )
+        alpm = _strict_load_json(expected[alpm_path], "jcs", alpm_path)
+        alpm_graph = _strict_load_json(expected[alpm_graph_path], "jcs", alpm_graph_path)
+        _validate_active_local_profile_manifest(alpm)
+        _validate_active_local_profile_resource_set(
+            repo,
+            alpm_resource_set,
+            alpm,
+            expected,
+            alpm_profile_sha,
+        )
+        _validate_active_local_profile_dependency_graph(alpm_graph)
+        profile_schema = _strict_load_json(
+            expected["packages/contracts/meta/v1/contract-profile.schema.json"],
+            "pretty",
+            "contract profile schema",
+        )
+        profile_paths = sorted(
+            path for path in expected
+            if path.endswith("/contract-profile.json")
+        )
+        if len(profile_paths) != 44:
+            raise FoundationError(f"expected 44 contract profile artifacts, got {len(profile_paths)}")
+        for path in profile_paths:
+            _validate_schema_instance(_strict_load_json(expected[path], "jcs", path), profile_schema, path)
 
-    policy = _strict_load_json(
-        (repo / "packages/policy-model/onboarding/v1/policy.json").read_bytes(),
-        "jcs",
-        "policy bundle",
-    )
-    validate_policy_semantics(repo, policy)
-    if policy["applicability_state"] != "ACTIVE" or policy["admission"]["production_use"] != "PROHIBITED":
-        raise FoundationError("policy bundle overclaims admission")
-    if [row["use_case_id"] for row in policy["relying_party_policies"]] != ["RP-SYN-EGOV-LOGIN", "RP-SYN-AGE-CHECK"]:
-        raise FoundationError("policy bundle does not contain the exact RP order")
-    if policy["relying_party_policies"][1]["allowed_attributes"] != ["age_over_18"]:
-        raise FoundationError("proof-of-age policy discloses more than the predicate")
+        descriptor, snapshot_digest = _canonical_snapshot(repo)
+        if len(descriptor["records"]) != 252:
+            raise FoundationError("canonical record count is not 252")
+        lock = _strict_load_json(
+            _anchored_read(check_fd, "packages/testkit/onboarding/manifests/canonical-input-set-v1.json"),
+            "jcs",
+            "canonical input lock",
+        )
+        expected_lock = {
+            "descriptor": descriptor,
+            "descriptor_sha256": snapshot_digest,
+            "record_count": 252,
+            "schema_version": CANONICAL_VERSION,
+        }
+        if lock != expected_lock or _sha256(_jcs(lock["descriptor"])) != snapshot_digest:
+            raise FoundationError("canonical snapshot binding mismatch")
 
-    run_traces = _strict_load_json(
-        (repo / "packages/testkit/onboarding/reference-traces/deterministic-run-vectors-v1.json").read_bytes(),
-        "jcs",
-        "deterministic run vectors",
-    )
-    validate_run_trace_semantics(run_traces)
-    _reject_placeholder_digests(plan)
-    _reject_placeholder_digests({"contracts": readiness["contracts"]})
+        plan = _strict_load_json(
+            _anchored_read(check_fd, "packages/testkit/control-plans/synthetic-e2e-v1.json"),
+            "jcs",
+            "control plan",
+        )
+        validate_control_plan_semantics(repo, plan)
+        controls = plan["controls"]
+        control_ids = [row["control_id"] for row in controls]
+        if len(control_ids) != 146 or control_ids != sorted(control_ids) or len(set(control_ids)) != 146:
+            raise FoundationError("control plan is not a sorted 146-row bijection")
+        if any(row["canonical_input_set_digest"] != snapshot_digest for row in controls):
+            raise FoundationError("control row has a stale canonical snapshot digest")
+        for row in controls:
+            if row["disposition"] not in DISPOSITIONS:
+                raise FoundationError(f"unknown control disposition: {row['control_id']}")
+            if row["acceptance_ids"] != sorted(set(row["acceptance_ids"])):
+                raise FoundationError(f"non-canonical acceptance set: {row['control_id']}")
+            if not row["owner"] or not COMPONENT_RE.fullmatch(row["accountable_component"]):
+                raise FoundationError(f"incomplete accountable row: {row['control_id']}")
+            evidence = row["expected_evidence"]
+            if (
+                evidence["availability"] != "NOT_MATERIALIZED_G1"
+                or evidence["implementation_evidence_state"]
+                != "NOT_EXECUTED_G1"
+                or evidence["required_bindings"]
+                != list(CONTROL_EXECUTION_BINDINGS)
+                or "{" not in evidence["uri_template"]
+            ):
+                raise FoundationError(
+                    f"invalid future evidence definition: {row['control_id']}"
+                )
 
-    all_text = b"\n".join(expected.values()).decode("utf-8", errors="strict")
-    if re.search(r'(?i)(?:sha256|digest)"?:"?(?:PENDING|TODO|TBD|PLACEHOLDER)', all_text):
-        # Controlled external standard PENDING checksums are the only exception.
-        stripped = all_text.replace('"artifact_checksum":"PENDING"', "")
-        if re.search(r'(?i)(?:sha256|digest)"?:"?(?:PENDING|TODO|TBD|PLACEHOLDER)', stripped):
-            raise FoundationError("placeholder digest found in executable foundation output")
-    for claim in FORBIDDEN_CLAIMS:
-        if f'"{claim}":"ALLOWED"' in all_text or f'"{claim}":true' in all_text:
-            raise FoundationError(f"production/conformity overclaim found: {claim}")
+        readiness = _strict_load_json(
+            _anchored_read(check_fd, "packages/contracts/readiness/synthetic-e2e-v1.json"),
+            "jcs",
+            "contract readiness",
+        )
+        _validate_readiness_semantics_against_canonical(
+            repo, readiness, expected, expected
+        )
+        contracts = readiness["contracts"]
+        expected_contract_ids = [f"CTR-{number:03d}" for number in range(1, 45)]
+        if [row["contract_id"] for row in contracts] != expected_contract_ids:
+            raise FoundationError("readiness manifest is not exact CTR-001..CTR-044 order")
+        for row in contracts:
+            if row["execution_disposition"] not in CONTRACT_DISPOSITIONS:
+                raise FoundationError(f"unknown contract disposition: {row['contract_id']}")
+            if row["active_profile_invoked"] != (row["execution_disposition"] == "READY"):
+                raise FoundationError(f"invocation/disposition mismatch: {row['contract_id']}")
+            artifact_path = row["artifact_uri"].removeprefix("repo:")
+            if not row["artifact_uri"].startswith("repo:") or _sha256(_anchored_read(check_fd, artifact_path)) != row["artifact_sha256"]:
+                raise FoundationError(f"artifact digest mismatch: {row['contract_id']}")
+            if row["execution_profile_sha256"] != readiness["profile_sha256"]:
+                raise FoundationError(f"profile digest mismatch: {row['contract_id']}")
+            if row["compatibility_result"] != "PASS_INITIAL_MAJOR":
+                raise FoundationError(f"compatibility is not passing initial major: {row['contract_id']}")
+        standards = readiness["external_standard_dispositions"]
+        if [row["standard_id"] for row in standards] != sorted(STANDARD_IMPACTS):
+            raise FoundationError("external standard registry is incomplete or unsorted")
+        for row in standards:
+            if row["impacted_contract_ids"] != sorted(set(row["impacted_contract_ids"])):
+                raise FoundationError(f"standard impacts not sorted/unique: {row['standard_id']}")
+            if any(value not in expected_contract_ids for value in row["impacted_contract_ids"]):
+                raise FoundationError(f"unknown impacted contract: {row['standard_id']}")
+            checksum = row["artifact_checksum"]
+            if checksum != "PENDING" and not re.fullmatch(r"sha256:[0-9a-f]{64}", checksum):
+                raise FoundationError(f"malformed standard checksum: {row['standard_id']}")
+            if checksum == "PENDING" and row["implementation_disposition"] not in {"LOCKED_PROJECT_PROFILE", "DISABLED_GATE"}:
+                raise FoundationError(f"pending checksum overclaims execution: {row['standard_id']}")
 
+        policy = _strict_load_json(
+            _anchored_read(check_fd, "packages/policy-model/onboarding/v1/policy.json"),
+            "jcs",
+            "policy bundle",
+        )
+        validate_policy_semantics(repo, policy)
+        if policy["applicability_state"] != "ACTIVE" or policy["admission"]["production_use"] != "PROHIBITED":
+            raise FoundationError("policy bundle overclaims admission")
+        if [row["use_case_id"] for row in policy["relying_party_policies"]] != ["RP-SYN-EGOV-LOGIN", "RP-SYN-AGE-CHECK"]:
+            raise FoundationError("policy bundle does not contain the exact RP order")
+        if policy["relying_party_policies"][1]["allowed_attributes"] != ["age_over_18"]:
+            raise FoundationError("proof-of-age policy discloses more than the predicate")
+
+        run_traces = _strict_load_json(
+            _anchored_read(check_fd, "packages/testkit/onboarding/reference-traces/deterministic-run-vectors-v1.json"),
+            "jcs",
+            "deterministic run vectors",
+        )
+        validate_run_trace_semantics(run_traces)
+        _reject_placeholder_digests(plan)
+        _reject_placeholder_digests({"contracts": readiness["contracts"]})
+
+        all_text = b"\n".join(expected.values()).decode("utf-8", errors="strict")
+        if re.search(r'(?i)(?:sha256|digest)"?:"?(?:PENDING|TODO|TBD|PLACEHOLDER)', all_text):
+            # Controlled external standard PENDING checksums are the only exception.
+            stripped = all_text.replace('"artifact_checksum":"PENDING"', "")
+            if re.search(r'(?i)(?:sha256|digest)"?:"?(?:PENDING|TODO|TBD|PLACEHOLDER)', stripped):
+                raise FoundationError("placeholder digest found in executable foundation output")
+        for claim in FORBIDDEN_CLAIMS:
+            if f'"{claim}":"ALLOWED"' in all_text or f'"{claim}":true' in all_text:
+                raise FoundationError(f"production/conformity overclaim found: {claim}")
+    finally:
+        os.close(check_fd)
 
 def validate(repo: Path, outputs: dict[str, bytes] | None = None) -> None:
     """Public fail-closed validation derives its canonical oracle itself."""
@@ -29110,11 +30011,26 @@ def negative_self_test(
         raise FoundationError(f"semantic negative fixture unexpectedly accepted: {label}")
 
     def expect_reject(mutated: dict[str, bytes], label: str) -> None:
+        """Assert the byte-comparison gate refuses a caller-supplied map.
+
+        These cases prove exactly that and nothing more, so they assert the
+        exact diagnostic. Accepting any FoundationError let them report success
+        for a reason unrelated to the mutation: a caller-supplied map that
+        differs from the canonical derivation is refused before any semantic
+        guard runs, so a case named for a semantic rule never reached it. The
+        semantic rules themselves are exercised by the readiness vector suite
+        and the canonical-delta vectors, which compare the diagnostic string.
+        """
+        expected = "caller-supplied output oracle differs"
         try:
             _validate_foundation_outputs_against_canonical(
                 repo, outputs, mutated
             )
-        except FoundationError:
+        except FoundationError as error:
+            if expected not in str(error):
+                raise FoundationError(
+                    f"negative fixture rejected for the wrong reason: {label}: {error}"
+                ) from error
             return
         raise FoundationError(f"negative fixture unexpectedly accepted: {label}")
 

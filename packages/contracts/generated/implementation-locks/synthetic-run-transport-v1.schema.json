@@ -67,7 +67,7 @@
     "pin_state"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "546dc9476bee9f5054a11cdfe111b6f8ebd34ff77b39ca16d5c88193d1f8b301",
+  "x-bgow-canonical-input-set-sha256": "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078",
   "x-bgow-maximum-bytes": 33554432,
   "x-bgow-owner-path": "infra/platform/local/locks/synthetic-run-transport-v1.lock.json",
   "x-bgow-profile-sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
@@ -78,5 +78,5 @@
     "OWNER_PATH_IS_INFRA_PLATFORM_LOCAL_LOCKS_SYNTHETIC_RUN_TRANSPORT_V1_LOCK_JSON",
     "TRANSPORT_ROOT_EDGE_IMAGE_AND_PROVIDER_MODULE_ARE_EXACT_RESOLVED_INPUTS"
   ],
-  "x-bgow-source-base-commit": "4c19af0ece16521cf13024162bb8da96723da9da"
+  "x-bgow-source-base-commit": "a07edf279119508028c878bcc6a599f2724eeeba"
 }

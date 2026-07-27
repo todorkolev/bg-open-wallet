@@ -19,7 +19,7 @@ from typing import Iterable
 PROFILE_ID = "onboarding-synthetic-v1"
 OVERLAY = "SYNTHETIC_E2E_V1"
 SCHEMA_PATH = "packages/contracts/generated/implementation-locks/component-manifest-v1.schema.json"
-SCHEMA_SHA256 = "6203d8c222b85dce6f10efe91edea40b129c938cbc47fc71f1f33938b5e48aaf"
+SCHEMA_SHA256 = "34e641f46f4eba210439ee0653c29f06cc282833a6c3070e2af8db8d2bdb8483"
 EXCLUDED_PREFIXES = (".git/", "automation/", "backlog/", "baseline/", "docs/", "upstream/")
 RECURSIVE_ROOTS = (
     "adapters/", "apps/", "build-logic/", "gradle/", "infra/", "integration/",
