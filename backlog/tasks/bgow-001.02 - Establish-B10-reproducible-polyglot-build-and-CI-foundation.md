@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.02
 title: Establish B10 reproducible polyglot build and CI foundation
-status: In Progress
+status: Done
 assignee:
   - '@claude-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-27 14:48'
+updated_date: '2026-07-27 15:58'
 labels:
   - foundation
   - implementation
@@ -124,19 +124,19 @@ delivery_gate_ids: DOR-009; DOR-011; DOD-001; DOD-002; DOD-004–DOD-006
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Pinned JDK/Gradle/npm/Node/Go toolchains build and test from a clean checkout through repository-owned Docker entry points
-- [ ] #2 GitHub Actions verifies or provisions its locked manager runtime, executes the same locked root commands, and keeps the existing Backlog, automation and generated-agent drift checks green
-- [ ] #3 Materialize exactly one tracked regular RFC-8785-JCS/YAML-1.2-JSON-subset COMPONENT.yaml at every one of the 38 machine-registry paths within this task's declared scope. Exactly 29 active rows carry SYNTHETIC_E2E_V1 and at least one normalized native-lock row; 9 inactive rows carry empty overlay/lock arrays. Discovery, common-schema validation and five-kind/53-fixed-row fixture checks reject missing, unknown, duplicate, wrong ID/path/activation, symlink, untracked, non-JCS, shared-kind or native-registration drift.
-- [ ] #4 scripts/build/toolchains.lock.json validates against its indexed schema/common owner header and records the sole authoritative MobSF row. The row binds the complete image closure, four .02-owned policy/config/command/rule files, and exact path/digests of both G1-owned mobile-static-assessment-request-v1.schema.json and mobile-static-assessment-result-v1.schema.json. The no-shell offline command mounts exact artifact, request, accepted qualification/toolchains locks and trusted-time proof; wrapper validates all digests and copies only an allowlisted .apk/.ipa filename into tmpfs. Config covers exactly two Android APKs and the physical iOS IPA, allowlist is empty, Critical/High/Medium/Unknown fails, raw output is deleted, and unresolved closure/schema/request/rule/config/redaction/count drift, floating input or runtime network rejects.
-- [ ] #5 Every one of the 38 registry components binds to its exact expected native-lock set through a declared per-component mapping that is independent of manifest content, enforced in scripts/build/component_registry.py. Independent means the mapping is not derived from the manifest it validates: a manifest may not be the authority for which native lock belongs to its own component. Validation rejects a manifest whose native lock is individually valid but attributed to the wrong component; the exact 38/29/9 counts and the global native-lock union are not sufficient evidence of attribution. Executed negative fixtures cover at least one valid-but-misattributed native lock.
-- [ ] #6 Exactly one repository-owned scaffold-level compose.yaml exists at each of the 29 active registry component roots and is structurally verified over the empty component skeleton by a repository-owned check that runs in local and CI verification, satisfying the WP-10 build-foundation READY prerequisite before the G2 task. The nine inactive components have no profile. These are bounded skeleton profiles only: they are not DOD-011 deployable runtime evidence, they do not require component inner images to exist yet, and they do not implement the isolated transport, network or admission plane owned by BGOW-001.05.
+- [x] #1 Pinned JDK/Gradle/npm/Node/Go toolchains build and test from a clean checkout through repository-owned Docker entry points
+- [x] #2 GitHub Actions verifies or provisions its locked manager runtime, executes the same locked root commands, and keeps the existing Backlog, automation and generated-agent drift checks green
+- [x] #3 Materialize exactly one tracked regular RFC-8785-JCS/YAML-1.2-JSON-subset COMPONENT.yaml at every one of the 38 machine-registry paths within this task's declared scope. Exactly 29 active rows carry SYNTHETIC_E2E_V1 and at least one normalized native-lock row; 9 inactive rows carry empty overlay/lock arrays. Discovery, common-schema validation and five-kind/53-fixed-row fixture checks reject missing, unknown, duplicate, wrong ID/path/activation, symlink, untracked, non-JCS, shared-kind or native-registration drift.
+- [x] #4 scripts/build/toolchains.lock.json validates against its indexed schema/common owner header and records the sole authoritative MobSF row. The row binds the complete image closure, four .02-owned policy/config/command/rule files, and exact path/digests of both G1-owned mobile-static-assessment-request-v1.schema.json and mobile-static-assessment-result-v1.schema.json. The no-shell offline command mounts exact artifact, request, accepted qualification/toolchains locks and trusted-time proof; wrapper validates all digests and copies only an allowlisted .apk/.ipa filename into tmpfs. Config covers exactly two Android APKs and the physical iOS IPA, allowlist is empty, Critical/High/Medium/Unknown fails, raw output is deleted, and unresolved closure/schema/request/rule/config/redaction/count drift, floating input or runtime network rejects.
+- [x] #5 Every one of the 38 registry components binds to its exact expected native-lock set through a declared per-component mapping that is independent of manifest content, enforced in scripts/build/component_registry.py. Independent means the mapping is not derived from the manifest it validates: a manifest may not be the authority for which native lock belongs to its own component. Validation rejects a manifest whose native lock is individually valid but attributed to the wrong component; the exact 38/29/9 counts and the global native-lock union are not sufficient evidence of attribution. Executed negative fixtures cover at least one valid-but-misattributed native lock.
+- [x] #6 Exactly one repository-owned scaffold-level compose.yaml exists at each of the 29 active registry component roots and is structurally verified over the empty component skeleton by a repository-owned check that runs in local and CI verification, satisfying the WP-10 build-foundation READY prerequisite before the G2 task. The nine inactive components have no profile. These are bounded skeleton profiles only: they are not DOD-011 deployable runtime evidence, they do not require component inner images to exist yet, and they do not implement the isolated transport, network or admission plane owned by BGOW-001.05.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -207,3 +207,29 @@ Plan-review findings recorded, not applied, because the plan passed review and m
 Forward risk recorded for BGOW-001.08 and BGOW-001.44: once this task installs an exact per-component expected native-lock mapping inside scripts/build/component_registry.py, a later task that introduces new native locks cannot register them without editing a file outside its declared scope. BGOW-001.08 will add Go module locks for the transparency and witness services and declares no scripts/build path. Widen that task's scope by that one path in its own plan commit before dispatch rather than discovering it as a red gate.
 
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Attempt: 5
+Assigned base: 17308f691c5b42b9c2959e90cc9f0f6d3f753cb7
+Candidate commit: e48dcb8483604c90f6c1e82dda04215f2ce7e5c3
+Reviewed candidate: e48dcb8483604c90f6c1e82dda04215f2ce7e5c3
+Review verdict: PASS
+Verification result: PASS
+Integration commit: e48dcb8483604c90f6c1e82dda04215f2ce7e5c3
+
+Two independent reviews of the exact candidate returned PASS with zero blocking findings. Both ran the full declared chain in fully populated worktrees: make verify exit 0 across all eight targets, including a from-scratch MobSF image rebuild whose 24-layer closure and manifest matched the pin, the reproducibility target across cold bootstrap, warm cache, restart, a different checkout path and mtime and a no-cache rebuild, and git diff --check clean both in the worktree and across the range.
+
+The carried-over security finding is closed by construction rather than by detection. The registry declaration is now the sole authority for which native lock belongs to which component, and because every manifest field is pinned against that declaration and the loader demands exact RFC 8785 octets, the only COMPONENT.yaml that validates for a component is the canonical rendering of its own declaration. Misattribution is not a state a manifest can express. A reviewer reproduced the original escape against the base and confirmed it is accepted there and rejected here, then proved uniqueness exhaustively: 38 components against all eight subsets of the three native locks, 304 manifests, exactly 38 accepted and zero wrong attributions. Ten further evasions were refused, including a smuggled field inside a lock row, a unicode-escaped path, a duplicate JSON member and unsorted keys. The negative fixture that matters rotates attribution across all 29 active components while leaving the global union unchanged, which is precisely what an authority derived collectively from the manifests would accept.
+
+The worker wrote a whole-manifest byte-equality backstop and then removed it rather than ship it, because the preceding per-field checks make it unreachable and no test could kill it.
+
+Twenty-nine scaffold compose profiles exist at the active component roots and none at the nine inactive ones, structurally verified by a repository-owned check wired into both local and CI verification. A reviewer confirmed Docker Compose itself accepts all 29, that swapping two profiles and that a malformed profile are both rejected, and that no Dockerfile or inner image is read. Cross-task consistency holds: foundation.py check still validates the same 540 files, the generator's deletion roots contain no component root, and its non-generated exemptions already cover the three profiles that sit inside its detection roots.
+
+Tests went from 38 to 84 with none removed. Every changed test was verified to fail when its property is broken: the worker ran 66 mutation pairs and a reviewer ran a further 37 and 10, each with an unmutated control first, and every anchor was asserted unique before substitution so no mutation hit the wrong site.
+
+Recorded non-blocking findings and forward risks. The compose population check demands exact set equality over every tracked path with a Compose basename, so a later task adding a profile outside the 29 component roots fails the gate: BGOW-001.05's infra/platform/local transport profile is the concrete case, and BGOW-001.10, .12 and .28 cannot extend the frozen seven-field service body either. The same shape applies to native locks for BGOW-001.08. Each needs one extra declared path in its own plan commit before dispatch. The declared attribution is proven unforgeable but not proven semantically correct: APP-IOS is declared with the Gradle lock while the technology stack makes iOS a Swift package component, the candidate froze the assignment the 38 manifests already carried rather than choosing a new one, and no current document maps components to native-lock files. Revisit when real per-component locks land. An untracked nested profile below a component root is not detected, which is outside the criterion. The golden attribution table in the tests restates the declaration, so it catches an unintended edit but cannot catch an originally wrong assignment.
+
+Reviewer PASS is a procedural, unauthenticated assessment. This is engineering completion of the task, not certification, conformity or production approval. The SBOM, provenance and MobSF outputs are labelled diagnostic and are not release evidence.
+<!-- SECTION:FINAL_SUMMARY:END -->
