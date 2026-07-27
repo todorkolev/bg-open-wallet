@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: To Do
+status: In Progress
 assignee:
   - '@claude-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-27 09:08'
+updated_date: '2026-07-27 09:19'
 labels:
   - foundation
   - implementation
@@ -469,7 +469,14 @@ Replan P25 focus: repair the coverage mechanism itself, not only the seven findi
 Superseded attempt: 21
 Superseded outcome: NOT_DISPATCHED. Abandoned mid-implementation when the plan was rewritten from prescribed mechanism to twelve outcomes; no candidate was produced.
 
-Attempt: 22
-Worker branch: codex/bgow-001-01-attempt-22
+Superseded attempt: 22
+Superseded candidate: a96c6fdb6ea4be7f43786171332c260b6ee2557f
+Superseded verification result: foundation check 540 files PASS, foundation test PASS, unittest 81 PASS, swarm verify-candidate valid, git diff --check clean; make verify UNPROVEN in the review worktrees because upstream submodules and automation/node_modules were absent there
+Superseded integration result: NOT_INTEGRATED
+Supersession reason: both independent reviews returned REWORK. Eight of nine acceptance criteria were MET, the deletion-scope design was independently confirmed by concrete probes, the MobSF three-document equality was proven with eleven reviewer-built bundles, provenance and every consumer pin were recomputed from scratch, and coverage accounting across five candidates found zero silently dropped regressions. Two blocking findings closed it. First, the meta-regression that detects a test discarding its own expected failure hardened only its raise arm and left the fail and assert arms on ast.walk, so an unreachable self.fail under if False, after a return, in an uncalled nested function or in a lambda still counted as proof; nine bypass shapes are now refused and four legitimate shapes remain unflagged, each verified against an unmutated control. Second, acceptance criterion 4 required G1 to materialize the protected physical-IPA retention class and the 180-day Apple review workforce mapping, which docs/requirements/services.md SRV-014 and docs/delivery/work-packages.md WP-90 assign elsewhere; a plan review confirmed every clause of the old criterion is carried by BGOW-001.23, .04, .49, .44 and .45, and that no accepted G1 candidate had ever satisfied it.
+Recorded plan-review findings not applied, because the plan passed review and must not be edited after PASS: cite WP-90 by its anchor rather than by line number; phrase the plaintext-rejection property in acceptance criterion 4 as a testable obligation rather than a declarative fact; and note that a raw device identifier is excluded by the sorted-unique code-object rule and BGOW-001.49, not by additionalProperties alone.
+
+Attempt: 23
+Worker branch: codex/bgow-001-01-attempt-23
 Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest scripts/contracts/test_foundation.py && make verify && git diff --check
 <!-- SECTION:NOTES:END -->
