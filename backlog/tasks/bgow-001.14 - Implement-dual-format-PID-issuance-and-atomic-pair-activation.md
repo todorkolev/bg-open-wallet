@@ -4,7 +4,7 @@ title: Implement dual-format PID issuance and atomic pair activation
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-07-27 19:07'
 labels:
   - feature
   - implementation
@@ -59,6 +59,8 @@ risk_ids: R-04–R-05; R-17; R-19; R-21–R-26
 - [ ] #2 Each format uses fresh issuer nonce, fresh nonce-bound single-key KA and exact JOSE proof; wrong endpoint/key/JKT/time/ath/header/body, key reuse, mixed batch or replay rejects
 - [ ] #3 One authenticated invalid_nonce restarts only the affected three-leg subflow with the same unissued target key; second/other/ambiguous failure applies complete partial compensation
 - [ ] #4 Exact two-key receipt atomically activates the pair and predecessor status; pending, cross-run, expired, conflicting or partial activation never exposes one usable credential
+- [ ] #5 Issued mdoc credentials satisfy the exact issuerAuth contract: MSO 1.0 with SHA-256 and P-256, absent keyAuthorizations and keyInfo, 32-byte OS-CSPRNG item random, deterministic digest identifiers, tag-24 MSO in ES256 COSE_Sign1, one document-signer leaf directly under the synthetic IACA and a non-stale document-signer CRL with nextUpdate at most 24 hours; MSO signed and validFrom are the one authenticated document-signer key-version activation timestamp shared by every credential under that version, validUntil equals the minimum of validFrom plus 30 days, environment teardown, DS notAfter and IACA notAfter, expectedUpdate is absent, and in-run document-signer replacement rejects while compromise or expiry fails closed
+- [ ] #6 Both PID configuration identifiers, scopes, docType and vct, claim names, types and clear-policy and status bindings round-trip from one canonical record
 <!-- AC:END -->
 
 ## Definition of Done

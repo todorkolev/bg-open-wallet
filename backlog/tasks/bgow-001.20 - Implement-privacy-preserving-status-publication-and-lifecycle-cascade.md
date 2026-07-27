@@ -4,7 +4,7 @@ title: Implement privacy-preserving status publication and lifecycle cascade
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-07-27 19:07'
 labels:
   - feature
   - implementation
@@ -60,6 +60,7 @@ risk_ids: R-04; R-17; R-19; R-21; R-24–R-26; R-29
 - [ ] #2 PID publishes both complete list sets before one equal-epoch pair-snapshot CAS; consumers never accept mixed, missing or unpublished epochs
 - [ ] #3 Identity-free associations drive exact WIA/KA plus ordered 30 PoA cascade and retirement; omission/conflict/partial state blocks terminal completion or new generation
 - [ ] #4 Exact teardown freezes allocation, invalidates every assigned index, preserves decoys and publishes immutable final status/PID snapshot through teardown+31d with mapping deletion
+- [ ] #5 The mdoc document-signer certificate revocation list publishes within 15 minutes of a change with nextUpdate at most 24 hours, and a stale or unavailable list fails closed for every consumer validating an issued mdoc
 <!-- AC:END -->
 
 ## Definition of Done

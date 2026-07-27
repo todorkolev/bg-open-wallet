@@ -4,7 +4,7 @@ title: 'Implement release artifacts, SBOM, provenance and manifest tooling'
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-07-27 19:07'
 labels:
   - implementation
   - security
@@ -62,6 +62,7 @@ delivery_gate_ids: DOR-009; DOD-004–DOD-006; DOD-010
 - [ ] #4 ORT with local ScanCode and OSV produces complete dependency/licence/NOTICE/CycloneDX evidence offline. Implement the exact three-row vulnerability-feed bundle: OSV all.zip validates every JSON against pinned ossf/osv-schema v1.8.0 commit b4f3e11785fd0e13636bcff3884766866d6dc8c6 validation/schema.json bytes SHA-256 c57d4dbbed4351e44b70c9dc959d4234e3806a7100bdec24fabeb0aaf74a8531; Trivy DB and Java DB enforce the literal schema-2 OCI artifact/config and one feed-specific layer descriptor plus safe metadata.json/trivy.db or trivy-java.db archive. Trusted fetched/generated proofs, at-most-15-minute acquisition, per-row freshness, content-addressed schema/config/layer closure and no scan network are mandatory. Trivy denylist/rebuild/review/preactivation and PENDING schema are executable with non-release fixtures only.
 - [ ] #5 DSSE/in-toto tooling enforces the six-field release identity including candidate_cut_record_digest, chain/transparency/rollback and two ordered {uri,digest} provenance descriptors. Implement canonicalizer/validator/negative fixtures for the external post-C candidate-cut record and proof, the seven-owner/seven-schema/common-component-schema/all-38-manifest/native index, and remote byte validation. Publish/reverify every Trivy image/preactivation/rebuild/diff/review/feed/OSV-schema/time-proof/signature object and the complete authoritative MobSF image/static-input plus per-scan request/result/redaction/time-proof closure with protected physical-IPA routing; do not emit the final index or activate Trivy.
 - [ ] #6 Mobile assessment validators require normalized_result.static_assessment_tool to equal the byte-identical authoritative MobSF row in both accepted platform qualification and toolchains locks and normalized_result.outcome to equal PASS; wrong tool bytes or non-PASS rejects before DSSE qualification/native evidence publication.
+- [ ] #7 Every manifest sequence binds one pre-signature immutable content-addressed RFC 8785 JCS trust capsule of at most 1 MiB in both the manifest and the transparency bundle, containing only the exact bootstrap JWS, the external caller-pinned bootstrap-signer SPKI digest, the initial projection, the required-head sequence, digest and compact JWS, the release key identifiers and created_at; intervening trust projections are separate immutable content-addressed compact-JWS objects of at most 262,144 bytes fetched backward by previous_digest and verified forward from sequence zero, and missing, gapped, forked, key-invalid or time-invalid history rejects
 <!-- AC:END -->
 
 ## Definition of Done
