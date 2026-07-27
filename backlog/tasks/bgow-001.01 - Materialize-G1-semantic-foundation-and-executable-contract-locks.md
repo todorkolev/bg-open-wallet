@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.01
 title: Materialize G1 semantic foundation and executable contract locks
-status: In Progress
+status: To Do
 assignee:
   - '@claude-manager'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-26 22:06'
+updated_date: '2026-07-27 09:08'
 labels:
   - foundation
   - implementation
@@ -194,7 +194,7 @@ All active contracts receive exact READY candidates and every disabled or promot
 - [ ] #1 All 146 canonical atomic controls appear exactly once with exact row digest, canonical snapshot digest, concrete accountable component, acceptance mapping, executable oracle, expected evidence and stage disposition.
 - [ ] #2 All CTR-001–CTR-044 entries have versioned artifacts, immutable profile digests, owners, compatibility results and honest READY, DISABLED_GATE or PROMOTION_BLOCKED state with no invoked unresolved contract; CTR-036 G1 readiness is explicitly provider-neutral schema/fixture readiness and never a runtime-pin or provider-execution claim.
 - [ ] #3 The exact adopted machine profile, versions lock, upstream gitlinks and canonical files are reproducibly digest-locked as read-only inputs; G1 emits only contract/profile/source locks plus the common owner envelope, exact seven-path lock/schema producer/acceptance registry, exact 29-active/9-inactive component registry, root-direct/exact-prefix native discovery with fixed-owner precedence, normalized path/digest/kind index schema and exact two-descriptor provenance contract, and never resolves executable runtime/tool pins or edits docs, baseline, .gitmodules or upstream.
-- [ ] #4 G1 materializes exact schemas and negative fixtures for the protected physical-iOS-IPA retrieval/storage/retention class and for unlinkable public Apple review approvals plus their protected 180-day workforce mapping. Public schemas reject plaintext IPA/profile/device bytes, stable workforce hashes, cache/export/backup/hold, unauthorized retrieval and missing delete/crypto-erasure bindings.
+- [ ] #4 G1 materializes only the iOS qualification schema, its owner binding and its rejection cases, per docs/requirements/services.md SRV-014 which states that for iOS G1 locks the qualification schema, owner and rejection alone. Those public schemas carry digest-only fields under additionalProperties false, so plaintext IPA, provisioning-profile and device bytes cannot appear. The protected physical-IPA retrieval/storage/retention class and the unlinkable Apple review approvals with their 180-day workforce mapping are owned by BGOW-001.23 under WP-90 per docs/delivery/work-packages.md line 203, are carried by that task's acceptance criteria 1 to 3, and are deliberately not materialized here.
 - [ ] #5 Schemas and validators reject duplicate, missing, stale, cross-profile/run, placeholder or production-overclaim input. Materialize all seven indexed path-specific owner schemas and the common Draft-2020-12 component-manifest schema; exact Trivy pending/accepted and official OSV/Trivy DB/Trivy Java DB feed contracts including the pinned OSV v1.8.0 validation schema and literal OCI layer shapes; Android/iOS immutable input/result and acyclic raw-apksigner schemas; mobile-static-assessment request/result schemas; release-candidate-cut-record, release-final-evidence-handoff-readiness, release-teardown-trigger-installation and real-teardown-observation schemas; final-reviewer-trust-set-v1 and final-review-verdict-v1 schemas with three pairwise-distinct external Ed25519 rows and runtime-key rejection fixtures; Android source/toolchain/runner bindings; Apple trusted-time/path/device/CMS/entitlement contracts; and the key negative-oracle registry. Execute real unresolved-active-input negatives without issued values, artifacts, signing, PASS or provider-runtime claim.
 - [ ] #6 G1 materializes packages/contracts/generated/evidence/final-review-request-v1.schema.json with exact request fields, trust-set digest and no future candidate SHA or verdict; .23 validator fixtures reject missing, extra, wrong-lineage or self-referential request bytes before FINAL.
 - [ ] #7 The mobile normalized-result schema fixes static_assessment_tool to the byte-identical authoritative MobSF row from both accepted qualification and toolchains locks and fixes outcome to PASS; wrong tool bytes, any non-PASS outcome or reverse-cycle evidence binding rejects.
