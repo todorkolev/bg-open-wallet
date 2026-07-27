@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@codex-manager'
 created_date: '2026-07-25 22:41'
-updated_date: '2026-07-26 21:38'
+updated_date: '2026-07-27 16:02'
 labels:
   - controlled-change
   - automation
@@ -54,6 +54,10 @@ Outcome: fold the standards that four consecutive BGOW-001.01 rejections establi
 - [ ] #10 automation/roles/manager.md states the autonomy boundary: the manager proceeds without owner approval when a change alters only internal implementation and leaves the observable contract unchanged or stronger, and escalates when an acceptance criterion weakens in substance, a canonical document must change, or a declared capability is dropped.
 - [ ] #11 automation/skills/review-task/SKILL.md requires the dispatching manager to supply the areas in which the previous review of the same task raised findings, and requires the reviewer to state explicitly whether any of its own findings fall in one of those areas.
 - [ ] #12 automation/roles/worker.md requires, for any task whose candidate changes regressions, a machine-checked mapping from each stated obligation to the test that discharges it plus a check that fails when a test absorbs the failure it is named for, and forbids a regression that mutates the live working tree instead of a temporary copy.
+- [ ] #13 automation/roles/worker.md and automation/roles/reviewer.md require that every regression a candidate adds or changes is proven able to fail: break the exact property the test names in a copy outside the repository, run that single test, and record that it failed. An unmutated control must be run first and must pass, because without a passing control neither a green nor a red result proves anything. When the mutated string occurs more than once the mutation must be shown to have hit the intended site. A test that still passes when its property is broken does not count as coverage.
+- [ ] #14 automation/roles/worker.md requires that, for any requirement of the form prove that X cannot happen, the worker first establishes whether X can be made impossible by construction, and prefers that over adding a guard, stating in the candidate which hazard was removed rather than detected.
+- [ ] #15 automation/skills/manage-campaign/SKILL.md requires the manager to establish the repository's actual state against a task's acceptance criteria before dispatch, and to give the worker the remaining delta and what is already true, rather than the whole task. Anything the assessment asserts must be verified by the worker before it is relied upon.
+- [ ] #16 automation/skills/manage-campaign/SKILL.md requires the manager to record, in the ledger, any constraint a completed task imposes on a later task, naming the later task and the declared path or scope it will need, so a successor meets it in its own plan commit rather than as a failing gate.
 <!-- AC:END -->
 
 ## Definition of Done
