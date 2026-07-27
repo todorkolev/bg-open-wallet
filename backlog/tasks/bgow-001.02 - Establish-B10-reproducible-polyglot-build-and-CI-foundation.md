@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.02
 title: Establish B10 reproducible polyglot build and CI foundation
-status: To Do
+status: In Progress
 assignee:
-  - '@codex-b10-worker'
+  - '@claude-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-27 14:35'
+updated_date: '2026-07-27 14:48'
 labels:
   - foundation
   - implementation
@@ -196,4 +196,14 @@ Replan focus after canonical refresh: after refreshed G1 is Done, create attempt
 Verification commands after reactivation: make verify && git diff --check
 
 Independent security finding carried over from the BGOW-001.01 attempt-12 review of candidate 1fa4a55dd415ee18f0688e5639deca457698fcba: scripts/build/component_registry.py does not prove exact component-to-native-lock attribution. validate_manifest and the global native-lock union accept a manifest whose native lock is valid but wrong for that component; the reviewer reassigned PKG-CONTRACTS from gradle/verification-metadata.xml to package-lock.json in memory and schema validation, manifest validation and the exact 38/29/9 global union all still passed. Carefully wrong manifest content therefore misattributes dependency provenance while satisfying every current registry check. Required fix in this task: bind each registry path and component to its exact expected native-lock set, or to a separately trusted per-component mapping digest, enforce that mapping in the registry, and add negative tests for a valid-but-misattributed lock. Registry attribution semantics are BGOW-001.02-owned; BGOW-001.01 owns only the manifest-schema digest pin at scripts/build/component_registry.py line 22.
+Attempt: 5
+Worker branch: codex/bgow-001-02-attempt-5
+Verification commands: make verify && git diff --check
+
+Pre-dispatch assessment at HEAD, established by reading the repository rather than by trusting the superseded notes: BGOW-001.02 has NO stale G1 bindings. The BGOW-001.01 refresh at db19d16 already rewrote every file in this task that carries a G1 digest, and each recorded digest re-verifies byte-exact. The replan note's "rebuild and revalidate every exact G1 schema, digest and registry binding" is therefore already discharged for the statically checkable set; what remains is re-running the Docker-dependent proofs. Acceptance criterion 3 is satisfied at HEAD: 38 tracked COMPONENT.yaml, all exact JCS, registry reports 38 manifests with 29 active and 9 inactive, 53 fixed rows and 3 native locks. Acceptance criteria 1 and 2 have complete pinned machinery; only their end-to-end execution is unproven. The genuinely outstanding work is acceptance criterion 5, whose security finding was reproduced by execution, and acceptance criterion 6, where none of the 29 compose.yaml files exists and no structural check exists.
+
+Plan-review findings recorded, not applied, because the plan passed review and must not be edited after PASS. The acceptance criterion 5 gloss says the mapping must not be derived from "the manifest it validates"; a mapping derived collectively from all 38 manifests would satisfy that wording while still reproducing a swap, so the intended reading is not derived from ANY component manifest, and the executed misattribution fixture is what actually closes it. The BGOW-001.01 plan at its line 221 still says two component roots where the shipped generator says three; the statement is under-inclusive rather than false and the obligation it carries is root-count-agnostic and discharged for all three, so it is recorded rather than reopened. The rewritten plan sentence in this task splices its justification into the middle of an imperative list and is awkward to read while remaining individually unambiguous. The carried-over security finding in these Notes still uses the retired "separately trusted" wording; acceptance criterion 5 governs.
+
+Forward risk recorded for BGOW-001.08 and BGOW-001.44: once this task installs an exact per-component expected native-lock mapping inside scripts/build/component_registry.py, a later task that introduces new native locks cannot register them without editing a file outside its declared scope. BGOW-001.08 will add Go module locks for the transparency and witness services and declares no scripts/build path. Widen that task's scope by that one path in its own plan commit before dispatch rather than discovering it as a red gate.
+
 <!-- SECTION:NOTES:END -->
