@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.03
 title: Materialize G2 deterministic semantic lab and protocol simulators
-status: To Do
+status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-28 20:31'
+updated_date: '2026-07-28 20:32'
 labels:
   - foundation
   - implementation
@@ -207,8 +207,8 @@ I am recording this as the closing revision because the argument for it is struc
 
 Active attempt metadata. The counter below is derived by the ledger from committed history and is not the number of times this task has been implemented; the three superseded attempts are recorded above as prose and a discarded checkpoint consumed a further value.
 
-Attempt: 5
-Worker branch: codex/bgow-001-03-attempt-4
+Attempt: 6
+Worker branch: codex/bgow-001-03-attempt-5
 Verification commands: python3 scripts/contracts/foundation.py check && python3 scripts/contracts/foundation.py test && python3 -m unittest -v scripts/contracts/test_foundation.py && make verify && git diff --check
 
 Candidate review of f2b8f4e5db2acf435989a45ce69fcb55ac2a1956. Two independent reviews both returned REWORK. Both confirmed the structural closure works and both built oracles to test it rather than reading it.
