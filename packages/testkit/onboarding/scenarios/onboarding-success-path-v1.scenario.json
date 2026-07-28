@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "scenario_id": "onboarding-success-path-v1",
+  "title": "Synthetic onboarding success path across the five isolated roles",
+  "acceptance_criterion": "AC1",
+  "execution_precondition": {
+    "state": "SATISFIED_AT_THIS_GATE",
+    "missing_input": "NONE"
+  },
+  "clock": {
+    "instant": "2026-03-02T09:00:00Z",
+    "timezone": "Europe/Sofia"
+  },
+  "pinned_versions": {
+    "scenario_manifest_schema": {
+      "version": 1,
+      "path": "packages/testkit/onboarding/scenarios/scenario-manifest-v1.schema.json",
+      "sha256": "cdce027c80420373d451fcc40b885588499a86b43dcbfee7ae971e6dbf091374"
+    },
+    "testkit": {
+      "version": "0.0.0-unreleased-source",
+      "sha256": "5b9a1242d0cce639c62d8d0d9cdffff26fea998aa885a697aeefb828fdacfb18"
+    },
+    "contracts": [
+      {
+        "contract_id": "CTR-002",
+        "schema_version": "1.0.0",
+        "model_sha256": "e42a73cecfb938b6535a7ed921c76aec876e98560998f1fdce52b97a4bcbdff6"
+      },
+      {
+        "contract_id": "CTR-003",
+        "schema_version": "1.0.0",
+        "model_sha256": "207f52ea10254ac39f7ea18c3fd479e686cde2c9b49465b9ed0279b7aefabad5"
+      },
+      {
+        "contract_id": "CTR-004",
+        "schema_version": "1.0.0",
+        "model_sha256": "1d960cf6e613596de30ccadf3e6c6e58e19655bdcb72a9b0807c2a52b066611e"
+      },
+      {
+        "contract_id": "CTR-024",
+        "schema_version": "1.0.0",
+        "model_sha256": "ad9eb6a8430067b1cf55c86d8a726ec1b17d9579b8505985d0197b4b29208b60"
+      },
+      {
+        "contract_id": "CTR-029",
+        "schema_version": "1.0.0",
+        "model_sha256": "425fc4fb7c0ce0b57075642bca6cace72184c7a3faac52d538489e862d1d6ca8"
+      },
+      {
+        "contract_id": "CTR-043",
+        "schema_version": "1.0.0",
+        "model_sha256": "100b2cc540ec4d082f937e00c44407dcae41079a03dac2f4af02744772aa2ccc"
+      }
+    ],
+    "policy": {
+      "version": "1.0.0",
+      "path": "packages/policy-model/onboarding/v1/policy.json",
+      "sha256": "63a67b3d78c19ed24cf6423b461ab663609d4fa71606288b0fa5d96d7d148a7e"
+    },
+    "profile": {
+      "profile_id": "onboarding-synthetic-v1",
+      "version": "1.0.0",
+      "sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98"
+    }
+  },
+  "synthetic_environment": {
+    "fixture_set_path": "packages/testkit/onboarding/fixtures/onboarding-personas-v1.json",
+    "fixture_set_sha256": "bee40f97935e54a712cdf737c2f417a981ea55472e8e41a9c6d46fb36ec930c9",
+    "synthetic_namespace": "bgow-synthetic.test",
+    "provider_identifiers": [
+      "authentic-source.bgow-synthetic.test",
+      "device.bgow-synthetic.test",
+      "identity-proofing.bgow-synthetic.test",
+      "pid-issuer.bgow-synthetic.test",
+      "wallet-provider.bgow-synthetic.test"
+    ],
+    "trust_roots": [
+      "synthetic-onboarding-iaca-root-v1",
+      "synthetic-onboarding-provider-root-v1"
+    ]
+  },
+  "initial_phase": {
+    "persona_id": "PERSONA-ONBOARDING-01",
+    "wallet_unit": "UNIT_UNREGISTERED",
+    "account": "ACCOUNT_ABSENT",
+    "recovery": "RECOVERY_UNCONFIGURED",
+    "proofing": "PROOFING_NOT_STARTED",
+    "issuance": "ISSUANCE_NOT_STARTED",
+    "activation": "ACTIVATION_NOT_STARTED"
+  },
+  "roles": [
+    "device-evidence",
+    "holder-auth",
+    "identity-proofing",
+    "authentic-source",
+    "pid-activation"
+  ],
+  "injected_failure": {
+    "kind": "INTERMEDIARY_CRASH",
+    "target_role": "pid-activation",
+    "contract_id": "CTR-002",
+    "case_id": "ctr-002-state-graph-reject-pid-authorization-created-to-created",
+    "expected_rejection_layer": "STATE_GRAPH",
+    "permitted_retry": 1
+  },
+  "expected_ordered_state_trace": [
+    {
+      "role": "device-evidence",
+      "contract_id": "CTR-043",
+      "machine_name": "device_operation",
+      "transition": "CAPABILITY_VERIFIED->AUTHORIZATION_PENDING",
+      "case_id": "ctr-043-state-device-operation-01"
+    },
+    {
+      "role": "holder-auth",
+      "contract_id": "CTR-024",
+      "machine_name": "holder_authentication",
+      "transition": "CHALLENGE_ISSUED->AUTHENTICATED",
+      "case_id": "ctr-024-state-holder-authentication-01"
+    },
+    {
+      "role": "identity-proofing",
+      "contract_id": "CTR-029",
+      "machine_name": "provider_session",
+      "transition": "CREATED->CEREMONY_PENDING",
+      "case_id": "ctr-029-state-provider-session-01"
+    },
+    {
+      "role": "identity-proofing",
+      "contract_id": "CTR-004",
+      "machine_name": "proofing_transaction",
+      "transition": "REQUESTED->VERIFIED",
+      "case_id": "ctr-004-state-proofing-transaction-01"
+    },
+    {
+      "role": "authentic-source",
+      "contract_id": "CTR-003",
+      "machine_name": "source_lookup",
+      "transition": "REQUESTED->EXACT_MATCH",
+      "case_id": "ctr-003-state-source-lookup-01"
+    },
+    {
+      "role": "pid-activation",
+      "contract_id": "CTR-002",
+      "machine_name": "pid_authorization",
+      "transition": "CREATED->ASSOCIATION_VERIFIED",
+      "case_id": "ctr-002-state-pid-authorization-01"
+    }
+  ],
+  "expected_outcome": {
+    "stable_result_code": "ONBOARDING_SYNTHETIC_TRACE_COMPLETE",
+    "stable_failure_code": "NONE"
+  },
+  "traceability": {
+    "applicable_controls": [],
+    "acceptance_ids": ["ACC-001", "ACC-002"],
+    "expected_evidence_files": [
+      "packages/testkit/onboarding/scenarios/onboarding-scenario-result-v1.json"
+    ]
+  }
+}

@@ -19,6 +19,13 @@ means a candidate for the exact synthetic profile only and becomes effective
 only after the separate campaign review and Done evidence. Disabled schemas
 accept only no-route gate evidence and cannot model a successful call.
 
+Files inside the shared component roots that another task owns are declared in
+`ownership_specs.py`, one exact path per file together with the Backlog.md task
+that owns it. The drift walk stays exhaustive over those roots: it subtracts a
+claim by exact set membership, so an unclaimed file fails wherever beneath them
+it sits, a claim cannot cover a subtree without accounting for its contents, and
+a claim inside a directory this generator deletes from is refused.
+
 The generator executes every positive and negative contract fixture with the
 repository-owned deterministic JSON Schema subset before it emits a `PASS`.
 All object schemas are recursively closed, and the readiness report binds the

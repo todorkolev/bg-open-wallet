@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "fixture_set_id": "onboarding-personas-v1",
+  "reproducibility": "COMMITTED_BYTES_NO_GENERATOR_NO_SEED",
+  "synthetic_namespace": "bgow-synthetic.test",
+  "provider_identifiers": [
+    "authentic-source.bgow-synthetic.test",
+    "device.bgow-synthetic.test",
+    "identity-proofing.bgow-synthetic.test",
+    "pid-issuer.bgow-synthetic.test",
+    "wallet-provider.bgow-synthetic.test"
+  ],
+  "trust_roots": [
+    "synthetic-onboarding-iaca-root-v1",
+    "synthetic-onboarding-provider-root-v1"
+  ],
+  "personas": [
+    {
+      "persona_id": "PERSONA-ONBOARDING-01",
+      "display_label": "Synthetic Onboarding Persona 01",
+      "locale": "bg-BG",
+      "initial_wallet_unit_phase": "UNIT_UNREGISTERED",
+      "initial_account_phase": "ACCOUNT_ABSENT",
+      "initial_recovery_phase": "RECOVERY_UNCONFIGURED",
+      "initial_proofing_phase": "PROOFING_NOT_STARTED",
+      "initial_issuance_phase": "ISSUANCE_NOT_STARTED",
+      "initial_activation_phase": "ACTIVATION_NOT_STARTED",
+      "independent_recovery_methods": 2
+    },
+    {
+      "persona_id": "PERSONA-ONBOARDING-02",
+      "display_label": "Synthetic Onboarding Persona 02",
+      "locale": "bg-BG",
+      "initial_wallet_unit_phase": "UNIT_REGISTERED",
+      "initial_account_phase": "ACCOUNT_PRESENT",
+      "initial_recovery_phase": "RECOVERY_CONFIGURED",
+      "initial_proofing_phase": "PROOFING_NOT_STARTED",
+      "initial_issuance_phase": "ISSUANCE_NOT_STARTED",
+      "initial_activation_phase": "ACTIVATION_NOT_STARTED",
+      "independent_recovery_methods": 2
+    },
+    {
+      "persona_id": "PERSONA-ONBOARDING-03",
+      "display_label": "Synthetic Onboarding Persona 03",
+      "locale": "en-GB",
+      "initial_wallet_unit_phase": "UNIT_REGISTERED",
+      "initial_account_phase": "ACCOUNT_PRESENT",
+      "initial_recovery_phase": "RECOVERY_CONFIGURED",
+      "initial_proofing_phase": "PROOFING_VERIFIED",
+      "initial_issuance_phase": "ISSUANCE_AUTHORIZED",
+      "initial_activation_phase": "ACTIVATION_NOT_STARTED",
+      "independent_recovery_methods": 1
+    }
+  ]
+}

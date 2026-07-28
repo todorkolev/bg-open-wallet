@@ -1,0 +1,336 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bgow.invalid/testkit/onboarding/scenarios/scenario-manifest-v1.schema.json",
+  "title": "Onboarding scenario manifest, version 1",
+  "description": "Pins everything the scenario-manifest section of docs/delivery/onboarding-implementation-plan.md requires a scenario to pin: an injectable clock and timezone; an optional fixed seed scoped only to non-security persona and content fixtures; the scenario-manifest schema and testkit versions with digests; contract, policy and profile versions with digests; synthetic namespace, provider identifiers and trust roots; the initial Wallet Unit, account, recovery, proofing, issuance and activation phase; the injected dependency failure and permitted retry; the expected ordered state trace with a stable result or failure code; and the applicable controls, acceptance identifiers and expected evidence files. This schema lives under scenarios/ rather than manifests/ because the G1 generator owns and prunes within manifests/ and would delete it. non_security_fixed_seed is declared here and required nowhere: baseline/conformance-profile.md limits a fixed seed to non-deployable pure-oracle and non-security fixtures, and the structural absence this gate asserts is of EXECUTABLE seeding, so a declarative member is permitted while no code on the execution path may read it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "scenario_id",
+    "title",
+    "acceptance_criterion",
+    "execution_precondition",
+    "clock",
+    "pinned_versions",
+    "synthetic_environment",
+    "initial_phase",
+    "roles",
+    "injected_failure",
+    "expected_ordered_state_trace",
+    "expected_outcome",
+    "traceability"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "scenario_id": { "type": "string", "pattern": "^[a-z0-9-]+-v[0-9]+$" },
+    "title": { "type": "string", "minLength": 1 },
+    "acceptance_criterion": {
+      "type": "string",
+      "description": "Which of this task's four acceptance criteria the scenario exists for.",
+      "enum": ["AC1", "AC2", "AC3", "AC4"]
+    },
+    "execution_precondition": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Whether the scenario can be executed on the lane this run is happening on. A scenario whose input does not exist at all is recorded NOT_SATISFIED_AT_THIS_GATE with the missing input named, and is never reported as a pass. SATISFIED_ONLY_IN_THE_B10_CONTAINER is for a scenario whose missing input is the B10 lane itself: the runner derives the lane from oracle/environment.mjs and executes the scenario when and only when it is the container, so the precondition stops being a constant that can never become true inside the environment it names. The pairing of state and missing_input is a oneOf rather than a convention, so a scenario that is executable everywhere yet names a missing input, or one that names none while waiting for something, cannot be written.",
+      "required": ["state", "missing_input"],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "SATISFIED_AT_THIS_GATE",
+            "SATISFIED_ONLY_IN_THE_B10_CONTAINER",
+            "NOT_SATISFIED_AT_THIS_GATE"
+          ]
+        },
+        "missing_input": { "type": "string", "minLength": 1 }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state", "missing_input"],
+          "properties": {
+            "state": { "const": "SATISFIED_AT_THIS_GATE" },
+            "missing_input": { "const": "NONE" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state", "missing_input"],
+          "properties": {
+            "state": { "const": "SATISFIED_ONLY_IN_THE_B10_CONTAINER" },
+            "missing_input": { "type": "string", "minLength": 20, "pattern": "^(?!NONE$).+$" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state", "missing_input"],
+          "properties": {
+            "state": { "const": "NOT_SATISFIED_AT_THIS_GATE" },
+            "missing_input": { "type": "string", "minLength": 20, "pattern": "^(?!NONE$).+$" }
+          }
+        }
+      ]
+    },
+    "clock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["instant", "timezone"],
+      "properties": {
+        "instant": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "timezone": { "type": "string", "pattern": "^[A-Za-z]+/[A-Za-z_]+$" }
+      }
+    },
+    "non_security_fixed_seed": {
+      "type": "string",
+      "description": "OPTIONAL and declarative only. Scoped exclusively to non-security persona and content fixtures. No file on this lab's execution path reads this member, and run-scenarios.mjs fails if one does.",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "pinned_versions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scenario_manifest_schema", "testkit", "contracts", "policy", "profile"],
+      "properties": {
+        "scenario_manifest_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "path", "sha256"],
+          "properties": {
+            "version": { "type": "integer", "const": 1 },
+            "path": { "type": "string", "minLength": 1 },
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          }
+        },
+        "testkit": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The onboarding testkit source the scenario runs against. The source directory is not major-versioned, so at this gate the version is the unreleased source marker and the digest is the JCS SHA-256 over the sorted path and digest pairs of the simulator file set plus this schema. A released package or image carries its own exact version and digest instead.",
+          "required": ["version", "sha256"],
+          "properties": {
+            "version": { "type": "string", "minLength": 1 },
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          }
+        },
+        "contracts": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["contract_id", "schema_version", "model_sha256"],
+            "properties": {
+              "contract_id": { "type": "string", "pattern": "^CTR-[0-9]{3}$" },
+              "schema_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+              "model_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        },
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "path", "sha256"],
+          "properties": {
+            "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+            "path": { "type": "string", "minLength": 1 },
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          }
+        },
+        "profile": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["profile_id", "version", "sha256"],
+          "properties": {
+            "profile_id": { "type": "string", "minLength": 1 },
+            "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          }
+        }
+      }
+    },
+    "synthetic_environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fixture_set_path",
+        "fixture_set_sha256",
+        "synthetic_namespace",
+        "provider_identifiers",
+        "trust_roots"
+      ],
+      "properties": {
+        "fixture_set_path": { "type": "string", "minLength": 1 },
+        "fixture_set_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "synthetic_namespace": { "type": "string", "pattern": "^[a-z0-9-]+\\.test$" },
+        "provider_identifiers": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9-]+\\.[a-z0-9-]+\\.test$" }
+        },
+        "trust_roots": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^synthetic-[a-z0-9-]+$" }
+        }
+      }
+    },
+    "initial_phase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "persona_id",
+        "wallet_unit",
+        "account",
+        "recovery",
+        "proofing",
+        "issuance",
+        "activation"
+      ],
+      "properties": {
+        "persona_id": { "type": "string", "pattern": "^PERSONA-ONBOARDING-[0-9]{2}$" },
+        "wallet_unit": { "type": "string", "enum": ["UNIT_UNREGISTERED", "UNIT_REGISTERED"] },
+        "account": { "type": "string", "enum": ["ACCOUNT_ABSENT", "ACCOUNT_PRESENT"] },
+        "recovery": {
+          "type": "string",
+          "enum": ["RECOVERY_UNCONFIGURED", "RECOVERY_CONFIGURED"]
+        },
+        "proofing": { "type": "string", "enum": ["PROOFING_NOT_STARTED", "PROOFING_VERIFIED"] },
+        "issuance": { "type": "string", "enum": ["ISSUANCE_NOT_STARTED", "ISSUANCE_AUTHORIZED"] },
+        "activation": {
+          "type": "string",
+          "enum": ["ACTIVATION_NOT_STARTED", "ACTIVATION_COMPLETE"]
+        }
+      }
+    },
+    "roles": {
+      "type": "array",
+      "minItems": 0,
+      "uniqueItems": true,
+      "description": "The onboarding simulator roles the scenario exercises, in order.",
+      "items": {
+        "type": "string",
+        "enum": [
+          "authentic-source",
+          "device-evidence",
+          "holder-auth",
+          "identity-proofing",
+          "pid-activation"
+        ]
+      }
+    },
+    "injected_failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The injected dependency failure and the retry the scenario permits. NONE is stated rather than omitted so that a scenario cannot be silent about it.",
+      "required": [
+        "kind",
+        "target_role",
+        "contract_id",
+        "case_id",
+        "expected_rejection_layer",
+        "permitted_retry"
+      ],
+      "properties": {
+        "contract_id": { "type": "string", "pattern": "^(CTR-[0-9]{3}|NONE)$" },
+        "case_id": { "type": "string", "minLength": 1 },
+        "expected_rejection_layer": {
+          "type": "string",
+          "enum": ["NONE", "SCHEMA", "STATE_GRAPH", "STATEFUL", "SEMANTIC"]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "NONE",
+            "DEPENDENCY_OUTAGE",
+            "INTERMEDIARY_CRASH",
+            "MALFORMED_SUBMISSION",
+            "PRIVACY_BOUNDARY_BREACH",
+            "ROUTE_ENABLEMENT_ATTEMPT"
+          ]
+        },
+        "target_role": {
+          "type": "string",
+          "enum": [
+            "NONE",
+            "authentic-source",
+            "device-evidence",
+            "holder-auth",
+            "identity-proofing",
+            "pid-activation"
+          ]
+        },
+        "permitted_retry": { "type": "integer", "minimum": 0, "maximum": 3 }
+      }
+    },
+    "expected_ordered_state_trace": {
+      "type": "array",
+      "minItems": 0,
+      "description": "The ordered state transitions the scenario must produce, each one declared by the contract's own state machine.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "contract_id", "machine_name", "transition", "case_id"],
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "authentic-source",
+              "device-evidence",
+              "holder-auth",
+              "identity-proofing",
+              "pid-activation"
+            ]
+          },
+          "contract_id": { "type": "string", "pattern": "^CTR-[0-9]{3}$" },
+          "machine_name": { "type": "string", "minLength": 1 },
+          "transition": { "type": "string", "pattern": "^[A-Z_]+->[A-Z_]+$" },
+          "case_id": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "expected_outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Exactly one of the two codes is a real code and the other is NONE; a scenario that both succeeded and failed is not representable.",
+      "required": ["stable_result_code", "stable_failure_code"],
+      "properties": {
+        "stable_result_code": { "type": "string", "pattern": "^([A-Z0-9_]+|NONE)$" },
+        "stable_failure_code": { "type": "string", "pattern": "^([A-Z0-9_]+|NONE)$" }
+      }
+    },
+    "traceability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["applicable_controls", "acceptance_ids", "expected_evidence_files"],
+      "properties": {
+        "applicable_controls": {
+          "type": "array",
+          "minItems": 0,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Z]{3}-[0-9]{3}-C[0-9]{2}$" }
+        },
+        "acceptance_ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^ACC-[0-9]{3}$" }
+        },
+        "expected_evidence_files": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

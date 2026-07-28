@@ -62,6 +62,24 @@ run_npm_ci() { (cd "$work_root" && npm ci --ignore-scripts --include-workspace-r
 run_npm_script() { (cd "$work_root" && npm run "$1"); }
 run_go() { (cd "$work_root/build-logic/go-foundation" && GOTMPDIR=/work "$@"); }
 
+
+# The G2 semantic lab runs headlessly here, against exactly the committed bytes
+# under the read-only /workspace mount. It is NOT copied into the work root: the
+# entrypoint copies a fixed file list and deliberately excludes packages/, which
+# is about 65 MB per invocation against a 1 GiB tmpfs, and the lab needs no
+# write access to its inputs. Each runner refuses on missing or digest-corrupt
+# input and exits non-zero, and `set -e` turns that into a failed target.
+run_semantic_lab() {
+  local lab=/workspace/packages/testkit/onboarding
+  [[ -r "$lab/oracle/result/run-result.mjs" ]] || fail "semantic lab is missing from the workspace"
+  # Result first: it verifies every committed input against the digest G1
+  # published with it and refuses before any other runner reads them.
+  node "$lab/oracle/result/run-result.mjs" /workspace
+  node "$lab/oracle/routes/run-routes.mjs" /workspace
+  node "$lab/oracle/sweeps/run-sweeps.mjs" /workspace
+  node "$lab/scenarios/run-scenarios.mjs" /workspace
+}
+
 case "$target" in
   bootstrap)
     run_gradle tasks
@@ -91,6 +109,7 @@ case "$target" in
     run_gradle foundationContractTest
     run_npm_ci
     run_npm_script test:contract
+    run_semantic_lab
     BGOW_MANAGER_SECRET=must-not-cross-workload-boundary \
       env -i PATH="$PATH" HOME=/tmp/bgow-home LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC \
       node "$work_root/scripts/build/workload-isolation-probe.mjs"
@@ -119,6 +138,7 @@ case "$target" in
     run_npm_script test:contract
     run_npm_script test:integration
     run_npm_script test:security
+    run_semantic_lab
     BGOW_MANAGER_SECRET=must-not-cross-workload-boundary \
       env -i PATH="$PATH" HOME=/tmp/bgow-home LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC \
       node "$work_root/scripts/build/workload-isolation-probe.mjs"

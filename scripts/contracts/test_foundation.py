@@ -2788,7 +2788,7 @@ class ExternallyOwnedPathTests(unittest.TestCase):
         return clone, canonical
 
     def test_no_non_generated_path_is_inside_any_deletion_root(self) -> None:
-        for relative in foundation.NON_GENERATED_AT_COMPONENT_ROOTS:
+        for relative in foundation.DECLARED_NON_GENERATED_PATHS:
             for root in foundation.DELETION_ROOTS:
                 with self.subTest(relative=relative, deletion_root=root):
                     self.assertFalse(
@@ -2799,15 +2799,22 @@ class ExternallyOwnedPathTests(unittest.TestCase):
     def test_drift_exemptions_are_exactly_the_declared_component_root_files(
         self,
     ) -> None:
-        """The exemption set is subtracted from the drift report unconditionally.
+        """The declared set is subtracted from the drift report unconditionally.
 
         It carries no preservation duty any more, but it is still an
-        allowlist: a fifth entry would make an arbitrary component-root file
+        allowlist: an extra entry would make an arbitrary component-root file
         invisible to O4's full-root drift check. The preservation contract
         that this set replaced had an exact-set regression; that property
         outlived the contract and is asserted here.
+
+        Ownership is now declared by its owner rather than enumerated by this
+        generator, so this literal pins the declaration as it stands today. It
+        is meant to GROW deliberately: a task that materializes its own files
+        beneath a shared component root adds them here in the same commit that
+        declares them, which is the review step the exact set exists to force.
+        It is never to be replaced by a looser assertion.
         """
-        expected = {
+        b10_component_manifests = {
             "packages/contracts/COMPONENT.yaml",
             "packages/contracts/compose.yaml",
             "packages/policy-model/COMPONENT.yaml",
@@ -2815,7 +2822,78 @@ class ExternallyOwnedPathTests(unittest.TestCase):
             "packages/testkit/COMPONENT.yaml",
             "packages/testkit/compose.yaml",
         }
-        self.assertEqual(expected, set(foundation.NON_GENERATED_AT_COMPONENT_ROOTS))
+        # BGOW-001.03 materializes the G2 semantic lab beneath packages/testkit.
+        # The evaluator, comparator, harness and sweep file sets are separate
+        # directories because this gate's structural rule is that the evaluator
+        # never sees an outcome member or a case identity.
+        g2_semantic_lab = {
+            # Non-security persona fixtures: committed bytes, no generator,
+            # no seed.
+            "packages/testkit/onboarding/fixtures/onboarding-personas-v1.json",
+            "packages/testkit/onboarding/fixtures/onboarding-personas-v1.schema.json",
+            "packages/testkit/onboarding/oracle/comparator/comparator.mjs",
+            # Which lane a run is happening on, derived from the module's own
+            # on-disk location and that location's writability. It replaces two
+            # frozen constants that were false inside B10: a typed result that
+            # always recorded HOST, and a scenario precondition that could
+            # never be satisfied by the environment it named as its missing
+            # input.
+            "packages/testkit/onboarding/oracle/environment.mjs",
+            # The contract-specific semantic predicate registry: predicates
+            # registered against an invariant the contract model declares,
+            # each deciding from one instance's own payload.
+            "packages/testkit/onboarding/oracle/evaluator/contract-invariants.mjs",
+            "packages/testkit/onboarding/oracle/evaluator/evaluator.mjs",
+            "packages/testkit/onboarding/oracle/evaluator/jcs.mjs",
+            "packages/testkit/onboarding/oracle/evaluator/schema.mjs",
+            "packages/testkit/onboarding/oracle/evaluator/semantic-predicates.mjs",
+            "packages/testkit/onboarding/oracle/evaluator/violation-codes.mjs",
+            "packages/testkit/onboarding/oracle/harness/harness.mjs",
+            # The typed digest-bound result, its schema, and the lab
+            # integrity manifest whose walk never follows a link.
+            "packages/testkit/onboarding/oracle/result/lab-manifest.mjs",
+            "packages/testkit/onboarding/oracle/result/result.mjs",
+            "packages/testkit/onboarding/oracle/result/run-result.mjs",
+            "packages/testkit/onboarding/oracle/result/semantic-lab-result-v1.schema.json",
+            # The closed route registry that gives a DISABLED_GATE identifier no
+            # handler entry at all, its effect observer, the handlers an open
+            # route resolves to, and the positive and negative controls that
+            # make the observer and the set-equality check able to fail.
+            "packages/testkit/onboarding/oracle/routes/controls.mjs",
+            "packages/testkit/onboarding/oracle/routes/effects.mjs",
+            "packages/testkit/onboarding/oracle/routes/handlers.mjs",
+            "packages/testkit/onboarding/oracle/routes/registry.mjs",
+            "packages/testkit/onboarding/oracle/routes/run-routes.mjs",
+            # Every derivation path the evaluator carries, measured by
+            # suppressing one entry at a time and re-deriving the corpus: the
+            # schema-violation code map, the state-graph transitions, the
+            # accepted-message set replay consults, and the semantic
+            # predicates. No sweep over fixture bytes bounds a memorising
+            # build; what this makes detectable is a path that was removed.
+            "packages/testkit/onboarding/oracle/sweeps/load-bearing.mjs",
+            "packages/testkit/onboarding/oracle/sweeps/run-sweeps.mjs",
+            "packages/testkit/onboarding/oracle/sweeps/sweeps.mjs",
+            # The scenario manifest schema, the four scenarios this task's
+            # own acceptance criteria need, and the fail-closed runner.
+            "packages/testkit/onboarding/scenarios/onboarding-digest-bound-result-v1.scenario.json",
+            "packages/testkit/onboarding/scenarios/onboarding-disabled-route-v1.scenario.json",
+            "packages/testkit/onboarding/scenarios/onboarding-fixture-determinism-v1.scenario.json",
+            "packages/testkit/onboarding/scenarios/onboarding-success-path-v1.scenario.json",
+            "packages/testkit/onboarding/scenarios/run-scenarios.mjs",
+            "packages/testkit/onboarding/scenarios/scenario-manifest-v1.schema.json",
+            # The five isolated onboarding simulator roles the canonical
+            # tree fixes, and the role-neutral kernel beside them.
+            "packages/testkit/onboarding/simulators/authentic-source/simulator.mjs",
+            "packages/testkit/onboarding/simulators/device-evidence/simulator.mjs",
+            "packages/testkit/onboarding/simulators/holder-auth/simulator.mjs",
+            "packages/testkit/onboarding/simulators/identity-proofing/simulator.mjs",
+            "packages/testkit/onboarding/simulators/pid-activation/simulator.mjs",
+            "packages/testkit/onboarding/simulators/runtime.mjs",
+        }
+        self.assertEqual(
+            b10_component_manifests | g2_semantic_lab,
+            set(foundation.DECLARED_NON_GENERATED_PATHS),
+        )
         # One pair for every component root this generator writes into. A
         # reviewer found packages/testkit missing from both this set and the
         # detection roots, because the enumeration was copied from an older
@@ -2823,15 +2901,25 @@ class ExternallyOwnedPathTests(unittest.TestCase):
         self.assertEqual(
             {root + "/COMPONENT.yaml" for root in foundation.DETECTION_ROOTS}
             | {root + "/compose.yaml" for root in foundation.DETECTION_ROOTS},
-            set(foundation.NON_GENERATED_AT_COMPONENT_ROOTS),
+            b10_component_manifests,
         )
-        # Every exemption names a file at a component root that another work
-        # package owns, never a path this generator could produce.
-        for relative in foundation.NON_GENERATED_AT_COMPONENT_ROOTS:
+        # Every top-level exemption names a file at a component root that
+        # another work package owns, never a path this generator could produce.
+        for relative in b10_component_manifests:
             with self.subTest(relative=relative):
                 parent, _, name = relative.rpartition("/")
                 self.assertIn(parent, foundation.DETECTION_ROOTS)
                 self.assertIn(name, ("COMPONENT.yaml", "compose.yaml"))
+                self.assertEqual(
+                    "BGOW-001.02",
+                    foundation.DECLARED_COMPONENT_ROOT_OWNERSHIP[relative],
+                )
+        for relative in g2_semantic_lab:
+            with self.subTest(relative=relative):
+                self.assertEqual(
+                    "BGOW-001.03",
+                    foundation.DECLARED_COMPONENT_ROOT_OWNERSHIP[relative],
+                )
 
     def test_an_extra_drift_exemption_cannot_hide_a_component_root_file(
         self,
@@ -2840,8 +2928,10 @@ class ExternallyOwnedPathTests(unittest.TestCase):
 
         A reviewer added one entry and an undeclared file at a component root
         became invisible. This pins the mechanism rather than only the current
-        value: with the exemption present the file is hidden, and the exact-set
-        assertion above is what refuses that state.
+        value: with the exemption present the file is hidden, so the last part
+        shows that the widening cannot be declared in the first place. The
+        exact-set assertion above refuses the state; the declaration validator
+        refuses the state from being reachable at all.
         """
         repo, canonical = self._temporary_clone_with_outputs()
         intruder = "packages/contracts/undeclared-foreign-file.bin"
@@ -2850,13 +2940,326 @@ class ExternallyOwnedPathTests(unittest.TestCase):
             foundation._validate_foundation_outputs_against_canonical(repo, canonical)
         self.assertIn("generated file set drift", str(caught.exception))
         self.assertIn(intruder, str(caught.exception))
-        widened = frozenset(foundation.NON_GENERATED_AT_COMPONENT_ROOTS | {intruder})
-        with patch.object(foundation, "NON_GENERATED_AT_COMPONENT_ROOTS", widened):
+        widened = frozenset(foundation.DECLARED_NON_GENERATED_PATHS | {intruder})
+        with patch.object(foundation, "DECLARED_NON_GENERATED_PATHS", widened):
             foundation._validate_foundation_outputs_against_canonical(repo, canonical)
         self.assertNotEqual(
             widened,
-            set(foundation.NON_GENERATED_AT_COMPONENT_ROOTS),
+            set(foundation.DECLARED_NON_GENERATED_PATHS),
             "the exemption set must not actually contain the intruder",
+        )
+        with self.assertRaises(foundation.FoundationError) as declared:
+            foundation._declared_component_root_ownership(
+                tuple(
+                    sorted(
+                        foundation.COMPONENT_ROOT_OWNERSHIP
+                        + ((intruder, "BGOW-001.03"),)
+                    )
+                )
+            )
+        self.assertIn("component root", str(declared.exception))
+
+    def test_the_committed_ownership_declaration_is_accepted(self) -> None:
+        """Positive control for the declaration validator.
+
+        Every case below asserts a refusal. Without this one a validator that
+        refused everything would satisfy all of them, and the drift check that
+        depends on it would fail closed for the wrong reason.
+        """
+        declared = foundation._declared_component_root_ownership(
+            foundation.COMPONENT_ROOT_OWNERSHIP
+        )
+        self.assertEqual(
+            dict(foundation.DECLARED_COMPONENT_ROOT_OWNERSHIP), declared
+        )
+        self.assertEqual(
+            set(declared), set(foundation.DECLARED_NON_GENERATED_PATHS)
+        )
+        self.assertTrue(declared, "the declaration must not be empty")
+        for relative, owner in declared.items():
+            with self.subTest(relative=relative):
+                self.assertRegex(owner, r"\ABGOW-\d{3}\.\d{2}\Z")
+                self.assertEqual(
+                    1,
+                    len(
+                        [
+                            root
+                            for root in foundation.DETECTION_ROOTS
+                            if relative.startswith(root + "/")
+                        ]
+                    ),
+                )
+        # A file deeper than the component-manifest level is exactly what the
+        # six inline filenames could not express, so the declaration has to
+        # accept one for the change to have a point.
+        self.assertEqual(
+            {"packages/testkit/onboarding/oracle/a.mjs": "BGOW-001.03"},
+            foundation._declared_component_root_ownership(
+                (("packages/testkit/onboarding/oracle/a.mjs", "BGOW-001.03"),)
+            ),
+        )
+
+    def test_a_component_root_claim_may_only_name_a_component_manifest(
+        self,
+    ) -> None:
+        """A stray file at the top of a shared root stays unclaimable.
+
+        The six inline filenames carried this property by exhausting that
+        level. Ownership had to become declarable, so the property is carried
+        by the validator instead: the claim cannot be written, rather than
+        being writable and noticed afterwards.
+        """
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._declared_component_root_ownership(
+                (("packages/contracts/undeclared-foreign-file.bin", "BGOW-001.03"),)
+            )
+        self.assertIn("component root", str(caught.exception))
+        for relative in (
+            "packages/contracts/COMPONENT.yaml",
+            "packages/testkit/compose.yaml",
+        ):
+            with self.subTest(relative=relative):
+                self.assertEqual(
+                    {relative: "BGOW-001.02"},
+                    foundation._declared_component_root_ownership(
+                        ((relative, "BGOW-001.02"),)
+                    ),
+                )
+
+    def test_a_claim_inside_a_deletion_root_is_refused(self) -> None:
+        """A claim may not contradict this generator's delete authority.
+
+        This is also what makes it impossible for a claim to shadow a
+        generated output and hide its drift: every output lies inside exactly
+        one deletion root, which
+        test_deletion_roots_cover_exactly_the_generated_output_directories
+        asserts.
+        """
+        for relative in (
+            "packages/contracts/generated/claimed.json",
+            "packages/testkit/onboarding/manifests/claimed.json",
+            "packages/policy-model/core/claimed.json",
+        ):
+            with self.subTest(relative=relative):
+                with self.assertRaises(foundation.FoundationError) as caught:
+                    foundation._declared_component_root_ownership(
+                        ((relative, "BGOW-001.03"),)
+                    )
+                self.assertIn("deletion root", str(caught.exception))
+
+    def test_a_claim_outside_every_detection_root_is_refused(self) -> None:
+        """A claim exempts nothing this walk does not reach anyway."""
+        for relative in (
+            "scripts/contracts/foundation.py",
+            "packages/some-other-component/x.json",
+            "packages/testkit",
+            "packages",
+        ):
+            with self.subTest(relative=relative):
+                with self.assertRaises(foundation.FoundationError) as caught:
+                    foundation._declared_component_root_ownership(
+                        ((relative, "BGOW-001.03"),)
+                    )
+                self.assertIn("detection root", str(caught.exception))
+
+    def test_a_malformed_or_escaping_claim_spelling_is_refused(self) -> None:
+        """Every spelling below is refused by the path rule of the validator.
+
+        These are MALFORMED spellings - empty, absolute, trailing-slash,
+        doubled, dot, dot-dot, backslash and space-padded. A well-formed path
+        that happens to name a directory, such as
+        ``packages/testkit/onboarding/oracle``, is NOT among them: the
+        validator accepts it, and it is inert only because subtraction from
+        the drift report is by exact set membership, so it claims nothing and
+        every file beneath it is still reported. This method used to be named
+        for refusing a subtree claim and promised that in its docstring while
+        exercising none of it. The property it claimed is now carried, and
+        carried honestly, by the method below.
+        """
+        for relative in (
+            "",
+            "/packages/testkit/onboarding/oracle/x.mjs",
+            "packages/testkit/onboarding/oracle/",
+            "packages/testkit/onboarding//x.mjs",
+            "packages/testkit/onboarding/./x.mjs",
+            "packages/testkit/onboarding/../../../etc/passwd",
+            "packages\\testkit\\onboarding\\x.mjs",
+            " packages/testkit/onboarding/x.mjs",
+            "packages/testkit/onboarding/x.mjs ",
+        ):
+            with self.subTest(relative=relative):
+                with self.assertRaises(foundation.FoundationError) as caught:
+                    foundation._declared_component_root_ownership(
+                        ((relative, "BGOW-001.03"),)
+                    )
+                self.assertIn("relative path", str(caught.exception))
+
+    def test_a_well_formed_subtree_claim_is_refused_by_this_gate(self) -> None:
+        """A directory-shaped claim reads as compliant and claims nothing.
+
+        The validator accepts ``packages/testkit/onboarding/oracle`` because
+        the path is well formed; exact-set subtraction then makes it inert, so
+        there is no security consequence and a file planted beneath it is
+        still reported as drift. What there IS is a claim in review that
+        appears to cover a subtree and covers no file at all - and the module
+        comment beside the declaration said such a claim could not be written,
+        which was false.
+
+        The gap is closed here rather than in the validator on purpose. The
+        validator runs at import time with no repository handle, so it cannot
+        see that a path names a directory; and its bytes are hashed into the
+        reproducibility manifest, so moving this rule there would force that
+        manifest to be regenerated for a check that needs the filesystem
+        anyway. This regression is a declared verification command of the same
+        task, so a directory-shaped claim fails the repository gates either
+        way.
+
+        Two independent shapes are refused, because either alone leaves the
+        other: a claim that is a directory prefix of another claim, and a
+        claim that names a directory present in the repository.
+        """
+
+        def directory_shaped(claims: tuple[str, ...]) -> list[str]:
+            offending = []
+            for claim in claims:
+                covers_another = any(
+                    other != claim and other.startswith(claim + "/") for other in claims
+                )
+                if covers_another or (REPO / claim).is_dir():
+                    offending.append(claim)
+            return sorted(offending)
+
+        committed = tuple(foundation.DECLARED_NON_GENERATED_PATHS)
+        self.assertEqual(
+            [],
+            directory_shaped(committed),
+            "a committed ownership claim names a directory rather than a file, so it "
+            "reads as a claim over a subtree and claims nothing",
+        )
+        # Without this half the check above would pass over any declaration,
+        # including one whose every entry was a directory: a search that finds
+        # nothing proves nothing until it is shown to find something.
+        planted_prefix = "packages/testkit/onboarding/oracle/evaluator"
+        self.assertIn(
+            planted_prefix,
+            directory_shaped((*committed, planted_prefix)),
+            "the subtree check does not detect a claim covering other claims",
+        )
+        planted_empty = "packages/testkit/onboarding/manifests"
+        self.assertTrue(
+            (REPO / planted_empty).is_dir(),
+            "the second half of this check needs a real directory to plant",
+        )
+        self.assertIn(
+            planted_empty,
+            directory_shaped((*committed, planted_empty)),
+            "the subtree check does not detect a claim naming a directory that "
+            "covers no other claim",
+        )
+
+    def test_an_unsorted_or_repeated_claim_is_refused(self) -> None:
+        """Order and uniqueness are the review surface of a declaration."""
+        first = "packages/testkit/onboarding/oracle/a.mjs"
+        second = "packages/testkit/onboarding/oracle/b.mjs"
+        for declarations in (
+            ((second, "BGOW-001.03"), (first, "BGOW-001.03")),
+            ((first, "BGOW-001.03"), (first, "BGOW-001.03")),
+            ((first, "BGOW-001.03"), (first, "BGOW-001.02")),
+        ):
+            with self.subTest(declarations=declarations):
+                with self.assertRaises(foundation.FoundationError) as caught:
+                    foundation._declared_component_root_ownership(declarations)
+                self.assertIn("strictly sorted", str(caught.exception))
+
+    def test_a_claim_without_a_well_formed_owning_task_is_refused(self) -> None:
+        """An unattributed claim is not a claim; it is the old tolerance."""
+        relative = "packages/testkit/onboarding/oracle/a.mjs"
+        for owner in ("", "BGOW-001", "bgow-001.03", "BGOW-001.03 ", "PKG-TESTKIT"):
+            with self.subTest(owner=owner):
+                with self.assertRaises(foundation.FoundationError) as caught:
+                    foundation._declared_component_root_ownership(
+                        ((relative, owner),)
+                    )
+                self.assertIn("owning task", str(caught.exception))
+
+    def test_a_malformed_declaration_entry_is_refused(self) -> None:
+        relative = "packages/testkit/onboarding/oracle/a.mjs"
+        for entry in (
+            ("only-one",),
+            (relative, "BGOW-001.03", "extra"),
+            (123, "BGOW-001.03"),
+            (relative, 123),
+            relative,
+        ):
+            with self.subTest(entry=entry):
+                with self.assertRaises(foundation.FoundationError) as caught:
+                    foundation._declared_component_root_ownership((entry,))
+                self.assertIn("declaration entry", str(caught.exception))
+
+    def test_a_declared_file_below_a_component_root_is_claimed_not_drift(
+        self,
+    ) -> None:
+        """The capability this change exists to provide, end to end.
+
+        The first half is the drift failure an unclaimed file has always
+        produced. The second half proves a claim actually removes it and that
+        the directories on the claimed path stop counting as stale, which is
+        the whole reason a task can now own bytes beneath a shared root.
+        """
+        repo, canonical = self._temporary_clone_with_outputs()
+        relative = "packages/testkit/onboarding/oracle/owned-by-another-task.mjs"
+        (repo / relative).parent.mkdir(parents=True, exist_ok=True)
+        (repo / relative).write_bytes(b"// owned elsewhere\n")
+
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._validate_foundation_outputs_against_canonical(repo, canonical)
+        self.assertIn("generated file set drift", str(caught.exception))
+        self.assertIn(relative, str(caught.exception))
+
+        claimed = foundation._declared_component_root_ownership(
+            tuple(
+                sorted(
+                    foundation.COMPONENT_ROOT_OWNERSHIP
+                    + ((relative, "BGOW-001.03"),)
+                )
+            )
+        )
+        self.assertIn(relative, claimed)
+        with patch.object(
+            foundation, "DECLARED_NON_GENERATED_PATHS", frozenset(claimed)
+        ):
+            foundation._validate_foundation_outputs_against_canonical(repo, canonical)
+
+    def test_the_ownership_declaration_cannot_reach_output_construction(
+        self,
+    ) -> None:
+        """Why the declaration is absent from _generator_sha256.
+
+        The reproducibility manifest binds the generated bytes to the inputs
+        that determine them. Hashing a declaration no output-producing
+        function can read would bind them to data that cannot change them, so
+        the claim is proved rather than commented: the drift comparison is the
+        only function that reads it.
+        """
+        names = {
+            "COMPONENT_ROOT_OWNERSHIP",
+            "DECLARED_COMPONENT_ROOT_OWNERSHIP",
+            "DECLARED_NON_GENERATED_PATHS",
+        }
+        tree = ast.parse(MODULE_PATH.read_text(encoding="utf-8"))
+        readers = {
+            function.name
+            for function in ast.walk(tree)
+            if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and any(
+                isinstance(node, ast.Name)
+                and isinstance(node.ctx, ast.Load)
+                and node.id in names
+                for node in ast.walk(function)
+            )
+        }
+        self.assertEqual(
+            {"_validate_foundation_outputs_against_canonical"}, readers
         )
 
     def test_unsorted_standard_impacts_are_refused_on_disk(self) -> None:
@@ -3423,6 +3826,7 @@ PLAN_OBLIGATIONS = {
         "test_no_non_generated_path_is_inside_any_deletion_root",
         "test_deletion_roots_cover_exactly_the_generated_output_directories",
         "test_drift_exemptions_are_exactly_the_declared_component_root_files",
+        "test_a_claim_inside_a_deletion_root_is_refused",
     ),
     "O4": (
         "test_exact_regeneration_and_validation",
@@ -3434,6 +3838,15 @@ PLAN_OBLIGATIONS = {
         "test_an_extra_drift_exemption_cannot_hide_a_component_root_file",
         "test_detection_roots_cover_every_component_root_that_is_written_into",
         "test_unsorted_standard_impacts_are_refused_on_disk",
+        "test_the_committed_ownership_declaration_is_accepted",
+        "test_a_component_root_claim_may_only_name_a_component_manifest",
+        "test_a_claim_outside_every_detection_root_is_refused",
+        "test_a_malformed_or_escaping_claim_spelling_is_refused",
+        "test_a_well_formed_subtree_claim_is_refused_by_this_gate",
+        "test_an_unsorted_or_repeated_claim_is_refused",
+        "test_a_claim_without_a_well_formed_owning_task_is_refused",
+        "test_a_malformed_declaration_entry_is_refused",
+        "test_a_declared_file_below_a_component_root_is_claimed_not_drift",
     ),
     "O5": (
         "test_absolute_key_is_rejected",
@@ -3459,6 +3872,7 @@ PLAN_OBLIGATIONS = {
         "test_canonical_snapshot_is_exact",
         "test_uncommitted_canonical_change_cannot_change_generation",
         "test_reproducibility_manifest_binds_generator_and_every_other_output",
+        "test_the_ownership_declaration_cannot_reach_output_construction",
     ),
     "O8": (
         "test_exact_regeneration_and_validation",

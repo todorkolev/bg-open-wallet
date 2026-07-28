@@ -56,6 +56,7 @@ try:
         PROOF_TEMPLATES,
     )
     from scripts.contracts.domain_specs import CONTRACT_SPECS
+    from scripts.contracts.ownership_specs import COMPONENT_ROOT_OWNERSHIP
 except ModuleNotFoundError:  # Direct ``python scripts/contracts/foundation.py`` execution.
     from control_domain_specs import (  # type: ignore
         CONTROL_DOMAIN_SPECS,
@@ -79,6 +80,7 @@ except ModuleNotFoundError:  # Direct ``python scripts/contracts/foundation.py``
         PROOF_TEMPLATES,
     )
     from domain_specs import CONTRACT_SPECS
+    from ownership_specs import COMPONENT_ROOT_OWNERSHIP  # type: ignore
 
 
 PROFILE_ID = "onboarding-synthetic-v1"
@@ -102,30 +104,10 @@ OVERLAY = "SYNTHETIC_E2E_V1"
 #   git log -1 --format=%H -- docs baseline .gitmodules upstream
 SOURCE_BASE_COMMIT = "a07edf279119508028c878bcc6a599f2724eeeba"
 CANONICAL_SNAPSHOT_SHA256 = "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078"
-# Files that live inside the generated roots but are owned by another task.
-# docs/delivery/work-packages.md assigns the 38 physical COMPONENT.yaml
-# component manifests to B10, and its build-foundation READY set also gives B10
-# one scaffold compose.yaml per active component root. THREE of those roots are
-# also roots this generator populates: packages/contracts, packages/policy-model
-# and packages/testkit. An earlier version listed two, because the allowlist it
-# replaced listed two; packages/testkit was then walked only at three deeper
-# directories, so its own manifest sat outside every detection root.
-#
-# This list carries NO preservation duty. Deletion never reaches these paths,
-# because no component root is a deletion root; see DELETION_ROOTS. The list
-# exists only so the drift report stays quiet about files that are legitimately
-# present and not generated here. A path that does not exist yet is simply not
-# reported, which is the ordinary state until BGOW-001.02 creates it.
-NON_GENERATED_AT_COMPONENT_ROOTS = frozenset(
-    {
-        "packages/contracts/COMPONENT.yaml",
-        "packages/contracts/compose.yaml",
-        "packages/policy-model/COMPONENT.yaml",
-        "packages/policy-model/compose.yaml",
-        "packages/testkit/COMPONENT.yaml",
-        "packages/testkit/compose.yaml",
-    }
-)
+# The files inside the shared component roots that another task owns are no
+# longer listed here; they are declared in ownership_specs and validated by
+# _declared_component_root_ownership, which sits with DETECTION_ROOTS because
+# every rule it enforces is stated in terms of those roots.
 CANONICAL_VERSION = "bgow-canonical-input-set-v1"
 CANONICAL_DOMAIN = "BGOW_CANONICAL_INPUT_SET_V1"
 POLICY_SET_MANIFEST_PATH = (
@@ -28800,6 +28782,131 @@ def _detection_roots() -> tuple[str, ...]:
 
 DETECTION_ROOTS = _detection_roots()
 
+# Files that live inside those shared component roots and belong to another
+# task. The set is DERIVED from ownership_specs.COMPONENT_ROOT_OWNERSHIP, where
+# each owning task declares its own files, and is validated below before it can
+# subtract anything from the drift report.
+#
+# History, because it explains the shape rather than the values.
+# docs/delivery/work-packages.md assigns the 38 physical COMPONENT.yaml
+# component manifests to B10, and its build-foundation READY set also gives B10
+# one scaffold compose.yaml per active component root. THREE of those roots are
+# also roots this generator populates: packages/contracts, packages/policy-model
+# and packages/testkit. An earlier version listed two, because the allowlist it
+# replaced listed two; packages/testkit was then walked only at three deeper
+# directories, so its own manifest sat outside every detection root. Those six
+# filenames then sat inline in this file, which made this generator the author
+# of every other task's exemption list and could not absorb the bytes of the
+# tasks that materialize their own files beneath packages/testkit.
+#
+# The declaration carries NO preservation duty and cannot acquire one: a claim
+# inside a deletion root is refused below, so deletion never reaches a claimed
+# path. It exists only so the drift report stays quiet about files that are
+# legitimately present and not generated here. A claimed path that does not
+# exist yet is simply not reported, which is the ordinary state before its
+# owner has run.
+COMPONENT_MANIFEST_BASENAMES = ("COMPONENT.yaml", "compose.yaml")
+OWNER_TASK_RE = re.compile(r"BGOW-\d{3}\.\d{2}\Z")
+
+
+def _declared_component_root_ownership(
+    declarations: tuple[tuple[str, str], ...],
+) -> dict[str, str]:
+    """Validate an ownership declaration and return path -> owning task id.
+
+    Each rule below removes a way for a claim to make the exhaustive walk
+    vacuous, rather than adding a way to notice afterwards that it did:
+
+    * There is no prefix, glob or subtree form to validate, because the drift
+      report subtracts claims by exact set membership. A claim naming a
+      directory is not a member of the walked file set, so it claims nothing
+      and every file beneath it is still reported. A subtree claim that does
+      not account for its contents is unrepresentable, not detected.
+    * A claim inside a deletion root is refused, so a claim can never
+      contradict this generator's delete authority. Every generated output
+      lies inside exactly one deletion root, which is what makes it impossible
+      for a claim to shadow a generated file and hide its drift.
+    * At the top level of a shared component root only the two component
+      manifest basenames may be claimed. An arbitrary file dropped directly at
+      a component root stays unclaimable and therefore still fails, which is
+      the property the six inline filenames used to carry by exhausting that
+      level.
+
+    The declaration is deliberately absent from _generator_sha256. Nothing in
+    build_outputs reads it, so hashing it into the reproducibility manifest
+    would bind the generated bytes to data that cannot change them;
+    test_foundation.py proves that unreachability instead of asserting it here.
+    """
+
+    owners: dict[str, str] = {}
+    previous = ""
+    for entry in declarations:
+        if not isinstance(entry, tuple) or len(entry) != 2:
+            raise FoundationError(
+                f"ownership declaration entry is not a (path, task) pair: {entry!r}"
+            )
+        relative, owner = entry
+        if not isinstance(relative, str) or not isinstance(owner, str):
+            raise FoundationError(
+                f"ownership declaration entry is not a pair of strings: {entry!r}"
+            )
+        segments = relative.split("/")
+        if (
+            not relative
+            or relative != relative.strip()
+            or "\\" in relative
+            or any(segment in ("", ".", "..") for segment in segments)
+        ):
+            raise FoundationError(
+                "ownership declaration path is not a normalized relative path: "
+                f"{relative!r}"
+            )
+        if not OWNER_TASK_RE.fullmatch(owner):
+            raise FoundationError(
+                f"ownership declaration names no owning task id: {owner!r}"
+            )
+        containing = [
+            root for root in DETECTION_ROOTS if relative.startswith(root + "/")
+        ]
+        if len(containing) != 1:
+            raise FoundationError(
+                "ownership declaration path is not inside exactly one detection "
+                f"root: {relative!r}"
+            )
+        root = containing[0]
+        deleted = [
+            deletion_root
+            for deletion_root in DELETION_ROOTS
+            if relative == deletion_root or relative.startswith(deletion_root + "/")
+        ]
+        if deleted:
+            raise FoundationError(
+                f"ownership declaration path is inside deletion root {deleted[0]}: "
+                f"{relative!r}"
+            )
+        if (
+            len(segments) == len(root.split("/")) + 1
+            and segments[-1] not in COMPONENT_MANIFEST_BASENAMES
+        ):
+            raise FoundationError(
+                "ownership declaration claims a file that is not a component "
+                f"manifest at the top level of component root {root}: {relative!r}"
+            )
+        if relative <= previous:
+            raise FoundationError(
+                "ownership declaration is not strictly sorted by path: "
+                f"{relative!r} follows {previous!r}"
+            )
+        previous = relative
+        owners[relative] = owner
+    return owners
+
+
+DECLARED_COMPONENT_ROOT_OWNERSHIP = _declared_component_root_ownership(
+    COMPONENT_ROOT_OWNERSHIP
+)
+DECLARED_NON_GENERATED_PATHS = frozenset(DECLARED_COMPONENT_ROOT_OWNERSHIP)
+
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
@@ -29727,11 +29834,14 @@ def _validate_foundation_outputs_against_canonical(
                     os.close(root_fd)
         finally:
             os.close(repo_fd)
-        # The files another work package owns at a component root are expected
-        # to be there, so they are excluded from the drift report. Their shape
-        # is not asserted here: G1 neither writes nor deletes them, so their
-        # link count and mode are their owner's concern, not a G1 failure.
-        actual = present - NON_GENERATED_AT_COMPONENT_ROOTS
+        # The files another task declares as its own are expected to be there,
+        # so they are excluded from the drift report. Exclusion is by exact set
+        # membership and never by prefix, so a claim removes the single path it
+        # names and nothing else: an unclaimed file fails wherever beneath these
+        # roots it sits. Their shape is not asserted here: G1 neither writes nor
+        # deletes them, so their link count and mode are their owner's concern,
+        # not a G1 failure.
+        actual = present - DECLARED_NON_GENERATED_PATHS
         if actual != set(expected):
             raise FoundationError(f"generated file set drift: missing={sorted(set(expected)-actual)}, extra={sorted(actual-set(expected))}")
 
@@ -29740,7 +29850,7 @@ def _validate_foundation_outputs_against_canonical(
         # the file-set comparison above cannot see it because it contains no
         # regular file at all.
         wanted_dirs: set[str] = set()
-        for relative in set(expected) | NON_GENERATED_AT_COMPONENT_ROOTS:
+        for relative in set(expected) | DECLARED_NON_GENERATED_PATHS:
             parts = PurePosixPath(relative).parts[:-1]
             for depth in range(1, len(parts) + 1):
                 wanted_dirs.add("/".join(parts[:depth]))

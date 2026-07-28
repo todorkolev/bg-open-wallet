@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bgow.invalid/testkit/onboarding/fixtures/onboarding-personas-v1.schema.json",
+  "title": "Onboarding non-security persona fixtures, version 1",
+  "description": "Non-security persona and content fixtures for the G2 onboarding lab. These are committed bytes: no generator and no seed produce them, which is how AC#3 makes them reproducible without a deterministic provider. No runtime key, salt, nonce, challenge, certificate serial or status index appears here or anywhere else in this directory; that material comes from the unseeded OS CSPRNG at run time and is never recorded. Every identifier is visibly synthetic under a .test namespace and no real person, provider or trust root is described. Objects are closed: this lab's schema subset rejects any member a schema does not declare, and additionalProperties is stated as well so the document is a correct JSON Schema outside it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "fixture_set_id",
+    "reproducibility",
+    "synthetic_namespace",
+    "provider_identifiers",
+    "trust_roots",
+    "personas"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "fixture_set_id": { "type": "string", "const": "onboarding-personas-v1" },
+    "reproducibility": {
+      "type": "string",
+      "const": "COMMITTED_BYTES_NO_GENERATOR_NO_SEED"
+    },
+    "synthetic_namespace": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+\\.test$"
+    },
+    "provider_identifiers": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9-]+\\.[a-z0-9-]+\\.test$" }
+    },
+    "trust_roots": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^synthetic-[a-z0-9-]+$" }
+    },
+    "personas": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "persona_id",
+          "display_label",
+          "locale",
+          "initial_wallet_unit_phase",
+          "initial_account_phase",
+          "initial_recovery_phase",
+          "initial_proofing_phase",
+          "initial_issuance_phase",
+          "initial_activation_phase",
+          "independent_recovery_methods"
+        ],
+        "properties": {
+          "persona_id": { "type": "string", "pattern": "^PERSONA-ONBOARDING-[0-9]{2}$" },
+          "display_label": { "type": "string", "pattern": "^Synthetic " },
+          "locale": { "type": "string", "pattern": "^[a-z]{2}-[A-Z]{2}$" },
+          "initial_wallet_unit_phase": {
+            "type": "string",
+            "enum": ["UNIT_UNREGISTERED", "UNIT_REGISTERED"]
+          },
+          "initial_account_phase": {
+            "type": "string",
+            "enum": ["ACCOUNT_ABSENT", "ACCOUNT_PRESENT"]
+          },
+          "initial_recovery_phase": {
+            "type": "string",
+            "enum": ["RECOVERY_UNCONFIGURED", "RECOVERY_CONFIGURED"]
+          },
+          "initial_proofing_phase": {
+            "type": "string",
+            "enum": ["PROOFING_NOT_STARTED", "PROOFING_VERIFIED"]
+          },
+          "initial_issuance_phase": {
+            "type": "string",
+            "enum": ["ISSUANCE_NOT_STARTED", "ISSUANCE_AUTHORIZED"]
+          },
+          "initial_activation_phase": {
+            "type": "string",
+            "enum": ["ACTIVATION_NOT_STARTED", "ACTIVATION_COMPLETE"]
+          },
+          "independent_recovery_methods": { "type": "integer", "minimum": 1, "maximum": 4 }
+        }
+      }
+    }
+  }
+}

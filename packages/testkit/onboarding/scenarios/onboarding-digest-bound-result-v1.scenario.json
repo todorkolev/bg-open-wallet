@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "scenario_id": "onboarding-digest-bound-result-v1",
+  "title": "Immutable digest-bound typed result emitted through the B10 verification interface",
+  "acceptance_criterion": "AC4",
+  "execution_precondition": {
+    "state": "SATISFIED_ONLY_IN_THE_B10_CONTAINER",
+    "missing_input": "an invocation of the lab inside the B10 image through its verification interface. This used to be the constant NOT_SATISFIED_AT_THIS_GATE, which meant the scenario stayed undecided inside the very environment it was waiting for: the input arrives when the B10 lane runs it, and nothing could ever record that it had. The runner now derives the lane from oracle/environment.mjs and executes this scenario when and only when that derivation says B10_CONTAINER; on a host run it is still recorded NOT_EXECUTABLE naming this input, and never as a pass"
+  },
+  "clock": {
+    "instant": "2026-03-02T09:15:00Z",
+    "timezone": "Europe/Sofia"
+  },
+  "pinned_versions": {
+    "scenario_manifest_schema": {
+      "version": 1,
+      "path": "packages/testkit/onboarding/scenarios/scenario-manifest-v1.schema.json",
+      "sha256": "cdce027c80420373d451fcc40b885588499a86b43dcbfee7ae971e6dbf091374"
+    },
+    "testkit": {
+      "version": "0.0.0-unreleased-source",
+      "sha256": "5b9a1242d0cce639c62d8d0d9cdffff26fea998aa885a697aeefb828fdacfb18"
+    },
+    "contracts": [
+      {
+        "contract_id": "CTR-043",
+        "schema_version": "1.0.0",
+        "model_sha256": "100b2cc540ec4d082f937e00c44407dcae41079a03dac2f4af02744772aa2ccc"
+      }
+    ],
+    "policy": {
+      "version": "1.0.0",
+      "path": "packages/policy-model/onboarding/v1/policy.json",
+      "sha256": "63a67b3d78c19ed24cf6423b461ab663609d4fa71606288b0fa5d96d7d148a7e"
+    },
+    "profile": {
+      "profile_id": "onboarding-synthetic-v1",
+      "version": "1.0.0",
+      "sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98"
+    }
+  },
+  "synthetic_environment": {
+    "fixture_set_path": "packages/testkit/onboarding/fixtures/onboarding-personas-v1.json",
+    "fixture_set_sha256": "bee40f97935e54a712cdf737c2f417a981ea55472e8e41a9c6d46fb36ec930c9",
+    "synthetic_namespace": "bgow-synthetic.test",
+    "provider_identifiers": [
+      "authentic-source.bgow-synthetic.test",
+      "device.bgow-synthetic.test",
+      "identity-proofing.bgow-synthetic.test",
+      "pid-issuer.bgow-synthetic.test",
+      "wallet-provider.bgow-synthetic.test"
+    ],
+    "trust_roots": [
+      "synthetic-onboarding-iaca-root-v1",
+      "synthetic-onboarding-provider-root-v1"
+    ]
+  },
+  "initial_phase": {
+    "persona_id": "PERSONA-ONBOARDING-01",
+    "wallet_unit": "UNIT_UNREGISTERED",
+    "account": "ACCOUNT_ABSENT",
+    "recovery": "RECOVERY_UNCONFIGURED",
+    "proofing": "PROOFING_NOT_STARTED",
+    "issuance": "ISSUANCE_NOT_STARTED",
+    "activation": "ACTIVATION_NOT_STARTED"
+  },
+  "roles": [],
+  "injected_failure": {
+    "kind": "NONE",
+    "target_role": "NONE",
+    "contract_id": "NONE",
+    "case_id": "NONE",
+    "expected_rejection_layer": "NONE",
+    "permitted_retry": 0
+  },
+  "expected_ordered_state_trace": [],
+  "expected_outcome": {
+    "stable_result_code": "B10_LAB_AND_COMMITTED_INPUTS_DIGEST_INTACT_ON_AN_IMMUTABLE_MOUNT",
+    "stable_failure_code": "NONE"
+  },
+  "traceability": {
+    "applicable_controls": [],
+    "acceptance_ids": [
+      "ACC-032",
+      "ACC-033"
+    ],
+    "expected_evidence_files": [
+      "packages/testkit/onboarding/scenarios/onboarding-scenario-result-v1.json"
+    ]
+  }
+}

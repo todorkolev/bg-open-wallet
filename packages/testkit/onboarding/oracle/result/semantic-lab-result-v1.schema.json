@@ -1,0 +1,814 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bgow.invalid/testkit/onboarding/oracle/result/semantic-lab-result-v1.schema.json",
+  "title": "G2 semantic lab result, version 1",
+  "description": "The typed, digest-bound result the lab validates against this schema BEFORE it writes anything. Every object is closed, every member is required, and every categorical member is an enum or a const, so a result that omits a field or invents one is not writable rather than merely wrong. execution_bindings carries exactly the eleven names the control plan declares under required_at_implementation_execution; the set is read from packages/testkit/control-plans/synthetic-e2e-v1.json at run time and the emitter refuses when the plan and this schema disagree, so neither can drift alone. Each binding names the bytes it is anchored to, because a digest whose provenance is unstated is indistinguishable from one that was made up. Canonical bytes are RFC 8785 JCS with lowercase-hex SHA-256, produced by the lab's own implementation; that implementation carries a regression proving byte equality against the repository's Python canonicalizer over the committed corpus.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "result_id",
+    "execution_environment",
+    "canonicalization",
+    "execution_bindings",
+    "integrity",
+    "summary",
+    "contract_results",
+    "disabled_contract_results",
+    "acceptance_class_results",
+    "benign_sweep",
+    "controls"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "result_id": {
+      "type": "string",
+      "const": "semantic-lab-result-v1"
+    },
+    "execution_environment": {
+      "type": "string",
+      "description": "Where the run happened. A host run is not a B10 run and does not claim to be.",
+      "enum": [
+        "B10_CONTAINER",
+        "HOST"
+      ]
+    },
+    "canonicalization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "implementation",
+        "python_oracle_agreement"
+      ],
+      "properties": {
+        "algorithm": {
+          "type": "string",
+          "const": "RFC8785_JCS_SHA256_LOWERCASE_HEX"
+        },
+        "implementation": {
+          "type": "string",
+          "const": "packages/testkit/onboarding/oracle/evaluator/jcs.mjs"
+        },
+        "python_oracle_agreement": {
+          "type": "string",
+          "description": "Whether byte equality against the repository's Python canonicalizer has been established for this tree, and by what. ASSERTED_BY_REGRESSION means the regression exists and is enforced; it is not a claim that it ran inside this process.",
+          "enum": [
+            "ASSERTED_BY_REGRESSION",
+            "NOT_ESTABLISHED"
+          ]
+        }
+      }
+    },
+    "execution_bindings": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Exactly the eleven names the control plan declares. Adding or dropping one makes a result unwritable. The binding object is written out once per name rather than referenced: this lab's schema subset implements no $ref, so a $ref here would validate nothing at all while reading as if it constrained something. The emitter refuses any schema containing $ref for that reason.",
+      "required": [
+        "CANDIDATE_BUILD_SHA256",
+        "CANONICAL_INPUT_SET_DIGEST",
+        "CONTROL_ID",
+        "CONTROL_PLAN_SHA256",
+        "EVALUATOR_ANCHOR_SHA256",
+        "EXECUTION_ANCHOR_SHA256",
+        "EXECUTOR_MANIFEST_SHA256",
+        "PREDICATE_SPEC_SHA256",
+        "PRODUCER_MANIFEST_SHA256",
+        "PROFILE_SHA256",
+        "RUN_ID"
+      ],
+      "properties": {
+        "CANDIDATE_BUILD_SHA256": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "anchored_to"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1
+            },
+            "anchored_to": {
+              "type": "string",
+              "description": "The exact bytes this value was derived from. A digest with no stated provenance cannot be told apart from an invented one.",
+              "minLength": 8
+            }
+          }
+        },
+        "CANONICAL_INPUT_SET_DIGEST": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "anchored_to"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1
+            },
+            "anchored_to": {
+              "type": "string",
+              "description": "The exact bytes this value was derived from. A digest with no stated provenance cannot be told apart from an invented one.",
+              "minLength": 8
+            }
+          }
+        },
+        "CONTROL_ID": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "anchored_to"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1
+            },
+            "anchored_to": {
+              "type": "string",
+              "description": "The exact bytes this value was derived from. A digest with no stated provenance cannot be told apart from an invented one.",
+              "minLength": 8
+            }
+          }
+        },
+        "CONTROL_PLAN_SHA256": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "anchored_to"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1
+            },
+            "anchored_to": {
+              "type": "string",
+              "description": "The exact bytes this value was derived from. A digest with no stated provenance cannot be told apart from an invented one.",
+              "minLength": 8
+            }
+          }
+        },
+        "EVALUATOR_ANCHOR_SHA256": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "anchored_to"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1
+            },
+            "anchored_to": {
+              "type": "string",
+              "description": "The exact bytes this value was derived from. A digest with no stated provenance cannot be told apart from an invented one.",
+              "minLength": 8
+            }
+          }
+        },
+        "EXECUTION_ANCHOR_SHA256": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "anchored_to"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1
+            },
+            "anchored_to": {
+              "type": "string",
+              "description": "The exact bytes this value was derived from. A digest with no stated provenance cannot be told apart from an invented one.",
+              "minLength": 8
+            }
+          }
+        },
+        "EXECUTOR_MANIFEST_SHA256": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "anchored_to"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1
+            },
+            "anchored_to": {
+              "type": "string",
+              "description": "The exact bytes this value was derived from. A digest with no stated provenance cannot be told apart from an invented one.",
+              "minLength": 8
+            }
+          }
+        },
+        "PREDICATE_SPEC_SHA256": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "anchored_to"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1
+            },
+            "anchored_to": {
+              "type": "string",
+              "description": "The exact bytes this value was derived from. A digest with no stated provenance cannot be told apart from an invented one.",
+              "minLength": 8
+            }
+          }
+        },
+        "PRODUCER_MANIFEST_SHA256": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "anchored_to"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1
+            },
+            "anchored_to": {
+              "type": "string",
+              "description": "The exact bytes this value was derived from. A digest with no stated provenance cannot be told apart from an invented one.",
+              "minLength": 8
+            }
+          }
+        },
+        "PROFILE_SHA256": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "anchored_to"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1
+            },
+            "anchored_to": {
+              "type": "string",
+              "description": "The exact bytes this value was derived from. A digest with no stated provenance cannot be told apart from an invented one.",
+              "minLength": 8
+            }
+          }
+        },
+        "RUN_ID": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "value",
+            "anchored_to"
+          ],
+          "properties": {
+            "value": {
+              "type": "string",
+              "minLength": 1
+            },
+            "anchored_to": {
+              "type": "string",
+              "description": "The exact bytes this value was derived from. A digest with no stated provenance cannot be told apart from an invented one.",
+              "minLength": 8
+            }
+          }
+        }
+      }
+    },
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lab_root",
+        "entry_count",
+        "manifest_sha256",
+        "verification",
+        "anomaly_count",
+        "symlink_policy",
+        "max_entry_bytes"
+      ],
+      "properties": {
+        "lab_root": {
+          "type": "string",
+          "const": "packages/testkit/onboarding"
+        },
+        "entry_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "manifest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "verification": {
+          "type": "string",
+          "enum": [
+            "EXACT_SET_AND_DIGEST_EQUALITY_HELD",
+            "DRIFT_DETECTED"
+          ]
+        },
+        "anomaly_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 0
+        },
+        "symlink_policy": {
+          "type": "string",
+          "const": "NEVER_FOLLOWED_O_NOFOLLOW_ON_READ_AND_LSTAT_ON_WALK"
+        },
+        "max_entry_bytes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contract_routes",
+        "disabled_contract_routes",
+        "control_routes",
+        "disabled_control_routes",
+        "enablement_attempts",
+        "enablement_attempts_reaching_a_handler",
+        "forbidden_effects_observed"
+      ],
+      "properties": {
+        "contract_routes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "disabled_contract_routes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "control_routes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "disabled_control_routes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "enablement_attempts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "enablement_attempts_reaching_a_handler": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 0
+        },
+        "forbidden_effects_observed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 0
+        }
+      }
+    },
+    "contract_results": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contract_id",
+          "disposition",
+          "route",
+          "artifact_sha256"
+        ],
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "pattern": "^CTR-[0-9]{3}$"
+          },
+          "disposition": {
+            "type": "string",
+            "const": "READY"
+          },
+          "route": {
+            "type": "string",
+            "const": "RESOLVED_TO_A_HANDLER"
+          },
+          "artifact_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "description": "One row per READY contract in the readiness ledger. The digest is the ledger's own artifact_sha256 rather than a contract-model digest: CTR-020 is a READY contract whose vector row pins the control plan instead of a contract model and has no model digest at all, so binding to the model would have meant inventing a value for it."
+    },
+    "disabled_contract_results": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contract_id",
+          "disposition",
+          "route",
+          "artifact_sha256",
+          "enablement_attempts",
+          "decision",
+          "effects_observed"
+        ],
+        "properties": {
+          "contract_id": {
+            "type": "string",
+            "pattern": "^CTR-[0-9]{3}$"
+          },
+          "disposition": {
+            "type": "string",
+            "const": "DISABLED_GATE"
+          },
+          "route": {
+            "type": "string",
+            "const": "NO_HANDLER_ENTRY"
+          },
+          "enablement_attempts": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "decision": {
+            "type": "string",
+            "const": "DISABLED_REJECT"
+          },
+          "effects_observed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 0
+          },
+          "artifact_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "acceptance_class_results": {
+      "type": "array",
+      "minItems": 7,
+      "uniqueItems": true,
+      "description": "One typed row for every READY contract in the readiness ledger and every one of the seven oracle classes AC#1 names. A silent omission and an untyped row both fail: the runner asserts the rows cover the ledger's READY set exactly and carry all seven classes for each, and the branches below make a row that claims more than it did unwritable. CTR-020 is the single READY contract carrying no cases and is the only one whose seven rows are NOT_APPLICABLE.",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Cases of this class exist for this contract and all of them were decided and matched. An EXECUTED row that executed nothing cannot be written: both counts must be at least one.",
+            "required": [
+              "contract_id",
+              "acceptance_class",
+              "execution",
+              "cases",
+              "cases_executed",
+              "cases_not_executable",
+              "cases_mismatched",
+              "rationale"
+            ],
+            "properties": {
+              "contract_id": {
+                "type": "string",
+                "pattern": "^CTR-[0-9]{3}$"
+              },
+              "acceptance_class": {
+                "type": "string",
+                "enum": [
+                  "AUTHORIZATION",
+                  "CRASH_BOUNDARY",
+                  "MALFORMED",
+                  "OUTAGE",
+                  "PRIVACY",
+                  "REPLAY",
+                  "SUCCESS"
+                ]
+              },
+              "execution": {
+                "type": "string",
+                "const": "EXECUTED"
+              },
+              "cases": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "cases_executed": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "cases_not_executable": {
+                "type": "integer",
+                "const": 0
+              },
+              "cases_mismatched": {
+                "type": "integer",
+                "const": 0
+              },
+              "rationale": {
+                "type": "string",
+                "minLength": 60
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "The corpus publishes no case of this class for this READY contract. A NOT_APPLICABLE row that in fact has cases cannot be written: every count is pinned to zero.",
+            "required": [
+              "contract_id",
+              "acceptance_class",
+              "execution",
+              "cases",
+              "cases_executed",
+              "cases_not_executable",
+              "cases_mismatched",
+              "rationale"
+            ],
+            "properties": {
+              "contract_id": {
+                "type": "string",
+                "pattern": "^CTR-[0-9]{3}$"
+              },
+              "acceptance_class": {
+                "type": "string",
+                "enum": [
+                  "AUTHORIZATION",
+                  "CRASH_BOUNDARY",
+                  "MALFORMED",
+                  "OUTAGE",
+                  "PRIVACY",
+                  "REPLAY",
+                  "SUCCESS"
+                ]
+              },
+              "execution": {
+                "type": "string",
+                "const": "NOT_APPLICABLE"
+              },
+              "cases": {
+                "type": "integer",
+                "const": 0
+              },
+              "cases_executed": {
+                "type": "integer",
+                "const": 0
+              },
+              "cases_not_executable": {
+                "type": "integer",
+                "const": 0
+              },
+              "cases_mismatched": {
+                "type": "integer",
+                "const": 0
+              },
+              "rationale": {
+                "type": "string",
+                "minLength": 60
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Cases of this class exist and at least one reached no registered predicate. It is recorded as undecided with its rationale and is never counted as a pass.",
+            "required": [
+              "contract_id",
+              "acceptance_class",
+              "execution",
+              "cases",
+              "cases_executed",
+              "cases_not_executable",
+              "cases_mismatched",
+              "rationale"
+            ],
+            "properties": {
+              "contract_id": {
+                "type": "string",
+                "pattern": "^CTR-[0-9]{3}$"
+              },
+              "acceptance_class": {
+                "type": "string",
+                "enum": [
+                  "AUTHORIZATION",
+                  "CRASH_BOUNDARY",
+                  "MALFORMED",
+                  "OUTAGE",
+                  "PRIVACY",
+                  "REPLAY",
+                  "SUCCESS"
+                ]
+              },
+              "execution": {
+                "type": "string",
+                "const": "NOT_EXECUTABLE"
+              },
+              "cases": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "cases_executed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cases_not_executable": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "cases_mismatched": {
+                "type": "integer",
+                "const": 0
+              },
+              "rationale": {
+                "type": "string",
+                "minLength": 60
+              }
+            }
+          }
+        ]
+      }
+    },
+    "benign_sweep": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The corpus-wide outcome-preserving sweep, with its reach per reference layer and its exemption set enumerated case by case. An exemption is the part of the corpus this sweep does not bound, so it is recorded here rather than printed: a reason is one of a closed set the sweep derives, and the rationale beside it is the text that belongs to that reason, so no rationale can be written for the case it excuses.",
+      "required": [
+        "cases",
+        "altered",
+        "pointers_altered",
+        "exempt",
+        "reach",
+        "exemptions"
+      ],
+      "properties": {
+        "cases": {
+          "type": "integer",
+          "minimum": 3000
+        },
+        "altered": {
+          "type": "integer",
+          "minimum": 3000
+        },
+        "pointers_altered": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "exempt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 99
+        },
+        "reach": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "One row per reference rejection layer, plus ACCEPT. The schema and state-graph rows are the ones an alteration required to satisfy the same schema can never reach, which is why the reach is published per layer and not as a total.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "layer",
+              "cases",
+              "altered",
+              "exempt"
+            ],
+            "properties": {
+              "layer": {
+                "type": "string",
+                "enum": [
+                  "ACCEPT",
+                  "SCHEMA",
+                  "SEMANTIC",
+                  "STATEFUL",
+                  "STATE_GRAPH"
+                ]
+              },
+              "cases": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "altered": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "exempt": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 50
+              }
+            }
+          }
+        },
+        "exemptions": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Every case the sweep did not alter, named, with the reason it derived.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "case_id",
+              "contract_id",
+              "reason",
+              "rationale"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "contract_id": {
+                "type": "string",
+                "pattern": "^CTR-[0-9]{3}$"
+              },
+              "reason": {
+                "type": "string",
+                "description": "The closed set changes here explicitly and is never loosened. NO_DERIVED_ALTERNATIVE was added when ALL_MEMBERS_PINNED was split: the latter asserts that no alternative value exists at any pointer, which was false of 33 of the 43 cases it named, and the two statements are now two reasons decided from the instance's own governing schemas rather than one sentence with a disjunct that made it unfalsifiable. WHOLE_PAYLOAD_RELATION was REMOVED because it had no branch left to emit it: it short-circuited on a predicate reading the whole payload and asserted that no member of the message could be altered, which was true of the payload and false of the message_id and request_id beside it, so the wildcard read now contributes only the payload to the constrained set and the case falls through to per-pointer eligibility. A reason no branch can reach is decoration and is not kept.",
+                "enum": [
+                  "ALL_MEMBERS_PINNED",
+                  "ALTERABLE_POINTERS_CARRY_THE_DEFECT",
+                  "NO_DERIVED_ALTERNATIVE"
+                ]
+              },
+              "rationale": {
+                "type": "string",
+                "minLength": 40
+              }
+            }
+          }
+        }
+      }
+    },
+    "controls": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "Every control this task owns, with its discharge state recorded truthfully. A control that is not dischargeable here names the input it lacks; the schema forbids the empty string, so silence is not writable.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "control_id",
+          "disposition",
+          "owning_task",
+          "discharge_state",
+          "missing_input",
+          "rationale"
+        ],
+        "properties": {
+          "control_id": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}-[0-9]{3}-C[0-9]{2}$"
+          },
+          "disposition": {
+            "type": "string",
+            "enum": [
+              "IMPLEMENT",
+              "PROMOTION_BLOCKED",
+              "DISABLED_GATE"
+            ]
+          },
+          "owning_task": {
+            "type": "string",
+            "pattern": "^BGOW-[0-9.]+$"
+          },
+          "discharge_state": {
+            "type": "string",
+            "description": "NOT_DISCHARGEABLE_AT_THIS_GATE is a recorded fact, never a pass. There is deliberately no DISCHARGED value in this version: this gate discharges no control, and a value the lab cannot honestly emit should not exist for it to emit.",
+            "enum": [
+              "NOT_DISCHARGEABLE_AT_THIS_GATE"
+            ]
+          },
+          "missing_input": {
+            "type": "string",
+            "minLength": 32
+          },
+          "rationale": {
+            "type": "string",
+            "minLength": 32
+          }
+        }
+      }
+    }
+  }
+}
