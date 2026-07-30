@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.04
 title: 'Implement release artifacts, SBOM, provenance and manifest tooling'
-status: In Progress
+status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-30 21:06'
+updated_date: '2026-07-30 22:15'
 labels:
   - implementation
   - security
@@ -100,7 +100,26 @@ Excluded: no documentation, baseline, automation, backlog, .gitmodules or upstre
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-04-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-04-attempt-2
 Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
+
+Review findings on attempt 1 (candidate c3ca9d40c545d460e1912a21e1486555d74096b9, two independent reviews, both REWORK). Areas, so a repeat is visible to the next reviewer:
+
+1. Assertions that cannot fail. test_the_public_path_returns_one_constant_for_protected_and_unknown never supplies an unknown digest; it calls the protected digest three times and compares one call with itself.
+2. AC#3 violated in code: public_response_for returns (200, b"") for any digest outside protected_digests, contradicting both AC#3 and the function docstring.
+3. AC#7 violated: trust-capsule history follows only previous_digest. Sequence, run, profile, required-head sequence, gaps and forks are unchecked; a 0 to 99 chain was accepted by a reviewer.
+4. AC#6 violated: mobile assessment compares three caller-supplied mappings, so coordinated drift passes. Accepted-lock bytes, statuses and digests are not bound.
+5. AC#5 violated: lock-index validation accepts any caller-supplied manifest set and does not derive the registry/native-lock set or recompute row digests from repository bytes.
+6. Validators consume pre-built entry tables rather than deriving from the bytes under test: archives, oci. Byte-level safety is asserted, not established.
+7. validate_manifest_jws is called only by its own test. The 262144-byte bound and the byte-identity gate are not composed into transparency admission, which hashes unvalidated bytes.
+8. Binding acyclicity is proven over a hand-authored BINDING_EDGES table, not derived from the schemas or validators that could acquire a reverse digest field.
+9. AC#4 feed-content validators absent: no OSV all.zip per-entry validation against the pinned schema bytes, no Trivy metadata.json plus database archive validation.
+10. The not-executable record over-claims. NX-04, NX-05, NX-08 and NX-09 name validators that do not exist. Its row parser accepts any well-formed row, so a false claim passes.
+11. Trivy owner-lock attribution is wrong. The machine profile names BGOW-001.04 as both producer_task (line 5286) and lock_owner_task (line 8880). The absent lock is this task's own missing output, not a BGOW-001.44 deferral, and the test rule forbidding a self-naming row makes the honest statement unrepresentable.
+12. The named-tools anchor tests the wrong condition. It was prescribed by the manager and the prescription was wrong: MobSF is exactly pinned in scripts/build/toolchains.lock.json while the quality-and-supply-chain family stays PENDING, so those tools could be locally pinned without the anchor going red.
+
+Not findings, and not to be chased: the criteria ask for tooling that enforces and validators that reject. They do not ask this gate to produce a signed release, run ORT/ScanCode/OSV/Trivy, or materialise a durable evidence pack. One review framed several criteria as undischarged for lack of real release evidence; that framing exceeds the criteria.
+
+Repository gates on the attempt-1 candidate: make verify passed end to end, including reproducibility, and the isolated suite passed 64/64. Green gates did not detect any finding above.
 <!-- SECTION:NOTES:END -->
