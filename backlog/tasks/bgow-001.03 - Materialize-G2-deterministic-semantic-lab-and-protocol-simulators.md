@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.03
 title: Materialize G2 deterministic semantic lab and protocol simulators
-status: Rework
+status: Done
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-30 04:03'
+updated_date: '2026-07-30 13:30'
 labels:
   - foundation
   - implementation
@@ -61,17 +61,17 @@ delivery_gate_ids: DOR-001–DOR-012; DOD-001–DOD-006; DOD-009–DOD-011
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every READY G1 contract has portable success, malformed, replay, authorization, privacy, outage and crash-boundary oracles using only generated reserved synthetic data
-- [ ] #2 Every DISABLED_GATE route rejects before external call, egress, queue, durable state or capability claim and cannot be enabled through runtime fallback
-- [ ] #3 Non-security fixtures are reproducible while runtime keys, nonces and challenges use OS CSPRNG; no deployable deterministic cryptographic provider exists
-- [ ] #4 The lab emits immutable digest-bound typed results and runs headlessly in Docker through the B10 verification interface
+- [x] #1 Every READY G1 contract has portable success, malformed, replay, authorization, privacy, outage and crash-boundary oracles using only generated reserved synthetic data
+- [x] #2 Every DISABLED_GATE route rejects before external call, egress, queue, durable state or capability claim and cannot be enabled through runtime fallback
+- [x] #3 Non-security fixtures are reproducible while runtime keys, nonces and challenges use OS CSPRNG; no deployable deterministic cryptographic provider exists
+- [x] #4 The lab emits immutable digest-bound typed results and runs headlessly in Docker through the B10 verification interface
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -277,3 +277,27 @@ Two smaller measured facts are recorded so the next candidate does not rediscove
 
 No ninth mechanism. The remaining work is the mechanical correction of the exemption reach, the unpinning of the honest bucket, the sweep literal, and the self-defeating exclusion.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Attempt: 10
+Assigned base: 4b6d1aa9bef1364428cad711341f81a1edb034d8
+Candidate commit: c16fed47b12bf721129d8d12961cb3446499b82f
+Reviewed candidate: c16fed47b12bf721129d8d12961cb3446499b82f
+Review verdict: PASS
+Verification result: PASS
+Integration commit: c16fed47b12bf721129d8d12961cb3446499b82f
+
+Two independent reviews returned PASS on the exact candidate, each having attacked the guards by construction rather than reading them. Both rebuilt or bypassed derivation paths and reported which properties fired; one rebuilt the two memorising oracles that defeated earlier candidates and confirmed each now fails only its own path pins while every pre-existing property stays green.
+
+Delivered. The evaluator receives each case under an opaque per-run handle in randomised order, carrying only fixture bytes, the schema selector, the pinned schemas, the contract model with its invariants and the ordered submission sequence; the comparator is the only file set that sees the reference. Over the whole corpus of 3425 cases the unmutated run reports 3420 executed, 5 not executable and 0 mismatched, with 0 rows moving under a reshuffled second run. Four sweeps run corpus-wide: answers replaces 55016 values across all three published copies with 0 moved; violating injects an unlisted member minted per call at 128 bits, at a root and a nested pointer separately and together, moving all 663 accepted cases to a schema-layer rejection each time; benign alters 3415 of 3425 cases at 14197 pointers with 0 moved on two independently salted runs; labels changes 2824 of 3382 assigned with 0 moved. Benign reach per reference layer is 663/663 accept, 715/725 schema, 228/228 semantic, 43/43 stateful and 1766/1766 state-graph, with exactly 10 exemptions, all of them the disabled-gate authorization cases whose every member a reviewer verified const-pinned by reading the schemas directly. Every derivation path the evaluator carries is pinned by per-entry ablation: 23 schema violation codes of which 22 decide a row, 326 state-graph transitions all of which do, 134 accepted-message entries of which 43 do, and 94 semantic predicate entries of which 75 do. The seven acceptance classes are emitted as 238 typed rows over 34 READY contracts with CTR-020 the sole not-applicable contract. Disabled routes resolve to no handler entry at all, with a positive control establishing the effect observer can record and fail and a negative control breaking set equality on a forged ledger. The lab runs headlessly in the B10 image, deriving that lane from its own on-disk location and that location's writability rather than from any value a caller can assert.
+
+Not claimed, and stated in the candidate rather than implied. The evidence does not make a memorising build unrepresentable, and this plan claimed that it did for eight rounds before two reviewers falsified it independently; the corpus is generated from a per-case specification, so any invariant the evidence preserves is computable by whoever holds the repository. What is established is narrower: a build that stops deriving fails. On three of the four paths a reviewer measured that memorising costs more than implementing, because the pinned ablation set is isomorphic to the table it would have to memorise. On the semantic-predicate path memorising is cheaper, because the benign sweep withholds exactly the fields each registration declares it reads; that surface is counted and pinned at 1089 pointers across 235 cases and 117 distinct reads rather than left unsaid. The schema validator is not one of the pinned paths and no ablation reaches it; the byte sweeps are what exercise it.
+
+SEC-001-C01, the single control the control plan assigns to this task, is recorded NOT_DISCHARGEABLE_AT_THIS_GATE with the missing input named - an observer-collusion scenario matrix from a run with relying parties and presentations, neither of which exists at this gate. The result schema carries no discharged value for it to claim and refuses an empty missing input. Nothing was manufactured.
+
+Constraints this task imposes on later ones. BGOW-001.52 and every task adding bytes under packages/contracts, packages/policy-model or packages/testkit must declare each file in scripts/contracts/ownership_specs.py and in the independent exact-set literal in scripts/contracts/test_foundation.py; a claim stated in one place and not the other fails the drift gate, which is the pin working. Claims are per file: the validator admits no prefix, glob or subtree form, and a directory-shaped claim is refused at the gate. Any change to scripts/contracts/foundation.py, domain_specs.py or control_specs.py regenerates packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json in its generator digest, which is expected; control_evaluator.py and control_domain_specs.py are pinned by digest in all 146 controls and must not change. Editing scripts/build/container-entrypoint.sh changes the image input digest and forces a rebuild.
+
+Deferred findings, recorded here because the integrating review is the last one on this task. The exemption reason vocabulary is phrased in terms of an alternative value existing under the schema while the sweep's admissibility criterion is outcome preservation, and for a case whose defect is a const violation those come apart, so none of the three committed reasons can be wholly true of the ten remaining exemptions and the reverse gate check refuses the only honest one; a reviewer recommends a triage rather than a fourth wording, and adopting whole-case rather than per-pointer outcome preservation would take reach to 3425 of 3425. The exemption and per-layer reach pins live only in the host Python gate, which the container lane does not run. A test named for four sweeps asserts one, the others living in its neighbour. The entrypoint copy check inspects only lines beginning with cp. The lab's own manifest verification cannot see an unlisted file in the real tree because it builds and verifies in one process; the G1 drift walk is what discharges that requirement, verified by planting files deep in the lab and at two component roots.
+<!-- SECTION:FINAL_SUMMARY:END -->
