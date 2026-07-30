@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-30 22:15'
+updated_date: '2026-07-30 23:00'
 labels:
   - implementation
   - security
@@ -100,26 +100,31 @@ Excluded: no documentation, baseline, automation, backlog, .gitmodules or upstre
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-04-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-04-attempt-3
 Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
 
-Review findings on attempt 1 (candidate c3ca9d40c545d460e1912a21e1486555d74096b9, two independent reviews, both REWORK). Areas, so a repeat is visible to the next reviewer:
+Review findings on attempt 2 (candidate 5964ee51ebd5015a981ed5f44d7347dd4c5b9bca, two independent reviews, both REWORK). Bounded triage was run before this attempt, as required after a second consecutive rework. Its conclusion: every finding is a genuine defect against a proportionate and achievable requirement, except cryptographic signature verification, which has no keys at this gate and belongs in the record. No ownership overlap, no canonical document at fault.
 
-1. Assertions that cannot fail. test_the_public_path_returns_one_constant_for_protected_and_unknown never supplies an unknown digest; it calls the protected digest three times and compares one call with itself.
-2. AC#3 violated in code: public_response_for returns (200, b"") for any digest outside protected_digests, contradicting both AC#3 and the function docstring.
-3. AC#7 violated: trust-capsule history follows only previous_digest. Sequence, run, profile, required-head sequence, gaps and forks are unchecked; a 0 to 99 chain was accepted by a reviewer.
-4. AC#6 violated: mobile assessment compares three caller-supplied mappings, so coordinated drift passes. Accepted-lock bytes, statuses and digests are not bound.
-5. AC#5 violated: lock-index validation accepts any caller-supplied manifest set and does not derive the registry/native-lock set or recompute row digests from repository bytes.
-6. Validators consume pre-built entry tables rather than deriving from the bytes under test: archives, oci. Byte-level safety is asserted, not established.
-7. validate_manifest_jws is called only by its own test. The 262144-byte bound and the byte-identity gate are not composed into transparency admission, which hashes unvalidated bytes.
-8. Binding acyclicity is proven over a hand-authored BINDING_EDGES table, not derived from the schemas or validators that could acquire a reverse digest field.
-9. AC#4 feed-content validators absent: no OSV all.zip per-entry validation against the pinned schema bytes, no Trivy metadata.json plus database archive validation.
-10. The not-executable record over-claims. NX-04, NX-05, NX-08 and NX-09 name validators that do not exist. Its row parser accepts any well-formed row, so a false claim passes.
-11. Trivy owner-lock attribution is wrong. The machine profile names BGOW-001.04 as both producer_task (line 5286) and lock_owner_task (line 8880). The absent lock is this task's own missing output, not a BGOW-001.44 deferral, and the test rule forbidding a self-naming row makes the honest statement unrepresentable.
-12. The named-tools anchor tests the wrong condition. It was prescribed by the manager and the prescription was wrong: MobSF is exactly pinned in scripts/build/toolchains.lock.json while the quality-and-supply-chain family stays PENDING, so those tools could be locally pinned without the anchor going red.
+REPEATS - a defect that survived a deliberate repair. Attempt 2 fixed the named instances; the reviewers found the next layer of the same properties.
 
-Not findings, and not to be chased: the criteria ask for tooling that enforces and validators that reject. They do not ask this gate to produce a signed release, run ORT/ScanCode/OSV/Trivy, or materialise a durable evidence pack. One review framed several criteria as undischarged for lack of real release evidence; that framing exceeds the criteria.
+R1 (areas 3, 7). Expected-side parsers are too weak. trust_capsule.py:240 decodes only the payload segment and never checks issued_at, expires_at, protected header, kid, algorithm or signature encoding; a contiguous history with unparseable timestamps and a forged head signature both passed. release_identity.py:153 accepts any three non-empty segments, so release_identity.py:535 hashed a bundle over "!.<valid-payload>.!". release_identity.py:482 accepts any non-empty DSSE signature.
+R2 (area 6). Containment decisions use string prefixes. archives.py:122 and archives.py:308 both use startswith, so Payload/BGOpenWallet.application/evil passes a Payload/BGOpenWallet.app root, with the equivalent simulator-tar escape.
+R3 (area 6). The replacement for the removed layer-ownership test mutates mode only. Deleting the UID/GID check at runtime left all 68 tests green.
+R4 (area 9). The replacement OSV test uses a short input, so length rejection masks the digest comparison. Deleting the comparison at supply_chain.py:221 left all 68 tests green.
+R5 (areas 10, 11). The record is still not a truth gate. Its self-task exception is keyed only to NX-10, and a fabricated NX-05 claim naming a real callable passed all nine record tests. Committed NX-05 is itself overstated: the values at publication.py:43 and :46 are inert constants, and publication.py:183 checks only a key set, accepting fabricated decisions, invalid digests and run IDs, empty purposes and non-SPIFFE identities. test_release_tooling.py:759 checks producer_task but not lock_owner_task.
+R6 (area 12). The named-tools anchor searches four fixed files for substrings instead of discovering owner-local or native execution locks as cross-cutting.md:27 requires. An exact ORT owner lock under scripts/release/supply-chain/ left the anchor green.
 
-Repository gates on the attempt-1 candidate: make verify passed end to end, including reproducibility, and the isolated suite passed 64/64. Green gates did not detect any finding above.
+FRESH.
+
+F1. AC#4 requires executable Trivy denylist, rebuild, review and preactivation tooling with non-release fixtures. supply_chain.py:468 validates only trust-lock field shape. No validator or fixture exercises the image, preactivation, rebuild recipe, source diff, review evidence or denylist objects.
+F2. AC#3 has no validator for per-object encryption, protected mapping digest and 180-day expiry, prohibited copies, deletion or crypto-erasure.
+F3. AC#5 lacks the typed publication and reverification closure.
+F4 (non-blocking). The record says no artifact-set, trust-capsule or transparency-bundle instance was written while valid instances are committed as positive fixtures. Distinguish validator fixtures from durable release output.
+
+NOT ACHIEVABLE AT THIS GATE - record, do not fake. Cryptographic signature verification of DSSE envelopes, projection JWS and manifests. There are no keys here. Structural validation of the protected header, kid, algorithm and segment encoding IS achievable and is required; only the verification of signature bytes is not. AC#7 says key-invalid and time-invalid history must reject: time-invalid is achievable and must be implemented, and the key-invalid half must be split explicitly in the record so a later reviewer does not re-litigate it.
+
+MANAGER ERROR on attempt 2. I inspected the four removed tests, judged each to have a stronger replacement and said so. Two of those judgements were wrong, as R3 and R4 show. Do not treat the existing replacements as settled because I approved them.
+
+Machine gates: make verify returned exit code 0 on both attempt-1 and attempt-2 candidates, each carrying multiple blocking defects. Measured twice. Green gates say nothing about whether the delivered validators validate.
 <!-- SECTION:NOTES:END -->
