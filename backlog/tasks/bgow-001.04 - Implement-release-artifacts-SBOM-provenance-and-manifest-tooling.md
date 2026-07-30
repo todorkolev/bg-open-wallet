@@ -4,7 +4,7 @@ title: 'Implement release artifacts, SBOM, provenance and manifest tooling'
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-30 20:24'
+updated_date: '2026-07-30 20:26'
 labels:
   - implementation
   - security
@@ -29,6 +29,7 @@ references:
   - docs/integrations/ext-distribution.md
   - docs/requirements/acceptance-criteria.md
   - docs/requirements/cross-cutting.md
+  - docs/drafts/third-party-component-adoption.md
 modified_files:
   - infra/platform/release
   - scripts/release
