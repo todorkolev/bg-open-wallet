@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.04
 title: 'Implement release artifacts, SBOM, provenance and manifest tooling'
-status: Rework
+status: To Do
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-30 23:43'
+updated_date: '2026-07-30 23:56'
 labels:
   - implementation
   - security
@@ -59,13 +59,13 @@ delivery_gate_ids: DOR-009; DOD-004–DOD-006; DOD-010
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Tooling enforces the exact 21-row/20-family artifact set, platform identity/version rules, one supported OCI manifest shape and Android/iOS byte-level safety constraints
-- [ ] #2 Producer can generate source-commit-bound external content-addressed release bytes, acyclic raw Android apksigner report to DSSE result to native-evidence bindings and exact iOS qualification-result bindings after candidate C without adding self-referential bytes to Git tree C
-- [ ] #3 Release tooling implements channel-aware closure publication: exact physical iOS IPA bytes are encrypted per object and served only by the protected runner/reviewer SPIFFE mTLS path with matching run/digest/purpose, while public object/history paths return constant not-found and retain only digest/SBOM/provenance/redacted evidence. Tooling also enforces unlinkable public Apple approval refs, protected mapping digest/180-day expiry, access audit, no cache/temp/backup/export/hold and bounded delete+crypto-erasure.
-- [ ] #4 ORT with local ScanCode and OSV produces complete dependency/licence/NOTICE/CycloneDX evidence offline. Implement the exact three-row vulnerability-feed bundle: OSV all.zip validates every JSON against pinned ossf/osv-schema v1.8.0 commit b4f3e11785fd0e13636bcff3884766866d6dc8c6 validation/schema.json bytes SHA-256 c57d4dbbed4351e44b70c9dc959d4234e3806a7100bdec24fabeb0aaf74a8531; Trivy DB and Java DB enforce the literal schema-2 OCI artifact/config and one feed-specific layer descriptor plus safe metadata.json/trivy.db or trivy-java.db archive. Trusted fetched/generated proofs, at-most-15-minute acquisition, per-row freshness, content-addressed schema/config/layer closure and no scan network are mandatory. Trivy denylist/rebuild/review/preactivation and PENDING schema are executable with non-release fixtures only.
-- [ ] #5 DSSE/in-toto tooling enforces the six-field release identity including candidate_cut_record_digest, chain/transparency/rollback and two ordered {uri,digest} provenance descriptors. Implement canonicalizer/validator/negative fixtures for the external post-C candidate-cut record and proof, the seven-owner/seven-schema/common-component-schema/all-38-manifest/native index, and remote byte validation. Publish/reverify every Trivy image/preactivation/rebuild/diff/review/feed/OSV-schema/time-proof/signature object and the complete authoritative MobSF image/static-input plus per-scan request/result/redaction/time-proof closure with protected physical-IPA routing; do not emit the final index or activate Trivy.
-- [ ] #6 Mobile assessment validators require normalized_result.static_assessment_tool to equal the byte-identical authoritative MobSF row in both accepted platform qualification and toolchains locks and normalized_result.outcome to equal PASS; wrong tool bytes or non-PASS rejects before DSSE qualification/native evidence publication.
-- [ ] #7 Every manifest sequence binds one pre-signature immutable content-addressed RFC 8785 JCS trust capsule of at most 1 MiB in both the manifest and the transparency bundle, containing only the exact bootstrap JWS, the external caller-pinned bootstrap-signer SPKI digest, the initial projection, the required-head sequence, digest and compact JWS, the release key identifiers and created_at; intervening trust projections are separate immutable content-addressed compact-JWS objects of at most 262,144 bytes fetched backward by previous_digest and verified forward from sequence zero, and missing, gapped, forked, key-invalid or time-invalid history rejects
+- [ ] #1 Tooling enforces the exact 21-row/20-family artifact set, platform identity and version rules, one supported OCI manifest shape, and Android/iOS archive safety decided from parsed archive octets with path containment compared by resolved components and never by string prefix. Each named safety property has a regression that fails when that property's own check is deleted, not merely when a neighbouring check fires.
+- [ ] #2 Producer tooling generates source-commit-bound external content-addressed release bytes, the acyclic raw Android apksigner report to DSSE result to native-evidence bindings and the exact iOS qualification-result bindings after candidate C, adding no self-referential bytes to Git tree C. The binding graph is derived from the generated schemas and validator field sets, so a reverse digest member added to any real schema rejects.
+- [ ] #3 Publication tooling derives the protected object set from the committed artifact-set table rather than accepting it from its caller, and rejects a public route or response for the physical iOS IPA on that basis alone. Public object and history paths return one constant not-found for protected, unknown and unauthorized alike. Validators enforce the per-object AES-256-GCM record shape and distinct key and nonce identities, the protected mapping digest and exact 180-day expiry, prohibited copy locations, retention, deletion and crypto-erasure evidence, the access-audit record's semantic content including SPIFFE identity form and non-empty purpose, and the declared response-size, content-type and redirect bounds. Live SPIFFE mTLS transport and a runtime object store do not exist at this gate: the record scopes them out and names BGOW-001.45 as the task that publishes real objects.
+- [ ] #4 ORT with local ScanCode and OSV is not executed here and the record says so plainly. The delivered validators enforce the three-row vulnerability-feed bundle against committed fixture bytes: every OSV all.zip entry validates against the pinned ossf/osv-schema v1.8.0 schema bytes by exact digest, and Trivy DB and Java DB enforce the literal schema-2 OCI artifact and config, one feed-specific layer descriptor and safe metadata.json plus trivy.db or trivy-java.db archive content. Every feed row's object digest is recomputed from the archive bytes it names, so a row naming content it does not match rejects. Trivy denylist, rebuild, source-diff, two-role review and preactivation validation are executable with non-release fixtures only. Trusted acquisition, the at-most-15-minute window and per-row freshness require a fetch and a time source that do not exist here; the record scopes them out and names their producing task.
+- [ ] #5 DSSE/in-toto tooling enforces the six-field release identity including candidate_cut_record_digest, chain, transparency and rollback relations, and two ordered {uri,digest} provenance descriptors. Canonicalizer, validator and negative fixtures cover the external post-C candidate-cut record and proof, the seven-owner/seven-schema/common-component-schema/all-38-manifest/native index derived from the committed registry and recomputed from repository bytes, and remote byte validation by digest and size before use. The typed publication and reverification closure derives each object's permitted type from the committed registry rather than from the same plan that supplies the bytes, so content presented under a type it does not satisfy rejects. The final index is not emitted and Trivy is not activated.
+- [ ] #6 Mobile assessment validators require normalized_result.static_assessment_tool to equal the byte-identical authoritative MobSF row in both the accepted platform qualification lock and the repository toolchains lock, with both lock digests recomputed from their own bytes, and normalized_result.outcome to equal PASS. Wrong tool bytes, coordinated drift across every supplied copy, wrong lock status or digest, and non-PASS all reject before DSSE qualification or native evidence publication.
+- [ ] #7 Every manifest sequence binds one pre-signature immutable content-addressed RFC 8785 JCS trust capsule of at most 1 MiB in both the manifest and the transparency bundle, containing only the exact bootstrap JWS, the external caller-pinned bootstrap-signer SPKI digest, the initial projection, the required-head sequence, digest and compact JWS, the release key identifiers and created_at. Intervening projections are separate immutable content-addressed compact-JWS objects of at most 262,144 bytes, fetched backward by previous_digest and verified forward from sequence zero. Missing, gapped, forked, cross-run, wrong-profile and time-invalid history rejects, where time-invalid means RFC 3339 parse failure, a non-advancing or out-of-bounds validity window. Key-invalid rejects on structure: segment encoding, protected header, exact alg and typ, versioned kid and 64-octet P1363 signature scalars. Cryptographic verification of signature bytes and live checkpoint, witness and cosignature binding are not executable without keys or a transparency log; the record scopes them out and names BGOW-001.08 as the producer of checkpoint and cosignature bytes.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -95,6 +95,49 @@ Machine-enforced constraints that will fail this candidate if crossed. Both decl
 Recorded rather than claimed: this task declares CAP-055 and ACC-036 for traceability, and the portable conformance suite they name is owned by BGOW-001.52; nothing here delivers it. No control in the control plan names this task as its owner - zero of 146 - so do not hunt for one and do not invent one. The reason is narrower than an earlier wording of this plan claimed: every traceability row in the profile is marked not assessed, so that marking gates nothing, and minting turns solely on a row carrying a valid non-pending control identifier. Two of this task's four requirements carry pending identifiers and mint nothing; the other two do have minted controls, owned by other tasks.
 
 Excluded: no documentation, baseline, automation, backlog, .gitmodules or upstream change; no production endpoint, credential or key; no dependency added to the locked closure.
+
+## Bounded to this gate, after three attempts and six reviews
+
+The seven criteria above were rewritten by the repository owner's decision after
+BGOW-001.04 failed three attempts and six independent reviews. The cause was not
+worker quality: each attempt fixed exactly what the previous review named, at real
+quality, and the same properties failed one layer deeper. Nothing in the earlier
+criteria said where structural validation ended and content validation began, at
+a gate that has no signing key, no transparency log, no witness quorum, no
+authenticated time source and no runtime object store, so every review could
+legitimately push one layer further and every attempt could legitimately deliver
+real but incomplete work.
+
+The bounding principle is uniform: for each object a criterion governs, it now
+says whether the validator rejects on structure alone or on content bound to
+another committed artifact, and where content binding needs something this gate
+does not have, the criterion scopes it out and names its producing task.
+
+Three findings were **not** boundary problems and are now hard requirements,
+because they are derivable from committed bytes and were simply not derived:
+
+- the protected object set must be derived from the committed artifact-set table,
+  never accepted from the caller - a reviewer obtained `(200, plaintext_bytes)`
+  for the physical IPA by supplying an empty protected set;
+- the typed publication closure must take each object's permitted type from the
+  committed registry, not from the same plan that supplies the bytes;
+- every feed row's object digest must be recomputed from the archive bytes it
+  names.
+
+Two standards carry forward from the rework briefs and are not negotiable:
+
+- **Deletion resistance.** A regression that names a property must fail when that
+  property's own check is deleted. Two lost regressions were invisible to value
+  mutation and obvious to deletion, and attempt 3 still had containment checks
+  whose deletion left the named test green because a neighbouring check fired.
+- **Reproduce before repairing.** Every bypass a reviewer constructed must be
+  reproduced on the unmodified tree first, then fixed, then confirmed to reject.
+
+Attempt 3's candidate is `4f19744aca481d990476db1ef47f6b7b4afcb05a`, preserved on
+`origin`. It is a sound starting point: it rejects all seven reconstructed
+bypasses, its containment compares resolved path components, its compact-JWS and
+DSSE admission is whole, and its test suite grew from 70 to 77 with none removed.
+Start from it rather than from the base.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
