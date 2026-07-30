@@ -1,10 +1,11 @@
 ---
 id: BGOW-001.04
 title: 'Implement release artifacts, SBOM, provenance and manifest tooling'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-30 21:02'
+updated_date: '2026-07-30 21:06'
 labels:
   - implementation
   - security
@@ -95,3 +96,11 @@ Recorded rather than claimed: this task declares CAP-055 and ACC-036 for traceab
 
 Excluded: no documentation, baseline, automation, backlog, .gitmodules or upstream change; no production endpoint, credential or key; no dependency added to the locked closure.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-04-attempt-1
+Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
+<!-- SECTION:NOTES:END -->
