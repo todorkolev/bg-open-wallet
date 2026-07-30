@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-30 23:00'
+updated_date: '2026-07-30 23:43'
 labels:
   - implementation
   - security
@@ -127,4 +127,18 @@ NOT ACHIEVABLE AT THIS GATE - record, do not fake. Cryptographic signature verif
 MANAGER ERROR on attempt 2. I inspected the four removed tests, judged each to have a stronger replacement and said so. Two of those judgements were wrong, as R3 and R4 show. Do not treat the existing replacements as settled because I approved them.
 
 Machine gates: make verify returned exit code 0 on both attempt-1 and attempt-2 candidates, each carrying multiple blocking defects. Measured twice. Green gates say nothing about whether the delivered validators validate.
+
+Attempt 3 result (candidate 4f19744aca481d990476db1ef47f6b7b4afcb05a, two independent reviews, both REWORK). NO FOURTH ATTEMPT DISPATCHED - blocked pending a scope decision by the repository owner, per the protocol rule that the first four triage questions change scope, architecture, a controlled document or a claim and must be proposed rather than attempted.
+
+What attempt 3 genuinely fixed, independently reconstructed by a reviewer: the IPA and simulator prefix-confusion escapes both reject on component comparison; the transparency bundle over "!.<payload>.!" rejects at protected-segment admission; unparseable projection timestamps reject at issued_at; one-byte signatures reject on the 64-octet check in both compact JWS and DSSE; a same-length wrong-digest OSV schema rejects on the digest comparison. Test names went 70 to 77 with none removed.
+
+What both reviews still found, all marked repeats of prior areas:
+- publication.py:187-236 - route_for and public_response_for trust a caller-supplied protected artifact id and protected_digests set. With an empty set and plaintext IPA bytes in the public map a reviewer observed (200, plaintext_bytes). The expected side has no independent origin. Response-size, content-type and redirect constants remain inert.
+- release_identity.py:45,560-596 - the transparency validator parses JWS payloads and discards them. Checkpoint note and cosignatures need only be UTF-8, the inclusion proof only canonical JSON. A reviewer replaced every checkpoint and witness payload with unrelated objects and the proof with {} and validation succeeded. QUORUM_DEADLINE_SECONDS is inert.
+- publication.py:438-499 - the typed publication closure is circular: types and expected digests originate from the same plan, so arbitrary bytes pass under typed roles.
+- supply_chain.py - feed rows accept arbitrary object_sha256; no composed validator binds a row to the OSV zip or Trivy manifest and layer bytes.
+- The record parser still admits fabricated delivery claims, and the named-tools exemption remains defeatable.
+- Deletion resistance is incomplete: deleting either containment check leaves its named test green because neighbouring checks mask the deletion.
+
+The meta-pattern across three attempts is the substance of the blockage. Each attempt fixed what the previous review named, at real quality, and the same properties failed one layer deeper. This is the third consecutive rework and the sixth review to raise findings in the same areas.
 <!-- SECTION:NOTES:END -->
