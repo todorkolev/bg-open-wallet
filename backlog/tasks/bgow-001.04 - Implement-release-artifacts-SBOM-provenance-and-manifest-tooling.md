@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.04
 title: 'Implement release artifacts, SBOM, provenance and manifest tooling'
-status: To Do
+status: In Progress
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-31 00:23'
+updated_date: '2026-07-31 00:25'
 labels:
   - implementation
   - security
@@ -170,8 +170,8 @@ mutation, obvious to deletion.
 <!-- SECTION:NOTES:BEGIN -->
 HISTORICAL IMPLEMENTATION NOTES - attempts 1 to 3. Preserved so a reviewer can see a repeat, as the protocol requires. The attempt number, worker branch and exact base below are stale: the manager sets the current values when it dispatches. Read the eight acceptance criteria and the Implementation Plan as the specification; where anything here conflicts with them, they win.
 
-Attempt: 3
-Worker branch: codex/bgow-001-04-attempt-3
+Attempt: 4
+Worker branch: codex/bgow-001-04-attempt-4
 Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
 
 Review findings on attempt 2 (candidate 5964ee51ebd5015a981ed5f44d7347dd4c5b9bca, two independent reviews, both REWORK). Bounded triage was run before this attempt, as required after a second consecutive rework. Its conclusion: every finding is a genuine defect against a proportionate and achievable requirement, except cryptographic signature verification, which has no keys at this gate and belongs in the record. No ownership overlap, no canonical document at fault.
