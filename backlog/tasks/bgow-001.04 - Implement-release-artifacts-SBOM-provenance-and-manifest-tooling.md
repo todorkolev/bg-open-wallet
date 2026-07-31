@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-31 08:57'
+updated_date: '2026-07-31 09:57'
 labels:
   - implementation
   - security
@@ -168,31 +168,27 @@ mutation, obvious to deletion.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 7
-Worker branch: codex/bgow-001-04-attempt-7
+Attempt: 8
+Worker branch: codex/bgow-001-04-attempt-8
 Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
 
-Attempt 6 (candidate 9c8bde367421d8020877e66661f4db9708cf1883) was reviewed twice, both REWORK. Container lane exit code 0. Findings are now narrow and specific rather than structural.
+Attempt 7 (candidate 70210d606235b19ed4ff3471e82971c94802e137) was reviewed twice, both REWORK, and is close. The honesty review found SIX of eight criteria discharged and traced both remaining failures to one test defect. The correctness review, applying the stricter isolation standard, established AC#5 and AC#6 and found four narrow gaps. Container lane exit code 0. Tests 104 to 114, none removed.
 
-ESTABLISHED AND NOT TO REGRESS. AC#4 and AC#6 assessed established. The publication role contract is genuinely derived from the profile and a test requires the derivation to equal the module constant, so a hand-written registry now fails. The role-substitution regression supplies valid bytes of one registered type under every incompatible role and requires each to reject. G1, G2, G3-simulator, G4 and G6 all reproduced as fixed against the exact previous candidate. Signature arithmetic, low-S rejection, inclusion-root recomputation, sequence linkage, checkpoint and witness timing and quorum remain intact.
+ESTABLISHED AND NOT TO REGRESS. AC#5 and AC#6 by the correctness review; AC#1, #2, #3, #4, #6, #7 by the honesty review. The role contract is profile-derived and follows 44 + Trivy layers + MobSF layers. Trivy comparisons now have independent origins. All four timestamp-proof bindings are implemented. Recursive discovery covers all 27 generated schemas. Cut-record scanning is filename-independent. MobSF validates the complete result including nested findings before counts and lock relations.
 
-H1 BLOCKING. Trivy publication validators still compare values with themselves - the campaign-recurring defect, third module. Cross-record relations are missing and MobSF result admission does not validate complete finding semantics.
+J1 BLOCKING, and the single item blocking two criteria. The media-type regression claims to cover every profile-permitted OCI layer type but constructs only an uncompressed tar layer. It never exercises gzip or zstd, and it stays green when oci.validate_layer_archive - the enforcement at publication.py:1521 - is replaced with a no-op. The AC#8 mapping at SECURITY-EXIT.json:29 therefore names a test that does not decide the behaviour it declares. See test_release_tooling.py:3766. Repeats H4 and H9.
 
-H2 BLOCKING. The trust capsule verifies signatures without authenticating the canonical trust semantics: the externally pinned bootstrap signature authenticates an arbitrary payload, and projection signatures authenticate arbitrary nested payloads without enforcing the canonical bootstrap and projection contracts or deriving the initial projection signer from the bootstrap. The reviewer notes the file is byte-identical to the previously reviewed candidate, so this is a prior-review miss rather than a new regression.
+J2 BLOCKING. Cyclic symbolic links routed through path components are still accepted in both archive formats. The direct cycle case was closed; the component-mediated one was not. Repeats H8.
 
-H3 BLOCKING. route_for() still trusts a caller-supplied artifact identifier. Omitting or falsifying it produces a public artifact route. public_response_for() correctly derives the protected physical-IPA digest from the committed artifact set; route_for must derive it the same way.
+J3 BLOCKING. OCI safe-changeset validation admits a file as another entry parent, so type-conflicting paths pass.
 
-H4 BLOCKING. Layer media types are hardcoded to gzip at publication.py:299 and :390, and semantic admission parses every layer with the registered media type at :1366. Canon permits uncompressed tar, gzip and zstd at onboarding-synthetic-v1.yaml:7123. A valid uncompressed ustar layer passed oci.validate_layer_archive under the canonical tar media type while publication rejected the same bytes as not a gzipped file. NX-08 complete typed closure is therefore false.
+J4 BLOCKING. validate_retrieval_response() selects the media type from a caller-supplied artifact_id without establishing that expected_digest is that artifact committed digest. route_for() was repaired the same way in attempt 7; apply the same derivation here.
 
-H5 BLOCKING. The cut-record absence guard has a filename exemption: cut_record.py:141 skips every otherwise-valid record unless its suffix is .json or .jcs, so identical valid bytes named cut-record.bin were accepted while cut-record.json was rejected. This contradicts the hazard statement and NX-02 in the record. The tree-absence test at test_release_tooling.py:2432 is not mapped as abuse-case coverage, and SOURCE_COMMIT_FABRICATION maps to a different validator test, so AC#8 does not cover this escape.
+J5 BLOCKING. Signed trust projections are not semantically authenticated: signatures authenticate projection bytes, but canonical leaf, key-history and final-teardown meaning is not enforced, and only the initial projection signer is derived from the bootstrap. Repeats H2.
 
-H6 BLOCKING. The record claim of a profile-derived 43-role closure is false. The static default is 46, and the real cardinality is layer-dependent: 46 for 1+1 image layers, 48 for 2+2, 51 for 3+4. The 46 asserted in the test comes from one-layer defaults, not a canonical fixed cardinality. Canon requires every manifest layer and fixes no tool-image layer count. State the contract as dynamic.
+J6 BLOCKING. OSV all.zip accepts a Unix symlink entry as a regular .json member. The correctness review notes this is a pre-existing gap rather than an attempt-7 regression.
 
-H7 BLOCKING. AC#2 binding graph examines only five hardcoded schemas, so a reverse edge added to any other real generated schema is invisible. Publication also does not bind feed-bundle time-proof digests to the supplied proof bytes.
+J7 BLOCKING. The common semantic validator accepts noncanonical run identifiers that do not use the required canonical 16-octet base64url spelling.
 
-H8 BLOCKING. Archive admission is incomplete: malformed ZIP local and central header combinations are accepted, and IPA and simulator symlink cycles are accepted.
-
-H9 BLOCKING. At least two AC#8 mappings point at tests that do not decide the mapped behaviour; removing the named enforcement leaves those tests passing.
-
-NOTE ON THE 46-ROLE ASSERTION. The manager accepted 46 as a fixed number when reading attempt 6. That was wrong for the same reason the record is wrong: the count is a function of image layers. A test asserting a constant here is asserting a fixture property, not a canonical one.
+J8 BLOCKING. AC#8 mappings can still point at tests whose annotations claim coverage while deleting the mapped enforcement leaves them green, and several newly added tests also fail property isolation. The mapping must be checkable: a declared coverage claim is only true if removing that enforcement makes that exact test fail.
 <!-- SECTION:NOTES:END -->
