@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-31 09:57'
+updated_date: '2026-07-31 10:47'
 labels:
   - implementation
   - security
@@ -168,27 +168,19 @@ mutation, obvious to deletion.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 8
-Worker branch: codex/bgow-001-04-attempt-8
+Attempt: 9
+Worker branch: codex/bgow-001-04-attempt-9
 Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
 
-Attempt 7 (candidate 70210d606235b19ed4ff3471e82971c94802e137) was reviewed twice, both REWORK, and is close. The honesty review found SIX of eight criteria discharged and traced both remaining failures to one test defect. The correctness review, applying the stricter isolation standard, established AC#5 and AC#6 and found four narrow gaps. Container lane exit code 0. Tests 104 to 114, none removed.
+Attempt 8 (candidate 8b18383bd1bbcc7c07f1633c54327afc8a014761) was reviewed twice, both REWORK. The correctness review established AC#2, AC#4, AC#5 and AC#6. Container lane exit code 0. Tests 114 to 117, none removed. J1, J2, J4, J5, J6 and J7 confirmed fixed with their focused regressions passing; scope clean; the 18 record rows match the implemented validators.
 
-ESTABLISHED AND NOT TO REGRESS. AC#5 and AC#6 by the correctness review; AC#1, #2, #3, #4, #6, #7 by the honesty review. The role contract is profile-derived and follows 44 + Trivy layers + MobSF layers. Trivy comparisons now have independent origins. All four timestamp-proof bindings are implemented. Recursive discovery covers all 27 generated schemas. Cut-record scanning is filename-independent. MobSF validates the complete result including nested findings before counts and lock relations.
+K1 BLOCKING, and it blocks two criteria. The deletion meta-test at test_release_tooling.py:1166 requires only that the mutated run be unsuccessful. It does not require the mapped negative assertion, the reject reason, or even a failure rather than an incidental error. Several deletion targets replace an entire validator with one returning None (test_release_tooling.py:187), so disabling reaches far more than the named enforcement. Reproduced: deleting archives.validate_apk_archive makes the Android traversal test error in its positive setup by subscripting None at test_release_tooling.py:3576, before the traversal input is reached, and the meta-test counts that TypeError as proof of traversal enforcement. The same weakness produced incidental errors for artifact-set drift, protected-fetch authorization, OSV schema admission, Trivy policy, dependency and licence evidence, TOE claims and trust-payload semantics. So the 44-mapping proof establishes only that perturbing a dependency upsets the test. The meta-test must require that the specific mapped negative assertion fails, and the disabling must reach only the named enforcement.
 
-J1 BLOCKING, and the single item blocking two criteria. The media-type regression claims to cover every profile-permitted OCI layer type but constructs only an uncompressed tar layer. It never exercises gzip or zstd, and it stays green when oci.validate_layer_archive - the enforcement at publication.py:1521 - is replaced with a no-op. The AC#8 mapping at SECURITY-EXIT.json:29 therefore names a test that does not decide the behaviour it declares. See test_release_tooling.py:3766. Repeats H4 and H9.
+K2 BLOCKING. Protected routing validates whatever artifact-set bytes the caller supplies but never binds them to the manifest committed artifact_set_digest. A valid table with the physical IPA and a public artifact digests swapped routes the real IPA digest publicly.
 
-J2 BLOCKING. Cyclic symbolic links routed through path components are still accepted in both archive formats. The direct cycle case was closed; the component-mediated one was not. Repeats H8.
+K3 BLOCKING. Signed projection semantics are not fully authenticated: non-projection key history can diverge from the bootstrap and canonical leaf, and an accepted final teardown can have an ordinary successor, so teardown is not terminal.
 
-J3 BLOCKING. OCI safe-changeset validation admits a file as another entry parent, so type-conflicting paths pass.
+K4 BLOCKING. ACC-026 explicit-licence claim is false. evidence.py:776 classifies every npm row as having an explicit licence without rejecting UNLICENSED, and all three locked npm rows carry that value, marked exception False at evidence.py:786. The regression at test_release_tooling.py:1828 explicitly approves UNLICENSED, checking only that the disposition string is non-empty. UNLICENSED is not an explicit licence, so the record complete dependency, licence and NOTICE evidence claim at NOT-EXECUTABLE-AT-THIS-GATE.md:134 is untrue. These rows need real licence evidence or a justified exception.
 
-J4 BLOCKING. validate_retrieval_response() selects the media type from a caller-supplied artifact_id without establishing that expected_digest is that artifact committed digest. route_for() was repaired the same way in attempt 7; apply the same derivation here.
-
-J5 BLOCKING. Signed trust projections are not semantically authenticated: signatures authenticate projection bytes, but canonical leaf, key-history and final-teardown meaning is not enforced, and only the initial projection signer is derived from the bootstrap. Repeats H2.
-
-J6 BLOCKING. OSV all.zip accepts a Unix symlink entry as a regular .json member. The correctness review notes this is a pre-existing gap rather than an attempt-7 regression.
-
-J7 BLOCKING. The common semantic validator accepts noncanonical run identifiers that do not use the required canonical 16-octet base64url spelling.
-
-J8 BLOCKING. AC#8 mappings can still point at tests whose annotations claim coverage while deleting the mapped enforcement leaves them green, and several newly added tests also fail property isolation. The mapping must be checkable: a declared coverage claim is only true if removing that enforcement makes that exact test fail.
+K5 BLOCKING. The conflicting OCI replacement-type regression at test_release_tooling.py:3553 exercises only one ordering - an existing file used as a later child ancestor. Deleting only the replacement branch left it green while a changeset ordered parent/child then regular file parent became accepted. The validator itself is correct at oci.py:525; the test is not.
 <!-- SECTION:NOTES:END -->
