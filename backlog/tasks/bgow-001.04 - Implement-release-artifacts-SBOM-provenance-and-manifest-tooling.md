@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-31 02:32'
+updated_date: '2026-07-31 08:57'
 labels:
   - implementation
   - security
@@ -168,27 +168,31 @@ mutation, obvious to deletion.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 6
-Worker branch: codex/bgow-001-04-attempt-6
+Attempt: 7
+Worker branch: codex/bgow-001-04-attempt-7
 Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
 
-Attempt 5 (candidate 1e2e4b014d0a15a17beecf1dba6deb4c38a0942b) was reviewed twice, both REWORK, and the picture narrowed sharply. The honesty review found six of eight criteria discharged; the correctness review, applying the stricter deletion standard, confirmed AC#7 outright and located every remaining defect in one place: the typed publication closure and what it dispatches to. Container lane exit code 0.
+Attempt 6 (candidate 9c8bde367421d8020877e66661f4db9708cf1883) was reviewed twice, both REWORK. Container lane exit code 0. Findings are now narrow and specific rather than structural.
 
-ESTABLISHED AND NOT TO REGRESS. AC#7 in full - signature arithmetic, low-S enforcement, inclusion-root recomputation, externally pinned capsule and history verification, sequence linkage, timing, quorum, and signature verification across manifest, DSSE, trusted-time, bootstrap, projection, checkpoint and witness paths, with no regression found. The vendored exact pinned CycloneDX bytes with a passing control. The corrected licence and NOTICE evidence. The AC#8 independent abuse-case set, case-insensitive severity, gate prohibition and coverage discovery. The truth record digest. Tests 92 to 99, none removed.
+ESTABLISHED AND NOT TO REGRESS. AC#4 and AC#6 assessed established. The publication role contract is genuinely derived from the profile and a test requires the derivation to equal the module constant, so a hand-written registry now fails. The role-substitution regression supplies valid bytes of one registered type under every incompatible role and requires each to reject. G1, G2, G3-simulator, G4 and G6 all reproduced as fixed against the exact previous candidate. Signature arithmetic, low-S rejection, inclusion-root recomputation, sequence linkage, checkpoint and witness timing and quorum remain intact.
 
-G1 BLOCKING. The typed OCI publication validates manifest, config and layer separately and never calls the relation-checking closure at oci.py:271 (publication.py:1127). Worse, oci.py:216 takes the expected source, version, artifact identifier, profile digest and layer count FROM THE CONFIG BEING CHECKED, so those comparisons are self-derived and decide nothing. A manifest claiming config digest sha256:aaaa... and size 999 was accepted against a config with a different digest and size 585, plus an unrelated layer. This is the campaign-original defect - the expected side taken from the actual side - reappearing in a new module.
+H1 BLOCKING. Trivy publication validators still compare values with themselves - the campaign-recurring defect, third module. Cross-record relations are missing and MobSF result admission does not validate complete finding semantics.
 
-G2 BLOCKING. Scan request and result bytes are routed to generated JSON-Schema evaluation only (publication.py:1231 to evidence.py:196) and never reach the real MobSF validator at mobile_assessment.py:95. A schema-valid result with MobSF version 4.5.2 and HIGH: 7 against an empty finding set was accepted by publication, while the dedicated validator correctly rejected the same bytes. Request, result, redaction, time and artifact digest relations are never composed. This bypass undermines the otherwise-correct validator that F11 produced.
+H2 BLOCKING. The trust capsule verifies signatures without authenticating the canonical trust semantics: the externally pinned bootstrap signature authenticates an arbitrary payload, and projection signatures authenticate arbitrary nested payloads without enforcing the canonical bootstrap and projection contracts or deriving the initial projection signer from the bootstrap. The reviewer notes the file is byte-identical to the previously reviewed candidate, so this is a prior-review miss rather than a new regression.
 
-G3 BLOCKING. The 43-role registry is neither exhaustive nor wholly reachable. It asserts six MobSF fixed paths (publication.py:342) but creates only three static-input roles (publication.py:370), omitting config, rule data, request schema and result schema. Feed roles (publication.py:315) cover only top-level manifests, not their referenced config and layer objects. Trivy and MobSF image closures are fixed to layer [0] although the profile requires every layer. Conversely five simulator scan roles are constructed (publication.py:384) whose selected request and result schemas admit only the two Android APKs and the physical IPA, so an ordinary simulator request reaches its registered branch and can never pass - observed rejection: artifact_filename value is outside schema enum. No valid complete 43-role plan can currently be reverified. Investigate whether the schema or the role set is wrong before forcing either; report what canon actually requires.
+H3 BLOCKING. route_for() still trusts a caller-supplied artifact identifier. Omitting or falsifying it produces a public artifact route. public_response_for() correctly derives the protected physical-IPA digest from the committed artifact set; route_for must derive it the same way.
 
-G4 BLOCKING. The qualification-result repair is structural, not semantic (evidence.py:206). It evaluates ordinary JSON-Schema keywords but does not implement either schema x-bgow-semantic-rules. The candidate own Android control uses application identifiers bg.openwallet.synthetic.0 and .1 (test_release_tooling.py:1722) rather than run-bound verifier and wallet identifiers, and is admitted. Ordered exact artifact identities and byte-derived iOS code-object completeness are likewise not established.
+H4 BLOCKING. Layer media types are hardcoded to gzip at publication.py:299 and :390, and semantic admission parses every layer with the registered media type at :1366. Canon permits uncompressed tar, gzip and zstd at onboarding-synthetic-v1.yaml:7123. A valid uncompressed ustar layer passed oci.validate_layer_archive under the canonical tar media type while publication rejected the same bytes as not a gzipped file. NX-08 complete typed closure is therefore false.
 
-G5 BLOCKING. Named-property regressions are not deletion-resistant, verified by ordinary test execution. Replacing all role dispatch with one rejecting default left test_release_tooling.py:3394 green, and also left the all four parsers are called test at :2740 green. Removing the OCI architecture comparison left :2439 green, and there are no rejection mutations for OS, entrypoint, workdir or most exact label values. Removing provenance semantic validation left the signed-closure test green because its wrong-subject case at :2627 changes the payload without re-signing, so signature rejection fires first and masks the deletion.
+H5 BLOCKING. The cut-record absence guard has a filename exemption: cut_record.py:141 skips every otherwise-valid record unless its suffix is .json or .jcs, so identical valid bytes named cut-record.bin were accepted while cut-record.json was rejected. This contradicts the hazard statement and NX-02 in the record. The tree-absence test at test_release_tooling.py:2432 is not mapped as abuse-case coverage, and SOURCE_COMMIT_FABRICATION maps to a different validator test, so AC#8 does not cover this escape.
 
-G6 BLOCKING MEDIUM. The pinned OSV schema evaluator treats any parsed value with a scheme as a URI (supply_chain.py:550). Entries with http://exa mple.com and http:// passed the exact pinned-schema validator, and http://[ raised an uncaught ValueError: Invalid IPv6 URL instead of a validator decision.
+H6 BLOCKING. The record claim of a profile-derived 43-role closure is false. The static default is 46, and the real cardinality is layer-dependent: 46 for 1+1 image layers, 48 for 2+2, 51 for 3+4. The 46 asserted in the test comes from one-layer defaults, not a canonical fixed cardinality. Canon requires every manifest layer and fixes no tool-image layer count. State the contract as dynamic.
 
-G7 BLOCKING. AC#8 mapped test coverage: the typed-closure mapping points at a test that stays green with all semantic dispatch removed, so it does not exercise the abuse case it declares. The independent set, severity handling and gate prohibition are otherwise repaired.
+H7 BLOCKING. AC#2 binding graph examines only five hardcoded schemas, so a reverse edge added to any other real generated schema is invisible. Publication also does not bind feed-bundle time-proof digests to the supplied proof bytes.
 
-TEST-DESIGN DEFECT THAT LET THIS AREA PASS. The incompatible-role substitution regression supplies {} - invalid for every role - so it passes for the wrong reason. It must supply VALID bytes of one registered type under every incompatible role. A reviewer did exactly that: a valid android-wallet-apk request was accepted under SCAN_android-verifier-apk_REQUEST_DIGEST because the branch never binds artifact_id, platform or related digest fields to the selected role.
+H8 BLOCKING. Archive admission is incomplete: malformed ZIP local and central header combinations are accepted, and IPA and simulator symlink cycles are accepted.
+
+H9 BLOCKING. At least two AC#8 mappings point at tests that do not decide the mapped behaviour; removing the named enforcement leaves those tests passing.
+
+NOTE ON THE 46-ROLE ASSERTION. The manager accepted 46 as a fixed number when reading attempt 6. That was wrong for the same reason the record is wrong: the count is a function of image layers. A test asserting a constant here is asserting a fixture property, not a canonical one.
 <!-- SECTION:NOTES:END -->
