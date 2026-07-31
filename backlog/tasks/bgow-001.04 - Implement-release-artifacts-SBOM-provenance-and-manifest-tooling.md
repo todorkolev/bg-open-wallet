@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-31 01:43'
+updated_date: '2026-07-31 02:32'
 labels:
   - implementation
   - security
@@ -168,39 +168,27 @@ mutation, obvious to deletion.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 5
-Worker branch: codex/bgow-001-04-attempt-5
+Attempt: 6
+Worker branch: codex/bgow-001-04-attempt-6
 Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
 
-Attempt 4 (candidate 70571e74a071e612e43ade2394d89d070f8fde71) was the first against the eight bounded criteria. Two independent reviews returned REWORK. Bounded triage: every finding is a genuine defect against an achievable requirement, no ownership overlap, no canonical document at fault.
+Attempt 5 (candidate 1e2e4b014d0a15a17beecf1dba6deb4c38a0942b) was reviewed twice, both REWORK, and the picture narrowed sharply. The honesty review found six of eight criteria discharged; the correctness review, applying the stricter deletion standard, confirmed AC#7 outright and located every remaining defect in one place: the typed publication closure and what it dispatches to. Container lane exit code 0.
 
-WHAT ATTEMPT 4 ESTABLISHED, and must not regress. AC#3, AC#6 and AC#7 were assessed discharged by the honesty review. Transparency verification performs real signature arithmetic, low-S checks and inclusion-root recomputation. The truth record now holds: a reviewer inserted a well-formed false row naming a real callable and the exact table digest rejected it, after that attack succeeded in every earlier attempt. Tests went 77 to 92 with none removed. Six attempt-3 bypasses were reproduced and each now rejects, and deletion proofs passed for containment, embedded-profile byte identity and protected-route derivation.
+ESTABLISHED AND NOT TO REGRESS. AC#7 in full - signature arithmetic, low-S enforcement, inclusion-root recomputation, externally pinned capsule and history verification, sequence linkage, timing, quorum, and signature verification across manifest, DSSE, trusted-time, bootstrap, projection, checkpoint and witness paths, with no regression found. The vendored exact pinned CycloneDX bytes with a passing control. The corrected licence and NOTICE evidence. The AC#8 independent abuse-case set, case-insensitive severity, gate prohibition and coverage discovery. The truth record digest. Tests 92 to 99, none removed.
 
-FINDINGS.
+G1 BLOCKING. The typed OCI publication validates manifest, config and layer separately and never calls the relation-checking closure at oci.py:271 (publication.py:1127). Worse, oci.py:216 takes the expected source, version, artifact identifier, profile digest and layer count FROM THE CONFIG BEING CHECKED, so those comparisons are self-derived and decide nothing. A manifest claiming config digest sha256:aaaa... and size 999 was accepted against a config with a different digest and size 585, plus an unrelated layer. This is the campaign-original defect - the expected side taken from the actual side - reappearing in a new module.
 
-F1 BLOCKING. The typed publication closure fails open. Unmatched roles are accepted whenever their bytes decode as a canonical JSON object, so {} passes for 23 registered roles including every TRIVY_* digest role, the three MOBSF_STATIC_INPUT roles and all twelve SCAN_* request/result/redaction roles (publication.py:667, :707). Eight time-proof roles receive only three-segment base64url structure. OCI configuration roles check field names but not required values. Layer roles parse ustar framing only, so an archive containing ../evil is accepted. Replacing semantic dispatch with validation of the first manifest role alone leaves the named typed-publication test green: 42 of 43 role decisions are not isolated by it.
+G2 BLOCKING. Scan request and result bytes are routed to generated JSON-Schema evaluation only (publication.py:1231 to evidence.py:196) and never reach the real MobSF validator at mobile_assessment.py:95. A schema-valid result with MobSF version 4.5.2 and HIGH: 7 against an empty finding set was accepted by publication, while the dedicated validator correctly rejected the same bytes. Request, result, redaction, time and artifact digest relations are never composed. This bypass undermines the otherwise-correct validator that F11 produced.
 
-F2 BLOCKING. All four publication scan-artifact branches call archives._require_exact_zip_extent, which does not exist (publication.py:689, :698). Ordinary input raises AttributeError instead of a controlled rejection, which also disproves the record statement that validators raise CanonicalError.
+G3 BLOCKING. The 43-role registry is neither exhaustive nor wholly reachable. It asserts six MobSF fixed paths (publication.py:342) but creates only three static-input roles (publication.py:370), omitting config, rule data, request schema and result schema. Feed roles (publication.py:315) cover only top-level manifests, not their referenced config and layer objects. Trivy and MobSF image closures are fixed to layer [0] although the profile requires every layer. Conversely five simulator scan roles are constructed (publication.py:384) whose selected request and result schemas admit only the two Android APKs and the physical IPA, so an ordinary simulator request reaches its registered branch and can never pass - observed rejection: artifact_filename value is outside schema enum. No valid complete 43-role plan can currently be reverified. Investigate whether the schema or the role set is wrong before forcing either; report what canon actually requires.
 
-F3 BLOCKING. There is no Android APK parser or validator at all, so AC#1 archive safety is undelivered for that artifact kind. IPA and simulator containment are correctly component-based.
+G4 BLOCKING. The qualification-result repair is structural, not semantic (evidence.py:206). It evaluates ordinary JSON-Schema keywords but does not implement either schema x-bgow-semantic-rules. The candidate own Android control uses application identifiers bg.openwallet.synthetic.0 and .1 (test_release_tooling.py:1722) rather than run-bound verifier and wallet identifiers, and is admitted. Ordered exact artifact identities and byte-derived iOS code-object completeness are likewise not established.
 
-F4 BLOCKING. Standalone JWS and DSSE validators accept any 64-byte signature on encoding and length alone. Real verification exists only in the transparency path. AC#7 requires it wherever a signature is admitted.
+G5 BLOCKING. Named-property regressions are not deletion-resistant, verified by ordinary test execution. Replacing all role dispatch with one rejecting default left test_release_tooling.py:3394 green, and also left the all four parsers are called test at :2740 green. Removing the OCI architecture comparison left :2439 green, and there are no rejection mutations for OS, entrypoint, workdir or most exact label values. Removing provenance semantic validation left the signed-closure test green because its wrong-subject case at :2627 changes the payload without re-signing, so signature rejection fires first and masks the deletion.
 
-F5 BLOCKING. The role registry is hardcoded locally rather than derived exhaustively from the committed profile, which AC#5 requires by name: distribution.retrieval_contract and its size table, the artifact profiles and the closure tables.
+G6 BLOCKING MEDIUM. The pinned OSV schema evaluator treats any parsed value with a scheme as a URI (supply_chain.py:550). Entries with http://exa mple.com and http:// passed the exact pinned-schema validator, and http://[ raised an uncaught ValueError: Invalid IPv6 URL instead of a validator decision.
 
-F6 BLOCKING. Successor classification never binds previous_digest to the preceding manifest.
+G7 BLOCKING. AC#8 mapped test coverage: the typed-closure mapping points at a test that stays green with all semantic dispatch removed, so it does not exercise the abuse case it declares. The independent set, severity handling and gate prohibition are otherwise repaired.
 
-F7 BLOCKING. AC#2 semantic admission is absent for the generated Android and iOS qualification-result schemas: field names are extracted from schemas but object bytes are never validated before their digest edges are accepted (evidence.py:128).
-
-F8 BLOCKING. CycloneDX has no passing control. The schema bytes are absent, the only regression supplies b"{}" and proves solely that a wrong digest fails, and no not-executable row assigns the schema to another task. The commit-pinned schema is an AC#4 input, not a deferred live service; presenting it as unavailable is a hole dressed as a deferral (artifact_set.py:595).
-
-F9 BLOCKING. Licence and NOTICE evidence omits already-pinned material: verify-image-licenses.mjs pins the Temurin ASSEMBLY_EXCEPTION but the parser and NOTICE keep only java.base/LICENSE, and the linked npm workspace row is labelled EXPLICIT_DECLARED_LICENCE while rendering NONE_LINKED_LOCAL_WORKSPACE (evidence.py:253, :352, :418).
-
-F10 BLOCKING. AC#8 is a table of names. The applicable abuse-case set is a constant authored beside the test, so removing a case from both leaves the completeness test green; Android APK traversal is absent from both. Mapping validation checks only that a named method is callable, not that its body covers the abuse. TYPED_CLOSURE_ROLE_SUBSTITUTION maps to the defective test in F1. SECURITY_EXIT_MAPPING_OR_GATE_BYPASS maps circularly to the mapping-existence test. An unresolved finding with severity "high" passed all three security-exit tests because only uppercase literals are rejected.
-
-F11 MEDIUM. The AC#6 named test stays green if the qualification-lock comparison alone is removed, though the production logic is correct.
-
-MANAGER DEFECT, fixed in the base rather than by the worker. The criteria rewrite dropped the word "exact" from "exact three-row vulnerability-feed bundle", which scripts/check-docs requires verbatim in this task file. The container lane failed on the checkpoint itself with exit code 2 before reaching candidate code. Twelve task files carry such literal phrases; three plan reviews did not catch it because they read canon and criterion semantics, not that staging table.
-
-The remaining admitted falsehood class in the truth record, per review: a semantic falsehood committed together with a newly calculated digest. The digest establishes that rows did not drift after the fact; it cannot establish that prose describes behaviour. F1 is exactly that class - NX-08 claims a complete typed closure that does not exist.
+TEST-DESIGN DEFECT THAT LET THIS AREA PASS. The incompatible-role substitution regression supplies {} - invalid for every role - so it passes for the wrong reason. It must supply VALID bytes of one registered type under every incompatible role. A reviewer did exactly that: a valid android-wallet-apk request was accepted under SCAN_android-verifier-apk_REQUEST_DIGEST because the branch never binds artifact_id, platform or related digest fields to the selected role.
 <!-- SECTION:NOTES:END -->
