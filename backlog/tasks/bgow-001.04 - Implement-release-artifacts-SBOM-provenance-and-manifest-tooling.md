@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-31 00:16'
+updated_date: '2026-07-31 00:23'
 labels:
   - implementation
   - security
@@ -138,10 +138,16 @@ Two standards carry forward from the rework briefs and are not negotiable:
   reproduced on the unmodified tree first, then fixed, then confirmed to reject.
 
 Attempt 3's candidate is `4f19744aca481d990476db1ef47f6b7b4afcb05a`, preserved on
-`origin`. It is a sound starting point: it rejects all seven reconstructed
+`origin`. Its implementation is worth reusing: it rejects all seven reconstructed
 bypasses, its containment compares resolved path components, its compact-JWS and
 DSSE admission is whole, and its test suite grew from 70 to 77 with none removed.
-Start from it rather than from the base.
+But it is not an ancestor of this plan - the two diverge at `f4a57a9` - so a
+candidate based directly on it cannot descend from checkpoint A and could not be
+fast-forwarded. The manager dispatches from the checkpoint carrying this plan and
+candidate C must descend from that checkpoint: apply or cherry-pick `4f19744`'s
+implementation changes onto the A-based worktree rather than branching from it.
+Use a separate exact checkout of `4f19744` only for reproduce-before-repair
+evidence.
 
 ## Proof standard, stated once
 
@@ -162,6 +168,8 @@ mutation, obvious to deletion.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+HISTORICAL IMPLEMENTATION NOTES - attempts 1 to 3. Preserved so a reviewer can see a repeat, as the protocol requires. The attempt number, worker branch and exact base below are stale: the manager sets the current values when it dispatches. Read the eight acceptance criteria and the Implementation Plan as the specification; where anything here conflicts with them, they win.
+
 Attempt: 3
 Worker branch: codex/bgow-001-04-attempt-3
 Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
