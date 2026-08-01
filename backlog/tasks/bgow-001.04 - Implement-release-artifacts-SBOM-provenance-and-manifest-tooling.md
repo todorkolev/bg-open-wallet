@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-01 11:38'
+updated_date: '2026-08-01 12:32'
 labels:
   - implementation
   - security
@@ -168,21 +168,17 @@ mutation, obvious to deletion.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 10
-Worker branch: codex/bgow-001-04-attempt-10
+Attempt: 11
+Worker branch: codex/bgow-001-04-attempt-11
 Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
 
-Attempt 9 (candidate b22b0aa2a6b7ba8481b66c64dccdc2891987f06f) was reviewed twice, both REWORK, and the two verdicts are close to complementary. The correctness review established AC#3, AC#4, AC#6 and AC#7; the honesty review discharged AC#2, AC#3, AC#5, AC#6 and AC#7. Only AC#1 and AC#8 fail in both, and both fail for the same root cause. Container lane exit code 0 including reproducibility. Tests 117 to 118, none removed.
+Attempt 10 (candidate bd51b673fb07603cf513f8299ebb0b9e7374daa8). The honesty review returned PASS. The correctness review returned REWORK with two findings and established AC#2, AC#3, AC#4, AC#6 and AC#7. Container lane exit code 0 including reproducibility. Tests 118 to 125, none removed. Only AC#1, AC#5 and AC#8 remain, and AC#1 and AC#8 share one cause.
 
-CONFIRMED REPAIRED, do not regress. K2: routing validates the signed manifest and recomputes the supplied artifact-set digest against artifact_set_digest before deriving the protected set; the swapped-table case rejects. K3: bootstrap/history and canonical-leaf/history divergence reject and final teardown is terminal. K5: the OCI replacement-type regression covers both orderings. Signature arithmetic, inclusion proofs, checkpoint and witness bindings, signer intervals and the four timestamp-proof bindings all remain enforced. MobSF admission independently recomputes both lock digests and requires PASS.
+CONFIRMED REPAIRED, do not regress. Path normalisation for APK/IPA dir//file and OCI dir//file and dir/./file aliases. validate_cut_record now requires run ID, run horizon and exactly three feed timestamps, rejecting an empty list. Publication validates the manifest-bound artifact-set digest before deriving the protected set. Feed rows rebind OSV to exact ZIP bytes and Trivy rows to top-level OCI manifest bytes. First-party licence exceptions now justify their bounded build-only non-distributed status rather than recording missing text - the honesty review accepted this. MobSF admission, signature arithmetic, inclusion proofs, checkpoint and witness bindings and terminal teardown all hold.
 
-L1 BLOCKING, third occurrence, and it alone blocks AC#1 and AC#8. The deletion meta-test still credits unrelated assertion failures. Attempt 8 accepted any unsuccessful run. Attempt 9 narrowed that to a marked assertion failure - but the marker does not identify WHICH assertion, so an assertion unrelated to the mapped behaviour still counts as proof. The requirement, stated precisely: a mapping must identify the exact negative case it claims, and the proof must confirm that this exact case, in that exact test, failed with the rejection the property itself produces. Tying the identity to the negative fixture expected reject reason is one way; any mechanism works provided a failure elsewhere in the same test cannot satisfy it.
+M1 BLOCKING, third occurrence of the same mechanism, and it alone blocks AC#1 and AC#8. The deletion proof still cannot identify the exact negative case or its property-produced rejection. _mapped_subtest at test_release_tooling.py:138 marks any AssertionError raised inside a manually designated region. The negative-case identifiers at lines 114 to 116 are mechanically derived from abuse-case names, and security_exit.py:134 compares the record against that same derivation, so the mapping is tautological: neither binds an input fixture nor an expected validator rejection. Enforcement reach is one global boolean that any code path can set, not something scoped to the region. A reviewer built a synthetic mapped test where the enforcement was reached before the claimed case and an unrelated assertion failed inside the region, and both _require_deletion_enforcement_reached and _require_named_deletion_failure accepted it.
 
-L2 BLOCKING. Archive and OCI safe-path validation admits distinct names that resolve to the same extracted path. APK and IPA accept dir/file beside dir//file; OCI accepts that pair and also dir/file beside dir/./file. Normalise before comparing rather than comparing raw names.
+What the mechanism must establish, stated as a property rather than a patch: for a mapping to count, the specific negative input fixture it names must be the thing that fails, and it must fail with the rejection that property itself produces. A tautology between two derivations of the same name proves nothing; the identity has to come from the fixture and the expected rejection, which exist independently of the mapping table. And the mechanism must fail loudly when a mapping names an enforcement the disabling never reaches, rather than passing silently.
 
-L3 BLOCKING. Manifest admission does not resolve policy-version references against accepted history: a signed policy-only successor may reference blocked, compatible or minimum versions that never occur in accepted history. The profile requires those references to resolve during admission.
-
-L4 BLOCKING. validate_cut_record can return success without checking run identity, run horizon or feed freshness when a caller omits the optional context or supplies an empty feed list. Optional accepting defaults are structural admission, not the semantic admission AC#2 requires.
-
-L5 BLOCKING. The licence disposition records the ABSENCE of a licence but does not justify an allowed exception. ACC-026 requires explicit licences and JUSTIFIED exceptions; UNLICENSED_FIRST_PARTY_RECORDED_EXCEPTION with a note that no licence text exists states the problem rather than justifying it. Decide from the repository what the correct disposition is - a real licence grant for first-party workspace packages is likely obtainable - and say why.
+M2 BLOCKING, and it is a manager error rather than a worker defect. My finding L3 told the worker that manifest admission must resolve minimum_supported_version, blocked_versions and compatible_rollback_versions against accepted history. That instruction was too broad and the worker implemented it faithfully at release_identity.py:294, which now rejects a profile-permitted policy-only kill. The exact invariants are at onboarding-synthetic-v1.yaml:6668 and are echoed in DEC-017: minimum_supported_version is the current or one unique accepted historical version not greater than the head artifact version, EXCEPT that a policy-only kill may set one canonical future version strictly greater than the head; blocked_versions are unique resolved accepted versions not greater than the head with the same application ID and signer, with the current head version allowed only in a policy-only successor; compatible_rollback_versions are a strict subset of unique accepted historical versions strictly lower than the head and at least the minimum, with the same application ID and signer; blocked and compatible are disjoint; and at sequence zero the minimum equals current with both lists empty. Implement those invariants exactly rather than the blanket rule I gave.
 <!-- SECTION:NOTES:END -->
