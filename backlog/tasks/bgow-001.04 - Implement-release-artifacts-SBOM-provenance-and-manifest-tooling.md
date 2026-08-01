@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-07-31 10:47'
+updated_date: '2026-08-01 11:38'
 labels:
   - implementation
   - security
@@ -168,19 +168,21 @@ mutation, obvious to deletion.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 9
-Worker branch: codex/bgow-001-04-attempt-9
+Attempt: 10
+Worker branch: codex/bgow-001-04-attempt-10
 Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
 
-Attempt 8 (candidate 8b18383bd1bbcc7c07f1633c54327afc8a014761) was reviewed twice, both REWORK. The correctness review established AC#2, AC#4, AC#5 and AC#6. Container lane exit code 0. Tests 114 to 117, none removed. J1, J2, J4, J5, J6 and J7 confirmed fixed with their focused regressions passing; scope clean; the 18 record rows match the implemented validators.
+Attempt 9 (candidate b22b0aa2a6b7ba8481b66c64dccdc2891987f06f) was reviewed twice, both REWORK, and the two verdicts are close to complementary. The correctness review established AC#3, AC#4, AC#6 and AC#7; the honesty review discharged AC#2, AC#3, AC#5, AC#6 and AC#7. Only AC#1 and AC#8 fail in both, and both fail for the same root cause. Container lane exit code 0 including reproducibility. Tests 117 to 118, none removed.
 
-K1 BLOCKING, and it blocks two criteria. The deletion meta-test at test_release_tooling.py:1166 requires only that the mutated run be unsuccessful. It does not require the mapped negative assertion, the reject reason, or even a failure rather than an incidental error. Several deletion targets replace an entire validator with one returning None (test_release_tooling.py:187), so disabling reaches far more than the named enforcement. Reproduced: deleting archives.validate_apk_archive makes the Android traversal test error in its positive setup by subscripting None at test_release_tooling.py:3576, before the traversal input is reached, and the meta-test counts that TypeError as proof of traversal enforcement. The same weakness produced incidental errors for artifact-set drift, protected-fetch authorization, OSV schema admission, Trivy policy, dependency and licence evidence, TOE claims and trust-payload semantics. So the 44-mapping proof establishes only that perturbing a dependency upsets the test. The meta-test must require that the specific mapped negative assertion fails, and the disabling must reach only the named enforcement.
+CONFIRMED REPAIRED, do not regress. K2: routing validates the signed manifest and recomputes the supplied artifact-set digest against artifact_set_digest before deriving the protected set; the swapped-table case rejects. K3: bootstrap/history and canonical-leaf/history divergence reject and final teardown is terminal. K5: the OCI replacement-type regression covers both orderings. Signature arithmetic, inclusion proofs, checkpoint and witness bindings, signer intervals and the four timestamp-proof bindings all remain enforced. MobSF admission independently recomputes both lock digests and requires PASS.
 
-K2 BLOCKING. Protected routing validates whatever artifact-set bytes the caller supplies but never binds them to the manifest committed artifact_set_digest. A valid table with the physical IPA and a public artifact digests swapped routes the real IPA digest publicly.
+L1 BLOCKING, third occurrence, and it alone blocks AC#1 and AC#8. The deletion meta-test still credits unrelated assertion failures. Attempt 8 accepted any unsuccessful run. Attempt 9 narrowed that to a marked assertion failure - but the marker does not identify WHICH assertion, so an assertion unrelated to the mapped behaviour still counts as proof. The requirement, stated precisely: a mapping must identify the exact negative case it claims, and the proof must confirm that this exact case, in that exact test, failed with the rejection the property itself produces. Tying the identity to the negative fixture expected reject reason is one way; any mechanism works provided a failure elsewhere in the same test cannot satisfy it.
 
-K3 BLOCKING. Signed projection semantics are not fully authenticated: non-projection key history can diverge from the bootstrap and canonical leaf, and an accepted final teardown can have an ordinary successor, so teardown is not terminal.
+L2 BLOCKING. Archive and OCI safe-path validation admits distinct names that resolve to the same extracted path. APK and IPA accept dir/file beside dir//file; OCI accepts that pair and also dir/file beside dir/./file. Normalise before comparing rather than comparing raw names.
 
-K4 BLOCKING. ACC-026 explicit-licence claim is false. evidence.py:776 classifies every npm row as having an explicit licence without rejecting UNLICENSED, and all three locked npm rows carry that value, marked exception False at evidence.py:786. The regression at test_release_tooling.py:1828 explicitly approves UNLICENSED, checking only that the disposition string is non-empty. UNLICENSED is not an explicit licence, so the record complete dependency, licence and NOTICE evidence claim at NOT-EXECUTABLE-AT-THIS-GATE.md:134 is untrue. These rows need real licence evidence or a justified exception.
+L3 BLOCKING. Manifest admission does not resolve policy-version references against accepted history: a signed policy-only successor may reference blocked, compatible or minimum versions that never occur in accepted history. The profile requires those references to resolve during admission.
 
-K5 BLOCKING. The conflicting OCI replacement-type regression at test_release_tooling.py:3553 exercises only one ordering - an existing file used as a later child ancestor. Deleting only the replacement branch left it green while a changeset ordered parent/child then regular file parent became accepted. The validator itself is correct at oci.py:525; the test is not.
+L4 BLOCKING. validate_cut_record can return success without checking run identity, run horizon or feed freshness when a caller omits the optional context or supplies an empty feed list. Optional accepting defaults are structural admission, not the semantic admission AC#2 requires.
+
+L5 BLOCKING. The licence disposition records the ABSENCE of a licence but does not justify an allowed exception. ACC-026 requires explicit licences and JUSTIFIED exceptions; UNLICENSED_FIRST_PARTY_RECORDED_EXCEPTION with a note that no licence text exists states the problem rather than justifying it. Decide from the repository what the correct disposition is - a real licence grant for first-party workspace packages is likely obtainable - and say why.
 <!-- SECTION:NOTES:END -->
