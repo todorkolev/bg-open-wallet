@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-01 12:32'
+updated_date: '2026-08-01 15:07'
 labels:
   - implementation
   - security
@@ -168,17 +168,29 @@ mutation, obvious to deletion.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 11
-Worker branch: codex/bgow-001-04-attempt-11
+Attempt: 12
+Worker branch: codex/bgow-001-04-attempt-12
 Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
 
-Attempt 10 (candidate bd51b673fb07603cf513f8299ebb0b9e7374daa8). The honesty review returned PASS. The correctness review returned REWORK with two findings and established AC#2, AC#3, AC#4, AC#6 and AC#7. Container lane exit code 0 including reproducibility. Tests 118 to 125, none removed. Only AC#1, AC#5 and AC#8 remain, and AC#1 and AC#8 share one cause.
+Attempt 11 (candidate 9a93780e63ccdf1c586053cd29faf1266e22c89a) was reviewed by five independent lenses, each lens findings then put to a separate reviewer instructed to refute them, and a synthesis that re-derived the disputed points itself. Nine findings were refuted; seventeen survived, ten blocking. The container lane returned exit code 2 and the declared discovery fails: Ran 239 tests, FAILED (failures=2).
 
-CONFIRMED REPAIRED, do not regress. Path normalisation for APK/IPA dir//file and OCI dir//file and dir/./file aliases. validate_cut_record now requires run ID, run horizon and exactly three feed timestamps, rejecting an empty list. Publication validates the manifest-bound artifact-set digest before deriving the protected set. Feed rows rebind OSV to exact ZIP bytes and Trivy rows to top-level OCI manifest bytes. First-party licence exceptions now justify their bounded build-only non-distributed status rather than recording missing text - the honesty review accepted this. MobSF admission, signature arithmetic, inclusion proofs, checkpoint and witness bindings and terminal teardown all hold.
+DISCHARGED and not to regress: AC#2, AC#3, AC#4, AC#5, AC#6 and AC#7. The M1 redesign is sound - neither attempt-10 bypass could be reproduced, and case identity now derives from the fixture digest and expected rejection rather than from a name. The M2 policy-version invariants are correct. Every module and fixture except test_release_tooling.py, SECURITY-EXIT.json, release_identity.py and security_exit.py is byte-identical to attempt 10.
 
-M1 BLOCKING, third occurrence of the same mechanism, and it alone blocks AC#1 and AC#8. The deletion proof still cannot identify the exact negative case or its property-produced rejection. _mapped_subtest at test_release_tooling.py:138 marks any AssertionError raised inside a manually designated region. The negative-case identifiers at lines 114 to 116 are mechanically derived from abuse-case names, and security_exit.py:134 compares the record against that same derivation, so the mapping is tautological: neither binds an input fixture nor an expected validator rejection. Enforcement reach is one global boolean that any code path can set, not something scoped to the region. A reviewer built a synthetic mapped test where the enforcement was reached before the claimed case and an unrelated assertion failed inside the region, and both _require_deletion_enforcement_reached and _require_named_deletion_failure accepted it.
+N1 BLOCKING, and it fails DoD#1. The CUT_RECORD_FILENAME_EXEMPTION negative-case identity is a function of the commit that carries it. The fixture at test_release_tooling.py:3956-3962 sets source_commit from git rev-parse HEAD, _negative_case_id at :137 hashes that fixture, and the result is compared against the committed SECURITY-EXIT.json:19. The committed sha256:7282a0b5... is the value for source_commit = ed56a655, the base; at the candidate the suite computes sha256:e2df2da0.... Updating the digest cannot repair it: the correct value at commit C would be a hash of bytes that are part of C own tree. This is precisely the self-referential-bytes hazard AC#2 exists to eliminate, reintroduced one file over. The fixture identity must not depend on any value derived from the commit containing it.
 
-What the mechanism must establish, stated as a property rather than a patch: for a mapping to count, the specific negative input fixture it names must be the thing that fails, and it must fail with the rejection that property itself produces. A tautology between two derivations of the same name proves nothing; the identity has to come from the fixture and the expected rejection, which exist independently of the mapping table. And the mechanism must fail loudly when a mapping names an enforcement the disabling never reaches, rather than passing silently.
+N2 BLOCKING. Seven named properties have no deletion-resistant regression. The synthesising reviewer deleted each enforcement in isolation and observed 118 tests passing and zero failures, while paired controls - the uid/gid clause at oci.py:590-591 and the tar checksum at archives.py:679 - each turned the suite red, so the harness demonstrably detects real coverage:
+  oci.py:407-409 layer descriptor digest recomputation
+  oci.py:334-338 diff-ID recomputation
+  oci.py:592-593 entrypoint and profile exact-mode clause
+  archives.py:677-678 ustar magic and version
+  archives.py:731-734 end-of-archive zero-block rule
+  archives.py:712-713 nonzero-padding rule
+  archives.py:675-676 nonzero header after a zero block
+The mechanism of the first is named exactly: the only mapped negative at test_release_tooling.py:4368-4390 mutates config.digest AND config.size together and asserts the size message, and _require_descriptor_bytes checks size first, so the digest recomputation is never what decides. The mode case is the same shape - the only mode-shaped negative asserts world-writable, a message produced by a different check at oci.py:526.
 
-M2 BLOCKING, and it is a manager error rather than a worker defect. My finding L3 told the worker that manifest admission must resolve minimum_supported_version, blocked_versions and compatible_rollback_versions against accepted history. That instruction was too broad and the worker implemented it faithfully at release_identity.py:294, which now rejects a profile-permitted policy-only kill. The exact invariants are at onboarding-synthetic-v1.yaml:6668 and are echoed in DEC-017: minimum_supported_version is the current or one unique accepted historical version not greater than the head artifact version, EXCEPT that a policy-only kill may set one canonical future version strictly greater than the head; blocked_versions are unique resolved accepted versions not greater than the head with the same application ID and signer, with the current head version allowed only in a policy-only successor; compatible_rollback_versions are a strict subset of unique accepted historical versions strictly lower than the head and at least the minimum, with the same application ID and signer; blocked and compatible are disjoint; and at sequence zero the minimum equals current with both lists empty. Implement those invariants exactly rather than the blanket rule I gave.
+N3 NON-BLOCKING. Of 46 instrumented role-substitution calls, six incompatible roles reject on a missing companion object rather than on the substituted bytes: MOBSF_IMAGE_LAYER_DIGESTS[0], TRIVY_IMAGE_LAYER_DIGESTS[0], TRIVY_REBUILD_RECIPE_DIGEST, TRIVY_SOURCE_DIFF_DIGEST, TRIVY_REVIEW_EVIDENCE_DIGEST and TRIVY_FEED_OBJECT_DIGESTS[0]. Thirty-nine of forty-five are decided by the role own validator, so AC#5 stands, but the six bare assertRaises at 6165-6174 carry no message assertion and are the same coverage family as N2.
+
+N4 NON-BLOCKING. NOT-EXECUTABLE-AT-THIS-GATE.md:148 says the anti-decay gate reads the build Dockerfile. It does not: named_locked_execution_inputs has exactly the four lock files as its candidate set. The escape this would permit is independently closed elsewhere, so the clause should be deleted or re-pointed rather than implemented.
+
+N5 NON-BLOCKING. The two size bounds AC#7 names verbatim - the 1 MiB capsule and the 262,144-byte projection - are enforced in code but decided by no test. AC#7 carries no per-property deletion clause so this does not fail it, but it is a gap of the same family.
 <!-- SECTION:NOTES:END -->
