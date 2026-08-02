@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-02 20:55'
+updated_date: '2026-08-02 23:16'
 labels:
   - implementation
   - security
@@ -370,22 +370,28 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 27
-Worker branch: codex/bgow-001-04-attempt-27
+Attempt: 28
+Worker branch: codex/bgow-001-04-attempt-28
 Verification commands: python3 -B -m unittest discover -s scripts/build -p 'test_*.py' && git diff --check
-Previous candidate to re-apply: f628cbf2569ee1a54b9d752aab8b58b6a6bad65d
+Previous candidate to re-apply: 8a0e2a0949d22895bf2cd86f99df975eda43d1d4
 
-Attempt 26 repaired AA1 correctly and independent review cleared it by execution: the final compressed member extent is established first, both 12 and 16 octet data descriptor forms validate, only a non-empty residual gap is parsed as a signing block, and the complete block must occupy that gap exactly. Gapless payloads ending in the magic, genuine adjacent blocks and blocks following either descriptor form are admitted; member and block overlap, malformed leading or trailing sizes, pair overrun, absent v2 and v3 pairs, wrong magic, arbitrary octets before or after the block, malformed descriptors and the IPA lane all still refuse for their intended reasons. The new regression was also shown to be capable of failing: it passes on this candidate and fails when run against the preceding candidate production code. The patch range contains only the AA1 repair and its regression.
+Attempt 27 was verified at 300 tests green on a clean checkout, swarm verify-candidate valid, and independent review confirmed the marker sweep found no remaining raw marker scan outside the shared EOCD locator, that APK signing-block bounds derive backward from the established central-directory boundary, that ustar and Mach-O structures advance through parsed lengths, and that AC#2, AC#3, AC#5, AC#6, AC#7 and AC#8 are clean. Two blocking findings remain and both are bounded and enumerated.
 
-BB1. One blocking finding, and it is the same class the audit was asked to sweep for rather than a recurrence inside the repaired function. EOCD markers are trusted before their location is established. archives.py:511 and supply_chain.py:457 both select the last occurrence of PK\x05\x06 and reject without searching earlier candidates, so a legal ZIP comment containing those octets masks the real end-of-central-directory record. The downstream zipfile calls at archives.py:545 and supply_chain.py:296 inherit the same limitation.
+CC1. EOCD selection is still structurally ambiguous, and the repair also widened acceptance in the opposite direction. archives.py:643 returns the last candidate satisfying only the comment and central-directory extent arithmetic, and supply_chain.py:458 trusts that result.
 
-Reproduced on the exact candidate: a one-entry STORED ZIP whose true EOCD, comment length and central-directory extents are all exact, differing from the admitted control only by a declared comment containing PK\x05\x06. Info-ZIP reports no errors; validate_apk_archive and _require_exact_zip_extent both reject it as missing an EOCD.
+Reproduced on the exact commit: a valid ZIP whose true EOCD at offset 114 declares a 22 octet comment containing a second arithmetic-valid EOCD at offset 136. Both records satisfy the equations and the helper selects 136, so validate_apk_archive rejects the legal archive with invalid central directory entry[0] and full OSV validation rejects the equivalent legal JSON ZIP with Bad magic number for central directory. Separately, appending an arithmetic-valid fake EOCD after a no-comment ZIP is now ACCEPTED by both find_exact_zip_eocd and _require_exact_zip_extent, although those are trailing octets relative to the genuine record.
 
-AC#1 requires APK safety to be decided from the actual ZIP structure, and the AC#4 OSV contract permits exact safe ZIP responses and carries no prohibition on ZIP comments. So both lanes must accept an archive whose comment happens to contain the marker.
+Arithmetic consistency is not identity. Select the EOCD structurally: the record whose declared central directory actually parses as a central directory of the declared entry count, and whose declared comment extends exactly to the end of the archive. Then reject anything beyond that. The regression must cover two arithmetic-valid candidates, a spurious arithmetic-valid candidate appended after a genuine record, and must keep every refusal the review confirmed still holds - absent EOCD, inconsistent comment length, out-of-range central directory, ordinary trailing octets, and candidates whose comment and central extents are separately but not jointly consistent.
 
-Search backward across EOCD candidates and accept the first whose declared comment length, central-directory offset and size are consistent with the archive extent, rather than trusting the last occurrence. Keep every existing refusal: a genuinely absent EOCD, an inconsistent comment length, an out-of-range central directory and any trailing octets beyond the declared comment must still reject. Add a regression using the reviewer fixture - an archive admitted with an ordinary comment, the same archive admitted with a comment containing the marker, and a genuinely truncated or inconsistent archive still refused - and prove the repair by mutation in both directions.
+CC2. BB2 was repaired for two rows rather than for its class. test_release_tooling.py:1406 still treats one helper identity as one decision by default, and only the two ownership and mode rows receive individual deletion targets at :1437.
 
-This is the seventh over-enforcement in this task and the third instance of one shape: a structure recognised by a marker before its region is established. Both APK repairs and this one are the same lesson. Before reporting, sweep once more for any remaining site that locates a structure by scanning for a marker rather than by deriving its region, in both scripts/release and any helper they call.
+Proved on the exact commit with OCI_DESCRIPTOR_BYTES_MATCH_DIGEST_AND_SIZE, whose registered target oci.py:626 independently checks size and digest while its fixture corrupts both and expects the size failure: removing only the digest comparison left the registered regression green and the complete 114-row sweep green in 172 seconds. A named conjunct can therefore disappear while its claimed deletion proof stays green.
 
-Preserve everything five independent reviews have confirmed: the value standard across the sixty pinned rows, surface binding read from executed entry points, every lane of the thirty-six multi-obligation rows observed, distinct size and digest lanes on both stored-file rows, streaming output bounds for every allowed layer media type, manifest-order last-writer semantics, the whiteout shape decision, the signing-block gap arithmetic, and the five header-normalization values and five prohibited entry types each failing on their own omission.
+The review enumerated seventeen further rows whose registered deletion covers unisolated conjuncts or alternatives: OCI_DESCRIPTOR_NONNEGATIVE_SIZE, OCI_CONFIG_MAXIMUM_BYTES, OCI_DIFF_ID_CARDINALITY_AND_ORDER, OCI_LAYER_ABSOLUTE_PATH, OCI_LAYER_BACKSLASH_OR_NUL_PATH, OCI_LAYER_UNPRIVILEGED_MODE, OCI_LAYER_SAFE_ENTRY_TYPE, ARCHIVE_PATH_ABSOLUTE_BACKSLASH_OR_NUL, ARCHIVE_SYMLINK_RELATIVE_TARGET, ZIP64_PROHIBITED, ZIP_MULTIDISK_PROHIBITED, ZIP_OVERLAPPING_ENTRY_RANGES, ZIP_LOCAL_CENTRAL_HEADER_IDENTITY, ZIP_DATA_DESCRIPTOR_CONSISTENCY, USTAR_HEADER_FIELD_UTF8, IPA_STORED_FILE_MAXIMUM_BYTES and SIMULATOR_STORED_FILE_MAXIMUM_BYTES. Named gaps include negative integer sizes but not Boolean or string ones, backslash but not NUL paths, combined setuid setgid and sticky bits, one ZIP64 sentinel only, disk number but not split entry counts, repeated offsets but not overlapping extents, method but not every local and central identity field, and only the name field of the five-field UTF-8 rule. The two stored-file rows observe both lanes but deletion still targets only the size helper.
+
+Close the class, not the eighteen instances. Deletion must target the individual named decision rather than the helper identity, so that removing any one conjunct turns exactly its row red. Where a helper genuinely decides one thing, nothing changes.
+
+The review also recorded which composite targets are already branch-exercised and need no new isolation: manifest prohibited members, all three OCI layer codecs, standard and opaque whiteout shapes, dot and dot-dot traversal, direct and component-mediated symlink cycles, ustar magic and version, all five simulator header-normalization fields, and all simulator prohibited entry types. Exact-set, set-equality, membership, digest-equality and component-containment helpers are genuinely single decisions.
+
+Preserve everything six independent reviews have confirmed: the value standard across the sixty pinned rows, surface binding read from executed entry points, every lane of the multi-obligation rows observed, streaming output bounds for every allowed layer media type, manifest-order last-writer semantics, the whiteout shape decision, the signing-block gap arithmetic, and the five header-normalization values and five prohibited entry types each failing on their own omission.
 <!-- SECTION:NOTES:END -->
