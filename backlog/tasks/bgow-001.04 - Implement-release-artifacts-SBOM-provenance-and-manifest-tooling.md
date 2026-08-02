@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-02 17:36'
+updated_date: '2026-08-02 19:05'
 labels:
   - implementation
   - security
@@ -370,18 +370,22 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 23
-Worker branch: codex/bgow-001-04-attempt-23
+Attempt: 24
+Worker branch: codex/bgow-001-04-attempt-24
 Verification commands: python3 -B -m unittest discover -s scripts/build -p 'test_*.py' && git diff --check
-Previous candidate to re-apply: 8cec83f2d6171f0d8e17a9b53d3023211edecbbc
+Previous work to preserve: the uncommitted attempt-23 tree on this checkpoint
 
-Attempt 22 repaired all three prior findings and independent review confirmed each by execution: both stored-file rows now enumerate distinct size and digest targets, the helper-name surface fallback is gone with no equivalent found, and an 82-byte unknown-content-size zstd frame is admitted while a patched 2047-byte output cap rejects its 2048-byte expansion during streaming. The ledger accounting was reproduced again and AC#2 to AC#8 were confirmed clean for a third time, including that the not-executable record names real producing tasks and claims no live artifact.
+Attempt 23 repaired both validator holes and its author verified each by mutation before the run was terminated by an unrelated provider classifier, so the work exists but was never committed and never completed a full suite. Running the full suite on that tree gives 295 tests with 2 failures, both of the same second-order effect: making whiteout classification defer unsafe entry types to their own entry-type decision changed the path the neighbouring record-bound fixture takes, so that row deletion no longer executes it.
 
-Review returned REWORK on three findings. Two are defects in the validators themselves rather than in the proof mechanism, and this attempt closes only those two. The third is a recurrence of the coverage class at the argument-binding level and is deliberately deferred to an owner decision rather than repaired here.
+Y1. Close those two failures without weakening either control. The whiteout repair is correct and must stay: a whiteout is decided by its full standard shape, and character-device, block-device, FIFO, symlink, directory and non-empty regular entries named .wh.victim must all reject, while ordinary and opaque empty-regular whiteouts are still admitted. Returning None for unsafe types so that the entry-type decision owns them is the right structure. What must be restored is that OCI_LAYER_SAFE_ENTRY_TYPE own record-bound fixture still reaches and depends on its own decision, so deleting that decision alone turns exactly that row red.
 
-X1. OCI whiteout entries are admitted on the strength of their pathname alone. oci.py:748 classifies a whiteout by basename and returns at :749 and :765 before entry-type, mode and payload checks execute. On the exact candidate, character-device, block-device, FIFO, symlink, directory and non-empty regular entries named .wh.victim were all admitted. Canon admits only standard OCI whiteouts and requires device and FIFO entries to reject, so this is a hole in archive validation and not only a proof gap. The registered OCI_LAYER_WHITEOUT_SCOPE regression at test_release_tooling.py:6227 exercises only the malformed name .wh., so it decides the name and never the entry shape. Decide the whiteout by its full standard shape, and give both OCI_LAYER_WHITEOUT_SCOPE and OCI_LAYER_SAFE_ENTRY_TYPE cases that fail when only that decision stops running.
+Y2. The owner has decided the proof standard for exact values, and this is the whole of the remaining AC#1 work. For every ENFORCED row whose pin specifies an exact scalar, ordered list, member set, allowlist or cardinality, the proof must mutate the ARTIFACT and observe the PUBLIC validator decision change. Reachability of a helper is not credit. Calling a helper directly is not credit. The artifact is built at the pinned boundary and at one step beyond it, both are passed through the public entry point that production uses, and the decision must flip. The expectation comes from baseline/test-profiles/onboarding-synthetic-v1.yaml and never from the implementation.
 
-X2. Raw and gzip layer output bounds are not enforced while streaming. oci.py:622 returns raw layers directly and calls unbounded gzip.decompress, and the closure bound at oci.py:269 runs only after the complete output is materialised, so the standalone public validate_layer_archive at :223 never applies it for those media types. With the policy constant reduced to 2047 bytes the exact candidate admitted both raw and gzip layers expanding to 2048. Enforce the bound during decompression for every allowed media type, exactly as the zstd path now does, and prove it on the standalone public path that publication.py:1647 actually calls.
+This closes the demonstrated escape exactly: changing only the public argument binding at archives.py:498 and :902 from the artifact length to 0 left all 114 rows green while a 337-byte IPA was admitted against a 336-byte maximum and a 2560-byte simulator tar against a 2559-byte maximum. After Y2 that mutation must fail by row name.
 
-X3 is NOT in this attempt. The lane invariant credits a decision that is reachable under a public surface rather than one that decides the artifact value being admitted: changing only the public argument binding at archives.py:498 and :902 from the artifact length to 0 left the whole 114-row sweep passing while a 337-byte IPA was admitted against a 336-byte maximum and a 2560-byte simulator tar against a 2559-byte maximum. That is the eleventh appearance of this class and the fourth successive level it has moved to, so the owner decides whether the proof standard should require value sensitivity through the public path or whether the affected rows are recorded honestly as not deletion-proof at this gate. Do not attempt X3, and do not weaken any existing control in the name of preparing for it.
+The rows in scope are those whose appendix pin names an exact value. The manager count is 60 of 114, which is a starting point and not an authority: derive the set from the appendix yourself and report your own count with any difference explained. A row you cannot classify is a finding, never an exemption.
+
+Y3. An independent adversarial sweep is running on this same tree across eight defect classes at once. Anything it confirms will be sent to you mid-run. Treat those as additional scope, not as a replacement for Y1 or Y2.
+
+Preserve everything independent review already confirmed: both stored-file rows enumerating distinct size and digest targets, the removal of the helper-name surface fallback, unknown-content-size zstd admitted with bounds enforced by streaming, the manifest-order last-writer semantics, and the five-value header normalization and five prohibited entry types each failing on their own omission.
 <!-- SECTION:NOTES:END -->
