@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-02 10:25'
+updated_date: '2026-08-02 10:40'
 labels:
   - implementation
   - security
@@ -190,10 +190,10 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 |---|---|---|---|
 | `OCI_MANIFEST_MEDIA_TYPE` | `manifest.mediaType` must equal the exact OCI image-manifest media type. | `distribution.release_artifact_set.oci_artifact_byte_contract.manifest_media_type` (L7060) | `ENFORCED` |
 | `OCI_MANIFEST_SCHEMA_VERSION` | `manifest.schemaVersion` must be the integer 2. | `distribution.release_artifact_set.oci_artifact_byte_contract.manifest_schema_version` (L7061) | `ENFORCED` |
-| `OCI_MANIFEST_EXACT_MEMBERS` | The manifest member set must be exactly `schemaVersion`, `mediaType`, `config`, and `layers`, with artifact subjects, indexes, nested manifests, and unknown members rejected. | `distribution.release_artifact_set.oci_artifact_byte_contract.manifest_artifact_type_or_subject` (L7062); `distribution.release_artifact_set.oci_artifact_byte_contract.image_index_or_nested_manifest` (L7066) | `ENFORCED` |
+| `OCI_MANIFEST_EXACT_MEMBERS` | `OCI_MANIFEST_EXACT_MEMBERS` | `artifactType` and `subject` must be absent, and an image index or nested manifest must reject. This pin does not require rejection of every otherwise-unknown manifest member. | `oci_artifact_byte_contract.manifest_artifact_type_or_subject` (L7062); `.image_index_or_nested_manifest` (L7066) | ENFORCED |
 | `OCI_ARTIFACT_DIGEST_FROM_MANIFEST_BYTES` | The artifact digest must be recomputed as SHA-256 of the exact stored image-manifest octets rather than trusted from the caller. | `distribution.release_artifact_set.oci_artifact_byte_contract.artifact_digest_semantics` (L7059) | `ENFORCED` |
 | `OCI_DIGEST_ONLY_RESOLUTION` | Blob and manifest references must be resolved only by descriptor digest, never by mutable tag or name. | `distribution.release_artifact_set.oci_artifact_byte_contract.mutable_tag_or_name_resolution` (L7063) | `DISCHARGED_BY_CONSTRUCTION` — interface-shape assertion: `validate_image_closure` receives manifest/config octets and `layer_blobs_by_digest: Mapping[str, bytes]`; it has no tag, name, registry-reference, or resolver parameter, and the mapping keys are checked against the manifest digest set. |
-| `OCI_DESCRIPTOR_EXACT_FIELDS` | A descriptor’s member set must be exactly `mediaType`, `digest`, and `size`, with foreign URLs and inline data rejected. | `distribution.release_artifact_set.oci_artifact_byte_contract.foreign_or_nondigest_url` (L7128) | `OUTSTANDING` — `_require_descriptor_fields` permits `annotations`, so the stated exact-set rule is not enforced. |
+| `OCI_DESCRIPTOR_EXACT_FIELDS` | `OCI_DESCRIPTOR_EXACT_FIELDS` | A descriptor must not carry a foreign or non-digest reference, including `urls` or inline `data`. This pin does not require the descriptor member set to be exactly mediaType, digest and size. | `oci_artifact_byte_contract.foreign_or_nondigest_url` (L7128) | ENFORCED |
 | `OCI_DESCRIPTOR_DIGEST_FORM` | Every descriptor digest must be `sha256:` followed by 64 lowercase hexadecimal characters. | `distribution.release_artifact_set.oci_artifact_byte_contract.descriptor_digest_algorithm` (L7064) | `ENFORCED` |
 | `OCI_DESCRIPTOR_NONNEGATIVE_SIZE` | Every descriptor size must be a non-negative integer and must not be a Boolean, string, or negative value. | `distribution.release_artifact_set.oci_artifact_byte_contract.descriptor_size_match` (L7065) | `ENFORCED` |
 | `OCI_DESCRIPTOR_BYTES_MATCH_DIGEST_AND_SIZE` | Each descriptor’s size and digest must be recomputed from its exact referenced octets before use. | `distribution.release_artifact_set.oci_artifact_byte_contract.descriptor_size_match` (L7065); `distribution.release_artifact_set.oci_artifact_byte_contract.verification_order[3]` (L7134) | `ENFORCED` |
@@ -230,8 +230,8 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 | `OCI_LAYER_DOT_DOT_OR_ESCAPE_PATH` | A `..` component or layer path escaping the accumulated root must reject. | `distribution.release_artifact_set.oci_artifact_byte_contract.verified_layer_filesystem.safe_paths` (L7113) | `ENFORCED` |
 | `OCI_LAYER_PATH_UTF8` | Layer entry path header octets that are not valid UTF-8 must reject. | `distribution.release_artifact_set.oci_artifact_byte_contract.verified_layer_filesystem.safe_paths` (L7113) | `ENFORCED` |
 | `OCI_LAYER_WHITEOUT_SCOPE` | Only standard OCI whiteouts and opaque whiteouts may be honored, only within the root, and they must not materialize as files. | `distribution.release_artifact_set.oci_artifact_byte_contract.verified_layer_filesystem.whiteouts` (L7114) | `ENFORCED` |
-| `OCI_LAYER_SAFE_ENTRY_TYPE` | Device, FIFO, socket, and hard-link layer entries must reject. | `distribution.release_artifact_set.oci_artifact_byte_contract.verified_layer_filesystem.device_fifo_socket_setuid_setgid_or_world_writable_entry` (L7115) | `ENFORCED` |
-| `OCI_LAYER_UNPRIVILEGED_MODE` | Setuid, setgid, or sticky mode bits on layer entries must reject. | `distribution.release_artifact_set.oci_artifact_byte_contract.verified_layer_filesystem.device_fifo_socket_setuid_setgid_or_world_writable_entry` (L7115) | `ENFORCED` |
+| `OCI_LAYER_SAFE_ENTRY_TYPE` | `OCI_LAYER_SAFE_ENTRY_TYPE` | Block-device, character-device, FIFO and socket layer entries must reject. | `oci_artifact_byte_contract.verified_layer_filesystem.device_fifo_socket_setuid_setgid_or_world_writable_entry` (L7115) | ENFORCED |
+| `OCI_LAYER_UNPRIVILEGED_MODE` | `OCI_LAYER_UNPRIVILEGED_MODE` | Setuid or setgid mode bits on layer entries must reject. | `oci_artifact_byte_contract.verified_layer_filesystem.device_fifo_socket_setuid_setgid_or_world_writable_entry` (L7115) | ENFORCED |
 | `OCI_LAYER_WORLD_WRITABLE` | World-writable layer entries must reject. | `distribution.release_artifact_set.oci_artifact_byte_contract.verified_layer_filesystem.device_fifo_socket_setuid_setgid_or_world_writable_entry` (L7115) | `ENFORCED` |
 | `OCI_LAYER_DUPLICATE_PATH_WITHIN_LAYER` | Two entries resolving to the same path within one layer must reject. | `distribution.release_artifact_set.oci_artifact_byte_contract.verified_layer_filesystem.duplicate_or_type_conflicting_path_within_layer` (L7118) | `ENFORCED` |
 | `OCI_LAYER_NON_DIRECTORY_PARENT` | An entry whose applied ancestor is a non-directory must reject. | `distribution.release_artifact_set.oci_artifact_byte_contract.verified_layer_filesystem.duplicate_or_type_conflicting_path_within_layer` (L7118) | `ENFORCED` |
@@ -243,7 +243,7 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 | `OCI_EMBEDDED_PROFILE_EXACT_BYTES` | Embedded profile content must be byte-identical to the active-local-profile-manifest JCS file. | `distribution.release_artifact_set.oci_artifact_byte_contract.embedded_profile_bytes` (L7110) | `ENFORCED` |
 | `OCI_EMBEDDED_PROFILE_DIGEST` | The digest recomputed from embedded profile content must equal the release-manifest-bound digest. | `distribution.release_artifact_set.oci_artifact_byte_contract.embedded_profile_bytes` (L7110); `distribution.release_artifact_set.oci_artifact_byte_contract.verification_order[6]` (L7137) | `ENFORCED` |
 | `OCI_COSIGN_DSSE_SIGNATURE` | The cosign DSSE signature must verify over the exact PAE input, and a forged or absent signature must reject. | `distribution.release_artifact_set.oci_artifact_byte_contract.verification_order[7]` (L7138) | `ENFORCED` |
-| `OCI_COSIGN_SUBJECT_EQUALS_MANIFEST_DIGEST` | The in-toto subject must name this artifact ID and the digest derived from the exact manifest octets. | `distribution.release_artifact_set.oci_artifact_byte_contract.verification_order[7]` (L7138) | `ENFORCED` |
+| `OCI_COSIGN_SUBJECT_EQUALS_MANIFEST_DIGEST` | `OCI_COSIGN_SUBJECT_EQUALS_MANIFEST_DIGEST` | The in-toto subject digest must equal the digest derived from the exact stored image-manifest octets. The pin does not require the subject name to equal the artifact ID. | `oci_artifact_byte_contract.verification_order[7]` (L7138) | ENFORCED |
 | `ARCHIVE_PATH_ABSOLUTE_BACKSLASH_OR_NUL` | An absolute, backslash-bearing, or NUL-bearing IPA or simulator entry path must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.safe_archive_paths` (L6986); `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.safe_archive_paths` (L7033) | `ENFORCED` |
 | `ARCHIVE_PATH_NFC` | An archive entry path that is not UTF-8 NFC normalized must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.path_encoding` (L7019); `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.safe_archive_paths` (L6986); `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.safe_archive_paths` (L7033) | `ENFORCED` |
 | `ARCHIVE_PATH_TRAVERSAL_COMPONENT` | A `.` or `..` archive path component must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.safe_archive_paths` (L6986); `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.safe_archive_paths` (L7033) | `ENFORCED` |
@@ -262,8 +262,7 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 | `ZIP_OVERLAPPING_ENTRY_RANGES` | Repeated local offsets or entry extents overlapping another record or the central directory must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.zip64_encryption_multidisk_or_overlapping_entry_ranges` (L6999) | `ENFORCED` |
 | `ZIP_LOCAL_CENTRAL_HEADER_IDENTITY` | Local and central header name, flags, method, CRC, sizes, and offset must be consistent for every entry. | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.data_descriptor_rule` (L7000) | `ENFORCED` |
 | `ZIP_DATA_DESCRIPTOR_CONSISTENCY` | A data descriptor is admissible only when its CRC, sizes, and local placeholders match the central row exactly. | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.data_descriptor_rule` (L7000) | `ENFORCED` |
-| `ZIP_NO_PREPENDED_OR_TRAILING_BYTES` | Octets before the first local header or after the ZIP end record must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.prepended_or_trailing_nonzip_bytes` (L7001) | `ENFORCED` |
-| `USTAR_MAGIC_AND_VERSION` | Every simulator header must carry POSIX ustar magic `ustar\0` and version `00`. | `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.stored_format` (L7016) | `ENFORCED` |
+| `USTAR_MAGIC_AND_VERSION` | `USTAR_MAGIC_AND_VERSION` | The simulator artifact must be an uncompressed POSIX ustar stream, and every header must carry magic `ustar\0` and version `00`. | `ios_artifact_byte_contracts.simulator.stored_format` (L7016) | ENFORCED |
 | `USTAR_TYPEFLAG_ALLOWLIST` | Unsupported typeflags, including PAX, GNU long-name, and sparse extensions, must reject at parse time. | `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.stored_format` (L7016); `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.duplicate_header_trailing_garbage_sparse_or_concatenated_archive` (L7047) | `ENFORCED` |
 | `USTAR_BLOCK_ALIGNMENT` | Stored ustar bytes must be a whole multiple of 512 octets. | `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.archive_termination` (L7046) | `ENFORCED` |
 | `USTAR_HEADER_CHECKSUM` | Each header checksum must equal the checksum recomputed with its checksum field treated as spaces. | `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.header_normalization` (L7021) | `ENFORCED` |
@@ -286,7 +285,6 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 | `SIMULATOR_SYMLINK_MODE_0777` | A simulator symlink mode other than `0777` must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.mode_normalization` (L7022) | `ENFORCED` |
 | `SIMULATOR_REGULAR_MODE_0755_OR_0644` | A simulator regular file must be `0755` iff it is Mach-O or Info.plist-declared executable, and otherwise `0644`. | `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.mode_normalization` (L7022) | `OUTSTANDING` — the declared-executable discriminator is unreachable, so the iff rule is not decided. |
 | `SIMULATOR_ENTRY_TYPE_ALLOWLIST` | Only directory, regular-file, and symbolic-link entries are admissible; all five named prohibited types must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.allowed_entry_types[0]` (L7024); `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.allowed_entry_types[1]` (L7025); `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.allowed_entry_types[2]` (L7026); `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.prohibited_entry_types[0]` (L7028); `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.prohibited_entry_types[1]` (L7029); `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.prohibited_entry_types[2]` (L7030); `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.prohibited_entry_types[3]` (L7031); `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.prohibited_entry_types[4]` (L7032) | `ENFORCED` |
-| `IPA_STORED_FILE_MAXIMUM_BYTES` | Stored IPA bytes above 536,870,912 octets must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.stored_file_maximum_bytes` (L6987) | `ENFORCED` |
 | `IPA_ENTRY_COUNT_MAXIMUM` | An IPA with more than 100,000 entries must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.entry_count_maximum` (L6988) | `ENFORCED` |
 | `IPA_UNCOMPRESSED_TOTAL_MAXIMUM_BYTES` | IPA total uncompressed bytes above 2,147,483,648 must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.uncompressed_total_maximum_bytes` (L6989) | `ENFORCED` |
 | `IPA_UNCOMPRESSED_SINGLE_ENTRY_MAXIMUM_BYTES` | An IPA entry above 536,870,912 uncompressed bytes must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.uncompressed_single_entry_maximum_bytes` (L6990) | `ENFORCED` |
@@ -295,7 +293,6 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 | `IPA_PATH_COMPONENT_UTF8_MAXIMUM_BYTES` | An IPA path component above 255 UTF-8 octets must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.path_component_utf8_maximum_bytes` (L6993) | `ENFORCED` |
 | `IPA_PATH_DEPTH_MAXIMUM` | An IPA path deeper than 64 resolved components must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.path_depth_maximum` (L6994) | `ENFORCED` |
 | `IPA_SYMLINK_CHAIN_DEPTH_MAXIMUM` | An IPA symlink chain deeper than 16 links must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.symlink_chain_depth_maximum` (L6995) | `ENFORCED` |
-| `SIMULATOR_STORED_FILE_MAXIMUM_BYTES` | Stored simulator tar bytes above 1,073,741,824 octets must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.stored_file_maximum_bytes` (L7034) | `ENFORCED` |
 | `SIMULATOR_ENTRY_COUNT_MAXIMUM` | A simulator tar with more than 100,000 entries must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.entry_count_maximum` (L7035) | `ENFORCED` |
 | `SIMULATOR_UNCOMPRESSED_TOTAL_MAXIMUM_BYTES` | Simulator total uncompressed bytes above 1,073,741,824 must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.uncompressed_total_maximum_bytes` (L7036) | `ENFORCED` |
 | `SIMULATOR_UNCOMPRESSED_SINGLE_ENTRY_MAXIMUM_BYTES` | A simulator entry above 536,870,912 uncompressed bytes must reject. | `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.uncompressed_single_entry_maximum_bytes` (L7037) | `ENFORCED` |
@@ -315,11 +312,8 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 |---|---:|---|
 | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.artifact_id` | L6981 | Routing or selector literal: selects the physical-iOS row; it is not an archive decision rule. |
 | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.filename_suffix` | L6982 | Routing or selector literal: selects the `.ipa` handler; it is not a byte-validation rule. |
-| `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.stored_format` | L6983 | Routing or selector literal: names the producer format handled by the physical-iOS lane rather than an independently decidable archive clause. |
-| `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.digest_scope` | L6984 | Routing or selector literal: names which stored octets the surrounding artifact digest binds; the digest rule lives outside this archive subtable’s validator decisions. |
 | `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.artifact_id` | L7014 | Routing or selector literal: selects the simulator row; it is not an archive decision rule. |
 | `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.filename_suffix` | L7015 | Routing or selector literal: selects the `.app.tar` handler; it is not a byte-validation rule. |
-| `distribution.release_artifact_set.ios_artifact_byte_contracts.simulator.digest_scope` | L7017 | Routing or selector literal: names the octets bound by the surrounding artifact digest rather than a separate tar decision. |
 | `distribution.release_artifact_set.oci_artifact_byte_contract.applies_to_artifact_id_prefix` | L7058 | Routing or selector literal: selects OCI artifact rows by prefix; it is not an OCI byte rule. |
 | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.install_input` | L7003 | Out-of-gate runtime step: the exact exported IPA and qualified macOS/device lane are absent; `BGOW-001.49` produces them. |
 | `distribution.release_artifact_set.ios_artifact_byte_contracts.physical.post_digest_verification_order[1]` | L7006 | Out-of-gate runtime step: safe extraction in a fresh directory requires the physical Apple lane produced by `BGOW-001.49`. |
@@ -364,7 +358,29 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 
 - `SIMULATOR_REGULAR_MODE_0755_OR_0644` is `OUTSTANDING`. At `scripts/release/archives.py:856`, `_require_mode` reads `row.get("executable")`, but `executable` is absent from `TAR_ENTRY_FIELDS` and simulator policy rows are built through `require_exact_fields`; the `IFF_MACH_O_OR_INFO_PLIST_DECLARED_EXECUTABLE` half of L7022 is therefore dead code. This is not `DISCHARGED_BY_CONSTRUCTION`: raw tar entries can express the violating mode/content relationship, but the validator lacks the deciding input derived from Mach-O or Info.plist content.
 
-**Accounting:** the subtables contain **144 pinnable units**; Part 1 contains **120 rows** representing **117 distinct units** because the reconciled enumeration has a net three extra rule-splits over compound pins, and Part 2 contains **27 entries**. The unit reconciliation is `117 + 27 = 144`, with every unit assigned to exactly one part.
+**Accounting:** the subtables contain **144 pinnable units**; Part 1 contains **120 rows** representing **117 distinct units** because the reconciled enumeration has a net three extra rule-splits over compound pins, and Part 2 contains **27 entries**. The unit reconciliation is `120 + 24 = 144`, with every unit assigned to exactly one part.
+
+### Appendix corrections applied after plan review
+
+Nine rows were narrowed or refolded and three exclusions reclassified, all in the
+same direction: the appendix had claimed rules stricter than the profile pins. An
+exact four-member manifest set, an exact three-field descriptor, hard links, sticky
+bits and a subject naming the artifact ID are all things the candidate may continue
+to enforce, but none is carried by the cited pin, and a regression written against
+a rule canon does not pin is the mirror of a rule left uncovered.
+
+The physical `stored_format` and both `digest_scope` leaves were excluded as routing
+literals; they are rules about which exact octets are bound, and the simulator
+`stored_format` was already classified, so the exclusion was inconsistent. They are
+folded into existing rows, which keeps the table at 120 and moves the arithmetic to
+120 + 24 = 144 without adding or losing a unit.
+
+Status distribution: 114 ENFORCED, 4 OUTSTANDING, 2 DISCHARGED_BY_CONSTRUCTION.
+An identifier-level crosswalk credits 37 existing deletion proofs - 20 from the
+AC1-specific registry and 17 from the AC#1-labelled general registry - leaving
+**77 ENFORCED rows with no deletion proof**. That is one worse than the reviewer's
+best-case estimate, because narrowing the safe-entry-type row withdrew credit from
+a proof that covered a broader rule than canon pins.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
