@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-02 13:04'
+updated_date: '2026-08-02 15:18'
 labels:
   - implementation
   - security
@@ -370,24 +370,24 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 20
-Worker branch: codex/bgow-001-04-attempt-20
-Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
-Previous candidate to re-apply: 6819334030f7a1d5551956ca7617b42a732778eb
+Attempt: 21
+Worker branch: codex/bgow-001-04-attempt-21
+Verification commands: python3 -B -m unittest discover -s scripts/build -p 'test_*.py' && git diff --check
+Previous candidate to re-apply: e119109a908e905605c4933b3dd437cc2e9bb210
 
-THE MECHANISM IS NOW SOUND AND THE WORK IS ENUMERATED BY THE SUITE ITSELF. Attempt 19 replaced the recorded crosswalk with an executing one. The sweep ranges all 114 ENFORCED appendix rows: each available proof runs its control, deletes its enforcement and requires that property own marker to fail, and a row without a proof fails individually by name. Prose, integer and unrelated-real-proof substitutions all make the sweep fail, where before they passed silently. Verified on the exact candidate: 279 tests, exactly 72 failures, every one a subtest of test_each_enforced_ac1_row_executes_its_control_and_own_deletion, nothing else failing or erroring.
+Attempt 20 closed all 72 named rows and the declared discovery is green at 283 tests. Independent review returned REWORK with four blocking findings, each confirmed by execution rather than by reading, and I reproduced one of them myself before the verdict arrived. Both deliberate relaxations were confirmed correct and AC#2 to AC#8 were found clean, so the whole of the remaining work is AC#1 control integrity.
 
-So the definition of done for AC#1 is now machine-visible: when the declared discovery is green, all 114 obligations were executed and passed. No review can find a hundred and fifteenth property, because the appendix is pinned in this ledger and the sweep ranges the whole of it.
+THE DEFECT HAS MOVED UP ONE LEVEL AGAIN, AND THAT IS THE THING TO FIX. Attempt 19 replaced a mechanism that RECORDED coverage with one that EXECUTES it, and that was right. But execution is only as good as the registration that says which enforcement belongs to which row. Three of the four findings are misregistration: the sweep faithfully deletes something and faithfully observes a failure, while the thing deleted is not the thing the row names. A proof can now be green, executable, deletion-resistant, and still about the wrong artifact surface.
 
-T2 to T5 were also closed and independently stated: exact member sets and media allowlists derive solely from the profile, so widening with Volumes, vendor, Docker gzip or octet-stream now fails; the binding graph resolves lock, jws and payload interpositions across all 27 discovered schema kinds while preserving the clean 24-edge null control; canonical full-width octal checksums such as GNU tar b"112505\\x00 " are accepted while padding, terminator, non-octal and base-256 rejection is retained; and the anti-composite guard ranges the security, AC#1, repair, Q3 and executable-proof tables. ac1_properties.py stayed byte-identical at sha256 19f263dbb3805fda8af44b0ef6e095cbcdfba8479d8ad0bae2346e00bda6c62b.
+V1. Bind each row to the surface its own pin names, and make that binding machine-checked rather than hand-assigned. Every appendix pin cites profile locations, and those locations carry the surface in their path: ios_artifact_byte_contracts.physical is the IPA lane, .simulator is the simulator lane, oci_artifact_byte_contract is the OCI lane. So the registration is checkable: a row pinned to the simulator whose proof runs through an OCI helper is a registration error, and the suite should say so by name without anyone re-reading 114 rows. Two are already known - ARCHIVE_PATH_TRAVERSAL_COMPONENT is pinned to physical and simulator paths while its proof points at an Android APK test, and USTAR_NO_TRAILING_OCTETS is the simulator exact-two-block rule while its proof reaches only the weaker nonzero-trailing helper through an OCI layer. Find the rest the same way rather than by inspection.
 
-U1. Close the 72 named failing subtests. The suite names each one; there is no list to interpret and no crosswalk to trust. Each needs a negative fixture that violates only that row rule, an assertion on the rejection that rule own enforcement produces, and a deletion target scoped to that enforcement rather than to a composite or a shared pass-through.
+V2. Thirty-six ENFORCED rows state more than one obligation or cite more than one pinned profile location. A row with two lanes needs both lanes exercised; discharging one is the shape that produced two of these findings. The count is mechanical - a rule containing more than one obligation, or a pin citing more than one location - so the requirement can be enforced rather than remembered.
 
-U2. Value fidelity applies to every row whose pin specifies an exact scalar, ordered list, member set, allowlist or cardinality: the expectation is read from baseline/test-profiles/onboarding-synthetic-v1.yaml, acceptance of that value and rejection of a distinct one are both exercised, and neither expectation, fixture nor oracle comes from the implementation under test. Attempt 19 delivered this for the OCI manifest and config rows; extend it as each remaining row is closed.
+V3. OCI_CHANGESET_MANIFEST_ORDER is the recurring code defect in its purest form: oci.py:265 appends indices produced by the same enumerate loop it is checking and compares them with range(count) at :280, so the expected side comes from the object under test and the comparison cannot fail. The regression at test_release_tooling.py:5727 feeds the helper a manufactured [1, 0] and never asks which layer actually won. Decide the property from the resulting layer semantics - apply the layers and require the last writer to win - and prove it by applying them in reverse while the index trace still reads [0, 1].
 
-U3. Two habits to avoid, both already observed here. A proof scoped to a pass-through discharges one lane of a two-lane pin - _require_simulator_safe_path and _reject_simulator_collisions are pure pass-throughs to the shared _safe_path and _reject_collisions, so a proof through them proves the simulator lane only. And a positive control that recomputes the implementation own expression cannot fail; the ustar-split control did exactly that and hid a wrong split rule for two attempts.
+V4. Two controls do not exercise the values they name. SIMULATOR_HEADER_NORMALIZATION at :7195 rejects only a changed mtime, so losing the UID, GID, uname or gname check is invisible. The prohibited-entry allowlist at :7235 passes five types through a comprehension that aborts on the first HARD_LINK rejection, so the other four profile-named types are never reached. Each named value in a set needs its own case that fails when only that value stops being checked - the same defect as a media-type test that declares three types and builds one.
 
-U4. Over-enforcement is a defect of equal weight to a gap, and a green suite never shows it. _tar_octal rejected GNU tar own correctly formed checksum for two attempts because it demanded a leading zero canon does not require. As each row is closed, confirm the enforcement accepts every input canon permits, not only that it rejects the one it forbids.
+V5. USTAR_NUMERIC_FIELD_PADDING_AND_TERMINATOR is over-enforcement, the third in this family after the two corrected in attempt 20. archives.py:1163 accepts only NUL for ordinary numeric fields and only NUL+space for checksums, while the appendix requires a standard NUL/space terminator and POSIX permits space termination for ordinary fields. Accept what canon permits while still rejecting what it forbids, and add the canon-permitted space-terminated case that is currently missing.
 
-A PARTIAL CANDIDATE REMAINS ACCEPTABLE and the count is now self-reporting: whatever remains open fails by name. Depth over count - a proof that passes for the wrong reason is worse than a named failure, because the named failure is honest.
+Do not hand-correct the four findings and stop. Two of them are instances of a registration rule that nothing checks, so the repair that matters is the check. If the binding invariant lands, a fifth misregistration cannot survive to a twenty-second attempt.
 <!-- SECTION:NOTES:END -->
