@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.04
 title: 'Implement release artifacts, SBOM, provenance and manifest tooling'
-status: To Do
+status: In Progress
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-02 10:41'
+updated_date: '2026-08-02 10:45'
 labels:
   - implementation
   - security
@@ -386,25 +386,24 @@ a proof that covered a broader rule than canon pins.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 16
-Worker branch: codex/bgow-001-04-attempt-16
+Attempt: 17
+Worker branch: codex/bgow-001-04-attempt-17
 Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
+Previous candidate to re-apply: c7ce1c69f0d18bd25b716071d47c2810c9eff7ed
 
-Attempt 15 (candidate 5a79cb208a6572e9cf3aa25d4b7e22c7de8bf65b) was reviewed by five lenses including an INDEPENDENT re-sweep, with adversarial refutation. Fourteen findings refuted, twenty-four survived, five blocking of which three fail a criterion. Declared discovery 268 tests OK; lane exit 0 with reproducibility; one non-merge commit on the base; ten tests added, none removed.
+AC#1 was rewritten and passed three plan reviews before this dispatch. The obligation is the manager-owned AC#1 property appendix in the Implementation Plan: 120 rows covering 120 pinnable units plus 24 exclusions, reconciling 120 + 24 = 144 against the two byte-contract subtables. Deletion proofs are required for the 114 rows marked ENFORCED and for no others. An identifier-level crosswalk credits 37 existing proofs, leaving 77 ENFORCED rows without one.
 
-SIX CRITERIA DISCHARGED: AC#3, AC#4, AC#5, AC#6, AC#7 and AC#8, each with a specific reason recorded by a reviewer who reproduced it. The reviewer also explicitly DECLINED to inflate about fifteen further observations into criterion failures - the ZIP data-descriptor and multi-disk clauses, the four _safe_path bound clauses, the entrypoint presence precondition which fails closed, rootfs diff_id cardinality, the validate_image_config_semantics duplication, the dead CONFIG_PROHIBITED_TOP_LEVEL loop, the two dead TERMINAL_KINDS members, _validate_role_bytes, _validate_generated_evidence_schema, three coarse split targets, the Q2 meta-test naming proxy and the NX module table. Those are coverage debt under criteria that require enforcement to be present, not deletion-proofed. They must not drive this pass.
+SIX OF EIGHT CRITERIA DISCHARGED: AC#3 through AC#8. Preserve them.
 
-THE SWEEP WAS HONEST BUT INCOMPLETE, and the incompleteness is the method rather than the effort. The independent re-sweep paired 205 of 211 sites and found NO site the worker called red that is actually green. But the enumeration was closed over top-level raise statements and call sites, not over clauses INSIDE the helpers those call sites reach: parse_ustar is called from validate_layer_archive and validate_simulator_tar_archive, both call sites are red, so the region was marked closed while four distinct rules living inside the helper were never individually enumerated. The re-sweep counted 252 sites against the worker 211. Both criterion-failing AC#1 findings are exactly there. Enumerate clauses inside helpers, not only call sites.
+S1. Deliver the AC1_PROPERTIES table matching the appendix exactly by identifier, rule and pin, with the completeness regression comparing against that pinned set rather than deriving one.
 
-Also noted: the three retained sweep reports are not committed under any declared path and their control reads 267 tests against a 268-test candidate, so the 211/98/113 tally is worker narrative describing a pre-repair tree rather than candidate evidence. If sweep evidence is to be carried, it must be committed and match the candidate.
+S2. Add deletion proofs for as many of the 77 uncovered ENFORCED rows as can be done properly. A partial candidate carrying an exact appendix-to-proof crosswalk and an honest residual count is expected and acceptable; 77 shallow proofs are not. Each proof deletes only that property own enforcement and fails that property own named case.
 
-R1 BLOCKING, AC#2, and the fix is one line that the reviewer has already verified. evidence.py:217 registers schema_kinds[source.lower()] = source - the UN-normalised kind - while the source label is normalised at :183-187, and the _sha256 branch at :191-194 continues past the DIGEST_TARGETS fragment rule that would have resolved the member to the merged node. So one object still has two node identities, one hop from the pair Q3 fixed. Three reverse digest members added to the real mobile-static-assessment-result-v1.schema.json are ADMITTED: platform_qualification_result_android_sha256, platform_qualification_result_ios_sha256 and platform_qualification_result_android_digest, each yielding 23 edges with no raise, while paired controls in the same run correctly reject with cycle through MOBILE_STATIC_ASSESSMENT_RESULT to PLATFORM_QUALIFICATION_RESULT. Change: normalise the value returned from schema_kinds exactly as the source label is normalised. The reviewer control shows this leaves the pristine 22-edge graph byte-identical and converts all three admissions to the cycle rejection. Add a regression that fails when that normalisation is removed - the existing assertIn survives a full revert of the Q3 fix and must not be relied on.
+S3. Value fidelity, new in this criterion. For every ENFORCED row whose pin specifies an exact scalar, ordered list, member set, allowlist or cardinality, the regression reads the canonical expectation from baseline/test-profiles/onboarding-synthetic-v1.yaml, exercises acceptance of that value and rejection of a distinct one, and fails if the implementation enforced value differs. Neither expectation, fixture nor oracle may come from the implementation under test. oci.py holds hand-transcribed literals no test binds to the profile, so a wrong literal is currently deletion-resistant.
 
-R2 BLOCKING, AC#1. archives.py:809-817, _tar_octal, is an entire profile-pinned rule with zero deciding regression: ustar_numeric_field_encoding ASCII_OCTAL_ZERO_PADDED_WITH_STANDARD_TERMINATOR_NO_BASE256. The base-256 clause alone, the octal clause alone, and the whole rule replaced by a permissive parser each leave the declared discovery at 268 OK. It parses mode, uid, gid, size, mtime and checksum for every simulator and every OCI layer entry, and deleting it silently defeats header_normalization, which is decided. Add AC1_DELETION_PROOFS rows for both clauses with negatives carrying a base-256 field and a non-octal field.
+S4. Write enforcement for the four OUTSTANDING rows: ZIP_NO_PREPENDED_OR_TRAILING_BYTES, USTAR_NUMERIC_FIELD_PADDING_AND_TERMINATOR, USTAR_NAME_PREFIX_SPLIT and SIMULATOR_REGULAR_MODE_0755_OR_0644. Two are known code defects: archives.py:819 does field.rstrip then lstrip so the zero-padded-with-standard-terminator clause is not enforced at all, and archives.py:856 reads row.get("executable") while "executable" is absent from TAR_ENTRY_FIELDS and rows are built through require_exact_fields, so the iff-declared-executable half is dead code. Neither may be marked DISCHARGED_BY_CONSTRUCTION - that status is for interfaces that cannot express the violation, never for an unenforced rule.
 
-R3 BLOCKING, AC#1. archives.py:740-744, the typeflag allowlist inside parse_ustar, has zero regression. Deleting it admits a five-entry OCI layer whose last member has type=None, because oci._require_safe_entry_type at oci.py:626-636 is a denylist rather than an allowlist. On the simulator path only the neighbouring TAR_ALLOWED_ENTRY_TYPES clause fires, which is exactly the crediting AC#1 last sentence refuses. Extract the allowlist into its own private helper and add an AC1_DELETION_PROOFS row whose negative is an OCI layer carrying an unsupported typeflag.
+S5. AC#2 node resolution. evidence.py resolves digest members by removesuffix plus an exact-key lookup against a hand-maintained fragment list, so a node registered only as a graph source is unreachable as a target by any spelling and any interposed noun - _lock_, _jws_, _payload_ - escapes. Reverse members on the real android-apksigner-verification-report-v1.schema.json were admitted at 22 edges while siblings correctly rejected. Resolve members to nodes from a derived alias set per node rather than a maintained list.
 
-GRANULARITY IS NOT OPEN TO INTERPRETATION HERE. The candidate own AC1_DELETION_PROOFS already gives separate rows to OCI_LAYER_ABSOLUTE_PATH and OCI_LAYER_BACKSLASH_OR_NUL_PATH - two spellings of one profile literal, two rows. At that granularity the typeflag allowlist and the numeric-field encoding each plainly require a row.
-
-MANAGER NOTE ON WHY THIS TOOK SIXTEEN ATTEMPTS. AC#1 last sentence, which I wrote, says each named property has a regression that fails when its own enforcement is deleted. AC#1 names properties in broad phrases covering dozens of individual enforcements, so the criterion cost scales with the number of enforcement sites in the code - the sweep measured 211, the re-sweep 252 - rather than with a bounded list of canonical obligations. Attempts 10 to 14 each closed exactly what the previous review named. Attempt 15 changed the acceptance test to the sweep itself and closed sixteen sites in one pass. This attempt closes the two the sweep method missed and the one real code defect. If a further review finds more AC#1-named sites undecided, the clause itself needs bounding to the properties AC#1 enumerates by name, and that is an owner decision rather than another attempt.
+NINE APPENDIX ROWS WERE NARROWED because they claimed more than their pin carries: an exact four-member manifest set, an exact three-field descriptor, hard links, sticky bits, and a subject naming the artifact id. The candidate may keep enforcing all of those; they are simply not obliged by the cited pins and must not be asserted as canon in a regression message or a table row.
 <!-- SECTION:NOTES:END -->
