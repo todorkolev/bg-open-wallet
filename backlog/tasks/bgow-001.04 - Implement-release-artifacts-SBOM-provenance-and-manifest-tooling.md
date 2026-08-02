@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-02 20:26'
+updated_date: '2026-08-02 20:55'
 labels:
   - implementation
   - security
@@ -370,24 +370,22 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 26
-Worker branch: codex/bgow-001-04-attempt-26
+Attempt: 27
+Worker branch: codex/bgow-001-04-attempt-27
 Verification commands: python3 -B -m unittest discover -s scripts/build -p 'test_*.py' && git diff --check
-Previous candidate to re-apply: b33b6c916c6dbf3467d7a7d02c630e453a8c5c32
+Previous candidate to re-apply: f628cbf2569ee1a54b9d752aab8b58b6a6bad65d
 
-Attempt 25 is one narrow finding away from complete. Independent review executed the whole surface and cleared everything except a single false positive introduced by the APK repair itself.
+Attempt 26 repaired AA1 correctly and independent review cleared it by execution: the final compressed member extent is established first, both 12 and 16 octet data descriptor forms validate, only a non-empty residual gap is parsed as a signing block, and the complete block must occupy that gap exactly. Gapless payloads ending in the magic, genuine adjacent blocks and blocks following either descriptor form are admitted; member and block overlap, malformed leading or trailing sizes, pair overrun, absent v2 and v3 pairs, wrong magic, arbitrary octets before or after the block, malformed descriptors and the IPA lane all still refuse for their intended reasons. The new regression was also shown to be capable of failing: it passes on this candidate and fails when run against the preceding candidate production code. The patch range contains only the AA1 repair and its regression.
 
-Cleared by execution on the exact candidate: the 114-row AC#1 sweep in 188 seconds; all three 60-row value-flip tests; a one-byte production mutation of OCI_LAYER_MAXIMUM_COMPRESSED_BYTES making exactly that row fail; APK structural bounds against malformed leading and trailing sizes, pair overrun, absent v2 or v3 pair, wrong magic and arbitrary bytes both before and after the block; the IPA lane still rejecting the signing-block gap so it did not inherit the relaxation; no third call site enabling the shared helper relaxation; the four OUTSTANDING-row rules; and AC#2 through AC#8 across schema-derived binding graphs, protected IPA routing, feed digest binding, incompatible-role substitution, MobSF lock identity, trust-history gaps and forks, security-exit rejection, producing-task attribution and anti-fabrication claims.
+BB1. One blocking finding, and it is the same class the audit was asked to sweep for rather than a recurrence inside the repaired function. EOCD markers are trusted before their location is established. archives.py:511 and supply_chain.py:457 both select the last occurrence of PK\x05\x06 and reject without searching earlier candidates, so a legal ZIP comment containing those octets masks the real end-of-central-directory record. The downstream zipfile calls at archives.py:545 and supply_chain.py:296 inherit the same limitation.
 
-AA1. The APK parser recognizes a signing block by its magic before establishing that those octets lie outside the final ZIP member. archives.py:754 treats the literal APK Sig Block 42 immediately preceding the central directory as proof a block exists, then reads the octets before it as the block size and rejects an otherwise valid gapless APK.
+Reproduced on the exact candidate: a one-entry STORED ZIP whose true EOCD, comment length and central-directory extents are all exact, differing from the admitted control only by a declared comment containing PK\x05\x06. Info-ZIP reports no errors; validate_apk_archive and _require_exact_zip_extent both reject it as missing an EOCD.
 
-The review control is one byte wide and decisive. Two STORED fixtures differ only in the suffix of their final member payload. Python zipfile accepts both with testzip returning None and neither contains a gap. The one ending APK Sig Block 41 passes validate_apk_archive; the one ending APK Sig Block 42 fails with APK Signing Block has an invalid extent, and the production route SCAN_android-wallet-apk_ARTIFACT_DIGEST reproduces the rejection.
+AC#1 requires APK safety to be decided from the actual ZIP structure, and the AC#4 OSV contract permits exact safe ZIP responses and carries no prohibition on ZIP comments. So both lanes must accept an archive whose comment happens to contain the marker.
 
-Determine the gap first, then parse within it. A signing block exists only when the region after the final local entry and its data descriptor, and before the central directory, is non-empty and its complete bounded structure occupies that region exactly - the trailing uint64 size, the magic, the leading uint64 size, the ID-value pairs, and a region length equal to size plus eight. Member payload content must never trigger signing-block parsing, because a member payload can contain any octets including that magic.
+Search backward across EOCD candidates and accept the first whose declared comment length, central-directory offset and size are consistent with the archive extent, rather than trusting the last occurrence. Keep every existing refusal: a genuinely absent EOCD, an inconsistent comment length, an out-of-range central directory and any trailing octets beyond the declared comment must still reject. Add a regression using the reviewer fixture - an archive admitted with an ordinary comment, the same archive admitted with a comment containing the marker, and a genuinely truncated or inconsistent archive still refused - and prove the repair by mutation in both directions.
 
-Keep every rejection the review confirmed: malformed leading or trailing size, pair overrun, absent v2 and v3 pairs, wrong magic, and arbitrary octets before or after a well-formed block. Keep the IPA lane strict. Add the reviewer one-byte control as a regression: a gapless archive whose final member payload ends with the magic must be admitted, and the same archive with a genuine block in a real gap must also be admitted, while arbitrary octets in that gap must still be refused.
+This is the seventh over-enforcement in this task and the third instance of one shape: a structure recognised by a marker before its region is established. Both APK repairs and this one are the same lesson. Before reporting, sweep once more for any remaining site that locates a structure by scanning for a marker rather than by deriving its region, in both scripts/release and any helper they call.
 
-This is the sixth over-enforcement found in this task and the second in the APK area, so before reporting, look once more for the same shape elsewhere: any decision that recognizes a structure by a marker without first establishing that the marker lies in the region that structure may occupy.
-
-Preserve everything four independent reviews have now confirmed: the value standard across the sixty pinned rows, surface binding read from executed entry points, distinct size and digest lanes on both stored-file rows, streaming output bounds for every allowed layer media type, manifest-order last-writer semantics, the whiteout shape decision, and the five header-normalization values and five prohibited entry types each failing on their own omission.
+Preserve everything five independent reviews have confirmed: the value standard across the sixty pinned rows, surface binding read from executed entry points, every lane of the thirty-six multi-obligation rows observed, distinct size and digest lanes on both stored-file rows, streaming output bounds for every allowed layer media type, manifest-order last-writer semantics, the whiteout shape decision, the signing-block gap arithmetic, and the five header-normalization values and five prohibited entry types each failing on their own omission.
 <!-- SECTION:NOTES:END -->
