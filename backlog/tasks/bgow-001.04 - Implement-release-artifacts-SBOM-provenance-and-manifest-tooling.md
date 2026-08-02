@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.04
 title: 'Implement release artifacts, SBOM, provenance and manifest tooling'
-status: In Progress
+status: To Do
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-02 10:56'
+updated_date: '2026-08-02 10:57'
 labels:
   - implementation
   - security
