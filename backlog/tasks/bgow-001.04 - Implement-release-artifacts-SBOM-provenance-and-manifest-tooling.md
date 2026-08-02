@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.04
 title: 'Implement release artifacts, SBOM, provenance and manifest tooling'
-status: In Progress
+status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-02 10:58'
+updated_date: '2026-08-02 12:34'
 labels:
   - implementation
   - security
@@ -370,28 +370,26 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 18
-Worker branch: codex/bgow-001-04-attempt-18
+Attempt: 19
+Worker branch: codex/bgow-001-04-attempt-19
 Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
-Previous candidate to re-apply: c7ce1c69f0d18bd25b716071d47c2810c9eff7ed
+Previous candidate to re-apply: 1d62315a7cfc4f41fd73d6046bfca43bccc0e4c6
 
-AC#1 was rewritten and passed three plan reviews before this dispatch. The obligation is the manager-owned AC#1 property appendix in the Implementation Plan: 120 rows covering 120 pinnable units plus 24 exclusions, reconciling 120 + 24 = 144 against the two byte-contract subtables. Deletion proofs are required for the 114 rows marked ENFORCED and for no others. An identifier-level crosswalk credits 37 existing proofs, leaving 77 ENFORCED rows without one.
+Attempt 18 delivered real infrastructure and passed every machine gate - 277 tests, container lane exit 0 with reproducibility. A targeted review of the MECHANISM, not the coverage, found the foundation unsound. The table is the one part that holds: an independent parse confirmed ac1_properties.py is a faithful copy of the appendix, 120 rows, identical identifiers, rule text, pins, order and statuses, reconciling to 144. Keep it exactly.
 
-SIX OF EIGHT CRITERIA DISCHARGED: AC#3 through AC#8. Preserve them.
+T1 BLOCKING, and it is the structural item. The crosswalk decides coverage by the truthiness of a string. A reviewer replaced a credit with the prose "obviously covered, trust me" and with the integer 12345; the crosswalk test stayed green. Paired controls prove the harness can fail, so this is the check, not the harness. This is the seventh appearance of this task recurring defect, and it sits in the exact artifact the next attempt would scale from 42 to 114 and use to decide what to skip.
 
-S1. Deliver the AC1_PROPERTIES table matching the appendix exactly by identifier, rule and pin, with the completeness regression comparing against that pinned set rather than deriving one.
+Do not repair it by validating the strings. Remove the record. The meta test must EXECUTE each ENFORCED row obligation: for every one of the 114 rows, delete that row own enforcement and require that row own named case to fail, with a paired control. Coverage then means the suite performed 114 deletions and 114 named cases failed - not that a table asserts 42 are covered. A row with no proof yet fails loudly and by name, which is what makes an honest partial candidate visible rather than asserted. Seven mechanisms that RECORD a claim have now each become an instance of the defect; a mechanism that RUNS the claim cannot.
 
-S2. Add deletion proofs for as many of the 77 uncovered ENFORCED rows as can be done properly. A partial candidate carrying an exact appendix-to-proof crosswalk and an honest residual count is expected and acceptable; 77 shallow proofs are not. Each proof deletes only that property own enforcement and fails that property own named case.
+T2 BLOCKING. Value fidelity is one-directional. Profile-side works: changing user, architecture, schema version or the allowlist in a scratch profile turns the named test red with the enforcement own message - keep that. Implementation-side does not: with _require_runtime_config_fields tolerating an uncontracted Volumes member, _require_runtime_label_fields tolerating a vendor label, or the media-type allowlist also admitting application/vnd.docker.image.rootfs.diff.tar.gzip and application/octet-stream, the full module run reports zero failures, while narrowing controls produce many. The cause is the construction idiom at test_release_tooling.py:5143 - dict.fromkeys(profile[...]) followed by .update({literals}) can only ADD keys, so the fixture set is the union of the profile list and a transcription of the implementation constant. Build the expected set so it can only be the profile set. Related: oci.py:511 inlines a second copy of the three media types, so oci.LAYER_MEDIA_TYPE_ALLOWLIST is not the enforcement source of truth; and test_publication_accepts_every_profile_permitted_oci_layer_media_type asserts equality against a tuple publication.py:313 assigned from that same constant.
 
-S3. Value fidelity, new in this criterion. For every ENFORCED row whose pin specifies an exact scalar, ordered list, member set, allowlist or cardinality, the regression reads the canonical expectation from baseline/test-profiles/onboarding-synthetic-v1.yaml, exercises acceptance of that value and rejection of a distinct one, and fails if the implementation enforced value differs. Neither expectation, fixture nor oracle may come from the implementation under test. oci.py holds hand-transcribed literals no test binds to the profile, so a wrong literal is currently deletion-resistant.
+T3 BLOCKING. AC#2 is not fixed. On the real committed schemas with a 24-edge null control, final_review_verdict_sha256 rejects with the cycle error while _lock_digest, _jws_digest and _payload_digest in the same file all return CLEAN; release_manifest_lock_digest and platform_qualification_result_lock_digest reject while release_teardown_inventory_lock_digest, component_manifest_jws_digest, final_review_verdict_payload_digest and the plain raw_assessment_report_sha256 are admitted. _resolve_digest_target consults only node_aliases and never falls back to schema_kinds, the only structure holding all 27 discovered nodes. The claim is true for RELEASE_MANIFEST solely because that node is hard-coded.
 
-S4. Write enforcement for the four OUTSTANDING rows: ZIP_NO_PREPENDED_OR_TRAILING_BYTES, USTAR_NUMERIC_FIELD_PADDING_AND_TERMINATOR, USTAR_NAME_PREFIX_SPLIT and SIMULATOR_REGULAR_MODE_0755_OR_0644. Two are known code defects: archives.py:819 does field.rstrip then lstrip so the zero-padded-with-standard-terminator clause is not enforced at all, and archives.py:856 reads row.get("executable") while "executable" is absent from TAR_ENTRY_FIELDS and rows are built through require_exact_fields, so the iff-declared-executable half is dead code. Neither may be marked DISCHARGED_BY_CONSTRUCTION - that status is for interfaces that cannot express the violation, never for an unenforced rule.
+T4 BLOCKING, and it is over-enforcement rather than a gap. _tar_octal requires digits[0:1] == b"0", so any header whose checksum reaches 0o100000 is rejected as unpadded - GNU tar 1.34 own bytes for an in-profile NFC Cyrillic path carry checksum field b"112505\\x00 " and are correctly formed. The pinned rule is zero-padded with a standard terminator and no base-256; a leading zero is not what canon requires. The acceptance-side control could not see this because the ustar-split positive control at line 6547 recomputes the implementation own max expression. Rejecting a legitimate input is as much a defect as admitting an illegitimate one, and a green suite never shows it.
 
-S5. AC#2 node resolution. evidence.py resolves digest members by removesuffix plus an exact-key lookup against a hand-maintained fragment list, so a node registered only as a graph source is unreachable as a target by any spelling and any interposed noun - _lock_, _jws_, _payload_ - escapes. Reverse members on the real android-apksigner-verification-report-v1.schema.json were admitted at 22 edges while siblings correctly rejected. Resolve members to nodes from a derived alias set per node rather than a maintained list.
+T5 BLOCKING. The anti-composite gate does not range over the tables the 72 proofs go into. Re-scoping an AC1_DELETION_PROOFS entry to the public composite validate_ipa_archive left both the gate and the AC#1 sweep green, while the same shape inserted into DELETION_PROOFS correctly fails. No public-named target exists in those tables today, so this is a guard gap rather than a live violation - but it is the guard the 72 new proofs will be written under.
 
-NINE APPENDIX ROWS WERE NARROWED because they claimed more than their pin carries: an exact four-member manifest set, an exact three-field descriptor, hard links, sticky bits, and a subject naming the artifact id. The candidate may keep enforcing all of those; they are simply not obliged by the cited pins and must not be asserted as canon in a regression message or a table row.
+T6 NON-BLOCKING, recorded so it is not lost. Several credited proofs discharge one lane of a two-lane pin: _require_simulator_safe_path and _reject_simulator_collisions are pure pass-throughs to the shared _safe_path and _reject_collisions. Not silently deletable today, but it is the recording habit that would be replicated seventy-two times.
 
-APPENDIX REBUILD, after attempt 17 stopped. Attempt 17 correctly refused to proceed: the committed appendix carried 117 rows against a claimed 120, a distribution summing to 117, and one row this dispatch requires missing entirely, and it declined to invent the missing identifiers. The cause was mine - a correction script that matched identifiers in prose rather than in the table, and wrote statuses unbackticked into a table that backticks them. The appendix was rebuilt from its verified source and checked before commit: 120 rows, 114 ENFORCED, 4 OUTSTANDING, 2 DISCHARGED_BY_CONSTRUCTION, reconciling 120 + 24 = 144.
-
-Attempt 17 also confirmed four defects against the exact previous candidate before it stopped, so this dispatch inherits them as established rather than suspected: a non-zero-padded ustar numeric field is admitted; a non-longest valid ustar name/prefix split is admitted; an Info.plist-declared executable stored as 0644 is admitted; and reverse release_manifest members with an interposed lock, jws or payload noun are admitted on the real apksigner schema without adding an edge. It also found that prepended and trailing ZIP octets are already rejected, so ZIP_NO_PREPENDED_OR_TRAILING_BYTES needs a dedicated row and proof rather than new enforcement.
+COVERAGE IS NOT THE OBJECT OF THIS ATTEMPT. 72 rows remain without proofs and that is expected; do not trade mechanism repair for proof count. Once the meta test executes rather than records, add whatever proofs the remaining budget allows.
 <!-- SECTION:NOTES:END -->
