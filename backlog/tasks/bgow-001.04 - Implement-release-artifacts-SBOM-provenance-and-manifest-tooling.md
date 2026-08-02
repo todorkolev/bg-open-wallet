@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-02 16:39'
+updated_date: '2026-08-02 17:36'
 labels:
   - implementation
   - security
@@ -370,22 +370,18 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 22
-Worker branch: codex/bgow-001-04-attempt-22
+Attempt: 23
+Worker branch: codex/bgow-001-04-attempt-23
 Verification commands: python3 -B -m unittest discover -s scripts/build -p 'test_*.py' && git diff --check
-Previous candidate to re-apply: d4c8e4ff329fac115a820c6122b1c5bb709a343c
+Previous candidate to re-apply: 8cec83f2d6171f0d8e17a9b53d3023211edecbbc
 
-Attempt 21 repaired four of the five items and independent review confirmed them by execution: manifest order now decides last-writer filesystem semantics and a reverse-application mutant fails with expected last, produced first; each of the five header-normalization values and each of the five prohibited simulator entry types fails on its own omission; the ustar repair admits the canon-permitted ordinary-field space terminator while still rejecting nonzero padding; and the two misregistered proofs now exercise their pinned physical and simulator surfaces. The ledger accounting was independently reproduced: 120 rows, 114 ENFORCED, 4 OUTSTANDING, 2 DISCHARGED_BY_CONSTRUCTION, all registered, none silently added. AC#2 to AC#8 were confirmed clean for a second time, including that every unresolvable item names its producing task and no fixture is presented as a real output.
+Attempt 22 repaired all three prior findings and independent review confirmed each by execution: both stored-file rows now enumerate distinct size and digest targets, the helper-name surface fallback is gone with no equivalent found, and an 82-byte unknown-content-size zstd frame is admitted while a patched 2047-byte output cap rejects its 2048-byte expansion during streaming. The ledger accounting was reproduced again and AC#2 to AC#8 were confirmed clean for a third time, including that the not-executable record names real producing tasks and claims no live artifact.
 
-Two blocking findings remain.
+Review returned REWORK on three findings. Two are defects in the validators themselves rather than in the proof mechanism, and this attempt closes only those two. The third is a recurrence of the coverage class at the argument-binding level and is deliberately deferred to an owner decision rather than repaired here.
 
-W1. The compound-lane invariant credits repeated calls to one obligation as separate lanes. test_release_tooling.py:1222 increments a single undifferentiated counter per target invocation and :2588 reads two calls as two compound lanes, so calling one size helper twice - at the boundary and boundary+1 - satisfies a row whose rule names two distinct obligations. It falsely closes IPA_STORED_FILE_MAXIMUM_BYTES and SIMULATOR_STORED_FILE_MAXIMUM_BYTES, whose appendix rules name both exact stored-octet digest scope and size: the size lane runs twice and the digest lane never runs. Deleting publication._require_remote_object_digest leaves the registered test green. A lane is discharged by a distinct decision executing, never by a repeated call to the same decision, so the counter must key on which obligation ran rather than on how many times the target was entered.
+X1. OCI whiteout entries are admitted on the strength of their pathname alone. oci.py:748 classifies a whiteout by basename and returns at :749 and :765 before entry-type, mode and payload checks execute. On the exact candidate, character-device, block-device, FIFO, symlink, directory and non-empty regular entries named .wh.victim were all admitted. Canon admits only standard OCI whiteouts and requires device and FIFO entries to reject, so this is a hole in archive validation and not only a proof gap. The registered OCI_LAYER_WHITEOUT_SCOPE regression at test_release_tooling.py:6227 exercises only the malformed name .wh., so it decides the name and never the entry shape. Decide the whiteout by its full standard shape, and give both OCI_LAYER_WHITEOUT_SCOPE and OCI_LAYER_SAFE_ENTRY_TYPE cases that fail when only that decision stops running.
 
-W2. Surface credit can fall back to the helper name at test_release_tooling.py:1121 without the public byte-validation surface executing. That fallback is the same defect the invariant exists to prevent - a name is a record, and this whole task has established that a record can be false while an execution cannot. Remove the name-based path. If a row cannot be classified by an executed public entry point, it fails by identifier, which is already the stated rule for unclassified rows.
+X2. Raw and gzip layer output bounds are not enforced while streaming. oci.py:622 returns raw layers directly and calls unbounded gzip.decompress, and the closure bound at oci.py:269 runs only after the complete output is materialised, so the standalone public validate_layer_archive at :223 never applies it for those media types. With the policy constant reduced to 2047 bytes the exact candidate admitted both raw and gzip layers expanding to 2048. Enforce the bound during decompression for every allowed media type, exactly as the zstd path now does, and prove it on the standalone public path that publication.py:1647 actually calls.
 
-W3. Fourth over-enforcement, and a genuinely new area rather than a repeat. oci.py:644, specifically :660, rejects ZSTD_CONTENTSIZE_UNKNOWN. The profile permits application/vnd.oci.image.layer.v1.tar+zstd and requires bounded streaming decompression; it nowhere requires a declared frame content size. A valid 82-byte zstd frame with contentSizeFlag=0 wrapping a 2048-byte ustar stream decompresses correctly under libzstd and is rejected as zstd frame has unknown or invalid content size. Admit frames without a declared content size while still enforcing the output bounds by streaming, and add the canon-permitted case that is currently missing.
-
-The reviewer explicitly declined to raise over-enforcement findings for the retained hard-link, sticky-bit, nonempty-layer and unique-diff-ID restrictions, because the appendix permits those narrowed extras. Do not relax them.
-
-W1 and W2 are one lesson in two places: a mechanism that counts or names can be satisfied without deciding, and only a mechanism that observes a distinct decision cannot. That is the tenth appearance of this shape in this task, and this time it is inside the invariant built to stop it.
+X3 is NOT in this attempt. The lane invariant credits a decision that is reachable under a public surface rather than one that decides the artifact value being admitted: changing only the public argument binding at archives.py:498 and :902 from the artifact length to 0 left the whole 114-row sweep passing while a 337-byte IPA was admitted against a 336-byte maximum and a 2560-byte simulator tar against a 2559-byte maximum. That is the eleventh appearance of this class and the fourth successive level it has moved to, so the owner decides whether the proof standard should require value sensitivity through the public path or whether the affected rows are recorded honestly as not deletion-proof at this gate. Do not attempt X3, and do not weaken any existing control in the name of preparing for it.
 <!-- SECTION:NOTES:END -->
