@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-02 19:05'
+updated_date: '2026-08-02 19:56'
 labels:
   - implementation
   - security
@@ -370,22 +370,26 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 24
-Worker branch: codex/bgow-001-04-attempt-24
+Attempt: 25
+Worker branch: codex/bgow-001-04-attempt-25
 Verification commands: python3 -B -m unittest discover -s scripts/build -p 'test_*.py' && git diff --check
-Previous work to preserve: the uncommitted attempt-23 tree on this checkpoint
+Previous candidate to re-apply: c823ee3c45677677dab6dca6256fb27d1d0ea2fb
 
-Attempt 23 repaired both validator holes and its author verified each by mutation before the run was terminated by an unrelated provider classifier, so the work exists but was never committed and never completed a full suite. Running the full suite on that tree gives 295 tests with 2 failures, both of the same second-order effect: making whiteout classification defer unsafe entry types to their own entry-type decision changed the path the neighbouring record-bound fixture takes, so that row deletion no longer executes it.
+Attempt 24 delivered the owner-decided value standard and it works. The full suite is 298 tests green on a clean checkout of the exact candidate, and substituting 0 for the artifact length at the two public call sites archives.py:498 and :902 now produces exactly two failures, where the identical substitution left every row green on attempt 22. Y1 was also closed: the row deletion for the special-entry-type case executes its own record-bound fixture again, without weakening the whiteout shape decision. Sixty value-pinned rows were derived independently and agreed exactly with the manager count.
 
-Y1. Close those two failures without weakening either control. The whiteout repair is correct and must stay: a whiteout is decided by its full standard shape, and character-device, block-device, FIFO, symlink, directory and non-empty regular entries named .wh.victim must all reject, while ordinary and opaque empty-regular whiteouts are still admitted. Returning None for unsafe types so that the entry-type decision owns them is the right structure. What must be restored is that OCI_LAYER_SAFE_ENTRY_TYPE own record-bound fixture still reaches and depends on its own decision, so deleting that decision alone turns exactly that row red.
+An eight-lens integrity sweep ran concurrently on the same code and produced thirteen candidate findings. Eleven were refuted by independent execution. Two survived, and one of those was reproduced only against the pre-candidate staged tree and is already closed by attempt 24 own Y2 work. One remains open and it is a real hole rather than a proof gap.
 
-Y2. The owner has decided the proof standard for exact values, and this is the whole of the remaining AC#1 work. For every ENFORCED row whose pin specifies an exact scalar, ordered list, member set, allowlist or cardinality, the proof must mutate the ARTIFACT and observe the PUBLIC validator decision change. Reachability of a helper is not credit. Calling a helper directly is not credit. The artifact is built at the pinned boundary and at one step beyond it, both are passed through the public entry point that production uses, and the decision must flip. The expectation comes from baseline/test-profiles/onboarding-synthetic-v1.yaml and never from the implementation.
+Z1. The APK lane rejects every APK that carries an APK Signature Scheme v2 or v3 signing block, which is every genuine Android package. archives.py:797-804 sets the last local entry boundary to the central directory offset, so archives.py:844-851 captures the whole region between the last entry data end and the central directory as a data descriptor, and archives.py:722-726 raises undeclared bytes follow local entry with bit 3 clear. The APK Signing Block lives exactly in that region by construction.
 
-This closes the demonstrated escape exactly: changing only the public argument binding at archives.py:498 and :902 from the artifact length to 0 left all 114 rows green while a 337-byte IPA was admitted against a 336-byte maximum and a 2560-byte simulator tar against a 2559-byte maximum. After Y2 that mutation must fail by row name.
+The reproduction used a specification-shaped fixture rather than a minimal one: a three-entry ZIP with a well-formed signing block carrying the v2 pair 0x7109871a, the v3 pair 0xf05368c0, the zipalign padding pair 0x42726577, the repeated uint64 size and the magic APK Sig Block 42, with the central directory 4096-aligned as apksigner and zipalign produce. Two independent readers accept the file: unzip -t reports no errors and Python zipfile lists all three entries with testzip returning None. The unsigned baseline validates; the signed octets are rejected on the production path publication._validate_role_bytes for both SCAN_android-verifier-apk_ARTIFACT_DIGEST and SCAN_android-wallet-apk_ARTIFACT_DIGEST.
 
-The rows in scope are those whose appendix pin names an exact value. The manager count is 60 of 114, which is a starting point and not an authority: derive the set from the appendix yourself and report your own count with any difference explained. A row you cannot classify is a finding, never an exemption.
+The profile makes this jointly unsatisfiable as implemented: both Android rows declare media_type application/vnd.android.package-archive and signature_scheme ANDROID_APK_V2_OR_V3_SYNTHETIC at L6845-6855; L7143-7144, L7167 and L7184-7185 require APK_V2_OR_V3_SIGNATURE_VALID; L6373-6400 requires a genuine apksigner report over artifact_sha256; and L6351-6352 lists unsigned_artifact_sha256 and artifact_sha256 as separate fields, so the profile models signing as a byte transformation and it is the post-signing octets the artifact set and the static assessment bind.
 
-Y3. An independent adversarial sweep is running on this same tree across eight defect classes at once. Anything it confirms will be sent to you mid-run. Treat those as additional scope, not as a replacement for Y1 or Y2.
+Five refutations were attempted and each failed. The appendix exempts only APK_METHOD_ALLOWLIST and APK_SYMLINK_PROHIBITION from deletion proofs on the ground that no profile line pins an APK byte contract, which removes proof obligations and does not sanction rejecting the mandated input class. No signing-block handling exists anywhere in the tracked tree. The firing check is archives.py:722-726, not the OUTSTANDING IPA-scoped row. Synthetic refers to the signing keys, not to the absence of a signature. And the suite is green because no existing regression builds a signed APK.
 
-Preserve everything independent review already confirmed: both stored-file rows enumerating distinct size and digest targets, the removal of the helper-name surface fallback, unknown-content-size zstd admitted with bounds enforced by streaming, the manifest-order last-writer semantics, and the five-value header normalization and five prohibited entry types each failing on their own omission.
+Admit a well-formed APK Signing Block in the gap between the last local entry and the central directory, ideally by parsing and binding its structure - uint64 size, ID-value pairs, repeated size, magic APK Sig Block 42, and gap length equal to size plus eight - rather than treating it as undeclared bytes. Keep the strict no-gap rule on the IPA lane, which is what the profile actually pins. Add a regression that builds a signed APK of this shape, admits it, and still rejects arbitrary undeclared bytes in the same gap.
+
+Z2. One incidental cleanup: deleted_surfaces at test_release_tooling.py:2725 is computed and never asserted. Remove it or assert it; dead bookkeeping in the proof machinery is what this task has spent twenty-four attempts eliminating.
+
+Do not weaken anything three independent reviews have confirmed: the value standard for the sixty pinned rows, the surface binding read from executed entry points, the distinct size and digest lanes on both stored-file rows, streaming output bounds for every allowed layer media type, manifest-order last-writer semantics, whiteout shape decision, and the five header-normalization values and five prohibited entry types each failing on their own omission.
 <!-- SECTION:NOTES:END -->
