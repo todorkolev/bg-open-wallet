@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.04
 title: 'Implement release artifacts, SBOM, provenance and manifest tooling'
-status: To Do
+status: In Progress
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-02 10:57'
+updated_date: '2026-08-02 10:58'
 labels:
   - implementation
   - security
@@ -370,8 +370,8 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 17
-Worker branch: codex/bgow-001-04-attempt-17
+Attempt: 18
+Worker branch: codex/bgow-001-04-attempt-18
 Verification commands: python3 -m unittest discover -s scripts/build -p 'test_*.py' && make verify && git diff --check
 Previous candidate to re-apply: c7ce1c69f0d18bd25b716071d47c2810c9eff7ed
 
@@ -390,4 +390,8 @@ S4. Write enforcement for the four OUTSTANDING rows: ZIP_NO_PREPENDED_OR_TRAILIN
 S5. AC#2 node resolution. evidence.py resolves digest members by removesuffix plus an exact-key lookup against a hand-maintained fragment list, so a node registered only as a graph source is unreachable as a target by any spelling and any interposed noun - _lock_, _jws_, _payload_ - escapes. Reverse members on the real android-apksigner-verification-report-v1.schema.json were admitted at 22 edges while siblings correctly rejected. Resolve members to nodes from a derived alias set per node rather than a maintained list.
 
 NINE APPENDIX ROWS WERE NARROWED because they claimed more than their pin carries: an exact four-member manifest set, an exact three-field descriptor, hard links, sticky bits, and a subject naming the artifact id. The candidate may keep enforcing all of those; they are simply not obliged by the cited pins and must not be asserted as canon in a regression message or a table row.
+
+APPENDIX REBUILD, after attempt 17 stopped. Attempt 17 correctly refused to proceed: the committed appendix carried 117 rows against a claimed 120, a distribution summing to 117, and one row this dispatch requires missing entirely, and it declined to invent the missing identifiers. The cause was mine - a correction script that matched identifiers in prose rather than in the table, and wrote statuses unbackticked into a table that backticks them. The appendix was rebuilt from its verified source and checked before commit: 120 rows, 114 ENFORCED, 4 OUTSTANDING, 2 DISCHARGED_BY_CONSTRUCTION, reconciling 120 + 24 = 144.
+
+Attempt 17 also confirmed four defects against the exact previous candidate before it stopped, so this dispatch inherits them as established rather than suspected: a non-zero-padded ustar numeric field is admitted; a non-longest valid ustar name/prefix split is admitted; an Info.plist-declared executable stored as 0644 is admitted; and reverse release_manifest members with an interposed lock, jws or payload noun are admitted on the real apksigner schema without adding an edge. It also found that prepended and trailing ZIP octets are already rejected, so ZIP_NO_PREPENDED_OR_TRAILING_BYTES needs a dedicated row and proof rather than new enforcement.
 <!-- SECTION:NOTES:END -->
