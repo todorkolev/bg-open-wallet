@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-02 19:56'
+updated_date: '2026-08-02 20:26'
 labels:
   - implementation
   - security
@@ -370,26 +370,24 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 25
-Worker branch: codex/bgow-001-04-attempt-25
+Attempt: 26
+Worker branch: codex/bgow-001-04-attempt-26
 Verification commands: python3 -B -m unittest discover -s scripts/build -p 'test_*.py' && git diff --check
-Previous candidate to re-apply: c823ee3c45677677dab6dca6256fb27d1d0ea2fb
+Previous candidate to re-apply: b33b6c916c6dbf3467d7a7d02c630e453a8c5c32
 
-Attempt 24 delivered the owner-decided value standard and it works. The full suite is 298 tests green on a clean checkout of the exact candidate, and substituting 0 for the artifact length at the two public call sites archives.py:498 and :902 now produces exactly two failures, where the identical substitution left every row green on attempt 22. Y1 was also closed: the row deletion for the special-entry-type case executes its own record-bound fixture again, without weakening the whiteout shape decision. Sixty value-pinned rows were derived independently and agreed exactly with the manager count.
+Attempt 25 is one narrow finding away from complete. Independent review executed the whole surface and cleared everything except a single false positive introduced by the APK repair itself.
 
-An eight-lens integrity sweep ran concurrently on the same code and produced thirteen candidate findings. Eleven were refuted by independent execution. Two survived, and one of those was reproduced only against the pre-candidate staged tree and is already closed by attempt 24 own Y2 work. One remains open and it is a real hole rather than a proof gap.
+Cleared by execution on the exact candidate: the 114-row AC#1 sweep in 188 seconds; all three 60-row value-flip tests; a one-byte production mutation of OCI_LAYER_MAXIMUM_COMPRESSED_BYTES making exactly that row fail; APK structural bounds against malformed leading and trailing sizes, pair overrun, absent v2 or v3 pair, wrong magic and arbitrary bytes both before and after the block; the IPA lane still rejecting the signing-block gap so it did not inherit the relaxation; no third call site enabling the shared helper relaxation; the four OUTSTANDING-row rules; and AC#2 through AC#8 across schema-derived binding graphs, protected IPA routing, feed digest binding, incompatible-role substitution, MobSF lock identity, trust-history gaps and forks, security-exit rejection, producing-task attribution and anti-fabrication claims.
 
-Z1. The APK lane rejects every APK that carries an APK Signature Scheme v2 or v3 signing block, which is every genuine Android package. archives.py:797-804 sets the last local entry boundary to the central directory offset, so archives.py:844-851 captures the whole region between the last entry data end and the central directory as a data descriptor, and archives.py:722-726 raises undeclared bytes follow local entry with bit 3 clear. The APK Signing Block lives exactly in that region by construction.
+AA1. The APK parser recognizes a signing block by its magic before establishing that those octets lie outside the final ZIP member. archives.py:754 treats the literal APK Sig Block 42 immediately preceding the central directory as proof a block exists, then reads the octets before it as the block size and rejects an otherwise valid gapless APK.
 
-The reproduction used a specification-shaped fixture rather than a minimal one: a three-entry ZIP with a well-formed signing block carrying the v2 pair 0x7109871a, the v3 pair 0xf05368c0, the zipalign padding pair 0x42726577, the repeated uint64 size and the magic APK Sig Block 42, with the central directory 4096-aligned as apksigner and zipalign produce. Two independent readers accept the file: unzip -t reports no errors and Python zipfile lists all three entries with testzip returning None. The unsigned baseline validates; the signed octets are rejected on the production path publication._validate_role_bytes for both SCAN_android-verifier-apk_ARTIFACT_DIGEST and SCAN_android-wallet-apk_ARTIFACT_DIGEST.
+The review control is one byte wide and decisive. Two STORED fixtures differ only in the suffix of their final member payload. Python zipfile accepts both with testzip returning None and neither contains a gap. The one ending APK Sig Block 41 passes validate_apk_archive; the one ending APK Sig Block 42 fails with APK Signing Block has an invalid extent, and the production route SCAN_android-wallet-apk_ARTIFACT_DIGEST reproduces the rejection.
 
-The profile makes this jointly unsatisfiable as implemented: both Android rows declare media_type application/vnd.android.package-archive and signature_scheme ANDROID_APK_V2_OR_V3_SYNTHETIC at L6845-6855; L7143-7144, L7167 and L7184-7185 require APK_V2_OR_V3_SIGNATURE_VALID; L6373-6400 requires a genuine apksigner report over artifact_sha256; and L6351-6352 lists unsigned_artifact_sha256 and artifact_sha256 as separate fields, so the profile models signing as a byte transformation and it is the post-signing octets the artifact set and the static assessment bind.
+Determine the gap first, then parse within it. A signing block exists only when the region after the final local entry and its data descriptor, and before the central directory, is non-empty and its complete bounded structure occupies that region exactly - the trailing uint64 size, the magic, the leading uint64 size, the ID-value pairs, and a region length equal to size plus eight. Member payload content must never trigger signing-block parsing, because a member payload can contain any octets including that magic.
 
-Five refutations were attempted and each failed. The appendix exempts only APK_METHOD_ALLOWLIST and APK_SYMLINK_PROHIBITION from deletion proofs on the ground that no profile line pins an APK byte contract, which removes proof obligations and does not sanction rejecting the mandated input class. No signing-block handling exists anywhere in the tracked tree. The firing check is archives.py:722-726, not the OUTSTANDING IPA-scoped row. Synthetic refers to the signing keys, not to the absence of a signature. And the suite is green because no existing regression builds a signed APK.
+Keep every rejection the review confirmed: malformed leading or trailing size, pair overrun, absent v2 and v3 pairs, wrong magic, and arbitrary octets before or after a well-formed block. Keep the IPA lane strict. Add the reviewer one-byte control as a regression: a gapless archive whose final member payload ends with the magic must be admitted, and the same archive with a genuine block in a real gap must also be admitted, while arbitrary octets in that gap must still be refused.
 
-Admit a well-formed APK Signing Block in the gap between the last local entry and the central directory, ideally by parsing and binding its structure - uint64 size, ID-value pairs, repeated size, magic APK Sig Block 42, and gap length equal to size plus eight - rather than treating it as undeclared bytes. Keep the strict no-gap rule on the IPA lane, which is what the profile actually pins. Add a regression that builds a signed APK of this shape, admits it, and still rejects arbitrary undeclared bytes in the same gap.
+This is the sixth over-enforcement found in this task and the second in the APK area, so before reporting, look once more for the same shape elsewhere: any decision that recognizes a structure by a marker without first establishing that the marker lies in the region that structure may occupy.
 
-Z2. One incidental cleanup: deleted_surfaces at test_release_tooling.py:2725 is computed and never asserted. Remove it or assert it; dead bookkeeping in the proof machinery is what this task has spent twenty-four attempts eliminating.
-
-Do not weaken anything three independent reviews have confirmed: the value standard for the sixty pinned rows, the surface binding read from executed entry points, the distinct size and digest lanes on both stored-file rows, streaming output bounds for every allowed layer media type, manifest-order last-writer semantics, whiteout shape decision, and the five header-normalization values and five prohibited entry types each failing on their own omission.
+Preserve everything four independent reviews have now confirmed: the value standard across the sixty pinned rows, surface binding read from executed entry points, distinct size and digest lanes on both stored-file rows, streaming output bounds for every allowed layer media type, manifest-order last-writer semantics, the whiteout shape decision, and the five header-normalization values and five prohibited entry types each failing on their own omission.
 <!-- SECTION:NOTES:END -->
