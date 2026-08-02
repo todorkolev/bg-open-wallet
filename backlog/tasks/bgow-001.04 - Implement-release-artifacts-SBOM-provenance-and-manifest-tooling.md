@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-02 15:18'
+updated_date: '2026-08-02 16:39'
 labels:
   - implementation
   - security
@@ -370,24 +370,22 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 21
-Worker branch: codex/bgow-001-04-attempt-21
+Attempt: 22
+Worker branch: codex/bgow-001-04-attempt-22
 Verification commands: python3 -B -m unittest discover -s scripts/build -p 'test_*.py' && git diff --check
-Previous candidate to re-apply: e119109a908e905605c4933b3dd437cc2e9bb210
+Previous candidate to re-apply: d4c8e4ff329fac115a820c6122b1c5bb709a343c
 
-Attempt 20 closed all 72 named rows and the declared discovery is green at 283 tests. Independent review returned REWORK with four blocking findings, each confirmed by execution rather than by reading, and I reproduced one of them myself before the verdict arrived. Both deliberate relaxations were confirmed correct and AC#2 to AC#8 were found clean, so the whole of the remaining work is AC#1 control integrity.
+Attempt 21 repaired four of the five items and independent review confirmed them by execution: manifest order now decides last-writer filesystem semantics and a reverse-application mutant fails with expected last, produced first; each of the five header-normalization values and each of the five prohibited simulator entry types fails on its own omission; the ustar repair admits the canon-permitted ordinary-field space terminator while still rejecting nonzero padding; and the two misregistered proofs now exercise their pinned physical and simulator surfaces. The ledger accounting was independently reproduced: 120 rows, 114 ENFORCED, 4 OUTSTANDING, 2 DISCHARGED_BY_CONSTRUCTION, all registered, none silently added. AC#2 to AC#8 were confirmed clean for a second time, including that every unresolvable item names its producing task and no fixture is presented as a real output.
 
-THE DEFECT HAS MOVED UP ONE LEVEL AGAIN, AND THAT IS THE THING TO FIX. Attempt 19 replaced a mechanism that RECORDED coverage with one that EXECUTES it, and that was right. But execution is only as good as the registration that says which enforcement belongs to which row. Three of the four findings are misregistration: the sweep faithfully deletes something and faithfully observes a failure, while the thing deleted is not the thing the row names. A proof can now be green, executable, deletion-resistant, and still about the wrong artifact surface.
+Two blocking findings remain.
 
-V1. Bind each row to the surface its own pin names, and make that binding machine-checked rather than hand-assigned. Every appendix pin cites profile locations, and those locations carry the surface in their path: ios_artifact_byte_contracts.physical is the IPA lane, .simulator is the simulator lane, oci_artifact_byte_contract is the OCI lane. So the registration is checkable: a row pinned to the simulator whose proof runs through an OCI helper is a registration error, and the suite should say so by name without anyone re-reading 114 rows. Two are already known - ARCHIVE_PATH_TRAVERSAL_COMPONENT is pinned to physical and simulator paths while its proof points at an Android APK test, and USTAR_NO_TRAILING_OCTETS is the simulator exact-two-block rule while its proof reaches only the weaker nonzero-trailing helper through an OCI layer. Find the rest the same way rather than by inspection.
+W1. The compound-lane invariant credits repeated calls to one obligation as separate lanes. test_release_tooling.py:1222 increments a single undifferentiated counter per target invocation and :2588 reads two calls as two compound lanes, so calling one size helper twice - at the boundary and boundary+1 - satisfies a row whose rule names two distinct obligations. It falsely closes IPA_STORED_FILE_MAXIMUM_BYTES and SIMULATOR_STORED_FILE_MAXIMUM_BYTES, whose appendix rules name both exact stored-octet digest scope and size: the size lane runs twice and the digest lane never runs. Deleting publication._require_remote_object_digest leaves the registered test green. A lane is discharged by a distinct decision executing, never by a repeated call to the same decision, so the counter must key on which obligation ran rather than on how many times the target was entered.
 
-V2. Thirty-six ENFORCED rows state more than one obligation or cite more than one pinned profile location. A row with two lanes needs both lanes exercised; discharging one is the shape that produced two of these findings. The count is mechanical - a rule containing more than one obligation, or a pin citing more than one location - so the requirement can be enforced rather than remembered.
+W2. Surface credit can fall back to the helper name at test_release_tooling.py:1121 without the public byte-validation surface executing. That fallback is the same defect the invariant exists to prevent - a name is a record, and this whole task has established that a record can be false while an execution cannot. Remove the name-based path. If a row cannot be classified by an executed public entry point, it fails by identifier, which is already the stated rule for unclassified rows.
 
-V3. OCI_CHANGESET_MANIFEST_ORDER is the recurring code defect in its purest form: oci.py:265 appends indices produced by the same enumerate loop it is checking and compares them with range(count) at :280, so the expected side comes from the object under test and the comparison cannot fail. The regression at test_release_tooling.py:5727 feeds the helper a manufactured [1, 0] and never asks which layer actually won. Decide the property from the resulting layer semantics - apply the layers and require the last writer to win - and prove it by applying them in reverse while the index trace still reads [0, 1].
+W3. Fourth over-enforcement, and a genuinely new area rather than a repeat. oci.py:644, specifically :660, rejects ZSTD_CONTENTSIZE_UNKNOWN. The profile permits application/vnd.oci.image.layer.v1.tar+zstd and requires bounded streaming decompression; it nowhere requires a declared frame content size. A valid 82-byte zstd frame with contentSizeFlag=0 wrapping a 2048-byte ustar stream decompresses correctly under libzstd and is rejected as zstd frame has unknown or invalid content size. Admit frames without a declared content size while still enforcing the output bounds by streaming, and add the canon-permitted case that is currently missing.
 
-V4. Two controls do not exercise the values they name. SIMULATOR_HEADER_NORMALIZATION at :7195 rejects only a changed mtime, so losing the UID, GID, uname or gname check is invisible. The prohibited-entry allowlist at :7235 passes five types through a comprehension that aborts on the first HARD_LINK rejection, so the other four profile-named types are never reached. Each named value in a set needs its own case that fails when only that value stops being checked - the same defect as a media-type test that declares three types and builds one.
+The reviewer explicitly declined to raise over-enforcement findings for the retained hard-link, sticky-bit, nonempty-layer and unique-diff-ID restrictions, because the appendix permits those narrowed extras. Do not relax them.
 
-V5. USTAR_NUMERIC_FIELD_PADDING_AND_TERMINATOR is over-enforcement, the third in this family after the two corrected in attempt 20. archives.py:1163 accepts only NUL for ordinary numeric fields and only NUL+space for checksums, while the appendix requires a standard NUL/space terminator and POSIX permits space termination for ordinary fields. Accept what canon permits while still rejecting what it forbids, and add the canon-permitted space-terminated case that is currently missing.
-
-Do not hand-correct the four findings and stop. Two of them are instances of a registration rule that nothing checks, so the repair that matters is the check. If the binding invariant lands, a fifth misregistration cannot survive to a twenty-second attempt.
+W1 and W2 are one lesson in two places: a mechanism that counts or names can be satisfied without deciding, and only a mechanism that observes a distinct decision cannot. That is the tenth appearance of this shape in this task, and this time it is inside the invariant built to stop it.
 <!-- SECTION:NOTES:END -->
