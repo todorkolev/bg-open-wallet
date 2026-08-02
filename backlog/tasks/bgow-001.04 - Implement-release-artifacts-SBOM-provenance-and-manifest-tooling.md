@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-02 09:34'
+updated_date: '2026-08-02 09:52'
 labels:
   - implementation
   - security
@@ -59,7 +59,7 @@ delivery_gate_ids: DOR-009; DOD-004–DOD-006; DOD-010
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Tooling enforces the exact 21-row/20-family artifact set and the platform identity and version rules. OCI validation checks every canonical manifest and config field and its exact value, including architecture, OS, user, entrypoint, workdir and labels, binds the embedded profile by exact bytes and digest, binds the cosign signature subject as `distribution.release_artifact_set.oci_artifact_byte_contract` in baseline/test-profiles/onboarding-synthetic-v1.yaml requires, recomputes every layer descriptor digest, size and diff ID from the exact referenced bytes, and validates the extracted filesystem as an ordered safe changeset with entrypoint and profile ownership and modes. Archive validation decides Android APK, physical iOS IPA and simulator ustar safety from parsed octets, enforcing the ustar path, header and end-of-archive rules and comparing path containment by resolved components, never by string prefix. The properties this criterion obliges are finite and enumerated, not implied by phrase: the candidate commits an AC1_PROPERTIES table under scripts/release/ listing each property pinned by the exact three-row vulnerability-feed bundle's sibling byte-contract subtables - distribution.release_artifact_set.oci_artifact_byte_contract and ios_artifact_byte_contracts in baseline/test-profiles/onboarding-synthetic-v1.yaml - with its identifier, its rule and the profile line that pins it. A regression fails when that table omits a rule those subtables pin or names one they do not, so the enumeration cannot drift from canon or under-cover it. Each property in that table has a regression that fails when that property's own enforcement check is deleted, not merely when a neighbouring check fires; enforcements outside the table must be present but are not obliged to be deletion-proofed, and the existing gate forbidding a deletion proof scoped to a whole public validator continues to prevent new untested enforcements from appearing silently.
+- [ ] #1 Tooling enforces the exact 21-row/20-family artifact set and the platform identity and version rules. OCI validation checks every canonical manifest and config field and its exact value, including architecture, OS, user, entrypoint, workdir and labels, binds the embedded profile by exact bytes and digest, binds the cosign signature subject as `distribution.release_artifact_set.oci_artifact_byte_contract` in baseline/test-profiles/onboarding-synthetic-v1.yaml requires, recomputes every layer descriptor digest, size and diff ID from the exact referenced bytes, and validates the extracted filesystem as an ordered safe changeset with entrypoint and profile ownership and modes. Archive validation decides Android APK, physical iOS IPA and simulator ustar safety from parsed octets, enforcing the ustar path, header and end-of-archive rules and comparing path containment by resolved components, never by string prefix. The properties this criterion obliges are finite and enumerated, not implied by phrase: the candidate commits an AC1_PROPERTIES table under scripts/release/ listing each property pinned by the byte-contract subtables this criterion governs - distribution.release_artifact_set.oci_artifact_byte_contract and ios_artifact_byte_contracts in baseline/test-profiles/onboarding-synthetic-v1.yaml - with its identifier, its rule and the profile line that pins it. A regression fails when that table omits a rule those subtables pin or names one they do not, so the enumeration cannot drift from canon or under-cover it. Each property in that table has a regression that fails when that property's own enforcement check is deleted, not merely when a neighbouring check fires; enforcements outside the table must be present but are not obliged to be deletion-proofed, and the existing gate forbidding a deletion proof scoped to a whole public validator continues to prevent new untested enforcements from appearing silently.
 - [ ] #2 Producer tooling generates source-commit-bound external content-addressed release bytes, the acyclic raw Android apksigner report to DSSE result to native-evidence bindings and the exact iOS qualification-result bindings after candidate C, adding no self-referential bytes to Git tree C. Every content address is recomputed from the exact supplied object bytes, source_commit resolves against this Git repository, and every node is accepted by its own committed semantic validator before any edge referencing it is accepted. The binding graph is derived from the generated schemas and validator field sets, so a reverse digest member added to any real schema rejects.
 - [ ] #3 Publication tooling derives the protected object set from the committed artifact-set table rather than accepting it from its caller, and rejects a public route or response for the physical iOS IPA on that basis alone. Public object and history paths return one constant not-found for protected, unknown and unauthorized alike. Every referenced record is accepted by its own semantic validator before any cross-record relation is evaluated, and every digest including the protected mapping digest is recomputed from the exact referenced bytes rather than compared as a supplied string. Validators enforce the per-object AES-256-GCM record shape and distinct key and nonce identities, the exact 180-day mapping expiry, prohibited copy locations, retention, deletion and crypto-erasure record relations, the access-audit record's semantic content including SPIFFE identity form and non-empty purpose, and the declared response-size, content-type and redirect bounds. This gate validates those canonical relations and does not claim that storage, transport, encryption or deletion occurred: BGOW-001.23 produces the protected store, AES-GCM and key custody integration, SPIFFE mTLS transport and deletion with crypto-erasure, and BGOW-001.45 exercises them for the exact release.
 - [ ] #4 ORT with local ScanCode and OSV is not executed here and the record says so plainly. Offline evidence enumerates the complete locked dependency closure, explicit licences and NOTICE material, justified exceptions, CycloneDX rows validated against the immutable schema digest, and the complete proposed TOE without a certification claim. The delivered validators enforce the exact three-row vulnerability-feed bundle against committed fixture bytes: every OSV all.zip entry validates against the pinned ossf/osv-schema v1.8.0 schema bytes by exact digest, and Trivy DB and Java DB enforce the literal schema-2 OCI artifact and config, one feed-specific layer descriptor and the safe two-file metadata.json plus trivy.db or trivy-java.db archive. For OSV, each row's object_sha256 is recomputed from the exact all.zip response bytes; for TRIVY_DB and TRIVY_JAVA_DB it is recomputed from the exact top-level OCI manifest bytes, with every config and layer descriptor digest and size separately recomputed from the exact referenced bytes before the layer archive is validated. Trivy denylist, rebuild, source-diff, two-role review and preactivation validation are executable with non-release fixtures only. Trusted acquisition, the at-most-15-minute window and per-row candidate freshness need a fetch and an authenticated time source absent here: BGOW-001.19 produces trusted time, BGOW-001.44 owns acquisition and the window, and BGOW-001.45 applies per-row candidate freshness.
@@ -97,7 +97,7 @@ Recorded rather than claimed: this task declares CAP-055 and ACC-036 for traceab
 
 Excluded: no documentation, baseline, automation, backlog, .gitmodules or upstream change; no production endpoint, credential or key; no dependency added to the locked closure.
 
-## Bounded to this gate, after three attempts and six reviews
+## Bounded to this gate, after sixteen attempts
 
 The eight criteria above were rewritten by the repository owner's decision after
 BGOW-001.04 failed three attempts and six independent reviews. The cause was not
@@ -137,28 +137,26 @@ Two standards carry forward from the rework briefs and are not negotiable:
 - **Reproduce before repairing.** Every bypass a reviewer constructed must be
   reproduced on the unmodified tree first, then fixed, then confirmed to reject.
 
-Attempt 3's candidate is `4f19744aca481d990476db1ef47f6b7b4afcb05a`, preserved on
-`origin`. Its implementation is worth reusing: it rejects all seven reconstructed
-bypasses, its containment compares resolved path components, its compact-JWS and
-DSSE admission is whole, and its test suite grew from 70 to 77 with none removed.
-But it is not an ancestor of this plan - the two diverge at `f4a57a9` - so a
-candidate based directly on it cannot descend from checkpoint A and could not be
-fast-forwarded. The manager dispatches from the checkpoint carrying this plan and
-candidate C must descend from that checkpoint: apply or cherry-pick `4f19744`'s
-implementation changes onto the A-based worktree rather than branching from it.
-Use a separate exact checkout of `4f19744` only for reproduce-before-repair
-evidence.
+The tree to re-apply is always the most recent candidate named in the
+Implementation Notes, not a fixed commit: this plan named attempt 3's candidate
+for thirteen attempts after it was superseded, and following that literally would
+have discarded every attempt since. A candidate commit is never an ancestor of the
+checkpoint, so C is built by re-applying that tree onto the A-based worktree and
+never by branching from it. Use a separate exact checkout of the previous candidate
+only for reproduce-before-repair evidence.
 
 ## Proof standard, stated once
 
 **Reproduce before repairing.** Every bypass an attempt-3 review constructed is
 reproduced on the exact unmodified attempt-3 commit
-`4f19744aca481d990476db1ef47f6b7b4afcb05a` first. Record the passing control and
+the previous candidate named in the Implementation Notes first. Record the passing control and
 the observed bypass, then record the rejection after repair. Three attempts have
 shown that a defect not personally reproduced gets fixed cosmetically.
 
-**Deletion resistance, per property.** For each named property, delete only that
-property's own enforcement check and show that its own named regression fails. A
+**Deletion resistance, per AC1_PROPERTIES row.** The obligation ranges over the
+rows of the AC1_PROPERTIES table with status ENFORCED, not over every enforcement
+in the delivered code. For each such row, delete only that property's own
+enforcement and show that its own named regression fails. A
 test that stays green because a neighbouring check fires does not cover the
 property it is named for; attempt 3 still had containment checks in exactly that
 state, and two earlier regressions were lost the same way — invisible to value
