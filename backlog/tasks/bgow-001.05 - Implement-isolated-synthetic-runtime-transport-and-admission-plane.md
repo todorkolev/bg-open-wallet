@@ -116,9 +116,9 @@ Inference rule used:
 
 Source abbreviations:
 
-- `ONB`: [onboarding-synthetic-v1.yaml:4214](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4214)
-- `CONF`: [conformance-profile.md:176](../../baseline/conformance-profile.md:176)
-- `CC`: [cross-cutting.md:88](../../docs/requirements/cross-cutting.md:88)
+- `ONB`: onboarding-synthetic-v1.yaml:4214
+- `CONF`: conformance-profile.md:176
+- `CC`: cross-cutting.md:88
 
 ## Table 1 — bootstrap transition table
 
@@ -132,18 +132,18 @@ The closed lifecycle values are:
 
 | Value | Meaning | Provenance |
 |---|---|---|
-| `L0_NEW_RUN` | New run/triple allocated; no run material generated | Inferred entry state from reseeding language in [ONB 4259](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4259) and [CONF 176](../../baseline/conformance-profile.md:176) |
-| `L1_INITIAL_MATERIAL` | Only initial current-run keys and certificates exist; zero next keys | [ONB 4215](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4215) |
-| `L2_GENESIS_STAGED` | Sequence-zero genesis objects exist as immutable, durably staged compact-JWS bytes | [ONB 4216](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4216), [ONB 4242–4250](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4242) |
-| `L3_BOOTSTRAP_SIGNED` | Bootstrap signed at its exact `generated_at` | [ONB 4217](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4217) |
-| `L4_BOOTSTRAP_STORED` | Signed bootstrap durably stored | [ONB 4218](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4218) |
-| `L5_BOOTSTRAP_TERMINAL` | Bootstrap private key destroyed; history row is `RETIRED_VALIDATION_ONLY` | [ONB 4218](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4218) |
-| `L6_SUCCESSOR_STAGED` | Trust-projection successor private key generated; its public row is the only next key | [ONB 4219](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4219) |
-| `L7_PROJECTION_PREPARED` | Initial projection payload prepared after bootstrap terminalization and successor staging | [ONB 4255–4256](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4255) |
-| `L8_PROJECTION_ISSUED` | Initial projection signature operation and `issued_at` completed at exact run-start second | [ONB 4220](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4220), [ONB 4257–4258](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4257) |
-| `L9_DIGESTS_EMBEDDED` | Exact bootstrap-signer SPKI digest and initial-projection digest embedded | [ONB 4221](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4221) |
-| `L10_CLIENTS_BUILT` | Clients and distributables built | [ONB 4222](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4222) |
-| `L11_RELEASE_BOUND` | Bootstrap and initial-projection digests bound into release manifest | [ONB 4223](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4223) |
+| `L0_NEW_RUN` | New run/triple allocated; no run material generated | Inferred entry state from reseeding language in ONB 4259 and CONF 176 |
+| `L1_INITIAL_MATERIAL` | Only initial current-run keys and certificates exist; zero next keys | ONB 4215 |
+| `L2_GENESIS_STAGED` | Sequence-zero genesis objects exist as immutable, durably staged compact-JWS bytes | ONB 4216, ONB 4242–4250 |
+| `L3_BOOTSTRAP_SIGNED` | Bootstrap signed at its exact `generated_at` | ONB 4217 |
+| `L4_BOOTSTRAP_STORED` | Signed bootstrap durably stored | ONB 4218 |
+| `L5_BOOTSTRAP_TERMINAL` | Bootstrap private key destroyed; history row is `RETIRED_VALIDATION_ONLY` | ONB 4218 |
+| `L6_SUCCESSOR_STAGED` | Trust-projection successor private key generated; its public row is the only next key | ONB 4219 |
+| `L7_PROJECTION_PREPARED` | Initial projection payload prepared after bootstrap terminalization and successor staging | ONB 4255–4256 |
+| `L8_PROJECTION_ISSUED` | Initial projection signature operation and `issued_at` completed at exact run-start second | ONB 4220, ONB 4257–4258 |
+| `L9_DIGESTS_EMBEDDED` | Exact bootstrap-signer SPKI digest and initial-projection digest embedded | ONB 4221 |
+| `L10_CLIENTS_BUILT` | Clients and distributables built | ONB 4222 |
+| `L11_RELEASE_BOUND` | Bootstrap and initial-projection digests bound into release manifest | ONB 4223 |
 
 Additional finite dimensions:
 
@@ -194,29 +194,29 @@ Anything else is outside the closed event set and is refused under the stated in
 
 | # | State | Event | Guard | Next state | Outcome on guard failure | Canon |
 |---:|---|---|---|---|---|---|
-| 1 | `(L0, UNVERIFIED, all NOT_PUBLISHED, ACTIVE)` | `GENERATE_INITIAL_CURRENT_MATERIAL` | Generate only initial current-run keys and certificates, with zero next keys. | `(L1, *, *, *)` | Refuse; unchanged. Recovery is not specified. | [ONB 4214–4215](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4214) |
-| 2 | `(L1, *, *, ACTIVE)` | `GENERATE_AND_STAGE_SEQUENCE_ZERO_GENESIS` | Generate sequence-zero RP-registry, PID-status-pair, and trusted-time objects. Before bootstrap signature, all three must be exact immutable compact-JWS bytes, durably staged. Each has effective `issued_at = run_start`, `expires_at = run_start + 24h`, and a signer current both at private signing and through run start. | `(L2, *, *, *)` | Refuse; unchanged. A later missing or mutated object triggers row 13’s explicit rejection. | [ONB 4216](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4216), [ONB 4242–4250](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4242) |
-| 3 | `(L2, *, *, ACTIVE)` | `SIGN_BOOTSTRAP` | Must occur at exact `generated_at`; before client build; timestamps are RFC 3339 UTC seconds with `Z`; `generated_at < run_start < expires_at`; preparation gap ≤15 minutes. Payload contains exactly: `schema_version`, `profile_id`, `execution_overlay`, `run_id`, `generated_at`, `run_start`, `expires_at`, `bootstrap_signer_spki_sha256`, `initial_trust_projection_signer_key_version_id`, `trust_roots`, `key_history`, `initial_monotonic_chain_genesis_digests`. It also contains the explicit future run start/expiry, current trust-projection signer version/public key, zero next-key history, and authenticates the exact staged genesis digests. | `(L3, *, *, *)` | Payload/encoding mismatch: refuse, unchanged, because recovery is unspecified. Invalid gap/horizon or a missed deadline: `REJECTED_RESEED_REQUIRED` under row 19. | [ONB 4217](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4217), [ONB 4224–4240](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4224), [ONB 4247](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4247), [CONF 176](../../baseline/conformance-profile.md:176) |
-| 4 | `(L3, *, *, ACTIVE)` | `DURABLY_STORE_BOOTSTRAP` | Store the exact signed bootstrap durably before key destruction. | `(L4, *, *, *)` | Refuse; unchanged. Durability mechanism is unspecified. | [ONB 4218](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4218) |
-| 5 | `(L4, *, *, ACTIVE)` | `DESTROY_BOOTSTRAP_KEY_AND_RETIRE_ROW` | Strictly after `generated_at` and before `run_start`, destroy the bootstrap private key and transition its history row to `RETIRED_VALIDATION_ONLY`. Storage must already have completed. | `(L5, *, *, *)` | If wrong order, refuse. If its pre-run deadline is missed, `REJECTED_RESEED_REQUIRED`. | [ONB 4218](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4218), [CONF 176](../../baseline/conformance-profile.md:176) |
-| 6 | `(L5, *, *, ACTIVE)` | `GENERATE_AND_STAGE_TRUST_SUCCESSOR` | Strictly before `run_start`, generate the trust-projection successor private key and stage its public history row as the only next key. | `(L6, *, *, *)` | Wrong order: refuse. Missed pre-run deadline: `REJECTED_RESEED_REQUIRED`. | [ONB 4219](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4219), [CONF 176](../../baseline/conformance-profile.md:176) |
-| 7 | `(L6, *, *, ACTIVE)` | `PREPARE_INITIAL_PROJECTION` | After bootstrap terminalization and next-key staging, but before `run_start`, prepare a projection carrying the bootstrap digest, terminal bootstrap-signer row, current trust signer, and prepublished next trust signer. | `(L7, *, *, *)` | Wrong order: refuse. Missed pre-run deadline: `REJECTED_RESEED_REQUIRED`. | [ONB 4220](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4220), [ONB 4255–4256](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4255), [CONF 176](../../baseline/conformance-profile.md:176) |
-| 8 | `(L7, *, *, ACTIVE)` | `SIGN_AND_ISSUE_INITIAL_PROJECTION` | Private signature operation and `issued_at` occur at the exact RFC 3339 `run_start` second; `expires_at = run_start + 24h`; payload is the exact prepared payload described in row 7. | `(L8, UNVERIFIED, *, *)` | Reject and require a new `run_id` and bootstrap triple without backdating. | [ONB 4220](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4220), [ONB 4255–4259](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4255) |
-| 9 | `(lifecycle ≥ L8, UNVERIFIED, *, ACTIVE)` | `VERIFY_SIGNED_HORIZON` | Verify the immutable RFC 3339 UTC-seconds triple; `generated_at < run_start < expires_at`; preparation gap ≤15m; planned teardown equals `expires_at`; teardown is strictly more than 24h and at most 30 days after `run_start`; every machine-profile `RUN_START` and `ENVIRONMENT_TEARDOWN` literal resolves to that triple; no component derives, rewrites, or extends it locally. Exact initial projection signature must already exist. | `(*, VERIFIED, *, *)` | Duration ≤24h, duration >30d, gap >15m, or missed pre-run deadline: reject and require a new run/triple without backdating. Other verification mismatches are refused; recovery is not otherwise stated. | [ONB 4225, 4239–4241](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4225), [CONF 176](../../baseline/conformance-profile.md:176) |
-| 10 | `(L8, *, *, ACTIVE)` | `EMBED_BUILD_DIGESTS` | Embed the exact bootstrap-JWS signer SPKI digest and exact initial-projection digest. Bootstrap must already have been generated. | `(L9, *, *, *)` | Refuse; unchanged. | [ONB 4221, 4224](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4221) |
-| 11 | `(L9, *, *, ACTIVE)` | `BUILD_CLIENTS_AND_DISTRIBUTABLES` | Exact digests have already been embedded; bootstrap was generated before the build. | `(L10, *, *, *)` | Refuse; unchanged. | [ONB 4222, 4224](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4222) |
-| 12 | `(L10, *, *, ACTIVE)` | `BIND_RELEASE_MANIFEST` | Bind the exact bootstrap and initial-projection digests in the release manifest. | `(L11, *, *, *)` | Refuse; unchanged. | [ONB 4223](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4223) |
-| 13 | `(lifecycle ≥ L8, VERIFIED, publication[a]=NOT_PUBLISHED, ACTIVE)` | `PUBLISH_INITIAL_GENESIS(a)` | `a` is one of the three exact IDs; current time is at or after `run_start`; horizon and exact projection signature are verified; bytes are present and byte-for-byte equal to the immutable pre-staged bytes. No traffic, credential issuance, current-head publication, or consumer acceptance preceded the gate. | `publication[a]=INITIAL_EXACT_BYTES_PUBLISHED` | Missing, mutated, or early publication: `REJECTED`. If the failure also constitutes a missed pre-run deadline, [CONF 176] additionally requires reseeding. | [ONB 4251–4254](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4251), [CONF 176](../../baseline/conformance-profile.md:176) |
-| 14 | `(publication[a]=INITIAL_EXACT_BYTES_PUBLISHED, ACTIVE)` | `PUBLISH_FIRST_SUCCESSOR(a)` | Publish by that artifact’s maximum interval measured from `run_start`. | `publication[a]=FIRST_SUCCESSOR_PUBLISHED` | Missing successor: `REJECTED`. The cited range does not say to reseed for this post-start failure. | [ONB 4253–4254](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4253) |
-| 15 | `(lifecycle ≥ L8, VERIFIED, *, ACTIVE)` | `PUBLISH_SUBSEQUENT_CURRENT_HEAD(a)` | At or after `run_start`, after horizon verification and exact initial-projection signature. Any artifact-specific publication rules still apply. | Unchanged publication state unless this is row 14’s first successor | Before the gate: refuse. No general rejection consequence is stated in `CONF`. | [ONB 4251](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4251), [CONF 176](../../baseline/conformance-profile.md:176) |
-| 16 | `(lifecycle ≥ L8, VERIFIED, *, ACTIVE)` | `ACCEPT_TRAFFIC` | At or after `run_start`, with horizon verified and exact initial-projection signature present. | Unchanged | Before any prerequisite: prohibit/refuse; consequence beyond prohibition is unspecified. | [CONF 176](../../baseline/conformance-profile.md:176) |
-| 17 | Same as row 16 | `ISSUE_CREDENTIAL` | Same three-part public gate. | Unchanged | Prohibit/refuse before the gate. | [CONF 176](../../baseline/conformance-profile.md:176) |
-| 18 | Same as row 16 | `CONSUMER_ACCEPT` | Same three-part public gate. | Unchanged | Prohibit/refuse before the gate. | [CONF 176](../../baseline/conformance-profile.md:176) |
-| 19 | Any active pre-run state | `DETECT_MISSED_PRE_RUN_DEADLINE` | A required before-run or exact-run-start operation has not completed by its canonical deadline; this includes more than merely missing the run-start signature second. | `REJECTED_RESEED_REQUIRED` | Not applicable: this is the failure transition. | [CONF 176](../../baseline/conformance-profile.md:176); exact-second instance also [ONB 4259](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4259) |
-| 20 | `REJECTED_RESEED_REQUIRED` | `RESEED_NEW_RUN` | Allocate a new `run_id` and new immutable signed triple/bootstrap triple; do not backdate it. | `(L0, UNVERIFIED, all NOT_PUBLISHED, ACTIVE)` | Refuse if values are reused or backdated. | [ONB 4259](../../baseline/test-profiles/onboarding-synthetic-v1.yaml:4259), [CONF 176](../../baseline/conformance-profile.md:176) |
+| 1 | `(L0, UNVERIFIED, all NOT_PUBLISHED, ACTIVE)` | `GENERATE_INITIAL_CURRENT_MATERIAL` | Generate only initial current-run keys and certificates, with zero next keys. | `(L1, *, *, *)` | Refuse; unchanged. Recovery is not specified. | ONB 4214–4215 |
+| 2 | `(L1, *, *, ACTIVE)` | `GENERATE_AND_STAGE_SEQUENCE_ZERO_GENESIS` | Generate sequence-zero RP-registry, PID-status-pair, and trusted-time objects. Before bootstrap signature, all three must be exact immutable compact-JWS bytes, durably staged. Each has effective `issued_at = run_start`, `expires_at = run_start + 24h`, and a signer current both at private signing and through run start. | `(L2, *, *, *)` | Refuse; unchanged. A later missing or mutated object triggers row 13’s explicit rejection. | ONB 4216, ONB 4242–4250 |
+| 3 | `(L2, *, *, ACTIVE)` | `SIGN_BOOTSTRAP` | Must occur at exact `generated_at`; before client build; timestamps are RFC 3339 UTC seconds with `Z`; `generated_at < run_start < expires_at`; preparation gap ≤15 minutes. Payload contains exactly: `schema_version`, `profile_id`, `execution_overlay`, `run_id`, `generated_at`, `run_start`, `expires_at`, `bootstrap_signer_spki_sha256`, `initial_trust_projection_signer_key_version_id`, `trust_roots`, `key_history`, `initial_monotonic_chain_genesis_digests`. It also contains the explicit future run start/expiry, current trust-projection signer version/public key, zero next-key history, and authenticates the exact staged genesis digests. | `(L3, *, *, *)` | Payload/encoding mismatch: refuse, unchanged, because recovery is unspecified. Invalid gap/horizon or a missed deadline: `REJECTED_RESEED_REQUIRED` under row 19. | ONB 4217, ONB 4224–4240, ONB 4247, CONF 176 |
+| 4 | `(L3, *, *, ACTIVE)` | `DURABLY_STORE_BOOTSTRAP` | Store the exact signed bootstrap durably before key destruction. | `(L4, *, *, *)` | Refuse; unchanged. Durability mechanism is unspecified. | ONB 4218 |
+| 5 | `(L4, *, *, ACTIVE)` | `DESTROY_BOOTSTRAP_KEY_AND_RETIRE_ROW` | Strictly after `generated_at` and before `run_start`, destroy the bootstrap private key and transition its history row to `RETIRED_VALIDATION_ONLY`. Storage must already have completed. | `(L5, *, *, *)` | If wrong order, refuse. If its pre-run deadline is missed, `REJECTED_RESEED_REQUIRED`. | ONB 4218, CONF 176 |
+| 6 | `(L5, *, *, ACTIVE)` | `GENERATE_AND_STAGE_TRUST_SUCCESSOR` | Strictly before `run_start`, generate the trust-projection successor private key and stage its public history row as the only next key. | `(L6, *, *, *)` | Wrong order: refuse. Missed pre-run deadline: `REJECTED_RESEED_REQUIRED`. | ONB 4219, CONF 176 |
+| 7 | `(L6, *, *, ACTIVE)` | `PREPARE_INITIAL_PROJECTION` | After bootstrap terminalization and next-key staging, but before `run_start`, prepare a projection carrying the bootstrap digest, terminal bootstrap-signer row, current trust signer, and prepublished next trust signer. | `(L7, *, *, *)` | Wrong order: refuse. Missed pre-run deadline: `REJECTED_RESEED_REQUIRED`. | ONB 4220, ONB 4255–4256, CONF 176 |
+| 8 | `(L7, *, *, ACTIVE)` | `SIGN_AND_ISSUE_INITIAL_PROJECTION` | Private signature operation and `issued_at` occur at the exact RFC 3339 `run_start` second; `expires_at = run_start + 24h`; payload is the exact prepared payload described in row 7. | `(L8, UNVERIFIED, *, *)` | Reject and require a new `run_id` and bootstrap triple without backdating. | ONB 4220, ONB 4255–4259 |
+| 9 | `(lifecycle ≥ L8, UNVERIFIED, *, ACTIVE)` | `VERIFY_SIGNED_HORIZON` | Verify the immutable RFC 3339 UTC-seconds triple; `generated_at < run_start < expires_at`; preparation gap ≤15m; planned teardown equals `expires_at`; teardown is strictly more than 24h and at most 30 days after `run_start`; every machine-profile `RUN_START` and `ENVIRONMENT_TEARDOWN` literal resolves to that triple; no component derives, rewrites, or extends it locally. Exact initial projection signature must already exist. | `(*, VERIFIED, *, *)` | Duration ≤24h, duration >30d, gap >15m, or missed pre-run deadline: reject and require a new run/triple without backdating. Other verification mismatches are refused; recovery is not otherwise stated. | ONB 4225, 4239–4241, CONF 176 |
+| 10 | `(L8, *, *, ACTIVE)` | `EMBED_BUILD_DIGESTS` | Embed the exact bootstrap-JWS signer SPKI digest and exact initial-projection digest. Bootstrap must already have been generated. | `(L9, *, *, *)` | Refuse; unchanged. | ONB 4221, 4224 |
+| 11 | `(L9, *, *, ACTIVE)` | `BUILD_CLIENTS_AND_DISTRIBUTABLES` | Exact digests have already been embedded; bootstrap was generated before the build. | `(L10, *, *, *)` | Refuse; unchanged. | ONB 4222, 4224 |
+| 12 | `(L10, *, *, ACTIVE)` | `BIND_RELEASE_MANIFEST` | Bind the exact bootstrap and initial-projection digests in the release manifest. | `(L11, *, *, *)` | Refuse; unchanged. | ONB 4223 |
+| 13 | `(lifecycle ≥ L8, VERIFIED, publication[a]=NOT_PUBLISHED, ACTIVE)` | `PUBLISH_INITIAL_GENESIS(a)` | `a` is one of the three exact IDs; current time is at or after `run_start`; horizon and exact projection signature are verified; bytes are present and byte-for-byte equal to the immutable pre-staged bytes. No traffic, credential issuance, current-head publication, or consumer acceptance preceded the gate. | `publication[a]=INITIAL_EXACT_BYTES_PUBLISHED` | Missing, mutated, or early publication: `REJECTED`. If the failure also constitutes a missed pre-run deadline, [CONF 176] additionally requires reseeding. | ONB 4251–4254, CONF 176 |
+| 14 | `(publication[a]=INITIAL_EXACT_BYTES_PUBLISHED, ACTIVE)` | `PUBLISH_FIRST_SUCCESSOR(a)` | Publish by that artifact’s maximum interval measured from `run_start`. | `publication[a]=FIRST_SUCCESSOR_PUBLISHED` | Missing successor: `REJECTED`. The cited range does not say to reseed for this post-start failure. | ONB 4253–4254 |
+| 15 | `(lifecycle ≥ L8, VERIFIED, *, ACTIVE)` | `PUBLISH_SUBSEQUENT_CURRENT_HEAD(a)` | At or after `run_start`, after horizon verification and exact initial-projection signature. Any artifact-specific publication rules still apply. | Unchanged publication state unless this is row 14’s first successor | Before the gate: refuse. No general rejection consequence is stated in `CONF`. | ONB 4251, CONF 176 |
+| 16 | `(lifecycle ≥ L8, VERIFIED, *, ACTIVE)` | `ACCEPT_TRAFFIC` | At or after `run_start`, with horizon verified and exact initial-projection signature present. | Unchanged | Before any prerequisite: prohibit/refuse; consequence beyond prohibition is unspecified. | CONF 176 |
+| 17 | Same as row 16 | `ISSUE_CREDENTIAL` | Same three-part public gate. | Unchanged | Prohibit/refuse before the gate. | CONF 176 |
+| 18 | Same as row 16 | `CONSUMER_ACCEPT` | Same three-part public gate. | Unchanged | Prohibit/refuse before the gate. | CONF 176 |
+| 19 | Any active pre-run state | `DETECT_MISSED_PRE_RUN_DEADLINE` | A required before-run or exact-run-start operation has not completed by its canonical deadline; this includes more than merely missing the run-start signature second. | `REJECTED_RESEED_REQUIRED` | Not applicable: this is the failure transition. | CONF 176; exact-second instance also ONB 4259 |
+| 20 | `REJECTED_RESEED_REQUIRED` | `RESEED_NEW_RUN` | Allocate a new `run_id` and new immutable signed triple/bootstrap triple; do not backdate it. | `(L0, UNVERIFIED, all NOT_PUBLISHED, ACTIVE)` | Refuse if values are reused or backdated. | ONB 4259, CONF 176 |
 | 21 | Any state | Any event outside the closed set, or any listed event in a state not shown above | None | State unchanged | Refuse. This is the declared closure inference, not an explicit canon rule. | Inference needed because canon gives operations, not a machine |
 
-The static-publication horizon is deliberately absent here. Its authority is [CC 123–129](../../docs/requirements/cross-cutting.md:123), and it appears below in Table 2. `CONF 176` defines the signed run horizon and early-shutdown non-rewriting rule; it does not establish listener/DNS/key-custody continuation through teardown+31 days.
+The static-publication horizon is deliberately absent here. Its authority is CC 123–129, and it appears below in Table 2. `CONF 176` defines the signed run horizon and early-shutdown non-rewriting rule; it does not establish listener/DNS/key-custody continuation through teardown+31 days.
 
 ## Table 2 — TLS proof matrix
 
@@ -224,98 +224,98 @@ The static-publication horizon is deliberately absent here. Its authority is [CC
 
 | # | Exact canonical rule | Canon | Positive case admitted | Negative case refused |
 |---:|---|---|---|---|
-| 1 | Exact `synthetic-run-transport-v1` applies to every active HTTPS authority under `bg-open-wallet.test`. | [CC 90–92](../../docs/requirements/cross-cutting.md:90) | An active HTTPS authority uses that exact profile. | Any active authority using another or partial profile. |
-| 2 | TLS is exactly 1.3 and the only cipher suites are `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384`. | [CC 92–94](../../docs/requirements/cross-cutting.md:92) | TLS 1.3 connection selecting either named suite. | Older/newer protocol or any other suite. |
-| 3 | ALPN is `h2,http/1.1`. | [CC 93–94](../../docs/requirements/cross-cutting.md:93) | Negotiation of `h2` or `http/1.1` from the exact configured pair. | Missing ALPN or another protocol. |
-| 4 | PoA cover traffic is `h2` only. | [CC 93–95](../../docs/requirements/cross-cutting.md:93) | PoA cover traffic over `h2`. | PoA cover traffic over HTTP/1.1 or another protocol. |
-| 5 | TLS 0-RTT is disabled. | [CC 94–95](../../docs/requirements/cross-cutting.md:94) | Full handshake with no early data. | Any accepted 0-RTT data. |
-| 6 | Session resumption is disabled. | [CC 94–95](../../docs/requirements/cross-cutting.md:94) | A new full handshake. | Resumed session or accepted resumption ticket/PSK. |
-| 7 | Each new connection performs a fresh server `CertificateVerify`. | [CC 94–95](../../docs/requirements/cross-cutting.md:94) | Fresh server proof on every new connection. | Connection admitted without a fresh `CertificateVerify`. |
+| 1 | Exact `synthetic-run-transport-v1` applies to every active HTTPS authority under `bg-open-wallet.test`. | CC 90–92 | An active HTTPS authority uses that exact profile. | Any active authority using another or partial profile. |
+| 2 | TLS is exactly 1.3 and the only cipher suites are `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384`. | CC 92–94 | TLS 1.3 connection selecting either named suite. | Older/newer protocol or any other suite. |
+| 3 | ALPN is `h2,http/1.1`. | CC 93–94 | Negotiation of `h2` or `http/1.1` from the exact configured pair. | Missing ALPN or another protocol. |
+| 4 | PoA cover traffic is `h2` only. | CC 93–95 | PoA cover traffic over `h2`. | PoA cover traffic over HTTP/1.1 or another protocol. |
+| 5 | TLS 0-RTT is disabled. | CC 94–95 | Full handshake with no early data. | Any accepted 0-RTT data. |
+| 6 | Session resumption is disabled. | CC 94–95 | A new full handshake. | Resumed session or accepted resumption ticket/PSK. |
+| 7 | Each new connection performs a fresh server `CertificateVerify`. | CC 94–95 | Fresh server proof on every new connection. | Connection admitted without a fresh `CertificateVerify`. |
 
 ### Root, leaf, bootstrap, and client trust
 
 | # | Exact canonical rule | Canon | Positive case admitted | Negative case refused |
 |---:|---|---|---|---|
-| 8 | `TRANSPORT_TLS` is a distinct domain with one self-signed P-256/SHA-256, `pathLen0` root. | [CC 97–98](../../docs/requirements/cross-cutting.md:97) | Exactly one matching root confined to `TRANSPORT_TLS`. | Shared-domain root, multiple roots, non-self-signed root, wrong curve/hash, or nonzero/unbounded path length. |
-| 9 | There is one direct edge leaf with `serverAuth` and `digitalSignature`. | [CC 98–99](../../docs/requirements/cross-cutting.md:98) | Exactly one root-signed leaf with both required usages and no intermediate. | Multiple leaves, intermediate CA, or missing/wrong usage. |
-| 10 | Edge-leaf validity is exactly run-start through teardown+31 days, with maximum 61 days. | [CC 98–100](../../docs/requirements/cross-cutting.md:98) | Leaf whose exact validity bounds satisfy both conditions. | Earlier/later bound or validity longer than 61 days. |
-| 11 | `OPS-KEYS` issues the leaf. | [CC 99–100](../../docs/requirements/cross-cutting.md:99) | Leaf issued through `OPS-KEYS`. | Leaf issued by another actor/path. |
-| 12 | It is the sole machine-profile edge leaf. | [CC 99–100](../../docs/requirements/cross-cutting.md:99) | Exactly one leaf for the profile. | Additional machine-profile edge leaf. |
-| 13 | The leaf has the exact machine-profile SANs. | [CC 99–101](../../docs/requirements/cross-cutting.md:99) | SAN set exactly equals the machine-profile set. | Missing, extra, wildcard, case-changed, or otherwise mismatched SAN. |
-| 14 | The leaf is issued before run start. | [CC 99–101](../../docs/requirements/cross-cutting.md:99) | Issuance completed before `run_start`. | Issuance at or after `run_start`. |
-| 15 | Root issuance is sealed after that leaf is issued. | [CC 100–101](../../docs/requirements/cross-cutting.md:100) | Root cannot issue another certificate after the sole leaf. | Root remains capable of additional issuance. |
-| 16 | Exact `transport-root.der` is distributed out of band with the bootstrap JWS. | [CC 101–102](../../docs/requirements/cross-cutting.md:101) | Exact DER accompanies the bootstrap through the out-of-band channel. | Different/missing DER or delivery outside that channel. |
-| 17 | The root is never obtained through network discovery. | [CC 101–103](../../docs/requirements/cross-cutting.md:101) | Client uses only the out-of-band root. | Download, discovery, AIA, DNS, or another network-derived root. |
-| 18 | Client first verifies the bootstrap against its independent bootstrap-signer SPKI pin. | [CC 102–104](../../docs/requirements/cross-cutting.md:102) | Correct bootstrap verified against the independent pin before sidecar trust. | Sidecar examined/accepted first, or bootstrap checked using trust derived from the sidecar. |
-| 19 | Sidecar acceptance requires exact DER-digest matching. | [CC 103–105](../../docs/requirements/cross-cutting.md:103) | DER digest exactly matches the authenticated value. | Missing or mismatched digest. |
-| 20 | Sidecar acceptance requires parsed-SPKI matching. | [CC 103–105](../../docs/requirements/cross-cutting.md:103) | Parsed SPKI matches its authenticated expectation. | Parse failure or SPKI mismatch. |
-| 21 | Sidecar acceptance requires validity matching. | [CC 104–105](../../docs/requirements/cross-cutting.md:104) | Certificate validity matches the authenticated trust data and time constraints. | Invalid or mismatched validity. |
-| 22 | Sidecar acceptance requires logical-key matching. | [CC 104–105](../../docs/requirements/cross-cutting.md:104) | Logical-key identity matches. | Missing or mismatched logical key. |
-| 23 | Sidecar acceptance requires purpose matching. | [CC 104–105](../../docs/requirements/cross-cutting.md:104) | Required transport purpose matches. | Missing or wrong purpose. |
-| 24 | Sidecar acceptance requires bootstrap trust-row matching. | [CC 104–105](../../docs/requirements/cross-cutting.md:104) | Sidecar matches the bootstrap trust row exactly. | Missing row or any row mismatch. |
-| 25 | Trust is scoped to the exact run. | [CC 105–106](../../docs/requirements/cross-cutting.md:105) | Certificate used only in its authenticated run. | Reuse across runs. |
-| 26 | Trust is scoped to the exact authority set. | [CC 105–106](../../docs/requirements/cross-cutting.md:105) | Only an authority in the exact set is admitted. | Authority outside the set. |
-| 27 | System/global trust-store mutation is prohibited. | [CC 106–107](../../docs/requirements/cross-cutting.md:106) | Private scoped verifier leaves global stores untouched. | Installing the root globally or changing system trust. |
-| 28 | User bypass is prohibited. | [CC 106–107](../../docs/requirements/cross-cutting.md:106) | Failed trust verification remains failed. | Click-through, warning override, or equivalent bypass. |
+| 8 | `TRANSPORT_TLS` is a distinct domain with one self-signed P-256/SHA-256, `pathLen0` root. | CC 97–98 | Exactly one matching root confined to `TRANSPORT_TLS`. | Shared-domain root, multiple roots, non-self-signed root, wrong curve/hash, or nonzero/unbounded path length. |
+| 9 | There is one direct edge leaf with `serverAuth` and `digitalSignature`. | CC 98–99 | Exactly one root-signed leaf with both required usages and no intermediate. | Multiple leaves, intermediate CA, or missing/wrong usage. |
+| 10 | Edge-leaf validity is exactly run-start through teardown+31 days, with maximum 61 days. | CC 98–100 | Leaf whose exact validity bounds satisfy both conditions. | Earlier/later bound or validity longer than 61 days. |
+| 11 | `OPS-KEYS` issues the leaf. | CC 99–100 | Leaf issued through `OPS-KEYS`. | Leaf issued by another actor/path. |
+| 12 | It is the sole machine-profile edge leaf. | CC 99–100 | Exactly one leaf for the profile. | Additional machine-profile edge leaf. |
+| 13 | The leaf has the exact machine-profile SANs. | CC 99–101 | SAN set exactly equals the machine-profile set. | Missing, extra, wildcard, case-changed, or otherwise mismatched SAN. |
+| 14 | The leaf is issued before run start. | CC 99–101 | Issuance completed before `run_start`. | Issuance at or after `run_start`. |
+| 15 | Root issuance is sealed after that leaf is issued. | CC 100–101 | Root cannot issue another certificate after the sole leaf. | Root remains capable of additional issuance. |
+| 16 | Exact `transport-root.der` is distributed out of band with the bootstrap JWS. | CC 101–102 | Exact DER accompanies the bootstrap through the out-of-band channel. | Different/missing DER or delivery outside that channel. |
+| 17 | The root is never obtained through network discovery. | CC 101–103 | Client uses only the out-of-band root. | Download, discovery, AIA, DNS, or another network-derived root. |
+| 18 | Client first verifies the bootstrap against its independent bootstrap-signer SPKI pin. | CC 102–104 | Correct bootstrap verified against the independent pin before sidecar trust. | Sidecar examined/accepted first, or bootstrap checked using trust derived from the sidecar. |
+| 19 | Sidecar acceptance requires exact DER-digest matching. | CC 103–105 | DER digest exactly matches the authenticated value. | Missing or mismatched digest. |
+| 20 | Sidecar acceptance requires parsed-SPKI matching. | CC 103–105 | Parsed SPKI matches its authenticated expectation. | Parse failure or SPKI mismatch. |
+| 21 | Sidecar acceptance requires validity matching. | CC 104–105 | Certificate validity matches the authenticated trust data and time constraints. | Invalid or mismatched validity. |
+| 22 | Sidecar acceptance requires logical-key matching. | CC 104–105 | Logical-key identity matches. | Missing or mismatched logical key. |
+| 23 | Sidecar acceptance requires purpose matching. | CC 104–105 | Required transport purpose matches. | Missing or wrong purpose. |
+| 24 | Sidecar acceptance requires bootstrap trust-row matching. | CC 104–105 | Sidecar matches the bootstrap trust row exactly. | Missing row or any row mismatch. |
+| 25 | Trust is scoped to the exact run. | CC 105–106 | Certificate used only in its authenticated run. | Reuse across runs. |
+| 26 | Trust is scoped to the exact authority set. | CC 105–106 | Only an authority in the exact set is admitted. | Authority outside the set. |
+| 27 | System/global trust-store mutation is prohibited. | CC 106–107 | Private scoped verifier leaves global stores untouched. | Installing the root globally or changing system trust. |
+| 28 | User bypass is prohibited. | CC 106–107 | Failed trust verification remains failed. | Click-through, warning override, or equivalent bypass. |
 
 ### DNS, edge termination, keys, and upstream identity
 
 | # | Exact canonical rule | Canon | Positive case admitted | Negative case refused |
 |---:|---|---|---|---|
-| 29 | CoreDNS is exactly version 1.14.6. | [CC 109–110](../../docs/requirements/cross-cutting.md:109) | CoreDNS 1.14.6. | Any other version. |
-| 30 | CoreDNS is exact-digest locked by BGOW-001.05 at `infra/platform/local/locks/synthetic-run-transport-v1.lock.json`. | [CC 109–110](../../docs/requirements/cross-cutting.md:109) | Runtime artifact matches the exact lock digest at that path. | Missing lock or digest mismatch. |
-| 31 | It serves an immutable private split zone. | [CC 111–112](../../docs/requirements/cross-cutting.md:111) | Private split-zone data remains unchanged for the run. | Public/shared zone or mutation during the run. |
-| 32 | The zone contains the exact 24 lowercase machine-profile authorities. | [CC 112–113](../../docs/requirements/cross-cutting.md:112) | Exactly 24 exact lowercase authority names. | Missing, extra, case-different, or non-profile name. |
-| 33 | All exact authorities resolve to one run edge. | [CC 112–113](../../docs/requirements/cross-cutting.md:112) | Each of the 24 resolves to the designated single run edge. | Authority resolves elsewhere or authorities split across edges. |
-| 34 | DNS TTL is 30. | [CC 112–113](../../docs/requirements/cross-cutting.md:112) | Response carries TTL 30. | Any other TTL. |
-| 35 | There is no wildcard. | [CC 113–114](../../docs/requirements/cross-cutting.md:113) | Only exact names resolve. | Wildcard record or wildcard-derived success. |
-| 36 | There is no delegation. | [CC 113–114](../../docs/requirements/cross-cutting.md:113) | Zone answers authoritatively without delegating. | NS/delegation path for names in scope. |
-| 37 | There is no public fallback. | [CC 113–114](../../docs/requirements/cross-cutting.md:113) | Private authoritative failure remains a failure. | Query forwarded or retried through public DNS. |
-| 38 | There is no in-run DNS change. | [CC 113–114](../../docs/requirements/cross-cutting.md:113) | Zone remains byte/logically invariant through the run. | Record, target, TTL, or authority change during the run. |
-| 39 | Unknown zone names return authoritative `NXDOMAIN`. | [CC 113–114](../../docs/requirements/cross-cutting.md:113) | Unknown name receives authoritative `NXDOMAIN`. | Success, referral, fallback, `NODATA`, or non-authoritative failure. |
-| 40 | Nginx/OpenSSL3 terminates TLS on TCP 443. | [CC 114–115](../../docs/requirements/cross-cutting.md:114) | Nginx with OpenSSL3 accepts the profile on TCP 443. | Different terminator/crypto stack or transport port. |
-| 41 | The only edge signing key is the opaque, non-exportable `transport-tls-edge-signer`. | [CC 115–116](../../docs/requirements/cross-cutting.md:115) | TLS signing uses that sole opaque, non-exportable key. | Extra edge key, exportable key, wrong logical key, or file key. |
-| 42 | The key resides in the isolated transport SoftHSM token. | [CC 115–116](../../docs/requirements/cross-cutting.md:115) | Correct key in the isolated transport token. | Missing/wrong token or key outside the token. |
-| 43 | Access uses a narrow read/sign-only PKCS#11 exception. | [CC 116–117](../../docs/requirements/cross-cutting.md:116) | Only necessary read/sign operations are allowed. | Write, export, administrative, broad token, or other access. |
-| 44 | For HTTP/2, exact SNI equals the HTTP/2 authority. | [CC 117](../../docs/requirements/cross-cutting.md:117) | Byte/normalization-exact matching SNI and authority under the eventual interpretation. | Missing or mismatched SNI/authority. |
-| 45 | For HTTP/1.1, exact SNI equals `Host`. | [CC 117](../../docs/requirements/cross-cutting.md:117) | Exact matching SNI and Host under the eventual interpretation. | Missing or mismatched SNI/Host. |
-| 46 | Static routes use SPIFFE mTLS upstream. | [CC 117–118](../../docs/requirements/cross-cutting.md:117) | Static route reaches an upstream authenticated by required SPIFFE mTLS identity. | Plaintext, unilateral TLS, non-SPIFFE, or mismatched SPIFFE identity. |
-| 47 | Static routes do not trust forwarded identity. | [CC 118](../../docs/requirements/cross-cutting.md:118) | Authorization uses the authenticated mTLS identity rather than forwarded claims. | Trusting `X-Forwarded-*`, injected identity headers, or equivalent forwarded identity. |
-| 48 | Missing or mismatched root closes the connection before HTTP. | [CC 119–121](../../docs/requirements/cross-cutting.md:119) | Exact root passes. | Missing/mismatched root: connection closed before HTTP. |
-| 49 | Missing or mismatched SAN closes the connection before HTTP. | [CC 119–121](../../docs/requirements/cross-cutting.md:119) | Exact SAN passes. | Missing/mismatched SAN: close before HTTP. |
-| 50 | Missing or mismatched SNI closes the connection before HTTP. | [CC 119–121](../../docs/requirements/cross-cutting.md:119) | Exact SNI passes. | Missing/mismatched SNI: close before HTTP. |
-| 51 | Missing or mismatched hostname closes the connection before HTTP. | [CC 119–121](../../docs/requirements/cross-cutting.md:119) | Exact hostname passes. | Missing/mismatched hostname: close before HTTP. |
-| 52 | Missing or mismatched provider closes the connection before HTTP. | [CC 119–121](../../docs/requirements/cross-cutting.md:119) | Exact provider passes. | Missing/mismatched provider: close before HTTP. |
-| 53 | Missing or mismatched PIN closes the connection before HTTP. | [CC 119–121](../../docs/requirements/cross-cutting.md:119) | Exact PIN passes. | Missing/mismatched PIN: close before HTTP. |
-| 54 | Missing or mismatched token closes the connection before HTTP. | [CC 119–121](../../docs/requirements/cross-cutting.md:119) | Exact isolated token passes. | Missing/mismatched token: close before HTTP. |
-| 55 | Missing or mismatched key closes the connection before HTTP. | [CC 119–121](../../docs/requirements/cross-cutting.md:119) | Exact logical/private key passes. | Missing/mismatched key: close before HTTP. |
-| 56 | Missing or mismatched upstream identity closes the connection before HTTP. | [CC 119–121](../../docs/requirements/cross-cutting.md:119) | Exact expected SPIFFE upstream identity passes. | Missing/mismatched upstream identity: close before HTTP. |
-| 57 | Missing or mismatched bootstrap binding closes the connection before HTTP. | [CC 119–121](../../docs/requirements/cross-cutting.md:119) | Exact bootstrap binding passes. | Missing/mismatched bootstrap binding: close before HTTP. |
-| 58 | Missing or mismatched release binding closes the connection before HTTP. | [CC 119–121](../../docs/requirements/cross-cutting.md:119) | Exact release binding passes. | Missing/mismatched release binding: close before HTTP. |
-| 59 | There is no file-key fallback. | [CC 120–121](../../docs/requirements/cross-cutting.md:120) | HSM-backed key is available and used. | Falling back to PEM, filesystem, memory-imported, or other file key. |
-| 60 | There is no plaintext fallback. | [CC 120–121](../../docs/requirements/cross-cutting.md:120) | Required encrypted/authenticated path succeeds. | Downgrading failed TLS or mTLS to plaintext. |
+| 29 | CoreDNS is exactly version 1.14.6. | CC 109–110 | CoreDNS 1.14.6. | Any other version. |
+| 30 | CoreDNS is exact-digest locked by BGOW-001.05 at `infra/platform/local/locks/synthetic-run-transport-v1.lock.json`. | CC 109–110 | Runtime artifact matches the exact lock digest at that path. | Missing lock or digest mismatch. |
+| 31 | It serves an immutable private split zone. | CC 111–112 | Private split-zone data remains unchanged for the run. | Public/shared zone or mutation during the run. |
+| 32 | The zone contains the exact 24 lowercase machine-profile authorities. | CC 112–113 | Exactly 24 exact lowercase authority names. | Missing, extra, case-different, or non-profile name. |
+| 33 | All exact authorities resolve to one run edge. | CC 112–113 | Each of the 24 resolves to the designated single run edge. | Authority resolves elsewhere or authorities split across edges. |
+| 34 | DNS TTL is 30. | CC 112–113 | Response carries TTL 30. | Any other TTL. |
+| 35 | There is no wildcard. | CC 113–114 | Only exact names resolve. | Wildcard record or wildcard-derived success. |
+| 36 | There is no delegation. | CC 113–114 | Zone answers authoritatively without delegating. | NS/delegation path for names in scope. |
+| 37 | There is no public fallback. | CC 113–114 | Private authoritative failure remains a failure. | Query forwarded or retried through public DNS. |
+| 38 | There is no in-run DNS change. | CC 113–114 | Zone remains byte/logically invariant through the run. | Record, target, TTL, or authority change during the run. |
+| 39 | Unknown zone names return authoritative `NXDOMAIN`. | CC 113–114 | Unknown name receives authoritative `NXDOMAIN`. | Success, referral, fallback, `NODATA`, or non-authoritative failure. |
+| 40 | Nginx/OpenSSL3 terminates TLS on TCP 443. | CC 114–115 | Nginx with OpenSSL3 accepts the profile on TCP 443. | Different terminator/crypto stack or transport port. |
+| 41 | The only edge signing key is the opaque, non-exportable `transport-tls-edge-signer`. | CC 115–116 | TLS signing uses that sole opaque, non-exportable key. | Extra edge key, exportable key, wrong logical key, or file key. |
+| 42 | The key resides in the isolated transport SoftHSM token. | CC 115–116 | Correct key in the isolated transport token. | Missing/wrong token or key outside the token. |
+| 43 | Access uses a narrow read/sign-only PKCS#11 exception. | CC 116–117 | Only necessary read/sign operations are allowed. | Write, export, administrative, broad token, or other access. |
+| 44 | For HTTP/2, exact SNI equals the HTTP/2 authority. | CC 117 | Byte/normalization-exact matching SNI and authority under the eventual interpretation. | Missing or mismatched SNI/authority. |
+| 45 | For HTTP/1.1, exact SNI equals `Host`. | CC 117 | Exact matching SNI and Host under the eventual interpretation. | Missing or mismatched SNI/Host. |
+| 46 | Static routes use SPIFFE mTLS upstream. | CC 117–118 | Static route reaches an upstream authenticated by required SPIFFE mTLS identity. | Plaintext, unilateral TLS, non-SPIFFE, or mismatched SPIFFE identity. |
+| 47 | Static routes do not trust forwarded identity. | CC 118 | Authorization uses the authenticated mTLS identity rather than forwarded claims. | Trusting `X-Forwarded-*`, injected identity headers, or equivalent forwarded identity. |
+| 48 | Missing or mismatched root closes the connection before HTTP. | CC 119–121 | Exact root passes. | Missing/mismatched root: connection closed before HTTP. |
+| 49 | Missing or mismatched SAN closes the connection before HTTP. | CC 119–121 | Exact SAN passes. | Missing/mismatched SAN: close before HTTP. |
+| 50 | Missing or mismatched SNI closes the connection before HTTP. | CC 119–121 | Exact SNI passes. | Missing/mismatched SNI: close before HTTP. |
+| 51 | Missing or mismatched hostname closes the connection before HTTP. | CC 119–121 | Exact hostname passes. | Missing/mismatched hostname: close before HTTP. |
+| 52 | Missing or mismatched provider closes the connection before HTTP. | CC 119–121 | Exact provider passes. | Missing/mismatched provider: close before HTTP. |
+| 53 | Missing or mismatched PIN closes the connection before HTTP. | CC 119–121 | Exact PIN passes. | Missing/mismatched PIN: close before HTTP. |
+| 54 | Missing or mismatched token closes the connection before HTTP. | CC 119–121 | Exact isolated token passes. | Missing/mismatched token: close before HTTP. |
+| 55 | Missing or mismatched key closes the connection before HTTP. | CC 119–121 | Exact logical/private key passes. | Missing/mismatched key: close before HTTP. |
+| 56 | Missing or mismatched upstream identity closes the connection before HTTP. | CC 119–121 | Exact expected SPIFFE upstream identity passes. | Missing/mismatched upstream identity: close before HTTP. |
+| 57 | Missing or mismatched bootstrap binding closes the connection before HTTP. | CC 119–121 | Exact bootstrap binding passes. | Missing/mismatched bootstrap binding: close before HTTP. |
+| 58 | Missing or mismatched release binding closes the connection before HTTP. | CC 119–121 | Exact release binding passes. | Missing/mismatched release binding: close before HTTP. |
+| 59 | There is no file-key fallback. | CC 120–121 | HSM-backed key is available and used. | Falling back to PEM, filesystem, memory-imported, or other file key. |
+| 60 | There is no plaintext fallback. | CC 120–121 | Required encrypted/authenticated path succeeds. | Downgrading failed TLS or mTLS to plaintext. |
 
 ### Teardown and static-publication horizon
 
 | # | Exact canonical rule | Canon | Positive case admitted | Negative case refused |
 |---:|---|---|---|---|
-| 61 | At exact teardown, the edge atomically removes every dynamic route. | [CC 123](../../docs/requirements/cross-cutting.md:123) | All dynamic routes disappear as one exact-teardown transition. | Any dynamic route remains, removal is early/late, or partial states become observable. |
-| 62 | Read-only `GET`/`HEAD` for exact final status bytes remains. | [CC 123–125](../../docs/requirements/cross-cutting.md:123) | Exact final status byte via GET or HEAD. | Mutation method, non-final/non-exact status, or dynamic status route. |
-| 63 | Read-only `GET`/`HEAD` for exact final trust bytes remains. | [CC 123–125](../../docs/requirements/cross-cutting.md:123) | Exact final trust byte via GET or HEAD. | Mutation method or non-final/non-exact trust response. |
-| 64 | Read-only `GET`/`HEAD` for exact final time bytes remains. | [CC 123–125](../../docs/requirements/cross-cutting.md:123) | Exact final time byte via GET or HEAD. | Mutation method or non-final/non-exact time response. |
-| 65 | Read-only `GET`/`HEAD` for exact final certification bytes remains. | [CC 123–125](../../docs/requirements/cross-cutting.md:123) | Exact final certification byte via GET or HEAD. | Mutation method or non-final/non-exact certification response. |
-| 66 | Read-only `GET`/`HEAD` for exact final release bytes remains. | [CC 123–125](../../docs/requirements/cross-cutting.md:123) | Exact final release byte via GET or HEAD. | Mutation method or non-final/non-exact release response. |
-| 67 | Read-only `GET`/`HEAD` for content-addressed-history bytes remains. | [CC 123–125](../../docs/requirements/cross-cutting.md:123) | Existing exact content-addressed byte via GET or HEAD. | Mutable/non-addressed history or a write method. |
-| 68 | Every other request returns fixed `GONE`. | [CC 125–126](../../docs/requirements/cross-cutting.md:125) | Non-whitelisted request receives the fixed `GONE` response. | Dynamic handling, success, redirect, variable response, or another failure result. |
-| 69 | DNS continues only for the static-publication plane through teardown+31 days. | [CC 126–127](../../docs/requirements/cross-cutting.md:126) | DNS serves only the surviving static plane before the exact horizon. | DNS serves a dynamic/non-static route or continues beyond the horizon. |
-| 70 | TLS handshakes continue only for that static-publication plane through teardown+31 days. | [CC 126–127](../../docs/requirements/cross-cutting.md:126) | Profile-conformant TLS handshake to surviving static content before the horizon. | Dynamic-plane handshake or handshake after the horizon. |
-| 71 | Edge-key custody continues only for that static-publication plane through teardown+31 days. | [CC 126–127](../../docs/requirements/cross-cutting.md:126) | Key remains solely to serve the static plane until the horizon. | Use for another purpose or retention beyond the horizon. |
-| 72 | At the exact horizon, the listener stops. | [CC 127–128](../../docs/requirements/cross-cutting.md:127) | Listener becomes unavailable exactly at teardown+31 days. | Listener stops early or remains afterward. |
-| 73 | At the exact horizon, resolver scope stops. | [CC 127–128](../../docs/requirements/cross-cutting.md:127) | Resolver ceases serving this scope exactly then. | Scope stops early or remains afterward. |
-| 74 | At the exact horizon, edge private custody is destroyed. | [CC 127–128](../../docs/requirements/cross-cutting.md:127) | Edge private key custody is irreversibly destroyed exactly then. | Early destruction or surviving private custody. |
-| 75 | No new connection is accepted after the horizon. | [CC 128–129](../../docs/requirements/cross-cutting.md:128) | New connection refused. | Any new connection accepted. |
-| 76 | No route is accepted after the horizon. | [CC 128–129](../../docs/requirements/cross-cutting.md:128) | Route evaluation/use refused. | Any route remains accepted. |
-| 77 | No private operation is accepted after the horizon. | [CC 128–129](../../docs/requirements/cross-cutting.md:128) | Signing or other private operation refused. | Any private-key/private-state operation succeeds. |
+| 61 | At exact teardown, the edge atomically removes every dynamic route. | CC 123 | All dynamic routes disappear as one exact-teardown transition. | Any dynamic route remains, removal is early/late, or partial states become observable. |
+| 62 | Read-only `GET`/`HEAD` for exact final status bytes remains. | CC 123–125 | Exact final status byte via GET or HEAD. | Mutation method, non-final/non-exact status, or dynamic status route. |
+| 63 | Read-only `GET`/`HEAD` for exact final trust bytes remains. | CC 123–125 | Exact final trust byte via GET or HEAD. | Mutation method or non-final/non-exact trust response. |
+| 64 | Read-only `GET`/`HEAD` for exact final time bytes remains. | CC 123–125 | Exact final time byte via GET or HEAD. | Mutation method or non-final/non-exact time response. |
+| 65 | Read-only `GET`/`HEAD` for exact final certification bytes remains. | CC 123–125 | Exact final certification byte via GET or HEAD. | Mutation method or non-final/non-exact certification response. |
+| 66 | Read-only `GET`/`HEAD` for exact final release bytes remains. | CC 123–125 | Exact final release byte via GET or HEAD. | Mutation method or non-final/non-exact release response. |
+| 67 | Read-only `GET`/`HEAD` for content-addressed-history bytes remains. | CC 123–125 | Existing exact content-addressed byte via GET or HEAD. | Mutable/non-addressed history or a write method. |
+| 68 | Every other request returns fixed `GONE`. | CC 125–126 | Non-whitelisted request receives the fixed `GONE` response. | Dynamic handling, success, redirect, variable response, or another failure result. |
+| 69 | DNS continues only for the static-publication plane through teardown+31 days. | CC 126–127 | DNS serves only the surviving static plane before the exact horizon. | DNS serves a dynamic/non-static route or continues beyond the horizon. |
+| 70 | TLS handshakes continue only for that static-publication plane through teardown+31 days. | CC 126–127 | Profile-conformant TLS handshake to surviving static content before the horizon. | Dynamic-plane handshake or handshake after the horizon. |
+| 71 | Edge-key custody continues only for that static-publication plane through teardown+31 days. | CC 126–127 | Key remains solely to serve the static plane until the horizon. | Use for another purpose or retention beyond the horizon. |
+| 72 | At the exact horizon, the listener stops. | CC 127–128 | Listener becomes unavailable exactly at teardown+31 days. | Listener stops early or remains afterward. |
+| 73 | At the exact horizon, resolver scope stops. | CC 127–128 | Resolver ceases serving this scope exactly then. | Scope stops early or remains afterward. |
+| 74 | At the exact horizon, edge private custody is destroyed. | CC 127–128 | Edge private key custody is irreversibly destroyed exactly then. | Early destruction or surviving private custody. |
+| 75 | No new connection is accepted after the horizon. | CC 128–129 | New connection refused. | Any new connection accepted. |
+| 76 | No route is accepted after the horizon. | CC 128–129 | Route evaluation/use refused. | Any route remains accepted. |
+| 77 | No private operation is accepted after the horizon. | CC 128–129 | Signing or other private operation refused. | Any private-key/private-state operation succeeds. |
 
 ## Ambiguities that should be pinned rather than silently resolved
 
@@ -409,9 +409,9 @@ The static-publication horizon is deliberately absent here. Its authority is [CC
 
 ## Canon material judged out of scope for BGOW-001.05
 
-- The early-shutdown rule in [CONF 176](../../baseline/conformance-profile.md:176)—immediate prohibition of new issuance/operations and the rule never to rewrite signed certificate, credential, status, key-history, or retention horizons—is broader run-lifecycle behavior, not bootstrap construction or TLS transport proof. It should remain a separate lifecycle acceptance obligation.
+- The early-shutdown rule in CONF 176—immediate prohibition of new issuance/operations and the rule never to rewrite signed certificate, credential, status, key-history, or retention horizons—is broader run-lifecycle behavior, not bootstrap construction or TLS transport proof. It should remain a separate lifecycle acceptance obligation.
 
-- The Markdown heading at [CC 88](../../docs/requirements/cross-cutting.md:88) and the references to `SEC-001`, `OPS-001`, and `SUP-001` are provenance/context, not independently executable proof rows.
+- The Markdown heading at CC 88 and the references to `SEC-001`, `OPS-001`, and `SUP-001` are provenance/context, not independently executable proof rows.
 
 - I judged no normative rule in `CC` lines 90–129 out of scope for BGOW-001.05. In particular, the digest lock, static routes, and teardown+31-day publication plane are explicit BGOW-001.05 transport obligations and are included above.
 
