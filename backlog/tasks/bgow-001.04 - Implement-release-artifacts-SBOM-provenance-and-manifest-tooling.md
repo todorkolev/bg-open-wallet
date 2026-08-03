@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-03 04:30'
+updated_date: '2026-08-03 05:35'
 labels:
   - implementation
   - security
@@ -370,24 +370,141 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 32
-Worker branch: codex/bgow-001-04-attempt-32
+Attempt: 33
+Worker branch: codex/bgow-001-04-attempt-33
 Verification commands: python3 -B -m unittest discover -s scripts/build -p 'test_*.py' && git diff --check
-Previous candidate to re-apply: 247c3c57881b8cad00ebfecf87c2e9e57f3b39cd
+Previous candidate to re-apply: c279ab96453d98a152ba44350cff5c47b26acefe
 
-Attempt 31 held on the mode checks and on everything else review examined. Confirmed by execution: the setuid, setgid and executable checks each fail their own case when deleted and fail the positive control when over-enforced; sixteen focused binding-graph, protected-routing, feed, typed-role, MobSF, transparency and security-exit tests pass; AC#2, AC#3 and AC#5 through AC#8 clean; full suite 312 tests green.
+Attempt 32 was verified at 314 tests green with swarm verify-candidate valid, and independent review confirmed the PAX effect comparison correct in both directions across path, size, link, type and device, plus AC#2 through AC#8 clean for a tenth time across twenty-nine focused tests. One finding remained: the obligation grammar carries an atomic exception at test_release_tooling.py:1464 that bypasses both bidirectional counting and the ambiguous path, so USTAR_NO_TRAILING_OCTETS registers one obligation although its rule names two, and deleting the unregistered decision leaves the sweep green. The product itself is correct there; a separate security regression covers that enforcement.
 
-Two findings remain, and the first is the fourteenth appearance of one shape. This attempt changes the basis of the fix rather than adding another level.
+That is the fifteenth appearance of one shape in this task, and the diagnosis is settled: every repair of this mechanism has produced a new derived or hand-maintained artifact - a table, a registry, a default, a list, a grammar, an exception - and the next boundary has lived in it. Iteration does not close the class, because iteration always creates the next place for a claim to be false.
 
-GG1. The conjunct count is still derived from the implementation. test_release_tooling.py:1369 seeds a hand-maintained compound-row set, the classifier scans only that set at :1584, and its call analysis at :1564 is direct and non-recursive. So OCI_LAYER_DECOMPRESSION_MATCHES_MEDIA_TYPE counts as one decision although _uncompress_layer dispatches into codec-specific refusal sites at oci.py:680, and the zstd refusal at oci.py:795 is invisible. Executed on the exact candidate: the unmodified sweep passes in 124 seconds; changing only the zstd error branch from raise to return makes b"not-a-zstd-stream" admit as empty bytes; the mutated sweep still passes in 124 seconds and the mutated full suite passes at 312 tests.
+HH1. So the obligation count stops being derived at all. It is now pinned data that the manager owns, exactly like the identifier, rule, profile pin and status of each row.
 
-The diagnosis matters more than the instance. Every one of the fourteen appearances has been a place where the expected side was taken from the object under test. The classifier reads the implementation to decide what the implementation must prove, which is circular, and that is why each repair produced a new boundary: a table read the code, then a sweep read the code, then a registry read the code, then a derivation read the code, one level deeper each time.
+Add an obligations field to AC1Property carrying the list below, mirroring it in scripts/release/ac1_properties.py. Delete the grammar, the atomic exception, the compound-row set, the call-graph derivation and every default: nothing may compute how many obligations a row has. The AC#1 control becomes a comparison of two pinned things - the obligation list on the row, and the deletion targets that row registers - and it requires exact equality in both directions. A row registering fewer targets than its obligations fails by identifier; a row registering more fails by identifier. There is no ambiguous case, because nothing is parsed.
 
-So derive the obligation count from the specification instead. Each appendix row states its rule in text that names its conjuncts, that text is pinned and manager-owned, and it is the standard the code is measured against. Parse each ENFORCED row rule for the obligations it names, require one deletion proof per named obligation, and require exact equality between the obligations the rule names and the deletion targets the row registers. A row whose rule names three obligations and registers two fails by identifier, and a row registering a target the rule does not name fails as well. Where a rule cannot be parsed unambiguously, that row fails and is reported rather than exempted or defaulted.
+Each obligation must have its own deletion proof: removing the enforcement of exactly that obligation must turn exactly that row red, and the positive control must still pass. Where an obligation currently has no separate enforcement site, split the enforcement so it does - that is the same work the earlier attempts did for eighteen rows, now applied to the full pinned set.
 
-Under this basis OCI_LAYER_DECOMPRESSION_MATCHES_MEDIA_TYPE has its answer in its own rule text rather than in how many functions _uncompress_layer happens to call, and no call-graph depth can hide an obligation, because the obligation was never counted from the call graph.
+The enumeration was produced by three independent readers per row, reading only the pinned rule text and forbidden to open any implementation file, then reconciled where they disagreed. Ninety-five rows were unanimous and nineteen were reconciled. One row, ZIP_LOCAL_CENTRAL_HEADER_IDENTITY, was flagged ambiguous because the word sizes has no single ZIP field referent; I have resolved it as six obligations in which the sizes agreement is one decision over the compressed and uncompressed pair, since the rule names them together. Four obligations are ordering obligations - a check must run before the value is consumed - and I have kept them because canon states the verification order explicitly and each is separately removable.
 
-GG2. Twelfth over-enforcement. The PAX effect comparison at archives.py:1773 supplies only path, size and link values, so recognised device and type attributes fall to unconditional name-based rejection at archives.py:1877. Executed: a valid two-file feed whose regular metadata.json header has device major 0 and a PAX SCHILY.devmajor=0 record is path, type, size and device identical when parsed by Python, yet the validator rejects it as changing semantics. Extend effect comparison to type and device attributes on the same principle already used for path and size: an override equal to the value it would replace changes nothing and is admitted, a differing one is refused. The current regression at test_release_tooling.py:4216 covers only path and size, so add the type and device cases and prove each by mutation.
+Total: 114 rows, 164 obligations.
 
-Preserve everything nine reviews have confirmed: the independent mode checks, octet accounting on the OSV lane, structural ZIP64 recognition, structural and unambiguous end-record selection, the value standard across the sixty pinned rows, surface binding read from executed entry points, streaming output bounds, manifest-order last-writer semantics, the whiteout shape decision, the signing-block gap arithmetic, and the per-branch ZIP descriptor proofs.
+ARCHIVE_CASE_COLLIDING_PATH = 1: Two archive paths differing only by case reject
+ARCHIVE_CONTAINMENT_BY_RESOLVED_COMPONENTS = 1: containment decided on resolved path components rather than string pre
+ARCHIVE_DUPLICATE_PATH = 1: reject two archive entries resolving to the same path
+ARCHIVE_PATH_ABSOLUTE_BACKSLASH_OR_NUL = 2: absolute entry path rejects | entry path bearing a prohibited octet
+ARCHIVE_PATH_NFC = 1: archive entry path is UTF-8 NFC normalized
+ARCHIVE_PATH_TRAVERSAL_COMPONENT = 1: no dot-segment path component
+ARCHIVE_SYMLINK_CYCLE = 1: symlink graph must be acyclic, with the graph including cycles mediate
+ARCHIVE_SYMLINK_RELATIVE_TARGET = 2: an absolute symlink target rejects | a NUL-bearing symlink target rejects
+ARCHIVE_SYMLINK_WITHIN_ROOT = 1: symlink resolution stays at or below the lane's sole root
+IPA_COMPRESSION_RATIO_MAXIMUM = 1: per-entry uncompressed-to-compressed ratio must not exceed 100
+IPA_ENTRY_COUNT_MAXIMUM = 1: IPA entry count bounded at 100,000
+IPA_PATH_COMPONENT_UTF8_MAXIMUM_BYTES = 1: reject an IPA path component above 255 UTF-8 octets
+IPA_PATH_DEPTH_MAXIMUM = 1: IPA path depth bounded at 64 resolved components
+IPA_PATH_UTF8_MAXIMUM_BYTES = 1: an IPA path above 1,024 UTF-8 octets rejects
+IPA_SINGLE_PAYLOAD_APP_BUNDLE = 2: exactly one `Payload/*.app` bundle | every IPA entry resolves at or below that bundle
+IPA_STORED_FILE_MAXIMUM_BYTES = 2: physical artifact digest scope is the exact stored IPA file octets | stored IPA octets do not exceed 536,870,912 bytes
+IPA_SYMLINK_CHAIN_DEPTH_MAXIMUM = 1: reject an IPA symlink chain deeper than 16 links
+IPA_UNCOMPRESSED_SINGLE_ENTRY_MAXIMUM_BYTES = 1: Per-entry uncompressed IPA size cap of 536,870,912 bytes
+IPA_UNCOMPRESSED_TOTAL_MAXIMUM_BYTES = 1: reject IPA total uncompressed bytes above 2,147,483,648
+OCI_ARTIFACT_DIGEST_FROM_MANIFEST_BYTES = 1: artifact digest is SHA-256 recomputed over the exact stored image-mani
+OCI_CHANGESET_MANIFEST_ORDER = 1: Layer changesets are applied in manifest descriptor order
+OCI_CLOSURE_LAYER_SET_EXACT = 1: supplied-layer-blob-set-equals-manifest-layer-descriptor-digest-set-ex
+OCI_CLOSURE_MAXIMUM_COMPRESSED_BYTES = 1: reject a compressed OCI layer closure above 8,589,934,592 octets
+OCI_CLOSURE_MAXIMUM_UNCOMPRESSED_BYTES = 1: Uncompressed OCI layer closure size cap of 17,179,869,184 octets
+OCI_CONFIG_CMD_EMPTY = 1: config.config.Cmd equals the exact empty array
+OCI_CONFIG_DESCRIPTOR_CARDINALITY = 1: exactly one config descriptor in the manifest
+OCI_CONFIG_DESCRIPTOR_MEDIA_TYPE = 1: manifest.config.mediaType equals the exact OCI image-config media type
+OCI_CONFIG_DUPLICATE_MEMBER_NAMES_REJECTED = 2: duplicate JSON member names anywhere in the config octets reject | the duplicate check runs before any field is consumed
+OCI_CONFIG_ENTRYPOINT_EXACT_SINGLE_ELEMENT = 1: Entrypoint equals the exact literal one-element array ["/opt/bgow/bin/
+OCI_CONFIG_ENV_EMPTY = 1: env-is-exact-empty-array
+OCI_CONFIG_HISTORY_EMPTY = 1: `config.history` equals the exact empty array
+OCI_CONFIG_LABEL_EXACT_FIELDS = 2: all four pinned label keys present in config.config.Labels | closure: no label key outside the pinned four
+OCI_CONFIG_MAXIMUM_BYTES = 2: actual config octet length above 16,777,216 rejects | declared config descriptor size above 16,777,216 rejects
+OCI_CONFIG_OBJECT_EXACT_FIELDS = 2: all six pinned keys | closure: config.config contains no member outside that pinned six
+OCI_CONFIG_PLATFORM_ARCHITECTURE = 1: `config.architecture` equals the exact literal `amd64`
+OCI_CONFIG_PLATFORM_OS = 1: config.os equals exactly 'linux'
+OCI_CONFIG_ROOTFS_EXACT_FIELDS = 3: `type` member present in `config.rootfs` | `diff_ids` member present in `config.rootfs` | no member other than `type` and `diff_ids` in `config.rootfs`
+OCI_CONFIG_TOP_LEVEL_EXACT_FIELDS = 2: all five named top-level members present | no member outside those five — named optional
+OCI_CONFIG_USER = 1: config.config.User equals exactly 65532:65532
+OCI_CONFIG_WORKING_DIR = 1: `config.config.WorkingDir` equals the exact literal `/opt/bgow`
+OCI_COSIGN_DSSE_SIGNATURE = 2: Cosign DSSE signature verifies over the exact PAE-encoded input | An absent signature rejects: verification cannot be skipped when no si
+OCI_COSIGN_SUBJECT_EQUALS_MANIFEST_DIGEST = 1: in-toto subject digest equals the digest derived from the exact stored
+OCI_DESCRIPTOR_BYTES_MATCH_DIGEST_AND_SIZE = 3: declared descriptor size equals the size recomputed from the exact ref | declared descriptor digest equals the digest recomputed from the exact | recomputation happens before the referenced bytes are used
+OCI_DESCRIPTOR_DIGEST_FORM = 1: descriptor digest string matches the pinned lexical form `sha256:` + 6
+OCI_DESCRIPTOR_EXACT_FIELDS = 1: descriptor carries no foreign or non-digest reference
+OCI_DESCRIPTOR_NONNEGATIVE_SIZE = 3: size-is-integer-typed | size-is-not-a-boolean | size-is-non-negative
+OCI_DIFF_ID_CARDINALITY_AND_ORDER = 2: diff-ID count equals manifest layer count | each diff ID matches its manifest-descriptor position
+OCI_DIFF_ID_FORM = 1: diff ID matches the pinned sha256:<lowercase-hex> form
+OCI_DIFF_ID_RECOMPUTED_FROM_UNCOMPRESSED_BYTES = 2: each diff ID recomputed as SHA-256 over the exact uncompressed layer t | comparison against the declared diff_ids is positional
+OCI_EMBEDDED_PROFILE_DIGEST = 1: digest recomputed from embedded profile content equals the release-man
+OCI_EMBEDDED_PROFILE_EXACT_BYTES = 1: embedded profile content is byte-identical to the active-local-profile
+OCI_EMBEDDED_PROFILE_REGULAR_NON_SYMLINK_AT_REQUIRED_PATH = 2: embedded profile present at the exact required path in the final files | that entry's type is a regular file, evaluated without following a sym
+OCI_EMBEDDED_PROFILE_ROOT_OWNED_MODE_0444 = 2: embedded profile owned by uid/gid zero | embedded profile mode exactly 0444
+OCI_ENTRYPOINT_REGULAR_NON_SYMLINK_AT_CONFIG_PATH = 2: An entry exists at the exact configured entrypoint path in the final f | That entry is a regular file, not a symlink
+OCI_ENTRYPOINT_ROOT_OWNED_MODE_0555 = 2: entrypoint owned by uid/gid zero | entrypoint mode is exactly 0555
+OCI_LABEL_ARTIFACT_ID_EQUALS_ROW = 1: bg.open-wallet.artifact-id label equals the artifact-set row's artifac
+OCI_LABEL_PROFILE_DIGEST_EQUALS_EMBEDDED_PROFILE = 1: profile-digest label equals the digest recomputed from the embedded pr
+OCI_LABEL_REVISION_EQUALS_SOURCE_COMMIT = 1: org.opencontainers.image.revision equals the exact release source comm
+OCI_LABEL_VERSION_EQUALS_RELEASE_VERSION = 1: image.version label equals the canonical release version
+OCI_LAYER_ABSOLUTE_PATH = 2: reject empty layer entry path | reject absolute layer entry path
+OCI_LAYER_BACKSLASH_OR_NUL_PATH = 1: layer entry path contains no octet from the prohibited set
+OCI_LAYER_DECOMPRESSION_MATCHES_MEDIA_TYPE = 2: layer bytes decompress exactly once under the codec named by the decla | invalid/malformed codec bytes reject
+OCI_LAYER_DESCRIPTOR_CARDINALITY_MAXIMUM = 1: reject more than 128 OCI layer descriptors
+OCI_LAYER_DIGEST_UNIQUE = 1: Layer descriptor digests are pairwise unique
+OCI_LAYER_DOT_DOT_OR_ESCAPE_PATH = 2: reject any literal `..` path component | reject any layer path that resolves outside the accumulated root
+OCI_LAYER_DUPLICATE_PATH_WITHIN_LAYER = 1: reject two entries resolving to the same path inside a single layer
+OCI_LAYER_MAXIMUM_COMPRESSED_BYTES = 1: compressed OCI layer bounded at 2,147,483,648 octets
+OCI_LAYER_MEDIA_TYPE_ALLOWLIST = 1: layer media type is a member of the fixed three-value OCI layer allowl
+OCI_LAYER_NON_DIRECTORY_PARENT = 1: every applied ancestor of an entry must be a directory
+OCI_LAYER_NON_DIRECTORY_REPLACES_PARENT = 1: reject a non-directory that would replace a path already parenting app
+OCI_LAYER_PATH_UTF8 = 1: layer entry path header octets must decode as valid UTF-8
+OCI_LAYER_SAFE_ENTRY_TYPE = 1: Layer entry type is outside the prohibited set {block device, characte
+OCI_LAYER_UNPRIVILEGED_MODE = 1: reject setuid-or-setgid mode bits on a layer entry
+OCI_LAYER_WHITEOUT_SCOPE = 3: only the standard and opaque whiteout markers may be honored | whiteout effect confined to within the accumulated root | whiteout markers never materialize as files in the resulting filesyste
+OCI_LAYER_WORLD_WRITABLE = 1: a world-writable mode bit on a layer entry rejects
+OCI_MANIFEST_EXACT_MEMBERS = 3: artifactType absent from the manifest | subject absent from the manifest | reject an image index or a nested manifest
+OCI_MANIFEST_MAXIMUM_BYTES = 2: stored image-manifest size must not exceed 4,194,304 octets | ordering: the cap is enforced before JSON admission
+OCI_MANIFEST_MEDIA_TYPE = 1: manifest.mediaType equals the exact OCI image-manifest media type cons
+OCI_MANIFEST_SCHEMA_VERSION = 1: schemaVersion equals the integer 2
+OCI_ROOTFS_TYPE_LAYERS = 1: config.rootfs.type equals the literal 'layers'
+SIMULATOR_DIRECTORY_MODE_0755 = 1: Simulator directory mode equals `0755`
+SIMULATOR_ENTRY_COUNT_MAXIMUM = 1: at most 100,000 simulator tar entries
+SIMULATOR_ENTRY_ORDER_ASCENDING = 1: consecutive entries strictly ascending by UTF-8 path octets
+SIMULATOR_ENTRY_TYPE_ALLOWLIST = 1: closed entry-type allowlist: simulator tar entry type must be one of d
+SIMULATOR_ENTRY_UNDER_ROOT = 1: every simulator entry resolves at or below the pinned root entry
+SIMULATOR_HEADER_NORMALIZATION = 5: entry uid is zero | entry gid is zero | entry mtime is zero | entry uname is empty | entry gname is empty
+SIMULATOR_PARENT_DIRECTORY_BEFORE_CHILD = 1: parent directory entry precedes its child in stream order
+SIMULATOR_PATH_COMPONENT_UTF8_MAXIMUM_BYTES = 1: simulator path component bounded at 100 UTF-8 octets
+SIMULATOR_PATH_DEPTH_MAXIMUM = 1: reject a simulator path deeper than 64 resolved components
+SIMULATOR_ROOT_ENTRY_FIRST = 1: the entry at position zero equals exactly 'bg-open-wallet-synthetic.ap
+SIMULATOR_STORED_FILE_MAXIMUM_BYTES = 2: Simulator artifact digest scope binds the exact stored tar file octets | Stored simulator tar file size cap of 1,073,741,824 bytes
+SIMULATOR_SYMLINK_CHAIN_DEPTH_MAXIMUM = 1: Simulator symlink chain depth cap of 16 links
+SIMULATOR_SYMLINK_MODE_0777 = 1: a simulator symlink mode must equal 0777
+SIMULATOR_UNCOMPRESSED_SINGLE_ENTRY_MAXIMUM_BYTES = 1: reject a simulator entry above 536,870,912 uncompressed bytes
+SIMULATOR_UNCOMPRESSED_TOTAL_MAXIMUM_BYTES = 1: simulator total uncompressed bytes above 1,073,741,824 reject
+USTAR_ASCII_OCTAL_NUMERIC_FIELD = 1: reject a non-octal ASCII octet inside a numeric header field
+USTAR_BASE256_NUMERIC_FIELD = 1: A numeric ustar header field encoded in base-256 rejects
+USTAR_BLOCK_ALIGNMENT = 1: stored ustar length is a whole multiple of 512 octets
+USTAR_HEADER_CHECKSUM = 1: stored header checksum equals the checksum recomputed with the checksu
+USTAR_HEADER_FIELD_UTF8 = 1: ustar header text fields
+USTAR_MAGIC_AND_VERSION = 3: stored simulator artifact is an uncompressed POSIX ustar stream | every header carries magic 'ustar\0' | every header carries version '00'
+USTAR_NO_HEADER_AFTER_ZERO_BLOCK = 1: no nonzero header may follow a zero block
+USTAR_NO_TRAILING_OCTETS = 2: No octet whatsoever after the simulator artifact's two-block terminato | No nonzero octet after any other parsed ustar terminator
+USTAR_PAYLOAD_WITHIN_ARCHIVE_BOUNDS = 2: declared payload extent fits within the stored archive octets | 512-block padded extent fits within the stored archive octets
+USTAR_TERMINATION_TWO_ZERO_BLOCKS = 2: terminator is exactly two 512-octet zero blocks | terminator begins immediately after the last entry, with nothing inter
+USTAR_TYPEFLAG_ALLOWLIST = 2: typeflag must be in the supported set; PAX, GNU long-name and sparse a | rejection occurs at parse time, so an unsupported extension header nev
+USTAR_ZERO_PADDING_AFTER_PAYLOAD = 1: 512-block padding after an entry payload is all-zero
+ZIP64_PROHIBITED = 1: reject ZIP64 sentinel values wherever they appear
+ZIP_DATA_DESCRIPTOR_CONSISTENCY = 3: data-descriptor CRC equals the central-directory row's CRC | data-descriptor compressed and uncompressed sizes equal the central-di | local-header descriptor-deferred fields carry the required placeholder
+ZIP_ENCRYPTION_PROHIBITED = 1: an encrypted IPA ZIP entry rejects
+ZIP_LOCAL_CENTRAL_HEADER_IDENTITY = 6: local/central entry name agreement | local/central general-purpose flags agreement | local/central compression method agreement | local/central CRC agreement | local/central sizes agreement | central-directory local-header offset agrees with the actual local rec
+ZIP_METHOD_ALLOWLIST = 1: IPA ZIP compression method is in the fixed allowlist {STORED
+ZIP_MULTIDISK_PROHIBITED = 2: single-volume disk numbering: every disk-number field | central directory wholly on the single volume: central-directory recor
+ZIP_OVERLAPPING_ENTRY_RANGES = 2: local header offsets must be unique | entry byte extents must be disjoint from other records and from the ce
+
+HH2. If any obligation above cannot be given its own enforcement site and deletion proof, do not widen the comparison, do not merge obligations, and do not add an exception. Report that obligation by name with the reason, leave the row failing, and I will either split the enforcement myself or reword the pinned rule. A named failure is the correct outcome; an exception is how the previous fifteen boundaries were created.
+
+Preserve everything ten reviews have confirmed: the PAX effect comparison across path, size, link, type and device, the independent mode checks, octet accounting on the OSV lane, structural ZIP64 recognition, structural and unambiguous end-record selection, the value standard across the sixty pinned rows, surface binding read from executed entry points, streaming output bounds, manifest-order last-writer semantics, the whiteout shape decision, and the signing-block gap arithmetic.
 <!-- SECTION:NOTES:END -->
