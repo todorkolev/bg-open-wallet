@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-03 02:15'
+updated_date: '2026-08-03 02:42'
 labels:
   - implementation
   - security
@@ -370,22 +370,26 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 29
-Worker branch: codex/bgow-001-04-attempt-29
+Attempt: 30
+Worker branch: codex/bgow-001-04-attempt-30
 Verification commands: python3 -B -m unittest discover -s scripts/build -p 'test_*.py' && git diff --check
-Previous candidate to re-apply: eb24763b447a0e5f9468a75c3d0907f7db934ea9
+Previous candidate to re-apply: c89b26186e6692f9c7b41eeeccb01a4035f1346d
 
-Attempt 28 delivered CC1 through CC4 and independent review confirmed a great deal by execution: 305 tests green, junk placed before the ZIP64 record, between record and locator, between locator and classic end record, and a complete additional local header and payload before the central directory all rejected; a second structurally valid end record rejected by name; an ordinary commented archive still admitted; the sentinel ZIP64 form admitted; the IPA lane retaining its pinned ZIP64 prohibition; and AC#2 through AC#8 producing no findings. Two blocking items remain and both are incomplete generalisations of earlier repairs rather than new classes.
+Attempt 29 closed both remaining review findings and its work stands. The deletion registry no longer defaults to treating one helper as one decision: when a registered target decides more than one independently named conjunct and the row has not enumerated its targets, that row now fails by identifier, and removing an explicit registry row breaks at import time naming that identifier. Inverting that default exposed twenty-five rows that had been passing without deciding. ZIP64 endings are recognised by their own structure in the prescribed position rather than by the presence of a classic sentinel, with authoritative values required to agree with classic ones wherever both are representable. Full suite 307 tests green, mutation proofs in both directions for each repair.
 
-DD1. The per-decision deletion registry still defaults to treating one helper as one decision. test_release_tooling.py:1416 applies that default, so a row is only proved per conjunct when it appears in the enumerated table. USTAR_MAGIC_AND_VERSION is not enumerated at :1528 and its regressions alter only the magic at :10197, although archives.py:1671 correctly decides both magic and version. Executed on the exact candidate: a wrong-version fixture rejects normally, but after removing only the version comparison and retaining the magic check, the named regression stayed green and the complete 114-row sweep passed in 127.785 seconds. The same mutations against USTAR_HEADER_FIELD_UTF8 gname and SIMULATOR_HEADER_NORMALIZATION gname correctly turned their rows red, so the machinery works where the row is enumerated.
+EE1. One finding remains, the tenth over-enforcement in this task, and it comes from one parser serving two lanes whose canon is opposite.
 
-Invert the default. A registry whose unlisted case silently means one decision can be satisfied without deciding, which is the defect this task has spent twenty-eight attempts eliminating. Derive whether a registered target decides more than one independently named conjunct, and when it does and the row has not enumerated its targets, fail that row by identifier rather than passing it. Enumerate USTAR_MAGIC_AND_VERSION and every other row the inverted default exposes, and report how many rows that turns out to be.
+supply_chain.py:390 validates the decompressed Trivy feed layer with parse_ustar, the parser written for the iOS simulator contract. That parser allowlists ustar typeflags only and demands magic ustar plus version 00 on every header, so any PAX extended or global header is refused before the two member files are examined.
 
-DD2. Ninth over-enforcement, and the third introduced by a repair rather than present in the original code. archives.py:781 recognises the adjacent fixed ZIP64 end record only when at least one classic end-record field carries a sentinel value, returning None at :786 otherwise, after which the legitimate 76 octet ZIP64 ending is treated as prohibited extra octets. Executed: a one-member schema-valid OSV archive carrying exactly the fixed 56 octet ZIP64 end record and 20 octet locator in the prescribed position, authoritative values matching the central directory, no unaccounted octets and consistent non-sentinel classic values, is read by Python zipfile and reported clean by Info-ZIP, yet validate_osv_archive rejects it as prepended or trailing octets prohibited. The otherwise identical sentinel form is admitted.
+Canon pins the two lanes differently and the difference is deliberate. The feed layer at baseline/test-profiles/onboarding-synthetic-v1.yaml:8784 reads tar_format POSIX_USTAR_OR_PAX_WITHOUT_GLOBAL_OR_EXTENDED_ATTRIBUTES_THAT_CHANGE_PATH_TYPE_SIZE_LINK_OR_DEVICE_SEMANTICS. The simulator at L7016 reads stored_format POSIX_USTAR_UNCOMPRESSED_NO_PAX_OR_GNU_EXTENSIONS. PAX is permitted on the feed and forbidden on the simulator, and the candidate applies the simulator rule to both.
 
-Sentinels are recommended by the PKWARE specification only when a classic field is too small to hold the true value; consistent classic values are permitted. Recognise the ZIP64 ending by its own structure in its prescribed position, independently of whether classic fields carry sentinels, and require the authoritative values to agree with the classic ones wherever both are representable. Keep every refusal review confirmed still holds, including octets placed before the ZIP64 record, between record and locator, between locator and classic end record, and any additional local header or payload before the central directory.
+Reproduced by the manager on the exact candidate, through the public validate_trivy_feed_layer with a gzip layer carrying metadata.json and an incompressible trivy.db: a USTAR archive is admitted, a PAX archive with no extended records is admitted, and PAX archives carrying atime and ctime records or a comment record are refused as unsupported tar typeflag. None of those three attributes changes path, type, size, link or device semantics, so canon permits them.
 
-Add regressions for the non-sentinel conforming form admitted, the sentinel form still admitted, disagreement between authoritative and representable classic values refused, and the IPA lane still refusing ZIP64. Reproduce both findings on the unmodified tree first and prove each repair by mutation in both directions.
+Admit PAX on the feed lane while refusing exactly what the pin names: global or extended attributes that change path, type, size, link or device semantics. Attributes that change none of those five - notably atime, ctime, comment and sub-second mtime - must be admitted and must not alter the values the validator decides on. Keep the simulator lane strictly as it is, since its own pin forbids PAX and GNU extensions outright, and keep every existing feed refusal including the two-file shape, the size and ratio bounds and path safety.
 
-Preserve everything seven reviews have confirmed: structural and unambiguous end-record selection, octet accounting on the OSV lane, the value standard across the sixty pinned rows, surface binding read from executed entry points, streaming output bounds, manifest-order last-writer semantics, the whiteout shape decision, the signing-block gap arithmetic, and the eighteen rows already expanded to fifty-six individual deletion targets.
+Add regressions for a PAX feed layer with a semantically neutral extended record admitted, a PAX record that would change a path or size refused, the simulator lane still refusing PAX, and the existing USTAR feed layer still admitted. Reproduce the finding on the unmodified tree first and prove the repair by mutation in both directions.
+
+The lesson is worth stating because it is the tenth instance: a helper shared between two lanes silently imposes the stricter lane on both. Before reporting, check whether any other validator shares a parser or helper across lanes whose canon differs, and say what you found either way.
+
+Preserve everything eight reviews have confirmed: the inverted deletion default and its twenty-five newly enumerated rows, structural and unambiguous end-record selection, octet accounting on the OSV lane, structural ZIP64 recognition, the value standard across the sixty pinned rows, surface binding read from executed entry points, streaming output bounds, manifest-order last-writer semantics, the whiteout shape decision, and the signing-block gap arithmetic.
 <!-- SECTION:NOTES:END -->
