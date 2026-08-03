@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@bgow-worker'
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-03 02:42'
+updated_date: '2026-08-03 03:21'
 labels:
   - implementation
   - security
@@ -370,26 +370,20 @@ Status meanings are the closed vocabulary in the classification brief. A status 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 30
-Worker branch: codex/bgow-001-04-attempt-30
+Attempt: 31
+Worker branch: codex/bgow-001-04-attempt-31
 Verification commands: python3 -B -m unittest discover -s scripts/build -p 'test_*.py' && git diff --check
-Previous candidate to re-apply: c89b26186e6692f9c7b41eeeccb01a4035f1346d
+Previous candidate to re-apply: cadfb9f8d504cdd700b3167274d6dd0325b2dfa5
 
-Attempt 29 closed both remaining review findings and its work stands. The deletion registry no longer defaults to treating one helper as one decision: when a registered target decides more than one independently named conjunct and the row has not enumerated its targets, that row now fails by identifier, and removing an explicit registry row breaks at import time naming that identifier. Inverting that default exposed twenty-five rows that had been passing without deciding. ZIP64 endings are recognised by their own structure in the prescribed position rather than by the presence of a classic sentinel, with authoritative values required to agree with classic ones wherever both are representable. Full suite 307 tests green, mutation proofs in both directions for each repair.
+Attempt 30 held on everything review examined except three items. Confirmed by execution: ZIP64 structural recognition retained octet accounting, with a conforming non-sentinel ending admitted and octets before the ZIP64 record, between record and locator, between locator and classic end record, after the end record, and classic/authoritative disagreement all refused; neutral PAX metadata admitted while a third file, changed path or size, compression-ratio excess, entry-size excess and total-size excess all refused; the simulator lane still refusing PAX; AC#2, AC#3 and AC#5 through AC#8 clean; full suite 310 tests green.
 
-EE1. One finding remains, the tenth over-enforcement in this task, and it comes from one parser serving two lanes whose canon is opposite.
+FF1. The unsound assumption moved from the implicit default into the explicit single-decision list. test_release_tooling.py:1413 classifies some compound rows as one helper equalling one decision, and the classification is asserted rather than derived. OCI_MANIFEST_EXACT_MEMBERS is listed at :1437 although its regression exercises only artifactType at :7216 while oci.py:370 separately refuses subject and nested manifests. USTAR_TYPEFLAG_ALLOWLIST tests only typeflag 7 at :10401 although its row independently names PAX, GNU long-name and sparse extensions. Executed: the unmodified 114-row sweep passes in 121 seconds; removing only subject from PROHIBITED_MANIFEST_MEMBERS leaves it green; admitting only GNU long-name typeflag L while retaining every other type decision also leaves it green.
 
-supply_chain.py:390 validates the decompressed Trivy feed layer with parse_ustar, the parser written for the iOS simulator contract. That parser allowlists ustar typeflags only and demands magic ustar plus version 00 on every header, so any PAX extended or global header is refused before the two member files are examined.
+Remove the manual list. Derive whether a target is single or compound from the target itself - the number of independently named rejection sites its body reaches - and let a row claim single-decision only when that derivation agrees. A row whose target has several rejection sites and no enumerated per-conjunct targets fails by identifier. This is the thirteenth appearance of one shape in this task, and the lesson is now explicit: every manually maintained list is a place where a claim can be false, so the repair is to derive rather than to assert. If some target genuinely cannot be derived, that target fails and is reported rather than exempted.
 
-Canon pins the two lanes differently and the difference is deliberate. The feed layer at baseline/test-profiles/onboarding-synthetic-v1.yaml:8784 reads tar_format POSIX_USTAR_OR_PAX_WITHOUT_GLOBAL_OR_EXTENDED_ATTRIBUTES_THAT_CHANGE_PATH_TYPE_SIZE_LINK_OR_DEVICE_SEMANTICS. The simulator at L7016 reads stored_format POSIX_USTAR_UNCOMPRESSED_NO_PAX_OR_GNU_EXTENSIONS. PAX is permitted on the feed and forbidden on the simulator, and the candidate applies the simulator rule to both.
+FF2. Trivy feed mode restrictions are not enforced at all. supply_chain.py:390 validates file count, type, names and size but never inspects entry mode, while canon prohibits setuid, setgid and executable modes at baseline/test-profiles/onboarding-synthetic-v1.yaml:8791. Executed: an ordinary 0644 two-file feed is admitted, and so are feeds with both files at 0755 and with modes 04755 and 02644, all below the ratio and size limits so no neighbouring check masked the result. Enforce exactly what L8791 names, and prove each prohibited bit independently so removing one bit check fails its own case.
 
-Reproduced by the manager on the exact candidate, through the public validate_trivy_feed_layer with a gzip layer carrying metadata.json and an incompressible trivy.db: a USTAR archive is admitted, a PAX archive with no extended records is admitted, and PAX archives carrying atime and ctime records or a comment record are refused as unsupported tar typeflag. None of those three attributes changes path, type, size, link or device semantics, so canon permits them.
+FF3. Eleventh over-enforcement, and the second in the PAX area. archives.py:1769 refuses every path or size PAX attribute by name without deciding whether it changes the underlying header value. Canon at L8784 permits PAX except attributes that actually change path, type, size, link or device semantics. Executed: two-file PAX feeds carrying path equal to the following header path and size equal to its payload length are refused as semantic changes, although Python PAX reader observes the files unchanged. Decide by effect rather than by attribute name: an override equal to the value it would replace changes nothing and must be admitted, while an override that differs must still be refused. Add both cases as regressions and prove each by mutation.
 
-Admit PAX on the feed lane while refusing exactly what the pin names: global or extended attributes that change path, type, size, link or device semantics. Attributes that change none of those five - notably atime, ctime, comment and sub-second mtime - must be admitted and must not alter the values the validator decides on. Keep the simulator lane strictly as it is, since its own pin forbids PAX and GNU extensions outright, and keep every existing feed refusal including the two-file shape, the size and ratio bounds and path safety.
-
-Add regressions for a PAX feed layer with a semantically neutral extended record admitted, a PAX record that would change a path or size refused, the simulator lane still refusing PAX, and the existing USTAR feed layer still admitted. Reproduce the finding on the unmodified tree first and prove the repair by mutation in both directions.
-
-The lesson is worth stating because it is the tenth instance: a helper shared between two lanes silently imposes the stricter lane on both. Before reporting, check whether any other validator shares a parser or helper across lanes whose canon differs, and say what you found either way.
-
-Preserve everything eight reviews have confirmed: the inverted deletion default and its twenty-five newly enumerated rows, structural and unambiguous end-record selection, octet accounting on the OSV lane, structural ZIP64 recognition, the value standard across the sixty pinned rows, surface binding read from executed entry points, streaming output bounds, manifest-order last-writer semantics, the whiteout shape decision, and the signing-block gap arithmetic.
+Preserve everything eight reviews have confirmed: octet accounting on the OSV lane, structural ZIP64 recognition, structural and unambiguous end-record selection, the value standard across the sixty pinned rows, surface binding read from executed entry points, streaming output bounds, manifest-order last-writer semantics, the whiteout shape decision, the signing-block gap arithmetic, and the twenty-five rows the inverted default exposed.
 <!-- SECTION:NOTES:END -->
