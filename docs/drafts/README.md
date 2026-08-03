@@ -36,6 +36,7 @@
 | [Web3 smart account и безопасно възстановяване](web3-smart-account-recovery.md) | WORKING DRAFT — NOT ADOPTED | 19.07.2026 | Recoverable EVM smart account, УЕП/КЕП-assisted signer rotation, challenge/dispute, privacy, custody граница и reuse на EUDI инфраструктурата |
 | [Privacy-preserving ZKP presentation архитектура](zkp-presentation-architecture.md) | CONCRETE RECOMMENDATION — NOT ADOPTED | 20.07.2026 | Общ mobile-prover/verifier framework с allowlisted proof profiles, conditional capability negotiation, age-over-18 first slice и explicit downgrade policy |
 | [Адопция на third-party wallet компоненти](third-party-component-adoption.md) | WORKING DRAFT — NOT ADOPTED | 26.07.2026 | Source класове, `TPA-01`…`TPA-08` admission критерии и `OBSERVED → EVALUATED → CANDIDATE → ADOPTED` процедура за компоненти извън EC и member-state каталозите |
+| [Regenerative Software — приложими идеи](regenerative-software-methodology.md) | WORKING DRAFT — NOT ADOPTED | 03.08.2026 | Съпоставка на седемте примитива с BGOW workflow-а; предложения за селективна инвалидация, pre-dispatch intent-валидация, rework provenance и drift labels |
 
 ## Преминаване към каноничната документация
 
