@@ -56,7 +56,7 @@ risk_ids: R-01; R-03; R-08; R-15; R-18
 - [ ] #1 Generate the test PDF, show explicit synthetic WYSIWYS and use exactly one manifest-selected physical or synthetic opaque lane with a separate non-exportable key and fresh authorization
 - [ ] #2 Issue only identity-free non-qualified P-256 leaves after exact challenge, CSR and proof-of-possession; produce PAdES Baseline B-B ECDSA P-256/SHA-256 with no timestamp or qualification claim
 - [ ] #3 Require final typed VALID before success and preserve truthful local history for cancellation, tamper, stale/unknown status, wrong profile/lane/key and validation non-success
-- [ ] #4 Exercise one rotation with at most 120-second drain, atomic single active handle, predecessor destruction, idempotent revocation and a fresh CRL before completion; then the old untimestamped signature is INVALID_REVOKED
+- [ ] #4 Exercise one rotation with at most 120-second drain, atomic single active handle, predecessor destruction, idempotent revocation and a fresh CRL before completion; then the old untimestamped signature is INVALID_REVOKED; an in-flight operation still nonterminal at the drain timeout aborts the cutover, destroys the staged successor and leaves the predecessor active with no partial state, and a crash injected immediately before and immediately after the atomic commit each recovers exactly one active handle
 <!-- AC:END -->
 
 ## Definition of Done

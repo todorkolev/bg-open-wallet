@@ -55,7 +55,7 @@ risk_ids: R-04; R-17; R-19; R-21; R-24–R-26
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Exact-teardown all-invalid lists, PID snapshot, trusted-time anchor and final trust successor become current atomically only after every referenced byte is durable and fetchable.
+- [ ] #1 Exact-teardown all-invalid lists, PID snapshot, trusted-time anchor and final trust successor become current atomically only after every referenced byte is durable and fetchable. Current-head compare-and-swap is the only public atomic commit point, and a commit attempted from a wrong predecessor, or through any other public path, is refused.
 - [ ] #2 Crash matrices around prepare, outbox and head CAS either recover the same complete candidate or retain the prior complete unexpired snapshot without partial visibility.
 - [ ] #3 Dynamic routes and identity state disappear at teardown while byte-identical anonymous GET/HEAD final/history material remains only through the signed teardown-plus-31-day horizon.
 - [ ] #4 Backdating, resigning, a nonidentical successor, post-teardown allocation/reactivation and retained listener/key custody after expiry all fail.
