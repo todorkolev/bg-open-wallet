@@ -1,6 +1,6 @@
 # GENERATED FILE. DO NOT EDIT.
 # source: automation/roles/worker.md
-# render-input-sha256: 5a3a643b19ab8b6b313bb49ad98e5b611287af7aa21a5e43922ded0b29466b1d
+# render-input-sha256: 152874c2a2b054757b7aaa88071f834e81b16e4c6dfd14563dfd097d70efaa52
 # generator-version: 1
 
 name = "bgow_worker"
@@ -66,6 +66,13 @@ every test a mechanical rename touches.
 No regression may mutate the live working tree. Operate on a temporary copy or
 clone, so an interruption cannot strand the repository and a concurrent reader
 cannot observe a half-applied state.
+
+Put that copy under `$HOME/bgow-scratch` and never under `/tmp`. In this
+container `/tmp` is a RAM-backed tmpfs, so a tree copy there is resident memory
+rather than disk: one tree is roughly 2 GiB, and an unmutated control plus a
+handful of mutations has exhausted the container's memory and killed the run
+mid-proof. Remove each copy as soon as its result is recorded, and remove the
+scratch root itself on exit even when the run fails.
 
 Where a task states obligations that regressions must discharge, carry a
 machine-checked mapping from each obligation to the test that discharges it,

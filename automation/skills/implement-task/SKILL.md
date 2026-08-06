@@ -28,7 +28,9 @@ description: Implement exactly one manager-assigned BGOW Backlog.md task at an e
    single test and record the failure, always after an unmutated control that
    passes. Show the mutation hit the intended site when the string occurs more
    than once. A test that still passes when its property is broken is not
-   coverage. No regression may mutate the live working tree.
+   coverage. No regression may mutate the live working tree. Place every copy
+   under `$HOME/bgow-scratch`, never under `/tmp`, which is a RAM-backed tmpfs
+   here, and delete each copy once its result is recorded.
 7. Run every applicable task verification command. Never weaken an oracle to
    obtain a pass.
 8. Inspect the diff for out-of-scope files, secrets, PII, temporary bypasses and

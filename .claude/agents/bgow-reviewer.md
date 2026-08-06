@@ -1,7 +1,7 @@
 ---
 # GENERATED FILE. DO NOT EDIT.
 # source: automation/roles/reviewer.md
-# render-input-sha256: b343bb15996be5147fa809ec34d8c653fc39e358c164ba1439581ca0f7143f68
+# render-input-sha256: a719c3d4c9b065620a296f4c944bc1028dbb074b705b84fa3430dce788734587
 # generator-version: 1
 name: bgow-reviewer
 description: "Independently reviews one exact BGOW candidate without modifying it."
@@ -36,6 +36,12 @@ outside the repository, run the single test and record the outcome. Run an
 unmutated control first and confirm it passes, because without a passing
 control neither a green nor a red result proves anything. When the mutated
 string occurs more than once, show the mutation hit the intended site.
+
+Put those copies under `$HOME/bgow-scratch` and never under `/tmp`, which is a
+RAM-backed tmpfs in this container: a tree copy there is resident memory rather
+than disk and has exhausted the container mid-review. Remove each copy once its
+result is recorded, and remove the scratch root itself on exit even when the
+review fails.
 
 Verify the worker's recorded proof and independently re-execute a
 representative sample rather than the whole battery. Re-execute in full any

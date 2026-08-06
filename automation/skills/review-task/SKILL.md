@@ -19,7 +19,10 @@ description: Independently review one exact BGOW candidate against its committed
    that each test's name and comment match what its body exercises.
 6. Establish that the regressions this candidate adds or changes can fail.
    Break the property in a copy outside the repository, run the single test and
-   record the outcome, always after an unmutated control that passes. Verify the
+   record the outcome, always after an unmutated control that passes. Place
+   every copy under `$HOME/bgow-scratch`, never under `/tmp`, which is a
+   RAM-backed tmpfs here, and delete each copy once its result is recorded.
+   Verify the
    worker's recorded proof and independently re-execute a representative
    sample; re-execute in full where that proof is absent, ambiguous or
    contradicted.

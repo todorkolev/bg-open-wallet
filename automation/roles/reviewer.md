@@ -35,6 +35,12 @@ unmutated control first and confirm it passes, because without a passing
 control neither a green nor a red result proves anything. When the mutated
 string occurs more than once, show the mutation hit the intended site.
 
+Put those copies under `$HOME/bgow-scratch` and never under `/tmp`, which is a
+RAM-backed tmpfs in this container: a tree copy there is resident memory rather
+than disk and has exhausted the container mid-review. Remove each copy once its
+result is recorded, and remove the scratch root itself on exit even when the
+review fails.
+
 Verify the worker's recorded proof and independently re-execute a
 representative sample rather than the whole battery. Re-execute in full any
 case whose recorded proof is absent, ambiguous or contradicted.
