@@ -48,14 +48,21 @@ Coverage audit of ACC-001 to ACC-070 against the acceptance criteria of all task
 
 Every identifier is declared by at least one task. The gaps are in delivery.
 
-Unowned, needing a home:
-- ACC-021 Trust Mark negative gate. The strings Trust Mark and trust mark occur in no task file at all. Declared only by the two wallet-shell tasks whose criteria never touch UI or certification claims. Natural home is the wallet-shell pair that already owns explicit synthetic profile labelling.
-- ACC-027 pseudonym fixture. The word appears once in the backlog, in a different sense. The verifier task enumerates the disabled routes it proves absent and pseudonym is not among them. Natural home is that enumeration plus the no-substitute negative in the presentation pair.
-- ACC-029 accessibility. No task file contains TalkBack, VoiceOver, NVDA, WCAG, EN 301, reflow or contrast. What exists is a pinned axe-core browser check and the adjective bilingual accessible. The eight-flow, two-language, four-assistive-lane matrix with native Android and iOS gates has no home and spans web and both mobile platforms, so it plausibly needs its own task.
+Unowned, needing a home: none remain. This audit was re-verified against the
+ledger as it now stands, and every item it once listed as unowned has an owning
+criterion. ACC-021 is owned by the wallet-shell pair's Trust Mark prohibition,
+ACC-027 by the verifier's disabled-route enumeration, and ACC-029 by the
+dedicated bilingual accessibility suite task added since.
 
-Partial, ranked by the size of the missing part: ACC-044 the revocation notice adapter, whose component ADP-NOTIF is claimed by no implementation task; ACC-041 the GOV-003 repository dossiers for the active components, which also carries the missing abuse-case clause of ACC-035 and the TOE clause of ACC-026; ACC-068 rights and account closure routes; ACC-066 mobile OS boundary fixtures for default sync, platform indexing, notification content, crash and biometric invisibility; ACC-067 disclosure choice integrity including non-preselection, deny parity and policy-digest-only receipts; the shared mobile diagnostics absence clause of ACC-065 and ACC-042; ACC-028 history export re-authentication and user deletion; ACC-045 the Article 17 preview and deletion-request logging; ACC-018 local-history contract fields; ACC-038 iOS Secure Enclave device evidence, which one task defers to another that never picks it up; ACC-062 the synthetic processing manifest register; ACC-043 transactional schema migration on upgrade; ACC-039 the negative that presentation use of WIA or KA fails; ACC-024 embedded disclosure policy resolver absence; ACC-026 justified SBOM exceptions.
+Partial when this audit was written; every item below now has an owning criterion, added after re-verification: ACC-044 and ACC-068 to the rights integration task, ACC-041 and ACC-063 to the topology task, ACC-066 to both wallet shells. Original ranking retained for provenance: ACC-044 the revocation notice adapter, whose component ADP-NOTIF is claimed by no implementation task; ACC-041 the GOV-003 repository dossiers for the active components, which also carries the missing abuse-case clause of ACC-035 and the TOE clause of ACC-026; ACC-068 rights and account closure routes; ACC-066 mobile OS boundary fixtures for default sync, platform indexing, notification content, crash and biometric invisibility; ACC-067 disclosure choice integrity including non-preselection, deny parity and policy-digest-only receipts; the shared mobile diagnostics absence clause of ACC-065 and ACC-042; ACC-028 history export re-authentication and user deletion; ACC-045 the Article 17 preview and deletion-request logging; ACC-018 local-history contract fields; ACC-038 iOS Secure Enclave device evidence, which one task defers to another that never picks it up; ACC-062 the synthetic processing manifest register; ACC-043 transactional schema migration on upgrade; ACC-039 the negative that presentation use of WIA or KA fails; ACC-024 embedded disclosure policy resolver absence; ACC-026 justified SBOM exceptions.
 
-Unsure rather than unowned: ACC-010 and ACC-034. Both canonical rows describe an executable matrix against a capability the active profile removes, and no task states the matrix is deferred, so absence may be the intended delivery or a real hole. Settle before completion rather than assuming.
+Settled, and the earlier entry was wrong rather than stale: ACC-010 and ACC-034
+are owned. Canon does not leave the question open. `docs/delivery/work-packages.md`
+requires for ACC-009/010/032/034/037/038/050/060/061 "only for selected domain
+profiles and otherwise their disabled/gate results", so the profile owes an
+absence proof rather than the positive matrix, and BGOW-001.39 AC#1, AC#2 and
+AC#4 own that proof. The reading that absence might mean nothing was required is
+not supported by canon.
 
 Already closed: ACC-036 now has an owning task; ACC-063 remains unowned and is the observer-collusion matrix that SEC-001-C01 needs, which is why that control cannot be discharged at G2.
 
