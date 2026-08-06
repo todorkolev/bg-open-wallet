@@ -3,8 +3,9 @@ id: BGOW-001.55
 title: >-
   Encode the container scratch-space constraint into the worker and reviewer
   standards
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude-manager'
 created_date: '2026-08-06 19:36'
 labels:
   - controlled-change
@@ -60,3 +61,11 @@ Apply the text held in the working stash, which was written against these exact 
 
 Touch nothing else. This task changes no canonical document, no baseline file, no backlog task and no milestone, and it adds no new obligation to any implementation task.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-55-attempt-1
+Verification commands: make verify-automation; make verify-docs; git diff --check
+<!-- SECTION:NOTES:END -->
