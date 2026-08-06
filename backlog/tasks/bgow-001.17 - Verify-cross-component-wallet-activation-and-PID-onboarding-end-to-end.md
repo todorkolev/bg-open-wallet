@@ -52,6 +52,8 @@ risk_ids: R-03–R-05; R-14; R-17; R-22; R-24–R-25; R-29
 - [ ] #2 Fault matrix covers cancellation, replay, mismatch, ambiguity, wrong WIA/KA/nonce/DPoP/callback, partial issuer failure, crash and exact idempotent recovery
 - [ ] #3 Matching, catalogue, WUS and real-provider attempts reject before external egress or durable state and only reserved generated data appears in stores/logs/evidence
 - [ ] #4 All component images run in the isolated Docker topology with no mock fallback and emit digest-bound integration results
+- [ ] #5 The end-to-end activation run proves mutual Wallet Instance and Wallet Provider authentication and produces an explicit SYNTHETIC_ONLY non-LoA-High outcome before the unit becomes OPERATIONAL; one-sided authentication, a missing outcome, or any LoA-High claim fails
+- [ ] #6 Before PID activation each portable client displays the issuer, credential type, exact attributes and expiry, and confirmation and cancellation are proved against those exact issued values; a missing or differing displayed value, or activation without the review step, fails
 <!-- AC:END -->
 
 ## Definition of Done

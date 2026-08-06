@@ -58,6 +58,7 @@ risk_ids: R-03; R-04; R-14; R-17; R-19; R-24
 - [ ] #2 Only registered policy and fresh complete local trust/status/time caches authorize disclosure; stale, revoked, wrong-purpose, replay, downgrade and partial/mixed state fail closed
 - [ ] #3 Encrypted wallet response and RP result are delivered exactly once within their bounds and packet evidence proves no per-use WP, issuer, registry, status or telemetry callback
 - [ ] #4 Browser, combined, intermediary, ZKP and representation branches remain absent/no-route and every negative path emits payload-free typed evidence
+- [ ] #5 Before fresh disclosure authorization both clients display the verified RP identity, purpose, exact attributes, controller, lawful-basis field, recipients, retention declaration and the explicit NOT_APPLICABLE_SYNTHETIC marker, and no disclosure occurs before that review completes; a missing element, or any disclosure preceding review, fails
 <!-- AC:END -->
 
 ## Definition of Done

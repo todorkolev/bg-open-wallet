@@ -58,6 +58,7 @@ risk_ids: R-04; R-14; R-17; R-19; R-24
 - [ ] #2 Publish immediate content successors and unchanged heartbeats within 15 minutes, each valid at most 24 hours and strictly chained by digest with fail-closed recovery
 - [ ] #3 Bind access-leaf SPKI, RP, purpose and attribute policy; provide explicitly authorized TS7/TS8 lookups without a per-use lookup, activity graph or stable cross-RP join key
 - [ ] #4 Registration-certificate CA, provider registry, catalogue runtime/source worker and provider notifications have no process, image, endpoint, credential, cache, queue or state and are proven no-route
+- [ ] #5 Each RP projection carries identity_required, its registered attributes and predicates, and a separately sourced synthetic lawful-basis marker, and admission enforces requested-intersect-registered with raw-versus-derived rules; an identity, pseudonym or excess-attribute request outside the exact approved or alternative path is rejected, and a lawful-basis marker sourced from the request itself fails
 <!-- AC:END -->
 
 ## Definition of Done

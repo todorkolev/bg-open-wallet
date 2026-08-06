@@ -57,6 +57,7 @@ risk_ids: R-08; R-09; R-16; R-18; R-22; R-29
 - [ ] #1 Four distinct human roles, three mutually exclusive witness roles, no superadmin and two distinct-role approval are enforced with immutable audit and expiry
 - [ ] #2 SPIRE workload-identity policy and typed upstream-signing contract enforce scoped mTLS SVIDs of at most 24 hours and reject wrong workload, role, audience, profile or run; before OPS-KEYS exists they are exercised only in a non-deployable G2 fixture contract lane and fail closed for active admission
 - [ ] #3 Pinned Keycloak, SPIRE and Guacamole definitions pass bounded policy and component-contract tests only inside a non-deployable G2 harness with generated broker/material fixtures; fixture keys, file/JWK/JKS fallback, composed-runtime READY claims, production admission and external identity fallback are prohibited, and every key-dependent service fails closed without the real OPS-KEYS broker
+- [ ] #4 Every privileged operation begins with PAM authentication and an expiring scoped approval, and break-glass use has bounded expiry, immutable evidence and a mandatory retrospective review by a distinct role; a privileged operation without PAM authentication, an approval that does not expire, or break-glass left unreviewed or reviewed by the same role fails
 <!-- AC:END -->
 
 ## Definition of Done

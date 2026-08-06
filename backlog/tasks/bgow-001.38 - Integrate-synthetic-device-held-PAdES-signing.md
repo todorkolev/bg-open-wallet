@@ -57,6 +57,7 @@ risk_ids: R-01; R-03; R-08; R-15; R-18
 - [ ] #2 Issue only identity-free non-qualified P-256 leaves after exact challenge, CSR and proof-of-possession; produce PAdES Baseline B-B ECDSA P-256/SHA-256 with no timestamp or qualification claim
 - [ ] #3 Require final typed VALID before success and preserve truthful local history for cancellation, tamper, stale/unknown status, wrong profile/lane/key and validation non-success
 - [ ] #4 Exercise one rotation with at most 120-second drain, atomic single active handle, predecessor destruction, idempotent revocation and a fresh CRL before completion; then the old untimestamped signature is INVALID_REVOKED; an in-flight operation still nonterminal at the drain timeout aborts the cutover, destroys the staged successor and leaves the predecessor active with no partial state, and a crash injected immediately before and immediately after the atomic commit each recovers exactly one active handle
+- [ ] #5 Canonical rendering of the exact data to be signed is verified on Android and iOS, and compromised-display, overlay, truncation, substitution and rendered-versus-signed-digest mismatch cases are exercised and fail closed; a signature produced over data that differs from what was rendered fails
 <!-- AC:END -->
 
 ## Definition of Done

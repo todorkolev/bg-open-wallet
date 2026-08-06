@@ -51,6 +51,7 @@ risk_ids: R-19; R-22; R-24–R-26; R-29
 - [ ] #2 Terminal commit atomically records unit state and an outbox for every unexpired WIA, KA and associated PoA status; any omitted or failed row remains retryable and blocks successor admission
 - [ ] #3 Same-binding retry is idempotent, partial/duplicate/conflicting association fails closed and successor uses all-fresh account-approved keys/attestations only after complete predecessor terminalization
 - [ ] #4 No private key, credential, history, subject mapping or application-domain backup is restored and lifecycle notifications terminate only at the isolated synthetic sink
+- [ ] #5 The lifecycle distinguishes an independently authenticated user-requested hold or revocation from an evidence-based security or risk hold, preserves their separate provenance through every transition, and never reports the latter as an accepted user request; a merged provenance, or a risk hold surfaced as user-requested, fails
 <!-- AC:END -->
 
 ## Definition of Done

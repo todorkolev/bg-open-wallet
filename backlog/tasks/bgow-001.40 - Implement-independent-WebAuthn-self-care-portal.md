@@ -59,6 +59,7 @@ risk_ids: R-01; R-06; R-09; R-11; R-16; R-18; R-29
 - [ ] #2 Authenticate independently of a lost unit and expose only opaque unit status/action receipts without credentials, history, reusable keys, factor secrets or anti-enumeration leakage
 - [ ] #3 Route notice, support and controller-specific rights receipts without a cross-controller identity/activity graph, returned-data cache, broad aggregation or hidden analytics/referrer state
 - [ ] #4 Migration and simultaneous multi-unit routes remain absent; accessible bilingual browser and API tests consume the already accepted exact axe-core package-lock entry from BGOW-001.27 without floating reselection and cover CSRF, phishing/replay, lockout, expiry, cancellation and payload leakage
+- [ ] #5 Factor loss, replacement, revocation and high-risk reset are exercised, and SMS, e-mail, a static code, the lost unit, or any combination lacking the independent WebAuthn credential cannot complete recovery; any path that completes a high-risk reset without that credential fails
 <!-- AC:END -->
 
 ## Definition of Done

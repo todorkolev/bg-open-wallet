@@ -62,6 +62,7 @@ risk_ids: R-09; R-11; R-16; R-18; R-21–R-23; R-27
 - [ ] #2 Require named distinct-role synthetic decisions, enforce idempotent actions and generate recipient/version-specific minimum packages with exact seven handoff states
 - [ ] #3 Run deterministic compressed incident drills, restart/replay and deadline escalation while preserving payload-free audit and immutable evidence lineage
 - [ ] #4 Make no real lifecycle mutation, CIRAS/RP/user dispatch, human/authority action or regulatory receipt claim and expose no production provider credentials or fallback
+- [ ] #5 The incident timeline records the affected scope and separately typed portability, status, containment and recipient-notice actions, each with actor, deadline and outcome, and never treats a delivery status as an authority decision; a merged action type, a missing deadline or outcome, or a delivery status recorded as a decision fails
 <!-- AC:END -->
 
 ## Definition of Done
