@@ -62,6 +62,7 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 - [ ] #3 Implement exact synthetic-history-export-v1 JWE, KDF fixture, bounded streaming import/export and zero temp/share/cache/WAL residue for success, cancellation and every failure
 - [ ] #4 Produce the exact run-derived application ID and signed APK policy consumer under Docker/KVM Android-emulator verification; cross-run upgrade, wrong signer/digest/template, stale/blocked/below-minimum and store/self-update paths reject
 - [ ] #5 No official EU Digital Identity Wallet Trust Mark, certification information or live certification status link is rendered anywhere in the shell, and synthetic or self-asserted certification never authorizes rendering one; the certified-solution fixture that would enable it belongs to a separately approved promotion profile and is absent here
+- [ ] #6 The synthetic build generates a network security configuration containing only the exact transport root DER for the exact declared authority domains, applied to the synthetic application ID and rejected outside it, with no cleartext permission, no additional or system anchor for those domains and no user-added anchor trust. Installation of the run-scoped resolver and the OS-level trust lane stays owned by BGOW-001.54 and the physical managed-device lane by BGOW-001.48. An extra or wrong anchor, a wider domain scope, a config accepted under another application ID, or any debug or user-store override for the declared domains fails.
 <!-- AC:END -->
 
 ## Definition of Done

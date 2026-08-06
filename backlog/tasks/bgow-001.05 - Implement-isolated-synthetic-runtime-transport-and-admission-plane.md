@@ -404,7 +404,7 @@ Three broader operational groups in ONB remain outside BGOW-001.05’s gradeable
 - platform-specific client trust installation at ONB 143–149;
 - the combined Android/iOS/browser/backend/CLI real-lane conformance run at ONB 160.
 
-Those are not silently claimed by this matrix. They require later integrated/client-lane acceptance; BGOW-001.05 can provide fixtures but cannot produce real platform-lane evidence.
+Those are not silently claimed by this matrix. They require later integrated/client-lane acceptance; BGOW-001.05 can provide fixtures but cannot produce real platform-lane evidence. Each now has a named owner: BGOW-001.54 owns the resolver installation lanes, the browser, backend and CLI trust material, the claimed-HTTPS association lane and the combined five-lane conformance run; BGOW-001.28 AC#6 and BGOW-001.31 AC#6 own the generated Android network security config and the iOS anchor bundling; BGOW-001.48 AC#2 already owns the Android physical managed-device lane. This matrix continues to grade the trust *policy* those installations must satisfy — run scoping at row 25, the prohibition on system or global trust-store mutation at row 27, the prohibition on user bypass at row 28, rejection before HTTP at row 48 and the release-binding digests at row 58.
 
 Finally, CONF 176’s early-shutdown lifecycle rule remains deliberately ungraded by the bootstrap table, exactly as the Plan’s “Canon material judged out of scope” section records. It is not a hidden omission, but it must retain a separate lifecycle acceptance obligation.
 <!-- SECTION:PLAN:END -->

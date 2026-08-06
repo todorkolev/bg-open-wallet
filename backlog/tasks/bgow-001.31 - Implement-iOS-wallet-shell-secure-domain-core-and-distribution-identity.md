@@ -62,6 +62,7 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 - [ ] #3 Implement byte-compatible synthetic-history-export-v1 JWE/KDF/bounds plus streamed no-temp import/export and zero Files/share/cache/database residue for all outcomes
 - [ ] #4 Implement exact run-derived bundle/project configuration and deterministic simulator-app-tar/physical-IPA verification byte contracts with hostile archive fixtures; actual Xcode build, codesign, simctl and device evidence are deferred to the late qualified-runner task
 - [ ] #5 No official EU Digital Identity Wallet Trust Mark, certification information or live certification status link is rendered anywhere in the shell, and synthetic or self-asserted certification never authorizes rendering one; the certified-solution fixture that would enable it belongs to a separately approved promotion profile and is absent here
+- [ ] #6 The synthetic build bundles the exact transport root DER and evaluates server trust for the declared authorities through `SecTrustSetAnchorCertificates` with anchors-only true and an SSL host policy naming the requested authority, so no system anchor can satisfy those authorities. Installation of the run-scoped resolver and the OS-level trust lane stays owned by BGOW-001.54. An extra or wrong bundled anchor, anchors-only left false, a missing or mismatched host policy, evaluation succeeding through a system anchor, or any bypass of the evaluation result fails.
 <!-- AC:END -->
 
 ## Definition of Done
