@@ -53,7 +53,7 @@ risk_ids: R-03–R-04; R-14; R-17; R-19; R-24–R-25; R-29
 - [ ] #1 Clients atomically cache exact trust, trusted-time, PID pair snapshot and complete type-separated list sets and reject every partial/mixed/cross-run state
 - [ ] #2 LOW at most 24h and ELEVATED at most 1h accept only within plus/minus 5m trusted-time skew; HIGH, reboot-loss, stale, unknown, rollback or fork fail with zero presentation-time network
 - [ ] #3 Terminal unit invalidation cascades every WIA/KA/PoA reference and one omitted row blocks successor; restart/rotation/rollback preserves durable invariants
-- [ ] #4 Early shutdown and exact teardown delete identity state while retaining only immutable anonymous final status/trust/time/static material to the original signed horizon
+- [ ] #4 Early shutdown takes effect immediately and prohibits every new issuance and operation from that moment, and early shutdown and exact teardown delete identity state while retaining only immutable anonymous final status/trust/time/static material to the original signed horizon; neither ever rewrites, backdates or extends a signed certificate, credential, status, key-history or retention horizon, and an issuance or operation accepted after early shutdown, or any rewritten horizon, fails
 <!-- AC:END -->
 
 ## Definition of Done
