@@ -4,7 +4,7 @@ title: 'Implement isolated synthetic runtime, transport and admission plane'
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:57'
-updated_date: '2026-08-03 10:09'
+updated_date: '2026-08-06 08:51'
 labels:
   - implementation
   - security
@@ -77,23 +77,35 @@ delivery_gate_ids: DOD-009; DOD-011
 <!-- SECTION:PLAN:BEGIN -->
 Implement the isolated Compose transport and admission plane over Docker Engine 29.6.2, the G1 owner-lock validator, the bounded bootstrap transition table, and the CoreDNS plus TLS-edge substrate, with task-local non-deployable broker and SoftHSM fixtures kept strictly out of active admission.
 
-Two independent plan reviews ran before any implementation. The first returned six blocking items, three of which were my own errors; the second returned two more, both boundedness defects in criteria I had called finite while they were still prose. This section carries the result: the two tables that make AC#2 and AC#3 decidable, and the ambiguities that must be resolved by manager decision before a worker is dispatched.
+Three independent reviews ran before any implementation, and the criteria below are their result rather than a first draft. The first returned six blocking items, three of which were my own errors. The second returned two more, both criteria I had called finite while they were still prose. A triage then classified forty-two ambiguities in the extracted tables: nine decidable from artifact bytes at this gate, twelve operational and deferred to the tasks that exhibit them, and twenty-one canonically underspecified. Of those twenty-one, sixteen were narrowed without losing a requirement, two were deferred to tasks whose own criteria were read and can satisfy them, and three remain unresolved because canon does not choose.
+
+Questioning one narrowing found a hole nothing else would have shown: canon requires the exact public edge certificate chain to be mounted read-only, and no row graded the mount. A deliberate search for the rest of that class then added four more rows. A missing row is invisible to every later review that reads the table as authoritative, which is why the tables below are the specification and a worker may not widen, merge or add a row.
 
 ## Corrections to my own earlier claims
 
-Canon does enumerate the authority inventory. synthetic_transport.exact_https_dns_authorities at profile lines 83 to 107 lists exactly 24 entries, distinct, lowercase, ASCII-sorted and all suffixed .bg-open-wallet.test; I verified that count myself. My earlier claim that canon states the count but not the members was wrong, and it was wrong because I searched for a pattern instead of reading the declared sequence, which is why two scans returned 17 and 25.
+Canon does enumerate the authority inventory. `synthetic_transport.exact_https_dns_authorities` at profile lines 83 to 107 lists exactly 24 entries, distinct, lowercase, ASCII-sorted and all suffixed `.bg-open-wallet.test`; I verified that count myself. My earlier claim that canon states the count but not the members was wrong, and it was wrong because I searched for a pattern instead of reading the declared sequence, which is why two scans returned 17 and 25.
 
-make verify-workload does not fail to reach this code because the container is sealed; the repository is mounted read-only at /workspace. The accurate statement is that the gate does not execute or validate scripts/platform or this runtime unless explicitly wired. verify-security.sh reads only implementation.yml among workflows but also reads Dockerfiles, the Makefile, the runner and the entrypoint.
+`make verify-workload` does not fail to reach this code because the container is sealed; the repository is mounted read-only at `/workspace`. The accurate statement is that the gate does not execute or validate `scripts/platform` or this runtime unless explicitly wired. `verify-security.sh` reads only `implementation.yml` among workflows but also reads Dockerfiles, the Makefile, the runner and the entrypoint.
+
+## Three canon gaps, unresolved and marked in the tables
+
+The tables mark three rows `UNRESOLVED — canon does not decide`, each with the minimal canonical addition that would close it: ALPN semantics, the comparison algorithm for `:authority` and `Host`, and the connection leg at which upstream identity must be established. A worker implements neither the rule nor a guess; the row is not gradeable until the addition is adopted.
 
 ## Two canonical obstacles, recorded rather than worked around
 
-The accepted-lock lifecycle is cyclic with no eventual writer. The schema is closed, requires all twelve fields and fixes pin_state to RESOLVED, so an instance is fully resolved or absent. Canon assigns both producer_task and release_acceptance_task for this lock to BGOW-001.05 at profile line 5260, yet the root and edge certificates are created pre-run by OPS-KEYS, whose custody is BGOW-001.22, and BGOW-001.22 depends on this task and consumes this lock read-only. No task in the current graph can write a canonically accepted instance, and writing syntactically valid placeholders under RESOLVED would be the fixture-as-fallback AC#4 forbids. Assigning an eventual writer requires a canonical change and is an owner decision.
+The accepted-lock lifecycle is cyclic with no eventual writer. The schema is closed, requires all twelve fields and fixes `pin_state` to `RESOLVED`, so an instance is fully resolved or absent. Canon assigns both `producer_task` and `release_acceptance_task` for this lock to BGOW-001.05 at profile line 5260, yet the root and edge certificates are created pre-run by OPS-KEYS, whose custody is BGOW-001.22, and BGOW-001.22 depends on this task and consumes this lock read-only. No task in the current graph can write a canonically accepted instance, and writing syntactically valid placeholders under `RESOLVED` would be the fixture-as-fallback AC#4 forbids.
 
-The closed G1 schema carries no CoreDNS artifact field although canon requires that digest pinned in this lock at profile line 112 and cross-cutting lines 109 to 110. Recording the omission does not discharge canon: the generator is in packages/contracts, outside this task's scope, and BGOW-001.01 which owns it is Done. Adding the field is a controlled-change prerequisite and is likewise an owner decision.
+The closed G1 schema carries no CoreDNS artifact field although canon requires that digest pinned in this lock at profile line 112 and cross-cutting lines 109 to 110. The generator is in `packages/contracts`, outside this task's scope, and BGOW-001.01 which owns it is Done.
+
+## Two requirements deferred to tasks that can satisfy them
+
+BGOW-001.05 proves only that admission remains closed unless presented with a schema-valid `ACCEPTED_RELEASE_RUN_CONTEXT` lock whose signed horizon, bootstrap, initial-projection and transport bindings verify; BGOW-001.50 owns creation and durable read-back of that evidence and the one-time activation operation that opens real admission, in its AC#1, AC#2 and AC#5.
+
+BGOW-001.05 reserves a fail-closed post-teardown default route but makes no accepted-byte claim for `GONE`; BGOW-001.36 owns generation and verification of one fixed HTTP 410 status, header and body contract in its AC#6, and later topology may consume only that accepted contract byte-for-byte.
 
 ## Gates outside the declared scope
 
-component_compose.py discovers standard Compose basenames repository-wide and requires exactly the 29 existing profiles, so a new runtime file must use a nonstandard basename invoked with docker compose -f. component_registry.py rejects an unregistered recognized lock under infra/ except at exact owner paths and never validates owner-lock contents.
+`component_compose.py` discovers standard Compose basenames repository-wide and requires exactly the 29 existing profiles, so a new runtime file must use a nonstandard basename invoked with `docker compose -f`. `component_registry.py` rejects an unregistered recognized lock under `infra/` except at exact owner paths and never validates owner-lock contents.
 
 ## Proof standard
 
@@ -101,69 +113,176 @@ Every negative fixture is refused for its own named reason, each control is prov
 
 ## Pinned canon tables — manager-owned, never edited by a worker
 
-The two tables below bound AC#2 and AC#3. They were extracted from canon by a reader forbidden to open any implementation file, and the bootstrap machine is an explicit reconstruction: canon supplies an ordered operation list and constraints but does not define named states, events or a transition relation. The reconstruction rules are stated with the table and the inferred closure rules are marked as inferred rather than canonical. A worker implements the tables as written and may not widen or merge a row.
-
-The bootstrap machine below is an honest reconstruction: canon provides an ordered operation list and constraints, but does not define named states, event identifiers, or a complete transition relation.
-
-Inference rule used:
-
-1. Each ordered operation in `generation_order` becomes an event and advances the lifecycle phase.
-2. Separately timed publication and horizon-verification facts become finite state dimensions so I do not invent an ordering between them and client building.
-3. A constraint becomes a transition guard.
-4. Where canon explicitly says `REJECT_RUN` or reseed, that exact result is preserved.
-5. Other guard failures are reported as “refuse, state unchanged”—a closure rule inferred for this table, not a canonical recovery rule.
-6. Any event outside the closed event set is refused. That is also a closure rule, not language found in canon.
+The two tables below preserve the original numbering. Added TLS rows use letter suffixes so existing references do not move.
 
 Source abbreviations:
 
-- `ONB`: onboarding-synthetic-v1.yaml:4214
-- `CONF`: conformance-profile.md:176
-- `CC`: cross-cutting.md:88
+- `ONB`: `baseline/test-profiles/onboarding-synthetic-v1.yaml`
+- `CONF`: `baseline/conformance-profile.md`
+- `CC`: `docs/requirements/cross-cutting.md`
+- `TASK`: BGOW-001.05 Plan
 
-## Table 1 — bootstrap transition table
+## 1. Corrected TLS proof matrix
+
+### Profile and handshake
+
+| # | Exact canonical rule | Canon | Positive case admitted | Negative case refused |
+|---:|---|---|---|---|
+| 1 | For this gate, the active HTTPS authority set is exactly the 24 distinct entries in `synthetic_transport.exact_https_dns_authorities`; every entry uses the complete `synthetic-run-transport-v1` profile, no other field or discovered hostname is admitted as an authority source, and public-CA, public-DNS or production-trust reuse is prohibited. | CC 90–92; ONB 48–51, 83–109 | All 24 enumerated authorities use the exact profile and no other authority or production trust input is admitted. | Missing profile coverage for an enumerated authority, another authority source, partial profile, or public/production trust reuse. |
+| 2 | TLS is exactly 1.3 and the only cipher suites are `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384`. | CC 92–94; ONB 52–56 | TLS 1.3 connection selecting either named suite. | Older/newer protocol or any other suite. |
+| 3 | **UNRESOLVED — canon does not decide** whether `h2,http/1.1` is an ordered advertisement, an exact allowed set, or two merely supported values. Required canonical addition: “ALPN is a required exact ordered server advertisement `[h2, http/1.1]`; list order is server preference, successful negotiation must select exactly one listed value, and missing ALPN or any other negotiated value rejects.” | CC 93–94; ONB 57–59 | Not gradeable until the canonical addition is adopted. | A worker must not infer advertisement order, preference, allowlist closure, or missing-ALPN handling. |
+| 4 | PoA cover traffic is `h2` only. | CC 93–95; ONB 60 | PoA cover traffic over `h2`. | PoA cover traffic over HTTP/1.1 or another protocol. |
+| 5 | TLS 0-RTT is disabled. | CC 94–95; ONB 61 | Full handshake with no early data. | Any accepted 0-RTT data. |
+| 6 | Session resumption is disabled. | CC 94–95; ONB 62 | A new full handshake. | Resumed session or accepted resumption ticket/PSK. |
+| 7 | Each new connection performs a fresh server `CertificateVerify`. | CC 94–95; ONB 62 | Fresh server proof on every new connection. | Connection admitted without a fresh `CertificateVerify`. |
+
+### Root, leaf, bootstrap, and client trust
+
+| # | Exact canonical rule | Canon | Positive case admitted | Negative case refused |
+|---:|---|---|---|---|
+| 8 | `TRANSPORT_TLS` is a distinct domain with exactly one `ROOT_SYNTHETIC_TRANSPORT_TLS_CA_CERTIFICATE` under logical key `transport-tls-root-ca`, self-signed with P-256/SHA-256, `CA=true`, `pathLen=0`, `keyCertSign` and `cRLSign`. | CC 97–98; ONB 64–68 | Exactly one root with the exact domain, IDs, algorithm, constraints and key usages. | Shared/wrong domain, missing/extra root, wrong IDs, non-self-signed root, wrong curve/hash, `CA=false`, wrong path length or missing/extra key usage. |
+| 8A | The transport root has `notBefore=run_start`, `notAfter=planned_environment_teardown+31 days`, and maximum validity 61 days. | ONB 69–70 | Exact encoded root validity bounds satisfying the maximum. | Earlier/later bound or validity longer than 61 days. |
+| 9 | There is exactly one `CREDENTIAL_SYNTHETIC_TRANSPORT_TLS_EDGE_CERTIFICATE` under logical key `transport-tls-edge-signer`: a direct P-256/SHA-256 `CA=false` leaf with `digitalSignature`, `serverAuth`, required AKI/SKI, and an exact leaf-plus-root chain with no intermediate. | CC 98–99; ONB 74–79 | Exactly one root-signed leaf with the exact identifiers, profile, usages and two-certificate chain. | Wrong IDs, curve/hash, CA bit, usage, AKI/SKI, multiple leaves, intermediate CA, missing root, extra certificate or reversed/wrong chain. |
+| 9A | The edge receives the exact public edge certificate chain through a read-only mount. | ONB 126–130 | The exact leaf-plus-root chain is mounted read-only at the edge and is the chain used for TLS. | Missing/different chain, writable mount, copied mutable substitute, additional chain source, or TLS use of bytes other than the mounted exact chain. |
+| 9B | The edge certificate serial is a positive 128-bit X.509 integer generated from the OS CSPRNG. | ONB 80 | Exact positive 128-bit OS-CSPRNG serial. | Zero, negative, wrong-width, fixed, deterministic, reused or non-CSPRNG serial. |
+| 10 | The leaf DER has `notBefore=run_start`, `notAfter=planned_environment_teardown+31 days`, and `notAfter-notBefore≤61×24h`; ordinary certificate-time validation applies, while final transport cutoff is graded by rows 69–77. | CC 98–100; ONB 77–78 | Exact encoded bounds, maximum duration and successful ordinary time validation. | Earlier/later bound, excessive duration, expired/not-yet-valid acceptance, or locally rewritten validity. |
+| 11 | `OPS-KEYS` issues the leaf. | CC 99–100; ONB 82 | Leaf issued through `OPS-KEYS`. | Leaf issued by another actor or path. |
+| 12 | It is the sole machine-profile edge leaf. | CC 99–100; ONB 82 | Exactly one leaf for the profile. | Additional machine-profile edge leaf. |
+| 13 | The leaf SAN set is exactly the 24 entries in `synthetic_transport.exact_https_dns_authorities`, in the canonical inventory, with no DNS/IP/URI/email/wildcard SAN outside that source. | CC 99–101; ONB 83–109 | SAN set exactly equals the enumerated inventory. | Missing, extra, wildcard, IP, URI, email, case-changed or non-profile SAN. |
+| 13A | The subject CN is exactly `BGOW_SYNTHETIC_RUN_EDGE_NON_AUTHORITATIVE_NAME_ONLY` and is never a hostname-validation authority. | ONB 110 | Exact non-authoritative CN present while validation uses DNS SAN only. | Different/missing required CN or any CN fallback for hostname validation. |
+| 14 | The leaf is issued before `run_start`. | CC 99–101; ONB 82 | Issuance completed before `run_start`. | Issuance at or after `run_start`. |
+| 15 | After the sole edge leaf is issued and before `run_start`, every attempted private operation using `transport-tls-root-ca` fails under sealed policy; canon does not require a particular sealing mechanism. | CC 100–101; ONB 82 | Further issuance and general root signing are impossible after the sole leaf. | Any root private operation succeeds after leaf issuance. |
+| 15A | Compromise, a wrong transport certificate, or an invalid transport private operation invalidates and reseeds the whole run; there is no online CRL or OCSP recovery path. | ONB 81 | Injected compromise/wrong-certificate/private-operation condition rejects the run and requires a fresh run. | Continuing the run, online revocation workaround, certificate substitution, or reuse of the old run. |
+| 16 | Exact `transport-root.der` is distributed out of band with the bootstrap JWS. | CC 101–102; ONB 71–73 | Exact root DER accompanies the bootstrap through the out-of-band channel. | Missing/different DER, wrong filename/encoding, or delivery outside that channel. |
+| 17 | The root is never obtained through network discovery. | CC 101–103; ONB 71 | Client uses only the out-of-band root. | Download, discovery, AIA, DNS or another network-derived root. |
+| 18 | Client first verifies the bootstrap against its independent bootstrap-signer SPKI pin. | CC 102–104; ONB 72 | Correct bootstrap verified against the independent pin before sidecar trust. | Sidecar examined/accepted first or bootstrap checked using sidecar-derived trust. |
+| 19 | Sidecar acceptance requires exact DER-digest matching. | CC 103–105; ONB 72 | DER digest exactly matches the authenticated value. | Missing or mismatched digest. |
+| 20 | Sidecar acceptance requires parsed-SPKI matching. | CC 103–105; ONB 72 | Parsed SPKI matches its authenticated expectation. | Parse failure or SPKI mismatch. |
+| 21 | Sidecar acceptance requires validity matching. | CC 104–105; ONB 72 | Certificate validity matches authenticated trust data and time constraints. | Invalid or mismatched validity. |
+| 22 | Sidecar acceptance requires logical-key matching. | CC 104–105; ONB 72 | Logical-key identity matches. | Missing or mismatched logical key. |
+| 23 | Sidecar acceptance requires purpose matching. | CC 104–105; ONB 72 | Required transport purpose matches. | Missing or wrong purpose. |
+| 24 | Sidecar acceptance requires bootstrap trust-row matching. | CC 104–105; ONB 72 | Sidecar matches the bootstrap `TRANSPORT_TLS` trust row exactly. | Missing row or any row mismatch. |
+| 25 | Trust is scoped to the exact run. | CC 105–106; ONB 143–150 | Certificate is used only in its authenticated run. | Reuse across runs. |
+| 26 | Trust is scoped to the exact 24-authority set. | CC 105–106; ONB 83–109, 143–150 | Only an enumerated authority is admitted. | Authority outside the exact set. |
+| 27 | System/global trust-store mutation is prohibited. | CC 106–107; ONB 143–150 | Private scoped verifier leaves global stores untouched. | Installing the root globally or mutating a system/JVM-global store. |
+| 28 | User bypass is prohibited. | CC 106–107; ONB 150–151 | Failed trust verification remains failed. | Click-through, warning override, disabled verification or equivalent bypass. |
+
+### DNS, edge termination, keys, and upstream identity
+
+| # | Exact canonical rule | Canon | Positive case admitted | Negative case refused |
+|---:|---|---|---|---|
+| 29 | CoreDNS is exactly version 1.14.6. | CC 109–110; ONB 111–112 | CoreDNS 1.14.6. | Any other version. |
+| 30 | CoreDNS is an official binary or OCI artifact exact-digest locked by BGOW-001.05 at `infra/platform/local/locks/synthetic-run-transport-v1.lock.json`. | CC 109–110; ONB 112 | Official CoreDNS 1.14.6 artifact matching the lock digest. | Unofficial source, missing lock, absent digest or digest mismatch. |
+| 31 | The private split zone is the exact canonical lowercase FQDN-sorted zone input whose SHA-256 is recorded in the run manifest; from activation through the final horizon, those bytes and observable answers remain unchanged. | CC 111–114; ONB 113–120 | Exact recorded zone digest remains stable, with invariant owner, address set, TTL and response classification. | Public/shared zone, digest drift, record/target/TTL change, serialization change affecting canonical bytes, or changed observable answer. |
+| 32 | The zone contains exactly the 24 lowercase machine-profile authorities. | CC 112–113; ONB 83–109, 114 | Exactly the enumerated 24 names. | Missing, extra, case-different or non-profile name. |
+| 33 | Every exact authority has an exact A record and may have one declared AAAA record, all pointing to the one run-scoped edge address. | CC 112–113; ONB 114 | Each authority resolves only to the designated single run edge using the declared A/optional-AAAA shape. | Missing A, undeclared/extra address record, different edge target or authorities split across edges. |
+| 34 | DNS TTL is exactly 30 seconds. | CC 112–113; ONB 116 | Response carries TTL 30 seconds. | Any other TTL. |
+| 35 | There is no wildcard. | CC 113–114; ONB 117 | Only exact names resolve. | Wildcard record or wildcard-derived success. |
+| 36 | There is no delegation. | CC 113–114; ONB 119 | Zone answers authoritatively without delegating. | NS/delegation path for an in-scope name. |
+| 37 | There is no public fallback. | CC 113–114; ONB 119 | Private authoritative failure remains a failure. | Forwarding, fallthrough or retry through public DNS. |
+| 38 | There is no in-run DNS change. | CC 113–114; ONB 115, 120 | Canonical zone digest and answers remain invariant. | Record, target, TTL, authority, canonical-zone-byte or digest change. |
+| 39 | Unknown zone names return authoritative `NXDOMAIN`. | CC 113–114; ONB 118 | Unknown in-zone name receives authoritative `NXDOMAIN`. | Success, referral, fallback, `NODATA` or non-authoritative failure. |
+| 40 | Pinned Nginx/OpenSSL3 terminates TLS on the one run-scoped edge address at TCP 443. | CC 114–115; ONB 126–129 | Exact terminator/crypto stack accepts on the declared one edge address and port. | Different terminator, crypto stack, address topology, transport or port. |
+| 41 | The only edge signing key is opaque, non-exportable `transport-tls-edge-signer`; it appears in no PEM/JKS/PKCS12 file, environment, command line, image layer, volume, backup or evidence copy. | CC 115–116; ONB 131–132 | TLS signing uses the sole opaque key without material escaping through any forbidden channel. | Extra/wrong key, exportability, file/memory fallback or private material in any forbidden channel. |
+| 42 | The key resides in the isolated transport SoftHSM token. | CC 115–116; ONB 131 | Correct key in the isolated transport token. | Missing/wrong token or key outside the token. |
+| 43 | Edge access is the exact narrow persistent direct PKCS#11 exception: read/sign-only object ACL, run-scoped PIN delivered as a read-only `0600` tmpfs secret, and TLS 1.3 ECDSA P-256/SHA-256 `CertificateVerify` as the only signature purpose. | CC 116–117; ONB 133–134 | Only the declared key, ACL, secret delivery and `CertificateVerify` operation are available. | Write, generate, import, export, delete, administrative/general-sign access, broad token visibility, wrong secret mode/location, or another signature purpose. |
+| 43A | The edge process cannot enumerate or sign with the transport root or any non-edge token key, and application processes cannot load the PKCS#11 module, read the edge PIN or obtain the edge private key. | ONB 152, 157–158 | Isolation probes prove only the edge process can read/sign with its one key and applications have no module/PIN/key path. | Root/non-edge enumeration or signing by the edge, or module/PIN/private-key access by an application. |
+| 44 | **UNRESOLVED — canon does not decide** normalization for HTTP/2 SNI/authority comparison. Required canonical addition: “Parse `:authority` as an authority; userinfo is prohibited, an explicit port is permitted only when decimal 443 and is removed before comparison, and the remaining host must be one exact lowercase ASCII authority with no trailing dot or Unicode transformation; that host must byte-equal SNI.” | CC 117; ONB 135–136 | Not gradeable until the canonical addition is adopted. | A worker must not choose raw comparison, port stripping, IDNA, case folding or trailing-dot handling. |
+| 45 | **UNRESOLVED — canon does not decide** normalization for HTTP/1.1 SNI/Host comparison. Required canonical addition: “Parse `Host` as an authority; userinfo is prohibited, an explicit port is permitted only when decimal 443 and is removed before comparison, and the remaining host must be one exact lowercase ASCII authority with no trailing dot or Unicode transformation; that host must byte-equal SNI.” | CC 117; ONB 135–136 | Not gradeable until the canonical addition is adopted. | A worker must not choose raw comparison, port stripping, IDNA, case folding or trailing-dot handling. |
+| 46 | Static routes use SPIFFE mTLS upstream. | CC 117–118; ONB 137 | Static route reaches an upstream authenticated by the required SPIFFE mTLS identity. | Plaintext, unilateral TLS, non-SPIFFE or mismatched SPIFFE identity. |
+| 47 | Upstream identity, route authorization and access decisions derive only from verified SPIFFE mTLS identity and the static route contract; changing forwarded identity headers cannot change any decision, while carriage of a non-authoritative copy is not graded here. | CC 118; ONB 137 | Forged, missing or altered forwarded headers have no effect on identity, routing or authorization. | Trusting `Forwarded`, `X-Forwarded-*` or equivalent claims for any decision. |
+| 48 | Missing or mismatched root is exercised at client-side verification using bootstrap-authenticated out-of-band `transport-root.der`; failure occurs before the client sends an HTTP request or accepts an HTTP response. Canon requires an exact edge chain and OPS-KEYS provenance separately, but does not require edge self-validation of root or provenance at startup. | CC 101–105, 118–121; ONB 143–156 | Client validates the exact root and chain before HTTP. | Missing/wrong root, untrusted leaf or root substitution reaches HTTP. |
+| 49 | Missing or mismatched SAN closes the connection before HTTP. | CC 119–121; ONB 63, 153–156 | Exact SAN passes. | Missing/mismatched SAN, CN fallback or wildcard reaches HTTP. |
+| 50 | Missing or mismatched SNI closes the connection before HTTP. | CC 119–121; ONB 135–136 | Exact SNI under the eventual canonical normalization passes. | Missing/mismatched SNI reaches upstream or HTTP. |
+| 51 | Missing or mismatched hostname closes the connection before HTTP. | CC 119–121; ONB 63, 143–156 | Exact DNS-SAN hostname validation passes. | Wrong hostname, CN fallback, disabled hostname verification or wildcard substitution reaches HTTP. |
+| 52 | Missing or mismatched PKCS#11 provider closes the connection before HTTP. | CC 119–121; ONB 128, 138–159 | Exact pinned provider is present and usable. | Missing/wrong provider or provider loss permits a handshake or fallback. |
+| 53 | Missing or mismatched PIN closes the connection before HTTP. | CC 119–121; ONB 133, 138–159 | Exact run-scoped PIN arrives only through the `0600` tmpfs secret. | Missing/wrong/exposed PIN permits a handshake or fallback. |
+| 54 | Missing or mismatched token closes the connection before HTTP. | CC 119–121; ONB 131, 138–159 | Exact isolated token is present. | Missing/wrong token or token loss permits a handshake or fallback. |
+| 55 | Missing or mismatched key closes the connection before HTTP. | CC 119–121; ONB 131–138 | Exact logical/private key is present and authorized. | Missing/wrong key or broader key access permits a handshake or fallback. |
+| 56 | **UNRESOLVED — canon does not decide** the connection leg and HTTP boundary for upstream-identity failure. Required canonical addition: “The edge may parse downstream HTTP only far enough to select the static route; before forwarding any HTTP byte upstream it must establish SPIFFE mTLS and verify the route’s exact expected SVID. Failure closes the downstream connection without forwarding an upstream request; ‘before HTTP’ means before upstream HTTP forwarding.” | CC 117–121; ONB 137–138 | Not gradeable until the canonical addition is adopted. | A worker must not choose whether downstream parsing, upstream forwarding, an HTTP error or connection closure is permitted. |
+| 57 | Before traffic, independently require the server bootstrap digest to match `server_pin`, `transport-root.der` to match the signed `TRANSPORT_TLS` trust row, and initial projection sequence zero to carry the expected bootstrap binding and match its embedded digest. | CC 119–121; ONB 72, 143–150, 4289–4299 | Every enumerated bootstrap/root/projection check passes. | Failure of any one check reaches HTTP or is treated as an aggregate success. |
+| 58 | Before traffic, independently require release-manifest `trust_bootstrap_digest` and `initial_trust_projection_digest` to match their exact compact-JWS digest formulas. | CC 119–121; ONB 150, 4295–4299 | Both independently mandatory release bindings match. | Either field missing/mismatched, or one valid field masks the other’s failure. |
+| 59 | There is no file-key fallback. | CC 120–121; ONB 132, 138–159 | HSM-backed key is available and used. | PEM, filesystem, memory-imported or other file-key fallback. |
+| 60 | There is no plaintext fallback. | CC 120–121; ONB 138–159 | Required encrypted/authenticated path succeeds. | Downgrading failed TLS or mTLS to plaintext. |
+
+### Teardown and static-publication horizon
+
+For rows 69–77, the surviving publication interval is half-open:
+
+`planned_teardown ≤ current_time < planned_teardown+31 days`.
+
+| # | Exact canonical rule | Canon | Positive case admitted | Negative case refused |
+|---:|---|---|---|---|
+| 61 | Exact teardown is the route-admission linearization point: every decision observes either the complete pre-teardown set or complete static/GONE set, never a mixture, and no request admitted at or after teardown reaches a dynamic upstream. | CC 123; ONB 139 | Concurrent probes observe one complete side of the cutover only. | Early/late removal, surviving dynamic admission, or any observable mixed route set. |
+| 62 | Read-only `GET`/`HEAD` for exact final status bytes remains. | CC 123–125; ONB 139 | Exact final status byte via GET or HEAD. | Mutation method, non-final/non-exact status or dynamic route. |
+| 63 | Read-only `GET`/`HEAD` for exact final trust bytes remains. | CC 123–125; ONB 139 | Exact final trust byte via GET or HEAD. | Mutation method or non-final/non-exact trust response. |
+| 64 | Read-only `GET`/`HEAD` for exact final time bytes remains. | CC 123–125; ONB 139 | Exact final time byte via GET or HEAD. | Mutation method or non-final/non-exact time response. |
+| 65 | Read-only `GET`/`HEAD` for exact final certification bytes remains. | CC 123–125; ONB 139 | Exact final certification byte via GET or HEAD. | Mutation method or non-final/non-exact certification response. |
+| 66 | Read-only `GET`/`HEAD` for exact final release bytes remains. | CC 123–125; ONB 139 | Exact final release byte via GET or HEAD. | Mutation method or non-final/non-exact release response. |
+| 67 | Read-only `GET`/`HEAD` for content-addressed-history bytes remains. | CC 123–125; ONB 139 | Existing exact content-addressed byte via GET or HEAD. | Mutable/non-addressed history or a write method. |
+| 68 | **RECORDED — NOT GRADED HERE. Owner: BGOW-001.36.** BGOW-001.05 reserves a fail-closed post-teardown default route but makes no accepted-byte claim for `GONE`; BGOW-001.36 owns generation and verification of one fixed HTTP 410 status/header/body contract, and later topology may consume only that accepted contract byte-for-byte. | CC 125–126; ONB 139; BGOW-001.36 AC 6 | No positive byte-level acceptance at this gate. | BGOW-001.05 must not invent or accept concrete GONE bytes, and later topology must not substitute different bytes for the BGOW-001.36 contract. |
+| 69 | DNS serves only the static-publication plane while `teardown≤time<horizon`. | CC 126–127; ONB 120, 140–142 | DNS serves only the surviving static plane before the horizon. | Dynamic/non-static DNS service, early stop or service at/after the horizon. |
+| 70 | TLS handshakes continue only for the static-publication plane while `teardown≤time<horizon`. | CC 126–127; ONB 140–142 | Profile-conformant handshake to surviving static content before the horizon. | Dynamic-plane handshake, early stop or handshake at/after the horizon. |
+| 71 | Edge-key custody continues only for the static-publication plane while `teardown≤time<horizon`. | CC 126–127; ONB 140–142 | Key remains solely for the static plane before the horizon. | Use for another purpose, early destruction or custody at/after the horizon. |
+| 72 | At the exact horizon, the listener stops. | CC 127–128; ONB 140–142 | Listener becomes unavailable exactly at the horizon. | Listener stops early or remains at/after the horizon. |
+| 73 | At the exact horizon, the exact `bg-open-wallet.test` zone/view and every associated split-resolution rule stop; unrelated resolver processes need not terminate. | CC 127–128; ONB 120–125, 140–142 | No in-scope run answer or fallback is available at/after the horizon. | Scope stops early, remains available, or falls through after the horizon. |
+| 74 | At the exact horizon, after listener shutdown, edge private custody is irreversibly destroyed. | CC 127–128; ONB 142 | Listener stops and the private key is then destroyed at the same canonical horizon. | Early destruction, destruction before listener shutdown, or surviving custody. |
+| 75 | No new connection is accepted at or after the horizon. | CC 128–129; ONB 141, 162 | New connection is refused at the boundary and afterward. | Any new connection accepted at or after the horizon. |
+| 76 | No route is accepted at or after the horizon. | CC 128–129; ONB 161–162 | Route evaluation/use is refused at the boundary and afterward. | Any route remains accepted. |
+| 77 | At and after the horizon, no operation involving `transport-tls-edge-signer` or its isolated token succeeds, including `CertificateVerify`, general signing, generation, import, export, derivation or another private-key use; unrelated key domains retain their separate rules. | CC 128–129; ONB 131–142, 162 | Every edge-key private operation is refused and the private object is absent. | Any edge-key private operation succeeds or custody survives. |
+
+## 2. Corrected bootstrap transition table
+
+### Inference rules
+
+These remain explicitly inferred rather than canonical:
+
+1. Each ordered `generation_order` operation becomes an event and advances the lifecycle phase.
+2. Separately timed publication and horizon facts become finite state dimensions; canon does not order them relative to client building.
+3. Explicit constraints become guards.
+4. Explicit `REJECT_RUN` and reseed outcomes are preserved exactly.
+5. Other guard failures use “refuse; state unchanged” only as an inferred table-closure rule, not canonical recovery.
+6. Events outside the closed set are refused; this is inferred closure, not canonical language.
+7. A `generation_order` list item supplies ordered obligations, not an implicit transaction boundary. The table requires only atomicity canon expressly states.
 
 ### Closed state set
 
-A state is the finite tuple:
+State:
 
 `(lifecycle, horizon, publication[artifact], disposition)`
 
-The closed lifecycle values are:
+Lifecycle values:
 
 | Value | Meaning | Provenance |
 |---|---|---|
-| `L0_NEW_RUN` | New run/triple allocated; no run material generated | Inferred entry state from reseeding language in ONB 4259 and CONF 176 |
-| `L1_INITIAL_MATERIAL` | Only initial current-run keys and certificates exist; zero next keys | ONB 4215 |
-| `L2_GENESIS_STAGED` | Sequence-zero genesis objects exist as immutable, durably staged compact-JWS bytes | ONB 4216, ONB 4242–4250 |
-| `L3_BOOTSTRAP_SIGNED` | Bootstrap signed at its exact `generated_at` | ONB 4217 |
-| `L4_BOOTSTRAP_STORED` | Signed bootstrap durably stored | ONB 4218 |
-| `L5_BOOTSTRAP_TERMINAL` | Bootstrap private key destroyed; history row is `RETIRED_VALIDATION_ONLY` | ONB 4218 |
-| `L6_SUCCESSOR_STAGED` | Trust-projection successor private key generated; its public row is the only next key | ONB 4219 |
-| `L7_PROJECTION_PREPARED` | Initial projection payload prepared after bootstrap terminalization and successor staging | ONB 4255–4256 |
-| `L8_PROJECTION_ISSUED` | Initial projection signature operation and `issued_at` completed at exact run-start second | ONB 4220, ONB 4257–4258 |
-| `L9_DIGESTS_EMBEDDED` | Exact bootstrap-signer SPKI digest and initial-projection digest embedded | ONB 4221 |
-| `L10_CLIENTS_BUILT` | Clients and distributables built | ONB 4222 |
-| `L11_RELEASE_BOUND` | Bootstrap and initial-projection digests bound into release manifest | ONB 4223 |
+| `L0_NEW_RUN` | New run/triple allocated; no run material generated. | Inferred entry state from ONB 4259 and CONF 176 |
+| `L1_INITIAL_MATERIAL` | Every key covered by `key_history.coverage` has exactly one initial `CURRENT`, zero `NEXT`, and only initial certificates bound to those current keys exist. | ONB 4215, 4536–4586; narrowed Bootstrap item 2 |
+| `L2_GENESIS_STAGED` | Exact sequence-zero genesis compact-JWS bytes are immutable and durably staged. | ONB 4216, 4242–4250 |
+| `L3_BOOTSTRAP_SIGNED` | Bootstrap signed at exact `generated_at`. | ONB 4217 |
+| `L4_BOOTSTRAP_STORED` | Exact signed bootstrap durably stored. | ONB 4218 |
+| `L5_BOOTSTRAP_TERMINAL` | Bootstrap private key destroyed and history row terminal `RETIRED_VALIDATION_ONLY`. | ONB 4218 |
+| `L6_SUCCESSOR_STAGED` | The only `NEXT` in complete covered history is the trust-projection successor. | ONB 4219, 4607–4613; narrowed Bootstrap item 8 |
+| `L7_PROJECTION_PREPARED` | Initial projection payload prepared. | ONB 4255–4256 |
+| `L8_PROJECTION_ISSUED` | Initial projection signature and `issued_at` completed at run-start second. | ONB 4220, 4257–4259 |
+| `L9_DIGESTS_EMBEDDED` | Required exact bootstrap/projection build inputs embedded. | ONB 4221, 4289–4298 |
+| `L10_CLIENTS_BUILT` | Clients and distributables built. | ONB 4222 |
+| `L11_RELEASE_BOUND` | Exact bootstrap and initial-projection digests bound in release manifest. | ONB 4223, 4295–4298 |
 
-Additional finite dimensions:
+Additional dimensions:
 
-- `horizon ∈ {UNVERIFIED, VERIFIED}`. `VERIFIED` is reachable only at or after `L8`.
-- The exact artifact set is:
+- `horizon ∈ {UNVERIFIED, VERIFIED_INPUT_ONLY, VERIFIED_ACTIVE}`.
+- BGOW-001.05 may reach only `VERIFIED_INPUT_ONLY`.
+- `VERIFIED_ACTIVE` is created only by BGOW-001.50’s accepted run-context activation.
+- Artifacts:
   - `PROJECTION_RP_REGISTRY`
   - `STATUS_PID_PAIR_SNAPSHOT`
   - `TRUSTED_TIME_SIGNED_ANCHOR`
-
-  For each artifact, `publication[a] ∈ {NOT_PUBLISHED, INITIAL_EXACT_BYTES_PUBLISHED, FIRST_SUCCESSOR_PUBLISHED}`.
+- `publication[a] ∈ {NOT_PUBLISHED, INITIAL_EXACT_BYTES_PUBLISHED, FIRST_SUCCESSOR_PUBLISHED}`.
 - `disposition ∈ {ACTIVE, REJECTED, REJECTED_RESEED_REQUIRED}`.
-- A rejected disposition is terminal except that `REJECTED_RESEED_REQUIRED` admits `RESEED_NEW_RUN`.
-- `INITIAL_EXACT_BYTES_PUBLISHED` requires `lifecycle ≥ L8`, `horizon=VERIFIED`, and `disposition=ACTIVE`.
-- `FIRST_SUCCESSOR_PUBLISHED` requires the corresponding initial publication first.
-
-This symbolic finite set avoids falsely requiring publication to happen before or after client building; canon supplies no such ordering.
+- Rejected dispositions are terminal except that `REJECTED_RESEED_REQUIRED` admits `RESEED_NEW_RUN`.
+- Active admission/public activity requires `VERIFIED_ACTIVE`, not merely `VERIFIED_INPUT_ONLY`.
 
 ### Closed event set
-
-The only events are:
 
 1. `GENERATE_INITIAL_CURRENT_MATERIAL`
 2. `GENERATE_AND_STAGE_SEQUENCE_ZERO_GENESIS`
@@ -173,251 +292,119 @@ The only events are:
 6. `GENERATE_AND_STAGE_TRUST_SUCCESSOR`
 7. `PREPARE_INITIAL_PROJECTION`
 8. `SIGN_AND_ISSUE_INITIAL_PROJECTION`
-9. `VERIFY_SIGNED_HORIZON`
-10. `EMBED_BUILD_DIGESTS`
-11. `BUILD_CLIENTS_AND_DISTRIBUTABLES`
-12. `BIND_RELEASE_MANIFEST`
-13. `PUBLISH_INITIAL_GENESIS(a)` for one of the three exact artifact IDs
-14. `PUBLISH_FIRST_SUCCESSOR(a)` for one of the three exact artifact IDs
-15. `PUBLISH_SUBSEQUENT_CURRENT_HEAD(a)`
-16. `ACCEPT_TRAFFIC`
-17. `ISSUE_CREDENTIAL`
-18. `CONSUMER_ACCEPT`
-19. `DETECT_MISSED_PRE_RUN_DEADLINE`
-20. `RESEED_NEW_RUN`
+9. `VERIFY_SIGNED_HORIZON_INPUT`
+10. `ACTIVATE_ACCEPTED_RUN_CONTEXT`
+11. `EMBED_BUILD_DIGESTS`
+12. `BUILD_CLIENTS_AND_DISTRIBUTABLES`
+13. `BIND_RELEASE_MANIFEST`
+14. `PUBLISH_INITIAL_GENESIS(a)`
+15. `PUBLISH_FIRST_SUCCESSOR(a)`
+16. `PUBLISH_SUBSEQUENT_CURRENT_HEAD(a)`
+17. `ACCEPT_TRAFFIC`
+18. `ISSUE_CREDENTIAL`
+19. `CONSUMER_ACCEPT`
+20. `DETECT_MISSED_PRE_RUN_DEADLINE`
+21. `RESEED_NEW_RUN`
 
-Anything else is outside the closed event set and is refused under the stated inference rule.
+`ACTIVATE_ACCEPTED_RUN_CONTEXT` is recorded for BGOW-001.50 ownership and is not gradeable by BGOW-001.05. Anything else is refused under the inferred closure rule.
 
 ### Transitions
 
-`*` means the corresponding state component is unchanged.
-
-| # | State | Event | Guard | Next state | Outcome on guard failure | Canon |
+| # | State | Event | Guard | Next state | Outcome on guard failure | Canon/status |
 |---:|---|---|---|---|---|---|
-| 1 | `(L0, UNVERIFIED, all NOT_PUBLISHED, ACTIVE)` | `GENERATE_INITIAL_CURRENT_MATERIAL` | Generate only initial current-run keys and certificates, with zero next keys. | `(L1, *, *, *)` | Refuse; unchanged. Recovery is not specified. | ONB 4214–4215 |
-| 2 | `(L1, *, *, ACTIVE)` | `GENERATE_AND_STAGE_SEQUENCE_ZERO_GENESIS` | Generate sequence-zero RP-registry, PID-status-pair, and trusted-time objects. Before bootstrap signature, all three must be exact immutable compact-JWS bytes, durably staged. Each has effective `issued_at = run_start`, `expires_at = run_start + 24h`, and a signer current both at private signing and through run start. | `(L2, *, *, *)` | Refuse; unchanged. A later missing or mutated object triggers row 13’s explicit rejection. | ONB 4216, ONB 4242–4250 |
-| 3 | `(L2, *, *, ACTIVE)` | `SIGN_BOOTSTRAP` | Must occur at exact `generated_at`; before client build; timestamps are RFC 3339 UTC seconds with `Z`; `generated_at < run_start < expires_at`; preparation gap ≤15 minutes. Payload contains exactly: `schema_version`, `profile_id`, `execution_overlay`, `run_id`, `generated_at`, `run_start`, `expires_at`, `bootstrap_signer_spki_sha256`, `initial_trust_projection_signer_key_version_id`, `trust_roots`, `key_history`, `initial_monotonic_chain_genesis_digests`. It also contains the explicit future run start/expiry, current trust-projection signer version/public key, zero next-key history, and authenticates the exact staged genesis digests. | `(L3, *, *, *)` | Payload/encoding mismatch: refuse, unchanged, because recovery is unspecified. Invalid gap/horizon or a missed deadline: `REJECTED_RESEED_REQUIRED` under row 19. | ONB 4217, ONB 4224–4240, ONB 4247, CONF 176 |
-| 4 | `(L3, *, *, ACTIVE)` | `DURABLY_STORE_BOOTSTRAP` | Store the exact signed bootstrap durably before key destruction. | `(L4, *, *, *)` | Refuse; unchanged. Durability mechanism is unspecified. | ONB 4218 |
-| 5 | `(L4, *, *, ACTIVE)` | `DESTROY_BOOTSTRAP_KEY_AND_RETIRE_ROW` | Strictly after `generated_at` and before `run_start`, destroy the bootstrap private key and transition its history row to `RETIRED_VALIDATION_ONLY`. Storage must already have completed. | `(L5, *, *, *)` | If wrong order, refuse. If its pre-run deadline is missed, `REJECTED_RESEED_REQUIRED`. | ONB 4218, CONF 176 |
-| 6 | `(L5, *, *, ACTIVE)` | `GENERATE_AND_STAGE_TRUST_SUCCESSOR` | Strictly before `run_start`, generate the trust-projection successor private key and stage its public history row as the only next key. | `(L6, *, *, *)` | Wrong order: refuse. Missed pre-run deadline: `REJECTED_RESEED_REQUIRED`. | ONB 4219, CONF 176 |
-| 7 | `(L6, *, *, ACTIVE)` | `PREPARE_INITIAL_PROJECTION` | After bootstrap terminalization and next-key staging, but before `run_start`, prepare a projection carrying the bootstrap digest, terminal bootstrap-signer row, current trust signer, and prepublished next trust signer. | `(L7, *, *, *)` | Wrong order: refuse. Missed pre-run deadline: `REJECTED_RESEED_REQUIRED`. | ONB 4220, ONB 4255–4256, CONF 176 |
-| 8 | `(L7, *, *, ACTIVE)` | `SIGN_AND_ISSUE_INITIAL_PROJECTION` | Private signature operation and `issued_at` occur at the exact RFC 3339 `run_start` second; `expires_at = run_start + 24h`; payload is the exact prepared payload described in row 7. | `(L8, UNVERIFIED, *, *)` | Reject and require a new `run_id` and bootstrap triple without backdating. | ONB 4220, ONB 4255–4259 |
-| 9 | `(lifecycle ≥ L8, UNVERIFIED, *, ACTIVE)` | `VERIFY_SIGNED_HORIZON` | Verify the immutable RFC 3339 UTC-seconds triple; `generated_at < run_start < expires_at`; preparation gap ≤15m; planned teardown equals `expires_at`; teardown is strictly more than 24h and at most 30 days after `run_start`; every machine-profile `RUN_START` and `ENVIRONMENT_TEARDOWN` literal resolves to that triple; no component derives, rewrites, or extends it locally. Exact initial projection signature must already exist. | `(*, VERIFIED, *, *)` | Duration ≤24h, duration >30d, gap >15m, or missed pre-run deadline: reject and require a new run/triple without backdating. Other verification mismatches are refused; recovery is not otherwise stated. | ONB 4225, 4239–4241, CONF 176 |
-| 10 | `(L8, *, *, ACTIVE)` | `EMBED_BUILD_DIGESTS` | Embed the exact bootstrap-JWS signer SPKI digest and exact initial-projection digest. Bootstrap must already have been generated. | `(L9, *, *, *)` | Refuse; unchanged. | ONB 4221, 4224 |
-| 11 | `(L9, *, *, ACTIVE)` | `BUILD_CLIENTS_AND_DISTRIBUTABLES` | Exact digests have already been embedded; bootstrap was generated before the build. | `(L10, *, *, *)` | Refuse; unchanged. | ONB 4222, 4224 |
-| 12 | `(L10, *, *, ACTIVE)` | `BIND_RELEASE_MANIFEST` | Bind the exact bootstrap and initial-projection digests in the release manifest. | `(L11, *, *, *)` | Refuse; unchanged. | ONB 4223 |
-| 13 | `(lifecycle ≥ L8, VERIFIED, publication[a]=NOT_PUBLISHED, ACTIVE)` | `PUBLISH_INITIAL_GENESIS(a)` | `a` is one of the three exact IDs; current time is at or after `run_start`; horizon and exact projection signature are verified; bytes are present and byte-for-byte equal to the immutable pre-staged bytes. No traffic, credential issuance, current-head publication, or consumer acceptance preceded the gate. | `publication[a]=INITIAL_EXACT_BYTES_PUBLISHED` | Missing, mutated, or early publication: `REJECTED`. If the failure also constitutes a missed pre-run deadline, [CONF 176] additionally requires reseeding. | ONB 4251–4254, CONF 176 |
-| 14 | `(publication[a]=INITIAL_EXACT_BYTES_PUBLISHED, ACTIVE)` | `PUBLISH_FIRST_SUCCESSOR(a)` | Publish by that artifact’s maximum interval measured from `run_start`. | `publication[a]=FIRST_SUCCESSOR_PUBLISHED` | Missing successor: `REJECTED`. The cited range does not say to reseed for this post-start failure. | ONB 4253–4254 |
-| 15 | `(lifecycle ≥ L8, VERIFIED, *, ACTIVE)` | `PUBLISH_SUBSEQUENT_CURRENT_HEAD(a)` | At or after `run_start`, after horizon verification and exact initial-projection signature. Any artifact-specific publication rules still apply. | Unchanged publication state unless this is row 14’s first successor | Before the gate: refuse. No general rejection consequence is stated in `CONF`. | ONB 4251, CONF 176 |
-| 16 | `(lifecycle ≥ L8, VERIFIED, *, ACTIVE)` | `ACCEPT_TRAFFIC` | At or after `run_start`, with horizon verified and exact initial-projection signature present. | Unchanged | Before any prerequisite: prohibit/refuse; consequence beyond prohibition is unspecified. | CONF 176 |
-| 17 | Same as row 16 | `ISSUE_CREDENTIAL` | Same three-part public gate. | Unchanged | Prohibit/refuse before the gate. | CONF 176 |
-| 18 | Same as row 16 | `CONSUMER_ACCEPT` | Same three-part public gate. | Unchanged | Prohibit/refuse before the gate. | CONF 176 |
-| 19 | Any active pre-run state | `DETECT_MISSED_PRE_RUN_DEADLINE` | A required before-run or exact-run-start operation has not completed by its canonical deadline; this includes more than merely missing the run-start signature second. | `REJECTED_RESEED_REQUIRED` | Not applicable: this is the failure transition. | CONF 176; exact-second instance also ONB 4259 |
-| 20 | `REJECTED_RESEED_REQUIRED` | `RESEED_NEW_RUN` | Allocate a new `run_id` and new immutable signed triple/bootstrap triple; do not backdate it. | `(L0, UNVERIFIED, all NOT_PUBLISHED, ACTIVE)` | Refuse if values are reused or backdated. | ONB 4259, CONF 176 |
-| 21 | Any state | Any event outside the closed set, or any listed event in a state not shown above | None | State unchanged | Refuse. This is the declared closure inference, not an explicit canon rule. | Inference needed because canon gives operations, not a machine |
+| 1 | `(L0, UNVERIFIED, all NOT_PUBLISHED, ACTIVE)` | `GENERATE_INITIAL_CURRENT_MATERIAL` | For every logical key in `key_history.coverage`—every asymmetric static catalogue row except native iOS distribution, plus the bootstrap signer—generate exactly one initial `CURRENT`, zero `NEXT`, and only certificates bound to those covered current keys. Scope is not limited to the three genesis signers. | `(L1, *, *, *)` | Refuse; unchanged. | ONB 4214–4215, 4536–4586; narrowed item 2 |
+| 2 | `(L1, *, *, ACTIVE)` | `GENERATE_AND_STAGE_SEQUENCE_ZERO_GENESIS` | Generate sequence-zero `PROJECTION_RP_REGISTRY`, `STATUS_PID_PAIR_SNAPSHOT`, and `TRUSTED_TIME_SIGNED_ANCHOR`. Before bootstrap signature, all three are exact immutable compact-JWS bytes, durably staged, with `issued_at=run_start` as effective publication time, `expires_at=run_start+24h`, and a signer `CURRENT` at private signing and through run start. | `(L2, *, *, *)` | Refuse; unchanged; later missing or mutation uses row 14. | ONB 4216, 4242–4254 |
+| 3 | `(L2, *, *, ACTIVE)` | `SIGN_BOOTSTRAP` | Validate the exact bootstrap profile/artifact/signer/ES256/compact-JWS contract, then require exactly the top-level `payload_exact_fields`. Validate `trust_roots`, `key_history`, and `initial_monotonic_chain_genesis_digests` against their named exact-field, ordering, cardinality and value-source contracts; reject duplicate names, missing/null required values, unknown members in declared-closed structures and noncanonical encoding. Signature occurs during the exact `generated_at` RFC3339 second, before client build, with `generated_at<run_start<expires_at` and gap≤15m. | `(L3, *, *, *)` | Encoding/payload mismatch: refuse, unchanged. Missed signature second or invalid signed horizon: `REJECTED_RESEED_REQUIRED`. | ONB 4207–4247, 4260–4286; CONF 166, 176; narrowed item 10 |
+| 4 | `(L3, *, *, ACTIVE)` | `DURABLY_STORE_BOOTSTRAP` | Store the exact signed bootstrap durably before key destruction. The list item supplies ordering, not an inferred transaction boundary. | `(L4, *, *, *)` | Refuse; unchanged. | ONB 4218 |
+| 5 | `(L4, *, *, ACTIVE)` | `DESTROY_BOOTSTRAP_KEY_AND_RETIRE_ROW` | Strictly after `generated_at` and before `run_start`, destroy the bootstrap private key and transition its row to terminal `RETIRED_VALIDATION_ONLY`; durable storage must already be complete. | `(L5, *, *, *)` | Wrong order: refuse. Missed deadline: `REJECTED_RESEED_REQUIRED`. | ONB 4218; CONF 176, 178 |
+| 6 | `(L5, *, *, ACTIVE)` | `GENERATE_AND_STAGE_TRUST_SUCCESSOR` | Strictly before `run_start`, generate the `trust-projection-signer` successor and stage its public row. Across the complete covered key history it is the only `NEXT`; every other covered logical key has zero `NEXT`, and it is destined for initial projection sequence zero and exact `run_start+24h` cutover. | `(L6, *, *, *)` | Wrong order: refuse. Missed deadline: `REJECTED_RESEED_REQUIRED`. | ONB 4219, 4584–4613; CONF 177–178; narrowed item 8 |
+| 7 | `(L6, *, *, ACTIVE)` | `PREPARE_INITIAL_PROJECTION` | After bootstrap terminalization and next-key staging, but before `run_start`, prepare the projection carrying bootstrap digest, terminal bootstrap row, current trust signer and prepublished next trust signer. | `(L7, *, *, *)` | Wrong order: refuse. Missed deadline: `REJECTED_RESEED_REQUIRED`. | ONB 4220, 4255–4256; CONF 176, 178 |
+| 8 | `(L7, *, *, ACTIVE)` | `SIGN_AND_ISSUE_INITIAL_PROJECTION` | Private signature operation occurs during the exact UTC second `[run_start,run_start+1s)` and the encoded `issued_at` equals the exact RFC3339 `run_start` literal; no intra-second ordering is asserted. `expires_at=run_start+24h`, and the payload is exactly the prepared row-7 payload. | `(L8, UNVERIFIED, *, *)` | Reject and require new run ID/bootstrap triple without backdating. | ONB 4220, 4255–4259; narrowed exact-second wording |
+| 9A | `(lifecycle≥L8, UNVERIFIED, *, ACTIVE)` | `VERIFY_SIGNED_HORIZON_INPUT` | Validate immutable RFC3339 UTC-seconds triple, strict timestamp order, gap≤15m, teardown=`expires_at`, duration>24h and≤30d, every machine literal equal to that triple, no local derivation/rewrite/extension, and exact initial projection signature present. | `(*, VERIFIED_INPUT_ONLY, *, *)` | Canonical duration/gap/deadline failure: `REJECTED_RESEED_REQUIRED`; other mismatch: refuse. | ONB 4225, 4239–4241; CONF 176 |
+| 9B | `(*, VERIFIED_INPUT_ONLY, *, ACTIVE)` | `ACTIVATE_ACCEPTED_RUN_CONTEXT` | **RECORDED — NOT GRADED HERE. Owner: BGOW-001.50.** “BGOW-001.05 proves only that admission remains closed unless presented with a schema-valid `ACCEPTED_RELEASE_RUN_CONTEXT` lock whose signed horizon, bootstrap, initial-projection and transport bindings verify; BGOW-001.50 owns creation and durable read-back of that evidence and the one-time activation operation that opens real admission.” | `(*, VERIFIED_ACTIVE, *, *)` | No active transition at this gate. | BGOW-001.50 AC 1, 2, 5; deferred Bootstrap item 13 |
+| 10 | `(L8, *, *, ACTIVE)` | `EMBED_BUILD_DIGESTS` | Embed exact `bootstrap_compact_jws`, `bootstrap_signer_spki_sha256`, `initial_trust_projection_jws_sha256`, and `transport_tls_root_der`; the bootstrap already exists and all formulas match canon. | `(L9, *, *, *)` | Refuse; unchanged. | ONB 4221, 4224, 4287–4298 |
+| 11 | `(L9, *, *, ACTIVE)` | `BUILD_CLIENTS_AND_DISTRIBUTABLES` | Required exact bootstrap/projection/root inputs are embedded and bootstrap generation preceded the build. | `(L10, *, *, *)` | Refuse; unchanged. | ONB 4222, 4224 |
+| 12 | `(L10, *, *, ACTIVE)` | `BIND_RELEASE_MANIFEST` | Bind exact bootstrap compact-JWS digest in `trust_bootstrap_digest` and exact initial-projection compact-JWS digest in `initial_trust_projection_digest`, using their canonical lowercase SHA-256 formulas. | `(L11, *, *, *)` | Refuse; unchanged. | ONB 4223, 4295–4298 |
+| 13 | `(lifecycle≥L8, VERIFIED_ACTIVE, publication[a]=NOT_PUBLISHED, ACTIVE)` | `PUBLISH_INITIAL_GENESIS(a)` | `a` is one of the three exact IDs; time≥run_start; active horizon and exact projection signature verified; bytes equal immutable pre-staged bytes; no traffic, issuance, current-head publication or consumer acceptance preceded the gate. | `publication[a]=INITIAL_EXACT_BYTES_PUBLISHED` | Missing, mutated or early publication: `REJECTED`; an independently enumerated missed deadline also invokes row 20. | ONB 4242–4254; CONF 176 |
+| 14 | `(publication[a]=INITIAL_EXACT_BYTES_PUBLISHED, ACTIVE)` | `PUBLISH_FIRST_SUCCESSOR(a)` | Publish by `run_start+15 minutes` for each of `PROJECTION_RP_REGISTRY`, `STATUS_PID_PAIR_SNAPSHOT`, and `TRUSTED_TIME_SIGNED_ANCHOR`. | `publication[a]=FIRST_SUCCESSOR_PUBLISHED` | Missing successor: `REJECTED`; no reseed is inferred for this post-start failure. | ONB 2305–2317, 4253–4254; narrowed item 17 |
+| 15 | `(lifecycle≥L8, VERIFIED_ACTIVE, *, ACTIVE)` | `PUBLISH_SUBSEQUENT_CURRENT_HEAD(a)` | Time≥run_start, active horizon verified and exact initial projection present; artifact-specific rules continue to apply. | Unchanged unless this is row 14’s first successor. | Before active gate: refuse; no general rejection consequence inferred. | ONB 4251; CONF 176 |
+| 16 | `(lifecycle≥L8, VERIFIED_ACTIVE, *, ACTIVE)` | `ACCEPT_TRAFFIC` | Time≥run_start, accepted active horizon evidence and exact initial-projection signature present. | Unchanged. | Prohibit/refuse before any prerequisite. | CONF 176 |
+| 17 | Same as row 16 | `ISSUE_CREDENTIAL` | Same active public gate. | Unchanged. | Prohibit/refuse before the gate. | CONF 176 |
+| 18 | Same as row 16 | `CONSUMER_ACCEPT` | Same active public gate. | Unchanged. | Prohibit/refuse before the gate. | CONF 176 |
+| 19 | Any active pre-run state | `DETECT_MISSED_PRE_RUN_DEADLINE` | The finite deadline set is: immutable genesis not staged before bootstrap signature; bootstrap not signed during `generated_at` second; bootstrap not stored before destruction; bootstrap key not destroyed/retired before `run_start`; trust successor not staged before `run_start`; initial projection not prepared before `run_start`; or initial projection not signed/issued during `run_start` second. No other prose obligation becomes a deadline in this table. | `REJECTED_RESEED_REQUIRED` | Not applicable. | ONB 4216–4220, 4242–4259; CONF 176, 178; narrowed item 14 |
+| 20 | `REJECTED_RESEED_REQUIRED` | `RESEED_NEW_RUN` | Allocate new `run_id` and new immutable signed triple/bootstrap triple without reuse or backdating. | `(L0, UNVERIFIED, all NOT_PUBLISHED, ACTIVE)` | Refuse reused/backdated values. | ONB 4259; CONF 176, 178 |
+| 21 | Any state | Any event outside the closed set, or a listed event in an unlisted state | None | State unchanged. | Refuse. | **Inferred closure only; not canonical.** |
 
-The static-publication horizon is deliberately absent here. Its authority is CC 123–129, and it appears below in Table 2. `CONF 176` defines the signed run horizon and early-shutdown non-rewriting rule; it does not establish listener/DNS/key-custody continuation through teardown+31 days.
+## 3. Rows whose grading changed
 
-## Table 2 — TLS proof matrix
+### Bootstrap
 
-### Profile and handshake
+- **State set:** `VERIFIED` split into `VERIFIED_INPUT_ONLY` and `VERIFIED_ACTIVE`.
+- **Row 1:** key scope bound to complete `key_history.coverage`.
+- **Row 3:** recursive encoding narrowed to the named closed structures; static bootstrap profile checks made explicit.
+- **Rows 4–5:** list-item atomicity no longer inferred.
+- **Row 6:** “only NEXT” bound across complete covered key history to `trust-projection-signer`.
+- **Row 8:** exact-second handling made explicit without intra-second ordering.
+- **Original row 9:** split into **9A** input validation and **9B** recorded BGOW-001.50 activation.
+- **Row 10:** complete canonical client-embedded field set made explicit.
+- **Row 12:** exact release-manifest field names/formulas made explicit.
+- **Row 13:** requires `VERIFIED_ACTIVE`.
+- **Row 14:** all three first-successor intervals pinned to 15 minutes.
+- **Original row 19:** now row 19 with the finite deadline set.
+- **Closure row 21:** remains expressly inferred.
 
-| # | Exact canonical rule | Canon | Positive case admitted | Negative case refused |
-|---:|---|---|---|---|
-| 1 | Exact `synthetic-run-transport-v1` applies to every active HTTPS authority under `bg-open-wallet.test`. | CC 90–92 | An active HTTPS authority uses that exact profile. | Any active authority using another or partial profile. |
-| 2 | TLS is exactly 1.3 and the only cipher suites are `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384`. | CC 92–94 | TLS 1.3 connection selecting either named suite. | Older/newer protocol or any other suite. |
-| 3 | ALPN is `h2,http/1.1`. | CC 93–94 | Negotiation of `h2` or `http/1.1` from the exact configured pair. | Missing ALPN or another protocol. |
-| 4 | PoA cover traffic is `h2` only. | CC 93–95 | PoA cover traffic over `h2`. | PoA cover traffic over HTTP/1.1 or another protocol. |
-| 5 | TLS 0-RTT is disabled. | CC 94–95 | Full handshake with no early data. | Any accepted 0-RTT data. |
-| 6 | Session resumption is disabled. | CC 94–95 | A new full handshake. | Resumed session or accepted resumption ticket/PSK. |
-| 7 | Each new connection performs a fresh server `CertificateVerify`. | CC 94–95 | Fresh server proof on every new connection. | Connection admitted without a fresh `CertificateVerify`. |
+### TLS
 
-### Root, leaf, bootstrap, and client trust
+- **Row 1:** narrowed to the exact 24-authority source and production-trust prohibition.
+- **Row 3:** marked unresolved pending ALPN canon.
+- **Row 8:** expanded to the full root profile.
+- Added **8A:** root validity.
+- **Row 9:** expanded to the full leaf/chain profile.
+- Added **9A:** exact public chain mounted read-only.
+- Added **9B:** certificate serial.
+- **Row 10:** exact encoded validity versus final-horizon grading separated.
+- **Row 13:** exact SAN source applied.
+- Added **13A:** non-authoritative CN/no CN fallback.
+- **Row 15:** narrowed to observable root sealing.
+- Added **15A:** compromise/wrong-certificate/private-operation reseed.
+- **Rows 16–28:** canonical ONB sources made explicit.
+- **Row 30:** official artifact plus exact digest lock.
+- **Rows 31 and 38:** canonical zone bytes/digest added.
+- **Row 33:** one-address A/optional-AAAA shape applied.
+- **Row 34:** TTL unit pinned to seconds.
+- **Row 40:** one run-scoped listener address added.
+- **Rows 41 and 43:** full key-visibility, secret-delivery and allowed-operation restrictions applied.
+- Added **43A:** edge/application PKCS#11 isolation.
+- **Rows 44–45:** marked unresolved pending hostname-normalization canon.
+- **Row 47:** narrowed to non-reliance on forwarded identity.
+- **Row 48:** corrected to client-side root validation; the false edge-startup destination was removed.
+- **Row 56:** marked unresolved pending the upstream/downstream HTTP-boundary addition.
+- **Rows 57–58:** bootstrap and release bindings independently enumerated.
+- **Row 61:** atomicity defined at externally observable route admission.
+- **Row 68:** replaced by the BGOW-001.36 recorded deferral.
+- **Rows 69–77:** half-open horizon semantics applied.
+- **Row 73:** resolver scope narrowed to the exact zone/view.
+- **Row 74:** destruction ordered after listener shutdown.
+- **Row 77:** private operation narrowed to the transport edge key/token.
 
-| # | Exact canonical rule | Canon | Positive case admitted | Negative case refused |
-|---:|---|---|---|---|
-| 8 | `TRANSPORT_TLS` is a distinct domain with one self-signed P-256/SHA-256, `pathLen0` root. | CC 97–98 | Exactly one matching root confined to `TRANSPORT_TLS`. | Shared-domain root, multiple roots, non-self-signed root, wrong curve/hash, or nonzero/unbounded path length. |
-| 9 | There is one direct edge leaf with `serverAuth` and `digitalSignature`. | CC 98–99 | Exactly one root-signed leaf with both required usages and no intermediate. | Multiple leaves, intermediate CA, or missing/wrong usage. |
-| 10 | Edge-leaf validity is exactly run-start through teardown+31 days, with maximum 61 days. | CC 98–100 | Leaf whose exact validity bounds satisfy both conditions. | Earlier/later bound or validity longer than 61 days. |
-| 11 | `OPS-KEYS` issues the leaf. | CC 99–100 | Leaf issued through `OPS-KEYS`. | Leaf issued by another actor/path. |
-| 12 | It is the sole machine-profile edge leaf. | CC 99–100 | Exactly one leaf for the profile. | Additional machine-profile edge leaf. |
-| 13 | The leaf has the exact machine-profile SANs. | CC 99–101 | SAN set exactly equals the machine-profile set. | Missing, extra, wildcard, case-changed, or otherwise mismatched SAN. |
-| 14 | The leaf is issued before run start. | CC 99–101 | Issuance completed before `run_start`. | Issuance at or after `run_start`. |
-| 15 | Root issuance is sealed after that leaf is issued. | CC 100–101 | Root cannot issue another certificate after the sole leaf. | Root remains capable of additional issuance. |
-| 16 | Exact `transport-root.der` is distributed out of band with the bootstrap JWS. | CC 101–102 | Exact DER accompanies the bootstrap through the out-of-band channel. | Different/missing DER or delivery outside that channel. |
-| 17 | The root is never obtained through network discovery. | CC 101–103 | Client uses only the out-of-band root. | Download, discovery, AIA, DNS, or another network-derived root. |
-| 18 | Client first verifies the bootstrap against its independent bootstrap-signer SPKI pin. | CC 102–104 | Correct bootstrap verified against the independent pin before sidecar trust. | Sidecar examined/accepted first, or bootstrap checked using trust derived from the sidecar. |
-| 19 | Sidecar acceptance requires exact DER-digest matching. | CC 103–105 | DER digest exactly matches the authenticated value. | Missing or mismatched digest. |
-| 20 | Sidecar acceptance requires parsed-SPKI matching. | CC 103–105 | Parsed SPKI matches its authenticated expectation. | Parse failure or SPKI mismatch. |
-| 21 | Sidecar acceptance requires validity matching. | CC 104–105 | Certificate validity matches the authenticated trust data and time constraints. | Invalid or mismatched validity. |
-| 22 | Sidecar acceptance requires logical-key matching. | CC 104–105 | Logical-key identity matches. | Missing or mismatched logical key. |
-| 23 | Sidecar acceptance requires purpose matching. | CC 104–105 | Required transport purpose matches. | Missing or wrong purpose. |
-| 24 | Sidecar acceptance requires bootstrap trust-row matching. | CC 104–105 | Sidecar matches the bootstrap trust row exactly. | Missing row or any row mismatch. |
-| 25 | Trust is scoped to the exact run. | CC 105–106 | Certificate used only in its authenticated run. | Reuse across runs. |
-| 26 | Trust is scoped to the exact authority set. | CC 105–106 | Only an authority in the exact set is admitted. | Authority outside the set. |
-| 27 | System/global trust-store mutation is prohibited. | CC 106–107 | Private scoped verifier leaves global stores untouched. | Installing the root globally or changing system trust. |
-| 28 | User bypass is prohibited. | CC 106–107 | Failed trust verification remains failed. | Click-through, warning override, or equivalent bypass. |
+## Coverage audit
 
-### DNS, edge termination, keys, and upstream identity
+Within the declared extraction ranges—ONB 4214–4259, CONF 176/178, and CC 90–129—every normative requirement is now either:
 
-| # | Exact canonical rule | Canon | Positive case admitted | Negative case refused |
-|---:|---|---|---|---|
-| 29 | CoreDNS is exactly version 1.14.6. | CC 109–110 | CoreDNS 1.14.6. | Any other version. |
-| 30 | CoreDNS is exact-digest locked by BGOW-001.05 at `infra/platform/local/locks/synthetic-run-transport-v1.lock.json`. | CC 109–110 | Runtime artifact matches the exact lock digest at that path. | Missing lock or digest mismatch. |
-| 31 | It serves an immutable private split zone. | CC 111–112 | Private split-zone data remains unchanged for the run. | Public/shared zone or mutation during the run. |
-| 32 | The zone contains the exact 24 lowercase machine-profile authorities. | CC 112–113 | Exactly 24 exact lowercase authority names. | Missing, extra, case-different, or non-profile name. |
-| 33 | All exact authorities resolve to one run edge. | CC 112–113 | Each of the 24 resolves to the designated single run edge. | Authority resolves elsewhere or authorities split across edges. |
-| 34 | DNS TTL is 30. | CC 112–113 | Response carries TTL 30. | Any other TTL. |
-| 35 | There is no wildcard. | CC 113–114 | Only exact names resolve. | Wildcard record or wildcard-derived success. |
-| 36 | There is no delegation. | CC 113–114 | Zone answers authoritatively without delegating. | NS/delegation path for names in scope. |
-| 37 | There is no public fallback. | CC 113–114 | Private authoritative failure remains a failure. | Query forwarded or retried through public DNS. |
-| 38 | There is no in-run DNS change. | CC 113–114 | Zone remains byte/logically invariant through the run. | Record, target, TTL, or authority change during the run. |
-| 39 | Unknown zone names return authoritative `NXDOMAIN`. | CC 113–114 | Unknown name receives authoritative `NXDOMAIN`. | Success, referral, fallback, `NODATA`, or non-authoritative failure. |
-| 40 | Nginx/OpenSSL3 terminates TLS on TCP 443. | CC 114–115 | Nginx with OpenSSL3 accepts the profile on TCP 443. | Different terminator/crypto stack or transport port. |
-| 41 | The only edge signing key is the opaque, non-exportable `transport-tls-edge-signer`. | CC 115–116 | TLS signing uses that sole opaque, non-exportable key. | Extra edge key, exportable key, wrong logical key, or file key. |
-| 42 | The key resides in the isolated transport SoftHSM token. | CC 115–116 | Correct key in the isolated transport token. | Missing/wrong token or key outside the token. |
-| 43 | Access uses a narrow read/sign-only PKCS#11 exception. | CC 116–117 | Only necessary read/sign operations are allowed. | Write, export, administrative, broad token, or other access. |
-| 44 | For HTTP/2, exact SNI equals the HTTP/2 authority. | CC 117 | Byte/normalization-exact matching SNI and authority under the eventual interpretation. | Missing or mismatched SNI/authority. |
-| 45 | For HTTP/1.1, exact SNI equals `Host`. | CC 117 | Exact matching SNI and Host under the eventual interpretation. | Missing or mismatched SNI/Host. |
-| 46 | Static routes use SPIFFE mTLS upstream. | CC 117–118 | Static route reaches an upstream authenticated by required SPIFFE mTLS identity. | Plaintext, unilateral TLS, non-SPIFFE, or mismatched SPIFFE identity. |
-| 47 | Static routes do not trust forwarded identity. | CC 118 | Authorization uses the authenticated mTLS identity rather than forwarded claims. | Trusting `X-Forwarded-*`, injected identity headers, or equivalent forwarded identity. |
-| 48 | Missing or mismatched root closes the connection before HTTP. | CC 119–121 | Exact root passes. | Missing/mismatched root: connection closed before HTTP. |
-| 49 | Missing or mismatched SAN closes the connection before HTTP. | CC 119–121 | Exact SAN passes. | Missing/mismatched SAN: close before HTTP. |
-| 50 | Missing or mismatched SNI closes the connection before HTTP. | CC 119–121 | Exact SNI passes. | Missing/mismatched SNI: close before HTTP. |
-| 51 | Missing or mismatched hostname closes the connection before HTTP. | CC 119–121 | Exact hostname passes. | Missing/mismatched hostname: close before HTTP. |
-| 52 | Missing or mismatched provider closes the connection before HTTP. | CC 119–121 | Exact provider passes. | Missing/mismatched provider: close before HTTP. |
-| 53 | Missing or mismatched PIN closes the connection before HTTP. | CC 119–121 | Exact PIN passes. | Missing/mismatched PIN: close before HTTP. |
-| 54 | Missing or mismatched token closes the connection before HTTP. | CC 119–121 | Exact isolated token passes. | Missing/mismatched token: close before HTTP. |
-| 55 | Missing or mismatched key closes the connection before HTTP. | CC 119–121 | Exact logical/private key passes. | Missing/mismatched key: close before HTTP. |
-| 56 | Missing or mismatched upstream identity closes the connection before HTTP. | CC 119–121 | Exact expected SPIFFE upstream identity passes. | Missing/mismatched upstream identity: close before HTTP. |
-| 57 | Missing or mismatched bootstrap binding closes the connection before HTTP. | CC 119–121 | Exact bootstrap binding passes. | Missing/mismatched bootstrap binding: close before HTTP. |
-| 58 | Missing or mismatched release binding closes the connection before HTTP. | CC 119–121 | Exact release binding passes. | Missing/mismatched release binding: close before HTTP. |
-| 59 | There is no file-key fallback. | CC 120–121 | HSM-backed key is available and used. | Falling back to PEM, filesystem, memory-imported, or other file key. |
-| 60 | There is no plaintext fallback. | CC 120–121 | Required encrypted/authenticated path succeeds. | Downgrading failed TLS or mTLS to plaintext. |
+- graded by a row;
+- expressly marked inferred;
+- recorded and deferred to BGOW-001.36 or BGOW-001.50; or
+- marked unresolved with the required canonical addition.
 
-### Teardown and static-publication horizon
+The deliberate audit of the parallel `synthetic_transport` profile found nine ONB-only substrate requirements that the original CC-derived matrix did not fully grade. They are now covered by rows 8A, 9A, 9B, 13A, 15A, 31/38, 33, 41/43, 43A and the corrected row 74.
 
-| # | Exact canonical rule | Canon | Positive case admitted | Negative case refused |
-|---:|---|---|---|---|
-| 61 | At exact teardown, the edge atomically removes every dynamic route. | CC 123 | All dynamic routes disappear as one exact-teardown transition. | Any dynamic route remains, removal is early/late, or partial states become observable. |
-| 62 | Read-only `GET`/`HEAD` for exact final status bytes remains. | CC 123–125 | Exact final status byte via GET or HEAD. | Mutation method, non-final/non-exact status, or dynamic status route. |
-| 63 | Read-only `GET`/`HEAD` for exact final trust bytes remains. | CC 123–125 | Exact final trust byte via GET or HEAD. | Mutation method or non-final/non-exact trust response. |
-| 64 | Read-only `GET`/`HEAD` for exact final time bytes remains. | CC 123–125 | Exact final time byte via GET or HEAD. | Mutation method or non-final/non-exact time response. |
-| 65 | Read-only `GET`/`HEAD` for exact final certification bytes remains. | CC 123–125 | Exact final certification byte via GET or HEAD. | Mutation method or non-final/non-exact certification response. |
-| 66 | Read-only `GET`/`HEAD` for exact final release bytes remains. | CC 123–125 | Exact final release byte via GET or HEAD. | Mutation method or non-final/non-exact release response. |
-| 67 | Read-only `GET`/`HEAD` for content-addressed-history bytes remains. | CC 123–125 | Existing exact content-addressed byte via GET or HEAD. | Mutable/non-addressed history or a write method. |
-| 68 | Every other request returns fixed `GONE`. | CC 125–126 | Non-whitelisted request receives the fixed `GONE` response. | Dynamic handling, success, redirect, variable response, or another failure result. |
-| 69 | DNS continues only for the static-publication plane through teardown+31 days. | CC 126–127 | DNS serves only the surviving static plane before the exact horizon. | DNS serves a dynamic/non-static route or continues beyond the horizon. |
-| 70 | TLS handshakes continue only for that static-publication plane through teardown+31 days. | CC 126–127 | Profile-conformant TLS handshake to surviving static content before the horizon. | Dynamic-plane handshake or handshake after the horizon. |
-| 71 | Edge-key custody continues only for that static-publication plane through teardown+31 days. | CC 126–127 | Key remains solely to serve the static plane until the horizon. | Use for another purpose or retention beyond the horizon. |
-| 72 | At the exact horizon, the listener stops. | CC 127–128 | Listener becomes unavailable exactly at teardown+31 days. | Listener stops early or remains afterward. |
-| 73 | At the exact horizon, resolver scope stops. | CC 127–128 | Resolver ceases serving this scope exactly then. | Scope stops early or remains afterward. |
-| 74 | At the exact horizon, edge private custody is destroyed. | CC 127–128 | Edge private key custody is irreversibly destroyed exactly then. | Early destruction or surviving private custody. |
-| 75 | No new connection is accepted after the horizon. | CC 128–129 | New connection refused. | Any new connection accepted. |
-| 76 | No route is accepted after the horizon. | CC 128–129 | Route evaluation/use refused. | Any route remains accepted. |
-| 77 | No private operation is accepted after the horizon. | CC 128–129 | Signing or other private operation refused. | Any private-key/private-state operation succeeds. |
+Three broader operational groups in ONB remain outside BGOW-001.05’s gradeable substrate:
 
-## Ambiguities that should be pinned rather than silently resolved
+- resolver installation for Compose, host, Android and iOS lanes at ONB 121–125;
+- platform-specific client trust installation at ONB 143–149;
+- the combined Android/iOS/browser/backend/CLI real-lane conformance run at ONB 160.
 
-### Bootstrap canon
+Those are not silently claimed by this matrix. They require later integrated/client-lane acceptance; BGOW-001.05 can provide fixtures but cannot produce real platform-lane evidence.
 
-1. `generation_order` does not say whether every list item is atomic. Row 4 and row 5 split “store, then destroy and retire” because `then` and the timing interval describe observably separate actions.
-
-2. “Only initial current run keys and certificates” and “zero next keys” do not enumerate the affected key domains or certificate types.
-
-3. “Generate sequence-zero … objects” does not explicitly map each phrase to the three later artifact IDs, although the correspondence appears intended.
-
-4. “Durably staged/stored” specifies neither durability boundary nor required crash-recovery evidence.
-
-5. “Immutable compact JWS bytes” does not specify whether immutability begins after private signing, after durable persistence, or earlier during preparation.
-
-6. `issued_at = run_start` is expressly an effective publication time rather than private-signature time for genesis objects, but the permitted private-signature time is not bounded more narrowly than the surrounding pre-run sequence.
-
-7. “Current at private signature operation and through run start” does not state whether loss of `CURRENT` immediately after run start is admissible.
-
-8. “Only next key” does not explicitly state whether cardinality is per trust-projection domain, per entire key history, or per signer family.
-
-9. Bootstrap signing “at exact `generated_at`” does not distinguish the wall-clock signature operation from merely placing that exact second in the signed claim.
-
-10. `payload_exact_fields` says “exact fields,” but the cited range does not define nested canonicalization, array ordering, omission/null handling, or duplicate-key rejection.
-
-11. The relationship between `initial_trust_projection_signer_key_version_id`, “current trust-projection signer version/public key,” and the signer used at run start is not expressed as an explicit equality.
-
-12. Initial-projection “sign and issue” and “private signature operation and `issued_at`” at the exact run-start second do not specify sub-second tolerance or ordering inside that second.
-
-13. “Horizon verification” is required before public activity, but the canon does not name the verifier, evidence, or atomic gate-opening operation.
-
-14. “Any missed pre-run deadline” is intentionally broader than the exact run-start second, but canon does not enumerate the deadline set. Rows 5–7 treat every `before run_start` obligation as a deadline; that is an inference which should be pinned.
-
-15. The literal `generation_order` places digest embedding and client building after the exact-run-start projection signature. If clients were intended to be distributable before run start, the current order says otherwise.
-
-16. First publication may occur “at or after” run start, but no latest initial-publication deadline is given.
-
-17. `ARTIFACT_SPECIFIC_MAXIMUM_INTERVAL` is referenced but its three concrete interval values are absent from this range.
-
-18. `missing_mutated_or_published_early` does not grammatically identify whether “missing” applies to durable staging, first publication, first successor, or all three.
-
-19. `REJECT_RUN` at line 4254 does not itself require reseeding. Reseeding is explicit only for missed pre-run deadlines and the missed exact run-start signature.
-
-20. “Traffic,” “credential issuance,” “current-head publication,” and “consumer acceptance” do not define actor/system boundaries.
-
-### TLS canon
-
-1. “Active HTTPS authority” is not defined in this range.
-
-2. `ALPN is h2,http/1.1` may mean an ordered advertisement, an exact allowed set, or merely the two supported values.
-
-3. Root validity is not stated. Grammatically, the exact run-start→teardown+31-day validity appears to modify only the leaf.
-
-4. “Exact SAN” depends on the 24-authority list elsewhere; it is not reproduced in this range.
-
-5. Inclusive/exclusive handling of the leaf’s validity endpoints and “maximum 61 days” is not stated.
-
-6. “Seals root issuance” does not define whether the private root key is destroyed, access-disabled, policy-disabled, or retained in an unusable state.
-
-7. “Sidecar” contents and encoding are not defined here.
-
-8. The expected comparison values for parsed SPKI, logical key, purpose, provider, PIN, token, and key are not identified in this range.
-
-9. “One run edge” may mean one address, one logical service, one process, or one replicated endpoint.
-
-10. TTL `30` lacks an explicit unit, although DNS convention strongly suggests seconds.
-
-11. “Immutable private split zone” does not define whether immutability covers only records or also server configuration and response serialization.
-
-12. “Exact SNI equals HTTP/2 authority/HTTP/1.1 Host” does not define handling of ports, IDNA, trailing dots, case, or other hostname normalization. SNI itself cannot contain a port, while authority/Host can.
-
-13. “Without forwarded identity trust” clearly prohibits relying on forwarded identity, but does not say whether forwarding such headers is itself prohibited.
-
-14. “Upstream identity … closes the connection before HTTP” is operationally unclear: an upstream route and its SPIFFE identity are commonly selected only after the downstream HTTP request is available.
-
-15. “Missing/mismatched root” does not say whether this describes client-side server verification, edge-side startup validation, or both.
-
-16. “Bootstrap/release binding” does not state the exact data structure or whether each binding is independently mandatory. The matrix splits them to avoid treating the slash as an aggregate.
-
-17. “Fixed `GONE`” does not specify whether that means HTTP 410 alone or an exact status/header/body byte sequence.
-
-18. “Exact final status/trust/time/certification/release bytes” does not enumerate the routes or exact objects in this range.
-
-19. Atomic route removal is not given a transaction boundary or observable atomicity test across multiple edge instances.
-
-20. “Through teardown+31 days” and “at that exact horizon” do not explicitly state endpoint inclusion semantics.
-
-21. “Resolver scope stops” does not specify process termination versus removal of only this zone/view.
-
-22. “Private operation” is not enumerated; it could mean only edge signing or every operation involving private state.
-
-## Canon material judged out of scope for BGOW-001.05
-
-- The early-shutdown rule in CONF 176—immediate prohibition of new issuance/operations and the rule never to rewrite signed certificate, credential, status, key-history, or retention horizons—is broader run-lifecycle behavior, not bootstrap construction or TLS transport proof. It should remain a separate lifecycle acceptance obligation.
-
-- The Markdown heading at CC 88 and the references to `SEC-001`, `OPS-001`, and `SUP-001` are provenance/context, not independently executable proof rows.
-
-- I judged no normative rule in `CC` lines 90–129 out of scope for BGOW-001.05. In particular, the digest lock, static routes, and teardown+31-day publication plane are explicit BGOW-001.05 transport obligations and are included above.
-
-- The static-publication horizon is out of scope only for the bootstrap table—not for BGOW-001.05. Its canonical source is `CC` lines 123–129, and rows 61–77 capture it.
-
-## Decisions owed before dispatch
-
-The extraction named ambiguities that two careful readers would resolve differently. They are listed above verbatim. No worker is dispatched against them: BGOW-001.04 cost thirty-six attempts because implementation began against a criterion that could not be satisfied as written, and every improvement in measurement then found more work. Each ambiguity is resolved by manager decision and pinned here, or the affected row is narrowed, before this task is activated.
+Finally, CONF 176’s early-shutdown lifecycle rule remains deliberately ungraded by the bootstrap table, exactly as the Plan’s “Canon material judged out of scope” section records. It is not a hidden omission, but it must retain a separate lifecycle acceptance obligation.
 <!-- SECTION:PLAN:END -->
