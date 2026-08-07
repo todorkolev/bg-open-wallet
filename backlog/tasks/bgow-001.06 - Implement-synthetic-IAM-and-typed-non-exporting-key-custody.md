@@ -121,9 +121,9 @@ canon: `journeys.md` J-22 and `ACC-058` carry it and neither had been read.
 | 1 | CONF 18–23, 48–60; ONB 24–35 | synthetic and admission boundary | 28 |
 | 2 | ONB 7424–7457 | human and witness roles, superadmin, two-role approval | 35 |
 | 3 | ONB 137–138, 4397–4401, 4517–4523 | SPIFFE workload identity and upstream routing | 22 |
-| 4 | ONB 7459–7517 | typed key custody, broker boundary, maker/checker | 137 |
+| 4 | ONB 7459–7517 | typed key custody, broker boundary, maker/checker | 147 |
 | 5 | ONB 5349–5351, 6818–6820, 9420–9427, 9531–9533 | component manifest and contract readiness | 28 |
-| 6 | cross-cutting 19–21; ACC-055, ACC-062, ACC-080; services 34, 51 | cross-cutting controls and service obligations | 50 |
+| 6 | cross-cutting 19–21; services 34, 51 | cross-cutting controls and service obligations | 50 |
 | 7 | ONB 8357–8361, 8623–8627 | spire-upstream-ca purpose, class, ownership and CA_SIGN binding | 9 |
 | 8 | ONB 8889–8892 | fixture signature state and the fixture-key activation prohibition | 7 |
 | 9 | ONB 8899–8928 | transparency and witness workload identities and domain separation | 55 |
@@ -132,7 +132,25 @@ canon: `journeys.md` J-22 and `ACC-058` carry it and neither had been read.
 | 12 | CONF 165, 169, 174, 177, 179 | key binding, witness separation, broker-only SPIRE, fixed-seed limits | 49 |
 | 13 | journeys J-22; ACC-058; SRV-030-C03–C04 | privileged operation, PAM, break-glass and immutable audit | 32 |
 
-Total pinned: **500 conditions**.
+Total pinned: **510 conditions**.
+
+Two corrections were made after the first implementation attempt attacked this
+artefact rather than accommodating it, which is what pinning is for.
+
+**Range 4 is 147, not 137.** Reaching 137 requires collapsing ten independently
+falsifiable observations, contrary to the no-merge rule: read and sign at ONB
+7488, the six separately forbidden edge operations there, auto-unseal and
+wrapping at ONB 7489, and the scope, length, entropy source and creation time of
+the seal PIN at ONB 7490. Each can fail alone — read can exist without sign, any
+single forbidden operation can be enabled by itself. The consolidation had named
+this range as its own likeliest error and it was right.
+
+**Range 6 cited two invalid sources.** `ACC-080` does not exist; canon has
+seventy acceptance criteria and ends at ACC-070. `ACC-055` was cited as a source
+while this same section lists it among the identifiers with no nexus to this
+task, owned by BGOW-001.43. Neither contributed a condition, so the count is
+unchanged at 50 and only the citation is corrected — but a fabricated citation
+in ledger data is a defect whether or not it changed a number.
 
 Every one is a concrete observation. The extraction proposed no summary boolean
 anywhere, because a contract of caller-supplied assertions let a caller mask
@@ -157,6 +175,14 @@ because collapsing is the failure this whole exercise exists to prevent. If a
 pinned count is wrong, say so by name with the range and the reading that makes
 it wrong, and leave that part failing. Do not adjust an implementation to reach
 a count, and do not adjust a count to match an implementation.
+
+**An unresolved canon gap.** `baseline/versions.lock` records
+`iam-secrets-and-keys` — Keycloak, SPIRE, Guacamole, OpenBao and an external HSM
+— with `exact_pin_status = "PENDING"`. Only Keycloak 26.6.2 is pinned exactly
+anywhere. Exact SPIRE and Guacamole versions therefore cannot be asserted at
+this gate, and that check stays failing by name rather than being satisfied with
+an invented pin. Minimal canonical addition: exact SPIRE and Apache Guacamole
+versions and digests in `baseline/versions.lock` under that entry.
 
 **Declared identifiers that are not obligations here.** The task declares
 `SRV-029`, `ACC-055`, `CTR-024`, `J-21`, `ACC-063`, `ACC-068`, `R-08`, `R-09`
