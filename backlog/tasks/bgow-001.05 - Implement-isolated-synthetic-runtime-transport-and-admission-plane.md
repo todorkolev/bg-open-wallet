@@ -454,7 +454,16 @@ its own enforcement and requiring exactly its own case to fail by name — not
 that the run was unsuccessful, and not some other assertion in the same test.
 
 Where a condition names a property of a value the row also receives, the
-observation is the value, never a boolean asserting the property. That single
+observation is the value, never a boolean asserting the property.
+
+That rule governs **inputs to a decision**. A row that expressly records
+something as *not* a failure names an observation it does not grade, and such
+an observation is not a decision input. The evidence contract therefore carries
+a second, declared category: observations a row accepts and provably ignores.
+Refusing them as unknown fields makes the row's own "X is not a failure of this
+row" clause impossible to submit and therefore impossible to test, which
+converts a permission into a prohibition. Every such observation is declared per
+row, admitted, and proved admitted by a case that supplies it. That single
 rule is what four attempts failed to hold: a contract of caller-supplied
 assertions let a caller mask real failures while the suite stayed green.
 
