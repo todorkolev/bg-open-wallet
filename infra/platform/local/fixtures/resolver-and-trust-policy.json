@@ -1,0 +1,25 @@
+{
+  "compose": {
+    "eligible_zone_resolvers": [
+      "192.0.2.53"
+    ],
+    "public_fallback": false,
+    "run_coredns_address": "192.0.2.53",
+    "zone": "bg-open-wallet.test"
+  },
+  "host_browser_cli": {
+    "early_removal": false,
+    "global_mutation": false,
+    "owner": "MAIN_CAMPAIGN_MANAGER",
+    "removed_at_horizon": true,
+    "scope": "EPHEMERAL_SPLIT_RESOLVER"
+  },
+  "outside_scope_inventory": [],
+  "profile_id": "onboarding-synthetic-v1",
+  "trust": {
+    "jvm_global_store_mutated": false,
+    "private_scoped_verifier": true,
+    "system_trust_store_mutated": false,
+    "user_bypass_available": false
+  }
+}

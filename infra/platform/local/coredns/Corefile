@@ -1,0 +1,6 @@
+bg-open-wallet.test:53 {
+    bind 0.0.0.0
+    file /etc/coredns/db.bg-open-wallet.test bg-open-wallet.test
+    errors
+    log
+}

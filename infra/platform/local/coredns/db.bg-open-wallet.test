@@ -1,0 +1,28 @@
+$ORIGIN bg-open-wallet.test.
+$TTL 30
+@ 30 IN SOA bg-open-wallet.test. hostmaster.bg-open-wallet.test. 1 30 30 30 30
+@ 30 IN NS bg-open-wallet.test.
+assisted.age-check.rp.bg-open-wallet.test. 30 IN A 192.0.2.10
+assisted.egov-login.rp.bg-open-wallet.test. 30 IN A 192.0.2.10
+attest.bg-open-wallet.test. 30 IN A 192.0.2.10
+build.bg-open-wallet.test. 30 IN A 192.0.2.10
+certification.bg-open-wallet.test. 30 IN A 192.0.2.10
+dpa.bg-open-wallet.test. 30 IN A 192.0.2.10
+egov-login.rp.bg-open-wallet.test. 30 IN A 192.0.2.10
+incident.bg-open-wallet.test. 30 IN A 192.0.2.10
+mailbox.bg-open-wallet.test. 30 IN A 192.0.2.10
+pid.bg-open-wallet.test. 30 IN A 192.0.2.10
+report.age-check.rp.bg-open-wallet.test. 30 IN A 192.0.2.10
+report.egov-login.rp.bg-open-wallet.test. 30 IN A 192.0.2.10
+rights.age-check.rp.bg-open-wallet.test. 30 IN A 192.0.2.10
+rights.bg-open-wallet.test. 30 IN A 192.0.2.10
+rights.egov-login.rp.bg-open-wallet.test. 30 IN A 192.0.2.10
+selfcare.bg-open-wallet.test. 30 IN A 192.0.2.10
+status.bg-open-wallet.test. 30 IN A 192.0.2.10
+support.age-check.rp.bg-open-wallet.test. 30 IN A 192.0.2.10
+support.bg-open-wallet.test. 30 IN A 192.0.2.10
+support.egov-login.rp.bg-open-wallet.test. 30 IN A 192.0.2.10
+trust.bg-open-wallet.test. 30 IN A 192.0.2.10
+updates.bg-open-wallet.test. 30 IN A 192.0.2.10
+wallet-provider.bg-open-wallet.test. 30 IN A 192.0.2.10
+wallet.bg-open-wallet.test. 30 IN A 192.0.2.10

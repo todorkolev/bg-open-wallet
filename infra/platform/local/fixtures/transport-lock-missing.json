@@ -1,0 +1,5 @@
+{
+  "expected_reason": "LOCK-MISSING",
+  "fixture_class": "NEGATIVE_ORACLE",
+  "lock_path_present": false
+}

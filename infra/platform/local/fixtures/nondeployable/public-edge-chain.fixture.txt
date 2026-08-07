@@ -1,0 +1,4 @@
+BGOW NON-DEPLOYABLE PUBLIC CHAIN OBSERVATION
+This file is not PEM, DER, an X.509 certificate, or accepted runtime input.
+Expected chain shape: exact edge leaf followed by exact transport root.
+Private key material: absent.

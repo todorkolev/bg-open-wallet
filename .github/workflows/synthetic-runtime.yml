@@ -1,0 +1,35 @@
+name: synthetic-runtime
+
+on:
+  pull_request:
+    paths:
+      - "infra/platform/local/**"
+      - "scripts/platform/**"
+      - ".github/workflows/synthetic-runtime.yml"
+  push:
+    paths:
+      - "infra/platform/local/**"
+      - "scripts/platform/**"
+      - ".github/workflows/synthetic-runtime.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  policy-oracles:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+      - name: Install pinned parser dependency
+        run: python -m pip install --require-hashes -r scripts/build/requirements.lock
+      - name: Run synthetic runtime policy oracles
+        run: python3 -B -m unittest discover -s scripts/platform -p 'test_*.py'
+      - name: Check patch whitespace
+        run: git diff --check

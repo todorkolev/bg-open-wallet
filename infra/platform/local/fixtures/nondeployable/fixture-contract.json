@@ -1,0 +1,15 @@
+{
+  "active_admission": "PROHIBITED",
+  "declared_paths": {
+    "broker_observation": "infra/platform/local/fixtures/nondeployable/ops-keys-broker-observation.json",
+    "edge_chain_observation": "infra/platform/local/fixtures/nondeployable/public-edge-chain.fixture.txt",
+    "edge_token_observation": "infra/platform/local/fixtures/nondeployable/edge-token-observation.json"
+  },
+  "fixture_class": "NON_DEPLOYABLE_POLICY_ORACLE_ONLY",
+  "key_material": "ABSENT",
+  "operational_custody_claim": "NONE",
+  "owner_task": "BGOW-001.05",
+  "release_output": "PROHIBITED",
+  "runtime_fallback": "PROHIBITED",
+  "validation_contract": "scripts/platform/admission.py:validate_non_deployable_fixture"
+}

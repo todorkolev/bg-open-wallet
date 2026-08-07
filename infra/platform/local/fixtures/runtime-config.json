@@ -1,0 +1,11 @@
+{
+  "backups": [],
+  "data_class": "SYNTHETIC_ONLY",
+  "docker_engine_version": "29.6.2",
+  "execution_overlay": "SYNTHETIC_E2E_V1",
+  "fallbacks": [],
+  "modes": [
+    "ISOLATED_SYNTHETIC"
+  ],
+  "profile_id": "onboarding-synthetic-v1"
+}

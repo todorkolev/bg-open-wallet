@@ -1,0 +1,73 @@
+name: ${BGOW_COMPOSE_PROJECT_NAME:?manager-owned unique run-scoped project name required}
+
+services:
+  run-coredns:
+    image: ${BGOW_COREDNS_IMAGE:?exact official CoreDNS 1.14.6 digest input required}
+    command: ["-conf", "/etc/coredns/Corefile"]
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    user: "65532:65532"
+    pids_limit: 64
+    ports:
+      - "${BGOW_COREDNS_ADDRESS:?exact run CoreDNS address required}:53:53/tcp"
+      - "${BGOW_COREDNS_ADDRESS:?exact run CoreDNS address required}:53:53/udp"
+    configs:
+      - source: coredns-corefile
+        target: /etc/coredns/Corefile
+        mode: 0444
+      - source: coredns-zone
+        target: /etc/coredns/db.bg-open-wallet.test
+        mode: 0444
+    networks: ["dns-edge"]
+
+  tls-edge:
+    image: ${BGOW_EDGE_IMAGE:?exact accepted Nginx OpenSSL3 edge manifest input required}
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    user: "65532:65532"
+    pids_limit: 128
+    ports:
+      - "${BGOW_EDGE_ADDRESS:?exact one run-scoped edge address required}:443:443/tcp"
+    tmpfs:
+      - /run/bgow-secrets:rw,noexec,nosuid,nodev,size=64k,mode=0700,uid=65532,gid=65532
+    configs:
+      - source: edge-config
+        target: /etc/nginx/nginx.conf
+        mode: 0444
+      - source: edge-public-chain
+        target: /run/bgow-public/edge-chain.pem
+        mode: 0444
+    secrets:
+      - source: edge-pin
+        target: edge-pin
+        uid: "65532"
+        gid: "65532"
+        mode: 0600
+    volumes:
+      - edge-token-state:/run/bgow-token
+    networks: ["dns-edge", "static-upstream"]
+
+networks:
+  dns-edge:
+    internal: true
+  static-upstream:
+    internal: true
+
+volumes:
+  edge-token-state: {}
+
+configs:
+  coredns-corefile:
+    file: ./coredns/Corefile
+  coredns-zone:
+    file: ./coredns/db.bg-open-wallet.test
+  edge-config:
+    file: ./nginx/nginx.conf
+  edge-public-chain:
+    file: ${BGOW_EDGE_PUBLIC_CHAIN_FILE:?exact read-only public leaf-plus-root chain required}
+
+secrets:
+  edge-pin:
+    file: ${BGOW_EDGE_PIN_FILE:?real run-scoped OPS-KEYS edge PIN file required}

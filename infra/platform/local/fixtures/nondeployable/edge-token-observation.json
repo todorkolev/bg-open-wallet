@@ -1,0 +1,11 @@
+{
+  "fixture_class": "NON_DEPLOYABLE_POLICY_ORACLE_ONLY",
+  "key_material": "ABSENT",
+  "logical_key_id": "transport-tls-edge-signer",
+  "permitted_operations": [
+    "READ_OBJECT",
+    "SIGN_CERTIFICATE_VERIFY"
+  ],
+  "pin_material": "ABSENT",
+  "token_kind": "POLICY_MODEL_NOT_SOFTHSM"
+}

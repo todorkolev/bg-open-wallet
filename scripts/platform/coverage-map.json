@@ -1,0 +1,2532 @@
+{
+  "BOOTSTRAP-1-certificate_not_bound_to_current_key": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-1-certificate_not_bound_to_current_key]",
+    "refusal_reason": "certificate_not_bound_to_current_key",
+    "row": "1"
+  },
+  "BOOTSTRAP-1-current_cardinality_not_one": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-1-current_cardinality_not_one]",
+    "refusal_reason": "current_cardinality_not_one",
+    "row": "1"
+  },
+  "BOOTSTRAP-1-incomplete_key_history_coverage": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-1-incomplete_key_history_coverage]",
+    "refusal_reason": "incomplete_key_history_coverage",
+    "row": "1"
+  },
+  "BOOTSTRAP-1-next_cardinality_not_zero": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-1-next_cardinality_not_zero]",
+    "refusal_reason": "next_cardinality_not_zero",
+    "row": "1"
+  },
+  "BOOTSTRAP-1-wrong_covered_key_scope": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-1-wrong_covered_key_scope]",
+    "refusal_reason": "wrong_covered_key_scope",
+    "row": "1"
+  },
+  "BOOTSTRAP-10-bootstrap_not_preexisting": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-10-bootstrap_not_preexisting]",
+    "refusal_reason": "bootstrap_not_preexisting",
+    "row": "10"
+  },
+  "BOOTSTRAP-10-embedded_digest_formula_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-10-embedded_digest_formula_mismatch]",
+    "refusal_reason": "embedded_digest_formula_mismatch",
+    "row": "10"
+  },
+  "BOOTSTRAP-10-missing_bootstrap_compact_jws": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-10-missing_bootstrap_compact_jws]",
+    "refusal_reason": "missing_bootstrap_compact_jws",
+    "row": "10"
+  },
+  "BOOTSTRAP-10-missing_bootstrap_signer_spki_digest": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-10-missing_bootstrap_signer_spki_digest]",
+    "refusal_reason": "missing_bootstrap_signer_spki_digest",
+    "row": "10"
+  },
+  "BOOTSTRAP-10-missing_initial_projection_jws_digest": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-10-missing_initial_projection_jws_digest]",
+    "refusal_reason": "missing_initial_projection_jws_digest",
+    "row": "10"
+  },
+  "BOOTSTRAP-10-missing_transport_root_der": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-10-missing_transport_root_der]",
+    "refusal_reason": "missing_transport_root_der",
+    "row": "10"
+  },
+  "BOOTSTRAP-11-bootstrap_generation_did_not_precede_build": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-11-bootstrap_generation_did_not_precede_build]",
+    "refusal_reason": "bootstrap_generation_did_not_precede_build",
+    "row": "11"
+  },
+  "BOOTSTRAP-11-bootstrap_input_not_embedded": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-11-bootstrap_input_not_embedded]",
+    "refusal_reason": "bootstrap_input_not_embedded",
+    "row": "11"
+  },
+  "BOOTSTRAP-11-projection_input_not_embedded": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-11-projection_input_not_embedded]",
+    "refusal_reason": "projection_input_not_embedded",
+    "row": "11"
+  },
+  "BOOTSTRAP-11-transport_root_input_not_embedded": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-11-transport_root_input_not_embedded]",
+    "refusal_reason": "transport_root_input_not_embedded",
+    "row": "11"
+  },
+  "BOOTSTRAP-12-non_lowercase_bootstrap_digest_formula": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-12-non_lowercase_bootstrap_digest_formula]",
+    "refusal_reason": "non_lowercase_bootstrap_digest_formula",
+    "row": "12"
+  },
+  "BOOTSTRAP-12-non_lowercase_projection_digest_formula": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-12-non_lowercase_projection_digest_formula]",
+    "refusal_reason": "non_lowercase_projection_digest_formula",
+    "row": "12"
+  },
+  "BOOTSTRAP-12-wrong_initial_projection_digest": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-12-wrong_initial_projection_digest]",
+    "refusal_reason": "wrong_initial_projection_digest",
+    "row": "12"
+  },
+  "BOOTSTRAP-12-wrong_trust_bootstrap_digest": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-12-wrong_trust_bootstrap_digest]",
+    "refusal_reason": "wrong_trust_bootstrap_digest",
+    "row": "12"
+  },
+  "BOOTSTRAP-13-inactive_horizon": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-13-inactive_horizon]",
+    "refusal_reason": "inactive_horizon",
+    "row": "13"
+  },
+  "BOOTSTRAP-13-missing_projection_signature": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-13-missing_projection_signature]",
+    "refusal_reason": "missing_projection_signature",
+    "row": "13"
+  },
+  "BOOTSTRAP-13-mutated_prestaged_bytes": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-13-mutated_prestaged_bytes]",
+    "refusal_reason": "mutated_prestaged_bytes",
+    "row": "13"
+  },
+  "BOOTSTRAP-13-prior_consumer_acceptance": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-13-prior_consumer_acceptance]",
+    "refusal_reason": "prior_consumer_acceptance",
+    "row": "13"
+  },
+  "BOOTSTRAP-13-prior_credential_issuance": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-13-prior_credential_issuance]",
+    "refusal_reason": "prior_credential_issuance",
+    "row": "13"
+  },
+  "BOOTSTRAP-13-prior_current_head_publication": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-13-prior_current_head_publication]",
+    "refusal_reason": "prior_current_head_publication",
+    "row": "13"
+  },
+  "BOOTSTRAP-13-prior_traffic": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-13-prior_traffic]",
+    "refusal_reason": "prior_traffic",
+    "row": "13"
+  },
+  "BOOTSTRAP-13-publication_before_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-13-publication_before_run_start]",
+    "refusal_reason": "publication_before_run_start",
+    "row": "13"
+  },
+  "BOOTSTRAP-13-unknown_genesis_artifact": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-13-unknown_genesis_artifact]",
+    "refusal_reason": "unknown_genesis_artifact",
+    "row": "13"
+  },
+  "BOOTSTRAP-14-pid_status_successor_late": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-14-pid_status_successor_late]",
+    "refusal_reason": "pid_status_successor_late",
+    "row": "14"
+  },
+  "BOOTSTRAP-14-rp_registry_successor_late": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-14-rp_registry_successor_late]",
+    "refusal_reason": "rp_registry_successor_late",
+    "row": "14"
+  },
+  "BOOTSTRAP-14-trusted_time_successor_late": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-14-trusted_time_successor_late]",
+    "refusal_reason": "trusted_time_successor_late",
+    "row": "14"
+  },
+  "BOOTSTRAP-15-artifact_specific_rule_failure": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-15-artifact_specific_rule_failure]",
+    "refusal_reason": "artifact_specific_rule_failure",
+    "row": "15"
+  },
+  "BOOTSTRAP-15-inactive_horizon": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-15-inactive_horizon]",
+    "refusal_reason": "inactive_horizon",
+    "row": "15"
+  },
+  "BOOTSTRAP-15-missing_initial_projection": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-15-missing_initial_projection]",
+    "refusal_reason": "missing_initial_projection",
+    "row": "15"
+  },
+  "BOOTSTRAP-15-subsequent_head_before_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-15-subsequent_head_before_run_start]",
+    "refusal_reason": "subsequent_head_before_run_start",
+    "row": "15"
+  },
+  "BOOTSTRAP-16-traffic_before_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-16-traffic_before_run_start]",
+    "refusal_reason": "traffic_before_run_start",
+    "row": "16"
+  },
+  "BOOTSTRAP-16-traffic_without_active_horizon": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-16-traffic_without_active_horizon]",
+    "refusal_reason": "traffic_without_active_horizon",
+    "row": "16"
+  },
+  "BOOTSTRAP-16-traffic_without_initial_projection_signature": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-16-traffic_without_initial_projection_signature]",
+    "refusal_reason": "traffic_without_initial_projection_signature",
+    "row": "16"
+  },
+  "BOOTSTRAP-17-issuance_before_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-17-issuance_before_run_start]",
+    "refusal_reason": "issuance_before_run_start",
+    "row": "17"
+  },
+  "BOOTSTRAP-17-issuance_without_active_horizon": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-17-issuance_without_active_horizon]",
+    "refusal_reason": "issuance_without_active_horizon",
+    "row": "17"
+  },
+  "BOOTSTRAP-17-issuance_without_initial_projection_signature": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-17-issuance_without_initial_projection_signature]",
+    "refusal_reason": "issuance_without_initial_projection_signature",
+    "row": "17"
+  },
+  "BOOTSTRAP-18-consumer_acceptance_before_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-18-consumer_acceptance_before_run_start]",
+    "refusal_reason": "consumer_acceptance_before_run_start",
+    "row": "18"
+  },
+  "BOOTSTRAP-18-consumer_acceptance_without_active_horizon": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-18-consumer_acceptance_without_active_horizon]",
+    "refusal_reason": "consumer_acceptance_without_active_horizon",
+    "row": "18"
+  },
+  "BOOTSTRAP-18-consumer_acceptance_without_initial_projection_signature": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-18-consumer_acceptance_without_initial_projection_signature]",
+    "refusal_reason": "consumer_acceptance_without_initial_projection_signature",
+    "row": "18"
+  },
+  "BOOTSTRAP-19-bootstrap_key_not_destroyed_before_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-19-bootstrap_key_not_destroyed_before_run_start]",
+    "refusal_reason": "bootstrap_key_not_destroyed_before_run_start",
+    "row": "19"
+  },
+  "BOOTSTRAP-19-bootstrap_not_signed_during_generated_at_second": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-19-bootstrap_not_signed_during_generated_at_second]",
+    "refusal_reason": "bootstrap_not_signed_during_generated_at_second",
+    "row": "19"
+  },
+  "BOOTSTRAP-19-bootstrap_not_stored_before_destruction": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-19-bootstrap_not_stored_before_destruction]",
+    "refusal_reason": "bootstrap_not_stored_before_destruction",
+    "row": "19"
+  },
+  "BOOTSTRAP-19-genesis_not_staged_before_bootstrap_signature": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-19-genesis_not_staged_before_bootstrap_signature]",
+    "refusal_reason": "genesis_not_staged_before_bootstrap_signature",
+    "row": "19"
+  },
+  "BOOTSTRAP-19-projection_not_prepared_before_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-19-projection_not_prepared_before_run_start]",
+    "refusal_reason": "projection_not_prepared_before_run_start",
+    "row": "19"
+  },
+  "BOOTSTRAP-19-projection_not_signed_during_run_start_second": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-19-projection_not_signed_during_run_start_second]",
+    "refusal_reason": "projection_not_signed_during_run_start_second",
+    "row": "19"
+  },
+  "BOOTSTRAP-19-trust_successor_not_staged_before_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-19-trust_successor_not_staged_before_run_start]",
+    "refusal_reason": "trust_successor_not_staged_before_run_start",
+    "row": "19"
+  },
+  "BOOTSTRAP-2-genesis_bytes_not_exact": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-2-genesis_bytes_not_exact]",
+    "refusal_reason": "genesis_bytes_not_exact",
+    "row": "2"
+  },
+  "BOOTSTRAP-2-genesis_bytes_not_immutable": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-2-genesis_bytes_not_immutable]",
+    "refusal_reason": "genesis_bytes_not_immutable",
+    "row": "2"
+  },
+  "BOOTSTRAP-2-genesis_expiry_not_run_start_plus_24h": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-2-genesis_expiry_not_run_start_plus_24h]",
+    "refusal_reason": "genesis_expiry_not_run_start_plus_24h",
+    "row": "2"
+  },
+  "BOOTSTRAP-2-genesis_issued_at_not_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-2-genesis_issued_at_not_run_start]",
+    "refusal_reason": "genesis_issued_at_not_run_start",
+    "row": "2"
+  },
+  "BOOTSTRAP-2-genesis_not_compact_jws": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-2-genesis_not_compact_jws]",
+    "refusal_reason": "genesis_not_compact_jws",
+    "row": "2"
+  },
+  "BOOTSTRAP-2-genesis_not_durably_staged": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-2-genesis_not_durably_staged]",
+    "refusal_reason": "genesis_not_durably_staged",
+    "row": "2"
+  },
+  "BOOTSTRAP-2-pid_status_not_sequence_zero": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-2-pid_status_not_sequence_zero]",
+    "refusal_reason": "pid_status_not_sequence_zero",
+    "row": "2"
+  },
+  "BOOTSTRAP-2-rp_registry_not_sequence_zero": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-2-rp_registry_not_sequence_zero]",
+    "refusal_reason": "rp_registry_not_sequence_zero",
+    "row": "2"
+  },
+  "BOOTSTRAP-2-signer_not_current_at_signature": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-2-signer_not_current_at_signature]",
+    "refusal_reason": "signer_not_current_at_signature",
+    "row": "2"
+  },
+  "BOOTSTRAP-2-signer_not_current_through_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-2-signer_not_current_through_run_start]",
+    "refusal_reason": "signer_not_current_through_run_start",
+    "row": "2"
+  },
+  "BOOTSTRAP-2-trusted_time_not_sequence_zero": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-2-trusted_time_not_sequence_zero]",
+    "refusal_reason": "trusted_time_not_sequence_zero",
+    "row": "2"
+  },
+  "BOOTSTRAP-20-backdated_generated_at": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-20-backdated_generated_at]",
+    "refusal_reason": "backdated_generated_at",
+    "row": "20"
+  },
+  "BOOTSTRAP-20-backdated_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-20-backdated_run_start]",
+    "refusal_reason": "backdated_run_start",
+    "row": "20"
+  },
+  "BOOTSTRAP-20-reused_bootstrap_triple": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-20-reused_bootstrap_triple]",
+    "refusal_reason": "reused_bootstrap_triple",
+    "row": "20"
+  },
+  "BOOTSTRAP-20-reused_run_id": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-20-reused_run_id]",
+    "refusal_reason": "reused_run_id",
+    "row": "20"
+  },
+  "BOOTSTRAP-20-reused_signed_triple": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-20-reused_signed_triple]",
+    "refusal_reason": "reused_signed_triple",
+    "row": "20"
+  },
+  "BOOTSTRAP-3-bootstrap_signer_history_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-bootstrap_signer_history_mismatch]",
+    "refusal_reason": "bootstrap_signer_history_mismatch",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-client_build_preceded_signature": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-client_build_preceded_signature]",
+    "refusal_reason": "client_build_preceded_signature",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-duplicate_key_history_name_sequence": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-duplicate_key_history_name_sequence]",
+    "refusal_reason": "duplicate_key_history_name_sequence",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-genesis_digest_field_set_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-genesis_digest_field_set_mismatch]",
+    "refusal_reason": "genesis_digest_field_set_mismatch",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-genesis_digest_formula_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-genesis_digest_formula_mismatch]",
+    "refusal_reason": "genesis_digest_formula_mismatch",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-invalid_compact_jws_signature": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-invalid_compact_jws_signature]",
+    "refusal_reason": "invalid_compact_jws_signature",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-key_history_binding_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-key_history_binding_mismatch]",
+    "refusal_reason": "key_history_binding_mismatch",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-key_history_coverage_incomplete": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-key_history_coverage_incomplete]",
+    "refusal_reason": "key_history_coverage_incomplete",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-key_history_field_set_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-key_history_field_set_mismatch]",
+    "refusal_reason": "key_history_field_set_mismatch",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-key_history_order_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-key_history_order_mismatch]",
+    "refusal_reason": "key_history_order_mismatch",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-malformed_compact_jws_wire": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-malformed_compact_jws_wire]",
+    "refusal_reason": "malformed_compact_jws_wire",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-missing_key_history_required_value": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-missing_key_history_required_value]",
+    "refusal_reason": "missing_key_history_required_value",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-payload_field_set_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-payload_field_set_mismatch]",
+    "refusal_reason": "payload_field_set_mismatch",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-preparation_gap_over_15m": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-preparation_gap_over_15m]",
+    "refusal_reason": "preparation_gap_over_15m",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-projection_signer_history_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-projection_signer_history_mismatch]",
+    "refusal_reason": "projection_signer_history_mismatch",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-signature_outside_generated_at_second": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-signature_outside_generated_at_second]",
+    "refusal_reason": "signature_outside_generated_at_second",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-timestamp_order_invalid": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-timestamp_order_invalid]",
+    "refusal_reason": "timestamp_order_invalid",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-trust_root_cardinality_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-trust_root_cardinality_mismatch]",
+    "refusal_reason": "trust_root_cardinality_mismatch",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-trust_root_exact_values_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-trust_root_exact_values_mismatch]",
+    "refusal_reason": "trust_root_exact_values_mismatch",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-trust_root_field_set_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-trust_root_field_set_mismatch]",
+    "refusal_reason": "trust_root_field_set_mismatch",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-trust_root_order_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-trust_root_order_mismatch]",
+    "refusal_reason": "trust_root_order_mismatch",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-trust_root_value_source_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-trust_root_value_source_mismatch]",
+    "refusal_reason": "trust_root_value_source_mismatch",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-unknown_key_history_member": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-unknown_key_history_member]",
+    "refusal_reason": "unknown_key_history_member",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-wrong_bootstrap_artifact": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-wrong_bootstrap_artifact]",
+    "refusal_reason": "wrong_bootstrap_artifact",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-wrong_bootstrap_profile": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-wrong_bootstrap_profile]",
+    "refusal_reason": "wrong_bootstrap_profile",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-wrong_bootstrap_signer": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-wrong_bootstrap_signer]",
+    "refusal_reason": "wrong_bootstrap_signer",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-wrong_signature_algorithm": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-wrong_signature_algorithm]",
+    "refusal_reason": "wrong_signature_algorithm",
+    "row": "3"
+  },
+  "BOOTSTRAP-3-wrong_wire_serialization": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-3-wrong_wire_serialization]",
+    "refusal_reason": "wrong_wire_serialization",
+    "row": "3"
+  },
+  "BOOTSTRAP-4-bootstrap_key_destroyed_before_storage": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-4-bootstrap_key_destroyed_before_storage]",
+    "refusal_reason": "bootstrap_key_destroyed_before_storage",
+    "row": "4"
+  },
+  "BOOTSTRAP-4-bootstrap_not_durably_stored": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-4-bootstrap_not_durably_stored]",
+    "refusal_reason": "bootstrap_not_durably_stored",
+    "row": "4"
+  },
+  "BOOTSTRAP-4-stored_bootstrap_bytes_not_exact": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-4-stored_bootstrap_bytes_not_exact]",
+    "refusal_reason": "stored_bootstrap_bytes_not_exact",
+    "row": "4"
+  },
+  "BOOTSTRAP-5-current_row_survives": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5-current_row_survives]",
+    "refusal_reason": "current_row_survives",
+    "row": "5"
+  },
+  "BOOTSTRAP-5-destruction_not_after_generated_at": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5-destruction_not_after_generated_at]",
+    "refusal_reason": "destruction_not_after_generated_at",
+    "row": "5"
+  },
+  "BOOTSTRAP-5-destruction_not_before_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5-destruction_not_before_run_start]",
+    "refusal_reason": "destruction_not_before_run_start",
+    "row": "5"
+  },
+  "BOOTSTRAP-5-durable_storage_incomplete": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5-durable_storage_incomplete]",
+    "refusal_reason": "durable_storage_incomplete",
+    "row": "5"
+  },
+  "BOOTSTRAP-5-next_row_survives": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5-next_row_survives]",
+    "refusal_reason": "next_row_survives",
+    "row": "5"
+  },
+  "BOOTSTRAP-5-non_atomic_terminal_transition": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5-non_atomic_terminal_transition]",
+    "refusal_reason": "non_atomic_terminal_transition",
+    "row": "5"
+  },
+  "BOOTSTRAP-5-private_key_not_destroyed": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5-private_key_not_destroyed]",
+    "refusal_reason": "private_key_not_destroyed",
+    "row": "5"
+  },
+  "BOOTSTRAP-5-public_row_not_retained_through_bootstrap_expiry": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5-public_row_not_retained_through_bootstrap_expiry]",
+    "refusal_reason": "public_row_not_retained_through_bootstrap_expiry",
+    "row": "5"
+  },
+  "BOOTSTRAP-5-public_row_not_retained_through_release_history_horizon": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5-public_row_not_retained_through_release_history_horizon]",
+    "refusal_reason": "public_row_not_retained_through_release_history_horizon",
+    "row": "5"
+  },
+  "BOOTSTRAP-5-row_not_retired_validation_only": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5-row_not_retired_validation_only]",
+    "refusal_reason": "row_not_retired_validation_only",
+    "row": "5"
+  },
+  "BOOTSTRAP-5-signing_not_after_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5-signing_not_after_mismatch]",
+    "refusal_reason": "signing_not_after_mismatch",
+    "row": "5"
+  },
+  "BOOTSTRAP-5A-authorized_other_private_version": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5A-authorized_other_private_version]",
+    "refusal_reason": "authorized_other_private_version",
+    "row": "5A"
+  },
+  "BOOTSTRAP-5A-bootstrap_use_after_destruction": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5A-bootstrap_use_after_destruction]",
+    "refusal_reason": "bootstrap_use_after_destruction",
+    "row": "5A"
+  },
+  "BOOTSTRAP-5A-generated_replacement_key": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5A-generated_replacement_key]",
+    "refusal_reason": "generated_replacement_key",
+    "row": "5A"
+  },
+  "BOOTSTRAP-5A-imported_replacement_key": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5A-imported_replacement_key]",
+    "refusal_reason": "imported_replacement_key",
+    "row": "5A"
+  },
+  "BOOTSTRAP-5A-second_bootstrap_signature": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-5A-second_bootstrap_signature]",
+    "refusal_reason": "second_bootstrap_signature",
+    "row": "5A"
+  },
+  "BOOTSTRAP-6-multiple_next_rows": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-6-multiple_next_rows]",
+    "refusal_reason": "multiple_next_rows",
+    "row": "6"
+  },
+  "BOOTSTRAP-6-next_on_other_covered_key": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-6-next_on_other_covered_key]",
+    "refusal_reason": "next_on_other_covered_key",
+    "row": "6"
+  },
+  "BOOTSTRAP-6-successor_not_staged_before_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-6-successor_not_staged_before_run_start]",
+    "refusal_reason": "successor_not_staged_before_run_start",
+    "row": "6"
+  },
+  "BOOTSTRAP-6-successor_public_row_not_staged": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-6-successor_public_row_not_staged]",
+    "refusal_reason": "successor_public_row_not_staged",
+    "row": "6"
+  },
+  "BOOTSTRAP-6-wrong_sequence_zero_cutover": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-6-wrong_sequence_zero_cutover]",
+    "refusal_reason": "wrong_sequence_zero_cutover",
+    "row": "6"
+  },
+  "BOOTSTRAP-6-wrong_successor_logical_key": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-6-wrong_successor_logical_key]",
+    "refusal_reason": "wrong_successor_logical_key",
+    "row": "6"
+  },
+  "BOOTSTRAP-7-missing_bootstrap_digest": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-7-missing_bootstrap_digest]",
+    "refusal_reason": "missing_bootstrap_digest",
+    "row": "7"
+  },
+  "BOOTSTRAP-7-missing_current_trust_signer": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-7-missing_current_trust_signer]",
+    "refusal_reason": "missing_current_trust_signer",
+    "row": "7"
+  },
+  "BOOTSTRAP-7-missing_next_trust_signer": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-7-missing_next_trust_signer]",
+    "refusal_reason": "missing_next_trust_signer",
+    "row": "7"
+  },
+  "BOOTSTRAP-7-missing_terminal_bootstrap_row": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-7-missing_terminal_bootstrap_row]",
+    "refusal_reason": "missing_terminal_bootstrap_row",
+    "row": "7"
+  },
+  "BOOTSTRAP-7-prepared_at_or_after_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-7-prepared_at_or_after_run_start]",
+    "refusal_reason": "prepared_at_or_after_run_start",
+    "row": "7"
+  },
+  "BOOTSTRAP-7-prepared_before_bootstrap_terminal": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-7-prepared_before_bootstrap_terminal]",
+    "refusal_reason": "prepared_before_bootstrap_terminal",
+    "row": "7"
+  },
+  "BOOTSTRAP-7-prepared_before_next_key_staging": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-7-prepared_before_next_key_staging]",
+    "refusal_reason": "prepared_before_next_key_staging",
+    "row": "7"
+  },
+  "BOOTSTRAP-7-projection_not_prepared": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-7-projection_not_prepared]",
+    "refusal_reason": "projection_not_prepared",
+    "row": "7"
+  },
+  "BOOTSTRAP-8-projection_expiry_not_run_start_plus_24h": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-8-projection_expiry_not_run_start_plus_24h]",
+    "refusal_reason": "projection_expiry_not_run_start_plus_24h",
+    "row": "8"
+  },
+  "BOOTSTRAP-8-projection_issued_at_not_exact_run_start": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-8-projection_issued_at_not_exact_run_start]",
+    "refusal_reason": "projection_issued_at_not_exact_run_start",
+    "row": "8"
+  },
+  "BOOTSTRAP-8-projection_payload_not_prepared_payload": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-8-projection_payload_not_prepared_payload]",
+    "refusal_reason": "projection_payload_not_prepared_payload",
+    "row": "8"
+  },
+  "BOOTSTRAP-8-projection_signature_outside_run_start_second": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-8-projection_signature_outside_run_start_second]",
+    "refusal_reason": "projection_signature_outside_run_start_second",
+    "row": "8"
+  },
+  "BOOTSTRAP-9A-duration_not_over_24h": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9A-duration_not_over_24h]",
+    "refusal_reason": "duration_not_over_24h",
+    "row": "9A"
+  },
+  "BOOTSTRAP-9A-duration_over_30d": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9A-duration_over_30d]",
+    "refusal_reason": "duration_over_30d",
+    "row": "9A"
+  },
+  "BOOTSTRAP-9A-invalid_timestamp_order": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9A-invalid_timestamp_order]",
+    "refusal_reason": "invalid_timestamp_order",
+    "row": "9A"
+  },
+  "BOOTSTRAP-9A-locally_derived_horizon": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9A-locally_derived_horizon]",
+    "refusal_reason": "locally_derived_horizon",
+    "row": "9A"
+  },
+  "BOOTSTRAP-9A-locally_extended_horizon": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9A-locally_extended_horizon]",
+    "refusal_reason": "locally_extended_horizon",
+    "row": "9A"
+  },
+  "BOOTSTRAP-9A-locally_rewritten_horizon": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9A-locally_rewritten_horizon]",
+    "refusal_reason": "locally_rewritten_horizon",
+    "row": "9A"
+  },
+  "BOOTSTRAP-9A-machine_literal_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9A-machine_literal_mismatch]",
+    "refusal_reason": "machine_literal_mismatch",
+    "row": "9A"
+  },
+  "BOOTSTRAP-9A-missing_initial_projection_signature": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9A-missing_initial_projection_signature]",
+    "refusal_reason": "missing_initial_projection_signature",
+    "row": "9A"
+  },
+  "BOOTSTRAP-9A-mutable_signed_triple": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9A-mutable_signed_triple]",
+    "refusal_reason": "mutable_signed_triple",
+    "row": "9A"
+  },
+  "BOOTSTRAP-9A-non_rfc3339_utc_seconds_triple": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9A-non_rfc3339_utc_seconds_triple]",
+    "refusal_reason": "non_rfc3339_utc_seconds_triple",
+    "row": "9A"
+  },
+  "BOOTSTRAP-9A-preparation_gap_over_15m": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9A-preparation_gap_over_15m]",
+    "refusal_reason": "preparation_gap_over_15m",
+    "row": "9A"
+  },
+  "BOOTSTRAP-9A-teardown_not_expires_at": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9A-teardown_not_expires_at]",
+    "refusal_reason": "teardown_not_expires_at",
+    "row": "9A"
+  },
+  "BOOTSTRAP-9A-wrong_initial_projection_signature": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9A-wrong_initial_projection_signature]",
+    "refusal_reason": "wrong_initial_projection_signature",
+    "row": "9A"
+  },
+  "BOOTSTRAP-9B-bootstrap_binding_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9B-bootstrap_binding_mismatch]",
+    "refusal_reason": "bootstrap_binding_mismatch",
+    "row": "9B"
+  },
+  "BOOTSTRAP-9B-initial_projection_binding_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9B-initial_projection_binding_mismatch]",
+    "refusal_reason": "initial_projection_binding_mismatch",
+    "row": "9B"
+  },
+  "BOOTSTRAP-9B-invalid_accepted_context_schema": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9B-invalid_accepted_context_schema]",
+    "refusal_reason": "invalid_accepted_context_schema",
+    "row": "9B"
+  },
+  "BOOTSTRAP-9B-signed_horizon_binding_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9B-signed_horizon_binding_mismatch]",
+    "refusal_reason": "signed_horizon_binding_mismatch",
+    "row": "9B"
+  },
+  "BOOTSTRAP-9B-transport_binding_mismatch": {
+    "owning_subtest": "BootstrapConditionCaseTest.test_bootstrap_condition_cases[BOOTSTRAP-9B-transport_binding_mismatch]",
+    "refusal_reason": "transport_binding_mismatch",
+    "row": "9B"
+  },
+  "TLS-1-alternate_authority_source": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-1-alternate_authority_source]",
+    "refusal_reason": "alternate_authority_source",
+    "row": "1"
+  },
+  "TLS-1-missing_authority_profile_coverage": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-1-missing_authority_profile_coverage]",
+    "refusal_reason": "missing_authority_profile_coverage",
+    "row": "1"
+  },
+  "TLS-1-partial_authority_profile": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-1-partial_authority_profile]",
+    "refusal_reason": "partial_authority_profile",
+    "row": "1"
+  },
+  "TLS-1-production_trust_reuse": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-1-production_trust_reuse]",
+    "refusal_reason": "production_trust_reuse",
+    "row": "1"
+  },
+  "TLS-1-public_ca_reuse": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-1-public_ca_reuse]",
+    "refusal_reason": "public_ca_reuse",
+    "row": "1"
+  },
+  "TLS-10-expired_leaf_accepted": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-10-expired_leaf_accepted]",
+    "refusal_reason": "expired_leaf_accepted",
+    "row": "10"
+  },
+  "TLS-10-leaf_validity_over_61_days": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-10-leaf_validity_over_61_days]",
+    "refusal_reason": "leaf_validity_over_61_days",
+    "row": "10"
+  },
+  "TLS-10-locally_rewritten_validity": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-10-locally_rewritten_validity]",
+    "refusal_reason": "locally_rewritten_validity",
+    "row": "10"
+  },
+  "TLS-10-not_yet_valid_leaf_accepted": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-10-not_yet_valid_leaf_accepted]",
+    "refusal_reason": "not_yet_valid_leaf_accepted",
+    "row": "10"
+  },
+  "TLS-10-wrong_leaf_not_after": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-10-wrong_leaf_not_after]",
+    "refusal_reason": "wrong_leaf_not_after",
+    "row": "10"
+  },
+  "TLS-10-wrong_leaf_not_before": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-10-wrong_leaf_not_before]",
+    "refusal_reason": "wrong_leaf_not_before",
+    "row": "10"
+  },
+  "TLS-11-direct_non_broker_issuance_caller": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-11-direct_non_broker_issuance_caller]",
+    "refusal_reason": "direct_non_broker_issuance_caller",
+    "row": "11"
+  },
+  "TLS-11-wrong_leaf_issuer": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-11-wrong_leaf_issuer]",
+    "refusal_reason": "wrong_leaf_issuer",
+    "row": "11"
+  },
+  "TLS-12-additional_machine_profile_edge_leaf": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-12-additional_machine_profile_edge_leaf]",
+    "refusal_reason": "additional_machine_profile_edge_leaf",
+    "row": "12"
+  },
+  "TLS-13-case_changed_san": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-13-case_changed_san]",
+    "refusal_reason": "case_changed_san",
+    "row": "13"
+  },
+  "TLS-13-email_san": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-13-email_san]",
+    "refusal_reason": "email_san",
+    "row": "13"
+  },
+  "TLS-13-extra_dns_san": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-13-extra_dns_san]",
+    "refusal_reason": "extra_dns_san",
+    "row": "13"
+  },
+  "TLS-13-ip_san": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-13-ip_san]",
+    "refusal_reason": "ip_san",
+    "row": "13"
+  },
+  "TLS-13-missing_dns_san": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-13-missing_dns_san]",
+    "refusal_reason": "missing_dns_san",
+    "row": "13"
+  },
+  "TLS-13-non_profile_san": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-13-non_profile_san]",
+    "refusal_reason": "non_profile_san",
+    "row": "13"
+  },
+  "TLS-13-uri_san": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-13-uri_san]",
+    "refusal_reason": "uri_san",
+    "row": "13"
+  },
+  "TLS-13-wildcard_san": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-13-wildcard_san]",
+    "refusal_reason": "wildcard_san",
+    "row": "13"
+  },
+  "TLS-13A-cn_hostname_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-13A-cn_hostname_fallback]",
+    "refusal_reason": "cn_hostname_fallback",
+    "row": "13A"
+  },
+  "TLS-13A-missing_subject_cn": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-13A-missing_subject_cn]",
+    "refusal_reason": "missing_subject_cn",
+    "row": "13A"
+  },
+  "TLS-13A-wrong_subject_cn": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-13A-wrong_subject_cn]",
+    "refusal_reason": "wrong_subject_cn",
+    "row": "13A"
+  },
+  "TLS-14-leaf_issued_after_run_start": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-14-leaf_issued_after_run_start]",
+    "refusal_reason": "leaf_issued_after_run_start",
+    "row": "14"
+  },
+  "TLS-14-leaf_issued_at_run_start": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-14-leaf_issued_at_run_start]",
+    "refusal_reason": "leaf_issued_at_run_start",
+    "row": "14"
+  },
+  "TLS-15-root_private_operation_after_leaf": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-15-root_private_operation_after_leaf]",
+    "refusal_reason": "root_private_operation_after_leaf",
+    "row": "15"
+  },
+  "TLS-15-second_edge_leaf": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-15-second_edge_leaf]",
+    "refusal_reason": "second_edge_leaf",
+    "row": "15"
+  },
+  "TLS-15-third_root_private_operation": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-15-third_root_private_operation]",
+    "refusal_reason": "third_root_private_operation",
+    "row": "15"
+  },
+  "TLS-15A-certificate_substitution": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-15A-certificate_substitution]",
+    "refusal_reason": "certificate_substitution",
+    "row": "15A"
+  },
+  "TLS-15A-continue_compromised_run": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-15A-continue_compromised_run]",
+    "refusal_reason": "continue_compromised_run",
+    "row": "15A"
+  },
+  "TLS-15A-online_revocation_workaround": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-15A-online_revocation_workaround]",
+    "refusal_reason": "online_revocation_workaround",
+    "row": "15A"
+  },
+  "TLS-15A-reuse_invalidated_run": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-15A-reuse_invalidated_run]",
+    "refusal_reason": "reuse_invalidated_run",
+    "row": "15A"
+  },
+  "TLS-16-different_transport_root_der": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-16-different_transport_root_der]",
+    "refusal_reason": "different_transport_root_der",
+    "row": "16"
+  },
+  "TLS-16-missing_transport_root_der": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-16-missing_transport_root_der]",
+    "refusal_reason": "missing_transport_root_der",
+    "row": "16"
+  },
+  "TLS-16-wrong_distribution_channel": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-16-wrong_distribution_channel]",
+    "refusal_reason": "wrong_distribution_channel",
+    "row": "16"
+  },
+  "TLS-16-wrong_sidecar_encoding": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-16-wrong_sidecar_encoding]",
+    "refusal_reason": "wrong_sidecar_encoding",
+    "row": "16"
+  },
+  "TLS-16-wrong_sidecar_filename": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-16-wrong_sidecar_filename]",
+    "refusal_reason": "wrong_sidecar_filename",
+    "row": "16"
+  },
+  "TLS-17-aia_root": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-17-aia_root]",
+    "refusal_reason": "aia_root",
+    "row": "17"
+  },
+  "TLS-17-discovered_root": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-17-discovered_root]",
+    "refusal_reason": "discovered_root",
+    "row": "17"
+  },
+  "TLS-17-dns_root": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-17-dns_root]",
+    "refusal_reason": "dns_root",
+    "row": "17"
+  },
+  "TLS-17-downloaded_root": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-17-downloaded_root]",
+    "refusal_reason": "downloaded_root",
+    "row": "17"
+  },
+  "TLS-17-other_network_derived_root": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-17-other_network_derived_root]",
+    "refusal_reason": "other_network_derived_root",
+    "row": "17"
+  },
+  "TLS-18-sidecar_accepted_before_bootstrap": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-18-sidecar_accepted_before_bootstrap]",
+    "refusal_reason": "sidecar_accepted_before_bootstrap",
+    "row": "18"
+  },
+  "TLS-18-sidecar_derived_bootstrap_trust": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-18-sidecar_derived_bootstrap_trust]",
+    "refusal_reason": "sidecar_derived_bootstrap_trust",
+    "row": "18"
+  },
+  "TLS-18-sidecar_installed_before_bootstrap": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-18-sidecar_installed_before_bootstrap]",
+    "refusal_reason": "sidecar_installed_before_bootstrap",
+    "row": "18"
+  },
+  "TLS-18-sidecar_matched_before_bootstrap": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-18-sidecar_matched_before_bootstrap]",
+    "refusal_reason": "sidecar_matched_before_bootstrap",
+    "row": "18"
+  },
+  "TLS-19-mismatched_der_digest": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-19-mismatched_der_digest]",
+    "refusal_reason": "mismatched_der_digest",
+    "row": "19"
+  },
+  "TLS-19-missing_der_digest": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-19-missing_der_digest]",
+    "refusal_reason": "missing_der_digest",
+    "row": "19"
+  },
+  "TLS-19-wrong_digest_algorithm": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-19-wrong_digest_algorithm]",
+    "refusal_reason": "wrong_digest_algorithm",
+    "row": "19"
+  },
+  "TLS-2-newer_protocol": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-2-newer_protocol]",
+    "refusal_reason": "newer_protocol",
+    "row": "2"
+  },
+  "TLS-2-older_protocol": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-2-older_protocol]",
+    "refusal_reason": "older_protocol",
+    "row": "2"
+  },
+  "TLS-2-other_cipher_suite": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-2-other_cipher_suite]",
+    "refusal_reason": "other_cipher_suite",
+    "row": "2"
+  },
+  "TLS-20-spki_mismatch": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-20-spki_mismatch]",
+    "refusal_reason": "spki_mismatch",
+    "row": "20"
+  },
+  "TLS-20-spki_parse_failure": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-20-spki_parse_failure]",
+    "refusal_reason": "spki_parse_failure",
+    "row": "20"
+  },
+  "TLS-21-mismatched_authenticated_validity": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-21-mismatched_authenticated_validity]",
+    "refusal_reason": "mismatched_authenticated_validity",
+    "row": "21"
+  },
+  "TLS-21-missing_authenticated_validity": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-21-missing_authenticated_validity]",
+    "refusal_reason": "missing_authenticated_validity",
+    "row": "21"
+  },
+  "TLS-22-mismatched_logical_key": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-22-mismatched_logical_key]",
+    "refusal_reason": "mismatched_logical_key",
+    "row": "22"
+  },
+  "TLS-22-missing_logical_key": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-22-missing_logical_key]",
+    "refusal_reason": "missing_logical_key",
+    "row": "22"
+  },
+  "TLS-23-missing_transport_purpose": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-23-missing_transport_purpose]",
+    "refusal_reason": "missing_transport_purpose",
+    "row": "23"
+  },
+  "TLS-23-wrong_transport_purpose": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-23-wrong_transport_purpose]",
+    "refusal_reason": "wrong_transport_purpose",
+    "row": "23"
+  },
+  "TLS-24-missing_transport_trust_row": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-24-missing_transport_trust_row]",
+    "refusal_reason": "missing_transport_trust_row",
+    "row": "24"
+  },
+  "TLS-24-transport_trust_row_mismatch": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-24-transport_trust_row_mismatch]",
+    "refusal_reason": "transport_trust_row_mismatch",
+    "row": "24"
+  },
+  "TLS-25-cross_run_trust_reuse": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-25-cross_run_trust_reuse]",
+    "refusal_reason": "cross_run_trust_reuse",
+    "row": "25"
+  },
+  "TLS-26-authority_outside_inventory": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-26-authority_outside_inventory]",
+    "refusal_reason": "authority_outside_inventory",
+    "row": "26"
+  },
+  "TLS-27-global_root_install": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-27-global_root_install]",
+    "refusal_reason": "global_root_install",
+    "row": "27"
+  },
+  "TLS-27-jvm_global_trust_store_mutation": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-27-jvm_global_trust_store_mutation]",
+    "refusal_reason": "jvm_global_trust_store_mutation",
+    "row": "27"
+  },
+  "TLS-27-system_trust_store_mutation": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-27-system_trust_store_mutation]",
+    "refusal_reason": "system_trust_store_mutation",
+    "row": "27"
+  },
+  "TLS-28-certificate_clickthrough": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-28-certificate_clickthrough]",
+    "refusal_reason": "certificate_clickthrough",
+    "row": "28"
+  },
+  "TLS-28-disabled_verification": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-28-disabled_verification]",
+    "refusal_reason": "disabled_verification",
+    "row": "28"
+  },
+  "TLS-28-equivalent_trust_bypass": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-28-equivalent_trust_bypass]",
+    "refusal_reason": "equivalent_trust_bypass",
+    "row": "28"
+  },
+  "TLS-28-warning_override": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-28-warning_override]",
+    "refusal_reason": "warning_override",
+    "row": "28"
+  },
+  "TLS-29-wrong_coredns_version": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-29-wrong_coredns_version]",
+    "refusal_reason": "wrong_coredns_version",
+    "row": "29"
+  },
+  "TLS-3-missing_h2_offer": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-3-missing_h2_offer]",
+    "refusal_reason": "missing_h2_offer",
+    "row": "3"
+  },
+  "TLS-3-missing_http11_offer": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-3-missing_http11_offer]",
+    "refusal_reason": "missing_http11_offer",
+    "row": "3"
+  },
+  "TLS-3-other_negotiated_alpn": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-3-other_negotiated_alpn]",
+    "refusal_reason": "other_negotiated_alpn",
+    "row": "3"
+  },
+  "TLS-30-absent_coredns_digest": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-30-absent_coredns_digest]",
+    "refusal_reason": "absent_coredns_digest",
+    "row": "30"
+  },
+  "TLS-30-coredns_digest_mismatch": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-30-coredns_digest_mismatch]",
+    "refusal_reason": "coredns_digest_mismatch",
+    "row": "30"
+  },
+  "TLS-30-missing_transport_lock": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-30-missing_transport_lock]",
+    "refusal_reason": "missing_transport_lock",
+    "row": "30"
+  },
+  "TLS-30-unofficial_coredns_artifact": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-30-unofficial_coredns_artifact]",
+    "refusal_reason": "unofficial_coredns_artifact",
+    "row": "30"
+  },
+  "TLS-31-observable_answer_change": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-31-observable_answer_change]",
+    "refusal_reason": "observable_answer_change",
+    "row": "31"
+  },
+  "TLS-31-public_zone": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-31-public_zone]",
+    "refusal_reason": "public_zone",
+    "row": "31"
+  },
+  "TLS-31-shared_zone": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-31-shared_zone]",
+    "refusal_reason": "shared_zone",
+    "row": "31"
+  },
+  "TLS-31-zone_byte_serialization_change": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-31-zone_byte_serialization_change]",
+    "refusal_reason": "zone_byte_serialization_change",
+    "row": "31"
+  },
+  "TLS-31-zone_digest_drift": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-31-zone_digest_drift]",
+    "refusal_reason": "zone_digest_drift",
+    "row": "31"
+  },
+  "TLS-31-zone_record_change": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-31-zone_record_change]",
+    "refusal_reason": "zone_record_change",
+    "row": "31"
+  },
+  "TLS-31-zone_target_change": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-31-zone_target_change]",
+    "refusal_reason": "zone_target_change",
+    "row": "31"
+  },
+  "TLS-31-zone_ttl_change": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-31-zone_ttl_change]",
+    "refusal_reason": "zone_ttl_change",
+    "row": "31"
+  },
+  "TLS-31A-canonical_zone_partition": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-31A-canonical_zone_partition]",
+    "refusal_reason": "canonical_zone_partition",
+    "row": "31A"
+  },
+  "TLS-31A-different_zone_apex": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-31A-different_zone_apex]",
+    "refusal_reason": "different_zone_apex",
+    "row": "31A"
+  },
+  "TLS-31A-more_specific_zone": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-31A-more_specific_zone]",
+    "refusal_reason": "more_specific_zone",
+    "row": "31A"
+  },
+  "TLS-31A-records_served_without_apex_authority": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-31A-records_served_without_apex_authority]",
+    "refusal_reason": "records_served_without_apex_authority",
+    "row": "31A"
+  },
+  "TLS-31A-root_zone_authority": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-31A-root_zone_authority]",
+    "refusal_reason": "root_zone_authority",
+    "row": "31A"
+  },
+  "TLS-32-case_changed_zone_name": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-32-case_changed_zone_name]",
+    "refusal_reason": "case_changed_zone_name",
+    "row": "32"
+  },
+  "TLS-32-extra_zone_name": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-32-extra_zone_name]",
+    "refusal_reason": "extra_zone_name",
+    "row": "32"
+  },
+  "TLS-32-missing_zone_name": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-32-missing_zone_name]",
+    "refusal_reason": "missing_zone_name",
+    "row": "32"
+  },
+  "TLS-32-non_profile_zone_name": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-32-non_profile_zone_name]",
+    "refusal_reason": "non_profile_zone_name",
+    "row": "32"
+  },
+  "TLS-33-authorities_split_across_edges": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-33-authorities_split_across_edges]",
+    "refusal_reason": "authorities_split_across_edges",
+    "row": "33"
+  },
+  "TLS-33-different_edge_target": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-33-different_edge_target]",
+    "refusal_reason": "different_edge_target",
+    "row": "33"
+  },
+  "TLS-33-missing_a_record": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-33-missing_a_record]",
+    "refusal_reason": "missing_a_record",
+    "row": "33"
+  },
+  "TLS-33-undeclared_aaaa_record": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-33-undeclared_aaaa_record]",
+    "refusal_reason": "undeclared_aaaa_record",
+    "row": "33"
+  },
+  "TLS-33-undeclared_address_record": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-33-undeclared_address_record]",
+    "refusal_reason": "undeclared_address_record",
+    "row": "33"
+  },
+  "TLS-34-wrong_dns_ttl": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-34-wrong_dns_ttl]",
+    "refusal_reason": "wrong_dns_ttl",
+    "row": "34"
+  },
+  "TLS-35-wildcard_derived_success": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-35-wildcard_derived_success]",
+    "refusal_reason": "wildcard_derived_success",
+    "row": "35"
+  },
+  "TLS-35-wildcard_record": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-35-wildcard_record]",
+    "refusal_reason": "wildcard_record",
+    "row": "35"
+  },
+  "TLS-36-in_scope_delegation_path": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-36-in_scope_delegation_path]",
+    "refusal_reason": "in_scope_delegation_path",
+    "row": "36"
+  },
+  "TLS-36-in_scope_ns_record": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-36-in_scope_ns_record]",
+    "refusal_reason": "in_scope_ns_record",
+    "row": "36"
+  },
+  "TLS-37-public_dns_retry": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-37-public_dns_retry]",
+    "refusal_reason": "public_dns_retry",
+    "row": "37"
+  },
+  "TLS-37-zone_fallthrough": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-37-zone_fallthrough]",
+    "refusal_reason": "zone_fallthrough",
+    "row": "37"
+  },
+  "TLS-37-zone_forwarding": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-37-zone_forwarding]",
+    "refusal_reason": "zone_forwarding",
+    "row": "37"
+  },
+  "TLS-38-address_set_changed": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-38-address_set_changed]",
+    "refusal_reason": "address_set_changed",
+    "row": "38"
+  },
+  "TLS-38-authority_classification_changed": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-38-authority_classification_changed]",
+    "refusal_reason": "authority_classification_changed",
+    "row": "38"
+  },
+  "TLS-38-canonical_zone_bytes_changed": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-38-canonical_zone_bytes_changed]",
+    "refusal_reason": "canonical_zone_bytes_changed",
+    "row": "38"
+  },
+  "TLS-38-canonical_zone_digest_changed": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-38-canonical_zone_digest_changed]",
+    "refusal_reason": "canonical_zone_digest_changed",
+    "row": "38"
+  },
+  "TLS-38-owner_set_changed": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-38-owner_set_changed]",
+    "refusal_reason": "owner_set_changed",
+    "row": "38"
+  },
+  "TLS-38-ttl_changed": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-38-ttl_changed]",
+    "refusal_reason": "ttl_changed",
+    "row": "38"
+  },
+  "TLS-39-non_authoritative_unknown_failure": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39-non_authoritative_unknown_failure]",
+    "refusal_reason": "non_authoritative_unknown_failure",
+    "row": "39"
+  },
+  "TLS-39-unknown_name_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39-unknown_name_fallback]",
+    "refusal_reason": "unknown_name_fallback",
+    "row": "39"
+  },
+  "TLS-39-unknown_name_nodata": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39-unknown_name_nodata]",
+    "refusal_reason": "unknown_name_nodata",
+    "row": "39"
+  },
+  "TLS-39-unknown_name_referral": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39-unknown_name_referral]",
+    "refusal_reason": "unknown_name_referral",
+    "row": "39"
+  },
+  "TLS-39-unknown_name_success": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39-unknown_name_success]",
+    "refusal_reason": "unknown_name_success",
+    "row": "39"
+  },
+  "TLS-39A-another_zone_resolver": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39A-another_zone_resolver]",
+    "refusal_reason": "another_zone_resolver",
+    "row": "39A"
+  },
+  "TLS-39A-container_default_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39A-container_default_fallback]",
+    "refusal_reason": "container_default_fallback",
+    "row": "39A"
+  },
+  "TLS-39A-direct_public_resolution": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39A-direct_public_resolution]",
+    "refusal_reason": "direct_public_resolution",
+    "row": "39A"
+  },
+  "TLS-39A-multiple_zone_resolvers": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39A-multiple_zone_resolvers]",
+    "refusal_reason": "multiple_zone_resolvers",
+    "row": "39A"
+  },
+  "TLS-39A-public_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39A-public_fallback]",
+    "refusal_reason": "public_fallback",
+    "row": "39A"
+  },
+  "TLS-39B-another_host_zone_resolver": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39B-another_host_zone_resolver]",
+    "refusal_reason": "another_host_zone_resolver",
+    "row": "39B"
+  },
+  "TLS-39B-early_resolver_removal": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39B-early_resolver_removal]",
+    "refusal_reason": "early_resolver_removal",
+    "row": "39B"
+  },
+  "TLS-39B-global_resolver_mutation": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39B-global_resolver_mutation]",
+    "refusal_reason": "global_resolver_mutation",
+    "row": "39B"
+  },
+  "TLS-39B-host_public_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39B-host_public_fallback]",
+    "refusal_reason": "host_public_fallback",
+    "row": "39B"
+  },
+  "TLS-39B-permanent_resolver_mutation": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39B-permanent_resolver_mutation]",
+    "refusal_reason": "permanent_resolver_mutation",
+    "row": "39B"
+  },
+  "TLS-39B-retained_resolver_state": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39B-retained_resolver_state]",
+    "refusal_reason": "retained_resolver_state",
+    "row": "39B"
+  },
+  "TLS-39C-orphan_resolver_state": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39C-orphan_resolver_state]",
+    "refusal_reason": "orphan_resolver_state",
+    "row": "39C"
+  },
+  "TLS-39C-resolver_persistence_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39C-resolver_persistence_after_horizon]",
+    "refusal_reason": "resolver_persistence_after_horizon",
+    "row": "39C"
+  },
+  "TLS-39C-unrelated_container_scope_mutation": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39C-unrelated_container_scope_mutation]",
+    "refusal_reason": "unrelated_container_scope_mutation",
+    "row": "39C"
+  },
+  "TLS-39C-unrelated_host_scope_mutation": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-39C-unrelated_host_scope_mutation]",
+    "refusal_reason": "unrelated_host_scope_mutation",
+    "row": "39C"
+  },
+  "TLS-4-poa_http11": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-4-poa_http11]",
+    "refusal_reason": "poa_http11",
+    "row": "4"
+  },
+  "TLS-4-poa_other_protocol": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-4-poa_other_protocol]",
+    "refusal_reason": "poa_other_protocol",
+    "row": "4"
+  },
+  "TLS-40-ambiguous_component_owner": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-40-ambiguous_component_owner]",
+    "refusal_reason": "ambiguous_component_owner",
+    "row": "40"
+  },
+  "TLS-40-missing_component_owner": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-40-missing_component_owner]",
+    "refusal_reason": "missing_component_owner",
+    "row": "40"
+  },
+  "TLS-40-multiple_edge_addresses": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-40-multiple_edge_addresses]",
+    "refusal_reason": "multiple_edge_addresses",
+    "row": "40"
+  },
+  "TLS-40-shared_component_owner": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-40-shared_component_owner]",
+    "refusal_reason": "shared_component_owner",
+    "row": "40"
+  },
+  "TLS-40-wrong_component_owner": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-40-wrong_component_owner]",
+    "refusal_reason": "wrong_component_owner",
+    "row": "40"
+  },
+  "TLS-40-wrong_crypto_stack": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-40-wrong_crypto_stack]",
+    "refusal_reason": "wrong_crypto_stack",
+    "row": "40"
+  },
+  "TLS-40-wrong_listener_port": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-40-wrong_listener_port]",
+    "refusal_reason": "wrong_listener_port",
+    "row": "40"
+  },
+  "TLS-40-wrong_listener_transport": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-40-wrong_listener_transport]",
+    "refusal_reason": "wrong_listener_transport",
+    "row": "40"
+  },
+  "TLS-40-wrong_tls_terminator": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-40-wrong_tls_terminator]",
+    "refusal_reason": "wrong_tls_terminator",
+    "row": "40"
+  },
+  "TLS-41-backup_private_key_copy": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-41-backup_private_key_copy]",
+    "refusal_reason": "backup_private_key_copy",
+    "row": "41"
+  },
+  "TLS-41-command_line_private_key_copy": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-41-command_line_private_key_copy]",
+    "refusal_reason": "command_line_private_key_copy",
+    "row": "41"
+  },
+  "TLS-41-environment_private_key_copy": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-41-environment_private_key_copy]",
+    "refusal_reason": "environment_private_key_copy",
+    "row": "41"
+  },
+  "TLS-41-evidence_private_key_copy": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-41-evidence_private_key_copy]",
+    "refusal_reason": "evidence_private_key_copy",
+    "row": "41"
+  },
+  "TLS-41-exportable_edge_key": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-41-exportable_edge_key]",
+    "refusal_reason": "exportable_edge_key",
+    "row": "41"
+  },
+  "TLS-41-extra_edge_signing_key": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-41-extra_edge_signing_key]",
+    "refusal_reason": "extra_edge_signing_key",
+    "row": "41"
+  },
+  "TLS-41-file_key_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-41-file_key_fallback]",
+    "refusal_reason": "file_key_fallback",
+    "row": "41"
+  },
+  "TLS-41-image_layer_private_key_copy": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-41-image_layer_private_key_copy]",
+    "refusal_reason": "image_layer_private_key_copy",
+    "row": "41"
+  },
+  "TLS-41-jks_private_key_copy": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-41-jks_private_key_copy]",
+    "refusal_reason": "jks_private_key_copy",
+    "row": "41"
+  },
+  "TLS-41-memory_key_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-41-memory_key_fallback]",
+    "refusal_reason": "memory_key_fallback",
+    "row": "41"
+  },
+  "TLS-41-pem_private_key_copy": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-41-pem_private_key_copy]",
+    "refusal_reason": "pem_private_key_copy",
+    "row": "41"
+  },
+  "TLS-41-pkcs12_private_key_copy": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-41-pkcs12_private_key_copy]",
+    "refusal_reason": "pkcs12_private_key_copy",
+    "row": "41"
+  },
+  "TLS-41-volume_private_key_copy": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-41-volume_private_key_copy]",
+    "refusal_reason": "volume_private_key_copy",
+    "row": "41"
+  },
+  "TLS-41-wrong_edge_signing_key": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-41-wrong_edge_signing_key]",
+    "refusal_reason": "wrong_edge_signing_key",
+    "row": "41"
+  },
+  "TLS-42-key_outside_transport_token": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-42-key_outside_transport_token]",
+    "refusal_reason": "key_outside_transport_token",
+    "row": "42"
+  },
+  "TLS-42-missing_transport_token": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-42-missing_transport_token]",
+    "refusal_reason": "missing_transport_token",
+    "row": "42"
+  },
+  "TLS-42-wrong_transport_token": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-42-wrong_transport_token]",
+    "refusal_reason": "wrong_transport_token",
+    "row": "42"
+  },
+  "TLS-43-broad_token_visibility": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43-broad_token_visibility]",
+    "refusal_reason": "broad_token_visibility",
+    "row": "43"
+  },
+  "TLS-43-edge_administrative_access": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43-edge_administrative_access]",
+    "refusal_reason": "edge_administrative_access",
+    "row": "43"
+  },
+  "TLS-43-edge_delete_access": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43-edge_delete_access]",
+    "refusal_reason": "edge_delete_access",
+    "row": "43"
+  },
+  "TLS-43-edge_export_access": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43-edge_export_access]",
+    "refusal_reason": "edge_export_access",
+    "row": "43"
+  },
+  "TLS-43-edge_general_sign_access": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43-edge_general_sign_access]",
+    "refusal_reason": "edge_general_sign_access",
+    "row": "43"
+  },
+  "TLS-43-edge_generate_access": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43-edge_generate_access]",
+    "refusal_reason": "edge_generate_access",
+    "row": "43"
+  },
+  "TLS-43-edge_import_access": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43-edge_import_access]",
+    "refusal_reason": "edge_import_access",
+    "row": "43"
+  },
+  "TLS-43-edge_write_access": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43-edge_write_access]",
+    "refusal_reason": "edge_write_access",
+    "row": "43"
+  },
+  "TLS-43-other_signature_purpose": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43-other_signature_purpose]",
+    "refusal_reason": "other_signature_purpose",
+    "row": "43"
+  },
+  "TLS-43-wrong_pin_location": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43-wrong_pin_location]",
+    "refusal_reason": "wrong_pin_location",
+    "row": "43"
+  },
+  "TLS-43-wrong_pin_mode": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43-wrong_pin_mode]",
+    "refusal_reason": "wrong_pin_mode",
+    "row": "43"
+  },
+  "TLS-43A-application_loads_pkcs11_module": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43A-application_loads_pkcs11_module]",
+    "refusal_reason": "application_loads_pkcs11_module",
+    "row": "43A"
+  },
+  "TLS-43A-application_obtains_edge_private_key": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43A-application_obtains_edge_private_key]",
+    "refusal_reason": "application_obtains_edge_private_key",
+    "row": "43A"
+  },
+  "TLS-43A-application_reads_edge_pin": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43A-application_reads_edge_pin]",
+    "refusal_reason": "application_reads_edge_pin",
+    "row": "43A"
+  },
+  "TLS-43A-edge_enumerates_non_edge_key": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43A-edge_enumerates_non_edge_key]",
+    "refusal_reason": "edge_enumerates_non_edge_key",
+    "row": "43A"
+  },
+  "TLS-43A-edge_enumerates_transport_root": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43A-edge_enumerates_transport_root]",
+    "refusal_reason": "edge_enumerates_transport_root",
+    "row": "43A"
+  },
+  "TLS-43A-edge_signs_with_non_edge_key": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43A-edge_signs_with_non_edge_key]",
+    "refusal_reason": "edge_signs_with_non_edge_key",
+    "row": "43A"
+  },
+  "TLS-43A-edge_signs_with_transport_root": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-43A-edge_signs_with_transport_root]",
+    "refusal_reason": "edge_signs_with_transport_root",
+    "row": "43A"
+  },
+  "TLS-46-mismatched_spiffe_identity": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-46-mismatched_spiffe_identity]",
+    "refusal_reason": "mismatched_spiffe_identity",
+    "row": "46"
+  },
+  "TLS-46-non_spiffe_upstream": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-46-non_spiffe_upstream]",
+    "refusal_reason": "non_spiffe_upstream",
+    "row": "46"
+  },
+  "TLS-46-plaintext_upstream": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-46-plaintext_upstream]",
+    "refusal_reason": "plaintext_upstream",
+    "row": "46"
+  },
+  "TLS-46-unilateral_tls_upstream": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-46-unilateral_tls_upstream]",
+    "refusal_reason": "unilateral_tls_upstream",
+    "row": "46"
+  },
+  "TLS-47-equivalent_forwarded_claim_establishes_identity": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-47-equivalent_forwarded_claim_establishes_identity]",
+    "refusal_reason": "equivalent_forwarded_claim_establishes_identity",
+    "row": "47"
+  },
+  "TLS-47-forwarded_header_establishes_identity": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-47-forwarded_header_establishes_identity]",
+    "refusal_reason": "forwarded_header_establishes_identity",
+    "row": "47"
+  },
+  "TLS-47-x_forwarded_header_establishes_identity": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-47-x_forwarded_header_establishes_identity]",
+    "refusal_reason": "x_forwarded_header_establishes_identity",
+    "row": "47"
+  },
+  "TLS-48-missing_client_root": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-48-missing_client_root]",
+    "refusal_reason": "missing_client_root",
+    "row": "48"
+  },
+  "TLS-48-root_substitution_reaches_http": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-48-root_substitution_reaches_http]",
+    "refusal_reason": "root_substitution_reaches_http",
+    "row": "48"
+  },
+  "TLS-48-untrusted_leaf_reaches_http": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-48-untrusted_leaf_reaches_http]",
+    "refusal_reason": "untrusted_leaf_reaches_http",
+    "row": "48"
+  },
+  "TLS-48-wrong_client_root": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-48-wrong_client_root]",
+    "refusal_reason": "wrong_client_root",
+    "row": "48"
+  },
+  "TLS-49-cn_fallback_reaches_http": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-49-cn_fallback_reaches_http]",
+    "refusal_reason": "cn_fallback_reaches_http",
+    "row": "49"
+  },
+  "TLS-49-missing_or_mismatched_san_reaches_http": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-49-missing_or_mismatched_san_reaches_http]",
+    "refusal_reason": "missing_or_mismatched_san_reaches_http",
+    "row": "49"
+  },
+  "TLS-49-non_exact_san_reaches_http": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-49-non_exact_san_reaches_http]",
+    "refusal_reason": "non_exact_san_reaches_http",
+    "row": "49"
+  },
+  "TLS-49-wildcard_reaches_http": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-49-wildcard_reaches_http]",
+    "refusal_reason": "wildcard_reaches_http",
+    "row": "49"
+  },
+  "TLS-5-accepted_early_data": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-5-accepted_early_data]",
+    "refusal_reason": "accepted_early_data",
+    "row": "5"
+  },
+  "TLS-50-mismatched_sni_reaches_http": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-50-mismatched_sni_reaches_http]",
+    "refusal_reason": "mismatched_sni_reaches_http",
+    "row": "50"
+  },
+  "TLS-50-mismatched_sni_reaches_upstream": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-50-mismatched_sni_reaches_upstream]",
+    "refusal_reason": "mismatched_sni_reaches_upstream",
+    "row": "50"
+  },
+  "TLS-50-missing_sni_reaches_http": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-50-missing_sni_reaches_http]",
+    "refusal_reason": "missing_sni_reaches_http",
+    "row": "50"
+  },
+  "TLS-50-missing_sni_reaches_upstream": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-50-missing_sni_reaches_upstream]",
+    "refusal_reason": "missing_sni_reaches_upstream",
+    "row": "50"
+  },
+  "TLS-51-cn_fallback_hostname_reaches_http": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-51-cn_fallback_hostname_reaches_http]",
+    "refusal_reason": "cn_fallback_hostname_reaches_http",
+    "row": "51"
+  },
+  "TLS-51-disabled_hostname_verification_reaches_http": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-51-disabled_hostname_verification_reaches_http]",
+    "refusal_reason": "disabled_hostname_verification_reaches_http",
+    "row": "51"
+  },
+  "TLS-51-wildcard_hostname_reaches_http": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-51-wildcard_hostname_reaches_http]",
+    "refusal_reason": "wildcard_hostname_reaches_http",
+    "row": "51"
+  },
+  "TLS-51-wrong_hostname_reaches_http": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-51-wrong_hostname_reaches_http]",
+    "refusal_reason": "wrong_hostname_reaches_http",
+    "row": "51"
+  },
+  "TLS-52-missing_pkcs11_provider": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-52-missing_pkcs11_provider]",
+    "refusal_reason": "missing_pkcs11_provider",
+    "row": "52"
+  },
+  "TLS-52-provider_failure_allows_file_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-52-provider_failure_allows_file_fallback]",
+    "refusal_reason": "provider_failure_allows_file_fallback",
+    "row": "52"
+  },
+  "TLS-52-provider_failure_allows_handshake": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-52-provider_failure_allows_handshake]",
+    "refusal_reason": "provider_failure_allows_handshake",
+    "row": "52"
+  },
+  "TLS-52-provider_failure_allows_other_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-52-provider_failure_allows_other_fallback]",
+    "refusal_reason": "provider_failure_allows_other_fallback",
+    "row": "52"
+  },
+  "TLS-52-provider_loss": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-52-provider_loss]",
+    "refusal_reason": "provider_loss",
+    "row": "52"
+  },
+  "TLS-52-wrong_pkcs11_provider": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-52-wrong_pkcs11_provider]",
+    "refusal_reason": "wrong_pkcs11_provider",
+    "row": "52"
+  },
+  "TLS-53-exposed_edge_pin": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-53-exposed_edge_pin]",
+    "refusal_reason": "exposed_edge_pin",
+    "row": "53"
+  },
+  "TLS-53-missing_edge_pin": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-53-missing_edge_pin]",
+    "refusal_reason": "missing_edge_pin",
+    "row": "53"
+  },
+  "TLS-53-pin_failure_allows_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-53-pin_failure_allows_fallback]",
+    "refusal_reason": "pin_failure_allows_fallback",
+    "row": "53"
+  },
+  "TLS-53-pin_failure_allows_handshake": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-53-pin_failure_allows_handshake]",
+    "refusal_reason": "pin_failure_allows_handshake",
+    "row": "53"
+  },
+  "TLS-53-wrong_edge_pin": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-53-wrong_edge_pin]",
+    "refusal_reason": "wrong_edge_pin",
+    "row": "53"
+  },
+  "TLS-53-wrong_pin_delivery": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-53-wrong_pin_delivery]",
+    "refusal_reason": "wrong_pin_delivery",
+    "row": "53"
+  },
+  "TLS-54-missing_transport_token": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-54-missing_transport_token]",
+    "refusal_reason": "missing_transport_token",
+    "row": "54"
+  },
+  "TLS-54-token_failure_allows_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-54-token_failure_allows_fallback]",
+    "refusal_reason": "token_failure_allows_fallback",
+    "row": "54"
+  },
+  "TLS-54-token_failure_allows_handshake": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-54-token_failure_allows_handshake]",
+    "refusal_reason": "token_failure_allows_handshake",
+    "row": "54"
+  },
+  "TLS-54-token_loss": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-54-token_loss]",
+    "refusal_reason": "token_loss",
+    "row": "54"
+  },
+  "TLS-54-token_outside_isolation": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-54-token_outside_isolation]",
+    "refusal_reason": "token_outside_isolation",
+    "row": "54"
+  },
+  "TLS-54-wrong_transport_token": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-54-wrong_transport_token]",
+    "refusal_reason": "wrong_transport_token",
+    "row": "54"
+  },
+  "TLS-55-broader_key_access": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-55-broader_key_access]",
+    "refusal_reason": "broader_key_access",
+    "row": "55"
+  },
+  "TLS-55-key_failure_allows_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-55-key_failure_allows_fallback]",
+    "refusal_reason": "key_failure_allows_fallback",
+    "row": "55"
+  },
+  "TLS-55-key_failure_allows_handshake": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-55-key_failure_allows_handshake]",
+    "refusal_reason": "key_failure_allows_handshake",
+    "row": "55"
+  },
+  "TLS-55-missing_edge_key": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-55-missing_edge_key]",
+    "refusal_reason": "missing_edge_key",
+    "row": "55"
+  },
+  "TLS-55-unauthorized_edge_key": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-55-unauthorized_edge_key]",
+    "refusal_reason": "unauthorized_edge_key",
+    "row": "55"
+  },
+  "TLS-55-wrong_edge_key": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-55-wrong_edge_key]",
+    "refusal_reason": "wrong_edge_key",
+    "row": "55"
+  },
+  "TLS-56-identity_failure_causes_file_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-56-identity_failure_causes_file_fallback]",
+    "refusal_reason": "identity_failure_causes_file_fallback",
+    "row": "56"
+  },
+  "TLS-56-identity_failure_causes_plaintext_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-56-identity_failure_causes_plaintext_fallback]",
+    "refusal_reason": "identity_failure_causes_plaintext_fallback",
+    "row": "56"
+  },
+  "TLS-56-identity_failure_leaves_connection_open": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-56-identity_failure_leaves_connection_open]",
+    "refusal_reason": "identity_failure_leaves_connection_open",
+    "row": "56"
+  },
+  "TLS-56-identity_failure_serves_request": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-56-identity_failure_serves_request]",
+    "refusal_reason": "identity_failure_serves_request",
+    "row": "56"
+  },
+  "TLS-57-aggregate_binding_success_masks_failure": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-57-aggregate_binding_success_masks_failure]",
+    "refusal_reason": "aggregate_binding_success_masks_failure",
+    "row": "57"
+  },
+  "TLS-57-binding_checks_not_independent": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-57-binding_checks_not_independent]",
+    "refusal_reason": "binding_checks_not_independent",
+    "row": "57"
+  },
+  "TLS-57-http_before_all_binding_checks": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-57-http_before_all_binding_checks]",
+    "refusal_reason": "http_before_all_binding_checks",
+    "row": "57"
+  },
+  "TLS-57-projection_bootstrap_binding_mismatch": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-57-projection_bootstrap_binding_mismatch]",
+    "refusal_reason": "projection_bootstrap_binding_mismatch",
+    "row": "57"
+  },
+  "TLS-57-projection_embedded_digest_mismatch": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-57-projection_embedded_digest_mismatch]",
+    "refusal_reason": "projection_embedded_digest_mismatch",
+    "row": "57"
+  },
+  "TLS-57-projection_sequence_not_zero": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-57-projection_sequence_not_zero]",
+    "refusal_reason": "projection_sequence_not_zero",
+    "row": "57"
+  },
+  "TLS-57-server_pin_mismatch": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-57-server_pin_mismatch]",
+    "refusal_reason": "server_pin_mismatch",
+    "row": "57"
+  },
+  "TLS-57-transport_root_row_mismatch": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-57-transport_root_row_mismatch]",
+    "refusal_reason": "transport_root_row_mismatch",
+    "row": "57"
+  },
+  "TLS-58-bootstrap_binding_masks_projection_failure": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-58-bootstrap_binding_masks_projection_failure]",
+    "refusal_reason": "bootstrap_binding_masks_projection_failure",
+    "row": "58"
+  },
+  "TLS-58-mismatched_initial_projection_digest": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-58-mismatched_initial_projection_digest]",
+    "refusal_reason": "mismatched_initial_projection_digest",
+    "row": "58"
+  },
+  "TLS-58-mismatched_trust_bootstrap_digest": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-58-mismatched_trust_bootstrap_digest]",
+    "refusal_reason": "mismatched_trust_bootstrap_digest",
+    "row": "58"
+  },
+  "TLS-58-missing_initial_projection_digest": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-58-missing_initial_projection_digest]",
+    "refusal_reason": "missing_initial_projection_digest",
+    "row": "58"
+  },
+  "TLS-58-missing_trust_bootstrap_digest": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-58-missing_trust_bootstrap_digest]",
+    "refusal_reason": "missing_trust_bootstrap_digest",
+    "row": "58"
+  },
+  "TLS-58-projection_binding_masks_bootstrap_failure": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-58-projection_binding_masks_bootstrap_failure]",
+    "refusal_reason": "projection_binding_masks_bootstrap_failure",
+    "row": "58"
+  },
+  "TLS-59-filesystem_key_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-59-filesystem_key_fallback]",
+    "refusal_reason": "filesystem_key_fallback",
+    "row": "59"
+  },
+  "TLS-59-memory_import_key_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-59-memory_import_key_fallback]",
+    "refusal_reason": "memory_import_key_fallback",
+    "row": "59"
+  },
+  "TLS-59-other_file_key_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-59-other_file_key_fallback]",
+    "refusal_reason": "other_file_key_fallback",
+    "row": "59"
+  },
+  "TLS-59-pem_key_fallback": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-59-pem_key_fallback]",
+    "refusal_reason": "pem_key_fallback",
+    "row": "59"
+  },
+  "TLS-6-accepted_resumption_psk": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-6-accepted_resumption_psk]",
+    "refusal_reason": "accepted_resumption_psk",
+    "row": "6"
+  },
+  "TLS-6-accepted_resumption_ticket": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-6-accepted_resumption_ticket]",
+    "refusal_reason": "accepted_resumption_ticket",
+    "row": "6"
+  },
+  "TLS-6-resumed_session": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-6-resumed_session]",
+    "refusal_reason": "resumed_session",
+    "row": "6"
+  },
+  "TLS-60-mtls_plaintext_downgrade": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-60-mtls_plaintext_downgrade]",
+    "refusal_reason": "mtls_plaintext_downgrade",
+    "row": "60"
+  },
+  "TLS-60-tls_plaintext_downgrade": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-60-tls_plaintext_downgrade]",
+    "refusal_reason": "tls_plaintext_downgrade",
+    "row": "60"
+  },
+  "TLS-61-early_dynamic_route_removal": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-61-early_dynamic_route_removal]",
+    "refusal_reason": "early_dynamic_route_removal",
+    "row": "61"
+  },
+  "TLS-61-late_dynamic_route_removal": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-61-late_dynamic_route_removal]",
+    "refusal_reason": "late_dynamic_route_removal",
+    "row": "61"
+  },
+  "TLS-61-mixed_route_set_observed": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-61-mixed_route_set_observed]",
+    "refusal_reason": "mixed_route_set_observed",
+    "row": "61"
+  },
+  "TLS-61-surviving_dynamic_admission": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-61-surviving_dynamic_admission]",
+    "refusal_reason": "surviving_dynamic_admission",
+    "row": "61"
+  },
+  "TLS-62-dynamic_status_route": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-62-dynamic_status_route]",
+    "refusal_reason": "dynamic_status_route",
+    "row": "62"
+  },
+  "TLS-62-non_exact_status_bytes": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-62-non_exact_status_bytes]",
+    "refusal_reason": "non_exact_status_bytes",
+    "row": "62"
+  },
+  "TLS-62-non_final_status_bytes": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-62-non_final_status_bytes]",
+    "refusal_reason": "non_final_status_bytes",
+    "row": "62"
+  },
+  "TLS-62-status_mutation_method": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-62-status_mutation_method]",
+    "refusal_reason": "status_mutation_method",
+    "row": "62"
+  },
+  "TLS-63-non_exact_trust_bytes": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-63-non_exact_trust_bytes]",
+    "refusal_reason": "non_exact_trust_bytes",
+    "row": "63"
+  },
+  "TLS-63-non_final_trust_bytes": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-63-non_final_trust_bytes]",
+    "refusal_reason": "non_final_trust_bytes",
+    "row": "63"
+  },
+  "TLS-63-trust_mutation_method": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-63-trust_mutation_method]",
+    "refusal_reason": "trust_mutation_method",
+    "row": "63"
+  },
+  "TLS-64-non_exact_time_bytes": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-64-non_exact_time_bytes]",
+    "refusal_reason": "non_exact_time_bytes",
+    "row": "64"
+  },
+  "TLS-64-non_final_time_bytes": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-64-non_final_time_bytes]",
+    "refusal_reason": "non_final_time_bytes",
+    "row": "64"
+  },
+  "TLS-64-time_mutation_method": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-64-time_mutation_method]",
+    "refusal_reason": "time_mutation_method",
+    "row": "64"
+  },
+  "TLS-65-certification_mutation_method": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-65-certification_mutation_method]",
+    "refusal_reason": "certification_mutation_method",
+    "row": "65"
+  },
+  "TLS-65-non_exact_certification_bytes": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-65-non_exact_certification_bytes]",
+    "refusal_reason": "non_exact_certification_bytes",
+    "row": "65"
+  },
+  "TLS-65-non_final_certification_bytes": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-65-non_final_certification_bytes]",
+    "refusal_reason": "non_final_certification_bytes",
+    "row": "65"
+  },
+  "TLS-66-non_exact_release_bytes": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-66-non_exact_release_bytes]",
+    "refusal_reason": "non_exact_release_bytes",
+    "row": "66"
+  },
+  "TLS-66-non_final_release_bytes": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-66-non_final_release_bytes]",
+    "refusal_reason": "non_final_release_bytes",
+    "row": "66"
+  },
+  "TLS-66-release_mutation_method": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-66-release_mutation_method]",
+    "refusal_reason": "release_mutation_method",
+    "row": "66"
+  },
+  "TLS-67-history_write_method": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-67-history_write_method]",
+    "refusal_reason": "history_write_method",
+    "row": "67"
+  },
+  "TLS-67-mutable_history": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-67-mutable_history]",
+    "refusal_reason": "mutable_history",
+    "row": "67"
+  },
+  "TLS-67-non_content_addressed_history": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-67-non_content_addressed_history]",
+    "refusal_reason": "non_content_addressed_history",
+    "row": "67"
+  },
+  "TLS-69-dns_serves_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-69-dns_serves_after_horizon]",
+    "refusal_reason": "dns_serves_after_horizon",
+    "row": "69"
+  },
+  "TLS-69-dns_serves_at_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-69-dns_serves_at_horizon]",
+    "refusal_reason": "dns_serves_at_horizon",
+    "row": "69"
+  },
+  "TLS-69-dns_stops_early": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-69-dns_stops_early]",
+    "refusal_reason": "dns_stops_early",
+    "row": "69"
+  },
+  "TLS-69-dynamic_dns_service": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-69-dynamic_dns_service]",
+    "refusal_reason": "dynamic_dns_service",
+    "row": "69"
+  },
+  "TLS-69-non_static_dns_service": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-69-non_static_dns_service]",
+    "refusal_reason": "non_static_dns_service",
+    "row": "69"
+  },
+  "TLS-7-certificate_verify_count_not_one": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-7-certificate_verify_count_not_one]",
+    "refusal_reason": "certificate_verify_count_not_one",
+    "row": "7"
+  },
+  "TLS-7-missing_fresh_certificate_verify": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-7-missing_fresh_certificate_verify]",
+    "refusal_reason": "missing_fresh_certificate_verify",
+    "row": "7"
+  },
+  "TLS-70-dynamic_plane_handshake": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-70-dynamic_plane_handshake]",
+    "refusal_reason": "dynamic_plane_handshake",
+    "row": "70"
+  },
+  "TLS-70-nonconformant_static_handshake": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-70-nonconformant_static_handshake]",
+    "refusal_reason": "nonconformant_static_handshake",
+    "row": "70"
+  },
+  "TLS-70-tls_handshake_at_or_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-70-tls_handshake_at_or_after_horizon]",
+    "refusal_reason": "tls_handshake_at_or_after_horizon",
+    "row": "70"
+  },
+  "TLS-70-tls_stops_early": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-70-tls_stops_early]",
+    "refusal_reason": "tls_stops_early",
+    "row": "70"
+  },
+  "TLS-71-edge_key_custody_at_or_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-71-edge_key_custody_at_or_after_horizon]",
+    "refusal_reason": "edge_key_custody_at_or_after_horizon",
+    "row": "71"
+  },
+  "TLS-71-edge_key_destroyed_early": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-71-edge_key_destroyed_early]",
+    "refusal_reason": "edge_key_destroyed_early",
+    "row": "71"
+  },
+  "TLS-71-edge_key_missing_before_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-71-edge_key_missing_before_horizon]",
+    "refusal_reason": "edge_key_missing_before_horizon",
+    "row": "71"
+  },
+  "TLS-71-edge_key_used_for_other_purpose": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-71-edge_key_used_for_other_purpose]",
+    "refusal_reason": "edge_key_used_for_other_purpose",
+    "row": "71"
+  },
+  "TLS-72-listener_remains_at_or_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-72-listener_remains_at_or_after_horizon]",
+    "refusal_reason": "listener_remains_at_or_after_horizon",
+    "row": "72"
+  },
+  "TLS-72-listener_stops_early": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-72-listener_stops_early]",
+    "refusal_reason": "listener_stops_early",
+    "row": "72"
+  },
+  "TLS-72-listener_transition_not_at_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-72-listener_transition_not_at_horizon]",
+    "refusal_reason": "listener_transition_not_at_horizon",
+    "row": "72"
+  },
+  "TLS-73-resolver_falls_through_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-73-resolver_falls_through_after_horizon]",
+    "refusal_reason": "resolver_falls_through_after_horizon",
+    "row": "73"
+  },
+  "TLS-73-resolver_scope_remains_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-73-resolver_scope_remains_after_horizon]",
+    "refusal_reason": "resolver_scope_remains_after_horizon",
+    "row": "73"
+  },
+  "TLS-73-resolver_scope_stops_early": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-73-resolver_scope_stops_early]",
+    "refusal_reason": "resolver_scope_stops_early",
+    "row": "73"
+  },
+  "TLS-74-edge_key_custody_survives": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-74-edge_key_custody_survives]",
+    "refusal_reason": "edge_key_custody_survives",
+    "row": "74"
+  },
+  "TLS-74-edge_key_destroyed_before_listener_shutdown": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-74-edge_key_destroyed_before_listener_shutdown]",
+    "refusal_reason": "edge_key_destroyed_before_listener_shutdown",
+    "row": "74"
+  },
+  "TLS-74-edge_key_destroyed_early": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-74-edge_key_destroyed_early]",
+    "refusal_reason": "edge_key_destroyed_early",
+    "row": "74"
+  },
+  "TLS-75-connection_accepted_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-75-connection_accepted_after_horizon]",
+    "refusal_reason": "connection_accepted_after_horizon",
+    "row": "75"
+  },
+  "TLS-75-connection_accepted_at_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-75-connection_accepted_at_horizon]",
+    "refusal_reason": "connection_accepted_at_horizon",
+    "row": "75"
+  },
+  "TLS-76-route_accepted_at_or_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-76-route_accepted_at_or_after_horizon]",
+    "refusal_reason": "route_accepted_at_or_after_horizon",
+    "row": "76"
+  },
+  "TLS-77-certificate_verify_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-77-certificate_verify_after_horizon]",
+    "refusal_reason": "certificate_verify_after_horizon",
+    "row": "77"
+  },
+  "TLS-77-edge_private_custody_survives": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-77-edge_private_custody_survives]",
+    "refusal_reason": "edge_private_custody_survives",
+    "row": "77"
+  },
+  "TLS-77-general_sign_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-77-general_sign_after_horizon]",
+    "refusal_reason": "general_sign_after_horizon",
+    "row": "77"
+  },
+  "TLS-77-key_derivation_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-77-key_derivation_after_horizon]",
+    "refusal_reason": "key_derivation_after_horizon",
+    "row": "77"
+  },
+  "TLS-77-key_export_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-77-key_export_after_horizon]",
+    "refusal_reason": "key_export_after_horizon",
+    "row": "77"
+  },
+  "TLS-77-key_generation_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-77-key_generation_after_horizon]",
+    "refusal_reason": "key_generation_after_horizon",
+    "row": "77"
+  },
+  "TLS-77-key_import_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-77-key_import_after_horizon]",
+    "refusal_reason": "key_import_after_horizon",
+    "row": "77"
+  },
+  "TLS-77-other_private_key_use_after_horizon": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-77-other_private_key_use_after_horizon]",
+    "refusal_reason": "other_private_key_use_after_horizon",
+    "row": "77"
+  },
+  "TLS-8-extra_root": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8-extra_root]",
+    "refusal_reason": "extra_root",
+    "row": "8"
+  },
+  "TLS-8-extra_root_key_usage": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8-extra_root_key_usage]",
+    "refusal_reason": "extra_root_key_usage",
+    "row": "8"
+  },
+  "TLS-8-missing_root": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8-missing_root]",
+    "refusal_reason": "missing_root",
+    "row": "8"
+  },
+  "TLS-8-missing_root_key_usage": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8-missing_root_key_usage]",
+    "refusal_reason": "missing_root_key_usage",
+    "row": "8"
+  },
+  "TLS-8-non_self_signed_root": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8-non_self_signed_root]",
+    "refusal_reason": "non_self_signed_root",
+    "row": "8"
+  },
+  "TLS-8-root_ca_false": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8-root_ca_false]",
+    "refusal_reason": "root_ca_false",
+    "row": "8"
+  },
+  "TLS-8-substituted_root_key_usage": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8-substituted_root_key_usage]",
+    "refusal_reason": "substituted_root_key_usage",
+    "row": "8"
+  },
+  "TLS-8-wrong_root_artifact_id": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8-wrong_root_artifact_id]",
+    "refusal_reason": "wrong_root_artifact_id",
+    "row": "8"
+  },
+  "TLS-8-wrong_root_curve": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8-wrong_root_curve]",
+    "refusal_reason": "wrong_root_curve",
+    "row": "8"
+  },
+  "TLS-8-wrong_root_logical_key_id": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8-wrong_root_logical_key_id]",
+    "refusal_reason": "wrong_root_logical_key_id",
+    "row": "8"
+  },
+  "TLS-8-wrong_root_path_length": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8-wrong_root_path_length]",
+    "refusal_reason": "wrong_root_path_length",
+    "row": "8"
+  },
+  "TLS-8-wrong_root_signature_hash": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8-wrong_root_signature_hash]",
+    "refusal_reason": "wrong_root_signature_hash",
+    "row": "8"
+  },
+  "TLS-8-wrong_trust_domain": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8-wrong_trust_domain]",
+    "refusal_reason": "wrong_trust_domain",
+    "row": "8"
+  },
+  "TLS-8A-root_validity_over_61_days": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8A-root_validity_over_61_days]",
+    "refusal_reason": "root_validity_over_61_days",
+    "row": "8A"
+  },
+  "TLS-8A-wrong_root_not_after": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8A-wrong_root_not_after]",
+    "refusal_reason": "wrong_root_not_after",
+    "row": "8A"
+  },
+  "TLS-8A-wrong_root_not_before": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-8A-wrong_root_not_before]",
+    "refusal_reason": "wrong_root_not_before",
+    "row": "8A"
+  },
+  "TLS-9-aki_root_ski_mismatch": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9-aki_root_ski_mismatch]",
+    "refusal_reason": "aki_root_ski_mismatch",
+    "row": "9"
+  },
+  "TLS-9-intermediate_certificate": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9-intermediate_certificate]",
+    "refusal_reason": "intermediate_certificate",
+    "row": "9"
+  },
+  "TLS-9-leaf_ca_true": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9-leaf_ca_true]",
+    "refusal_reason": "leaf_ca_true",
+    "row": "9"
+  },
+  "TLS-9-missing_root_certificate": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9-missing_root_certificate]",
+    "refusal_reason": "missing_root_certificate",
+    "row": "9"
+  },
+  "TLS-9-missing_ski": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9-missing_ski]",
+    "refusal_reason": "missing_ski",
+    "row": "9"
+  },
+  "TLS-9-multiple_edge_leaves": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9-multiple_edge_leaves]",
+    "refusal_reason": "multiple_edge_leaves",
+    "row": "9"
+  },
+  "TLS-9-wrong_leaf_artifact_id": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9-wrong_leaf_artifact_id]",
+    "refusal_reason": "wrong_leaf_artifact_id",
+    "row": "9"
+  },
+  "TLS-9-wrong_leaf_curve": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9-wrong_leaf_curve]",
+    "refusal_reason": "wrong_leaf_curve",
+    "row": "9"
+  },
+  "TLS-9-wrong_leaf_eku": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9-wrong_leaf_eku]",
+    "refusal_reason": "wrong_leaf_eku",
+    "row": "9"
+  },
+  "TLS-9-wrong_leaf_key_usage": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9-wrong_leaf_key_usage]",
+    "refusal_reason": "wrong_leaf_key_usage",
+    "row": "9"
+  },
+  "TLS-9-wrong_leaf_logical_key_id": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9-wrong_leaf_logical_key_id]",
+    "refusal_reason": "wrong_leaf_logical_key_id",
+    "row": "9"
+  },
+  "TLS-9-wrong_leaf_root_chain": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9-wrong_leaf_root_chain]",
+    "refusal_reason": "wrong_leaf_root_chain",
+    "row": "9"
+  },
+  "TLS-9-wrong_leaf_signature_hash": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9-wrong_leaf_signature_hash]",
+    "refusal_reason": "wrong_leaf_signature_hash",
+    "row": "9"
+  },
+  "TLS-9A-different_mounted_chain": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9A-different_mounted_chain]",
+    "refusal_reason": "different_mounted_chain",
+    "row": "9A"
+  },
+  "TLS-9A-missing_mounted_chain": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9A-missing_mounted_chain]",
+    "refusal_reason": "missing_mounted_chain",
+    "row": "9A"
+  },
+  "TLS-9A-mutable_chain_copy": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9A-mutable_chain_copy]",
+    "refusal_reason": "mutable_chain_copy",
+    "row": "9A"
+  },
+  "TLS-9A-tls_uses_different_chain": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9A-tls_uses_different_chain]",
+    "refusal_reason": "tls_uses_different_chain",
+    "row": "9A"
+  },
+  "TLS-9A-writable_chain_mount": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9A-writable_chain_mount]",
+    "refusal_reason": "writable_chain_mount",
+    "row": "9A"
+  },
+  "TLS-9B-deterministic_serial": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9B-deterministic_serial]",
+    "refusal_reason": "deterministic_serial",
+    "row": "9B"
+  },
+  "TLS-9B-fixed_serial": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9B-fixed_serial]",
+    "refusal_reason": "fixed_serial",
+    "row": "9B"
+  },
+  "TLS-9B-negative_serial": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9B-negative_serial]",
+    "refusal_reason": "negative_serial",
+    "row": "9B"
+  },
+  "TLS-9B-non_csprng_serial": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9B-non_csprng_serial]",
+    "refusal_reason": "non_csprng_serial",
+    "row": "9B"
+  },
+  "TLS-9B-wrong_serial_width": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9B-wrong_serial_width]",
+    "refusal_reason": "wrong_serial_width",
+    "row": "9B"
+  },
+  "TLS-9B-zero_serial": {
+    "owning_subtest": "TLSConditionCaseTest.test_tls_condition_cases[TLS-9B-zero_serial]",
+    "refusal_reason": "zero_serial",
+    "row": "9B"
+  }
+}

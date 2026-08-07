@@ -1,0 +1,8 @@
+{
+  "actor": "OPS-KEYS",
+  "caller_shape": "TYPED_BROKER",
+  "fixture_class": "NON_DEPLOYABLE_POLICY_ORACLE_ONLY",
+  "issued_artifact": "NONE",
+  "private_operation": "SIMULATED_POLICY_OBSERVATION_ONLY",
+  "token_access": "NONE"
+}

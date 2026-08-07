@@ -1,0 +1,1015 @@
+{
+  "execution_overlay": "SYNTHETIC_E2E_V1",
+  "fixture_class": "NON_DEPLOYABLE_POLICY_ORACLE_ONLY",
+  "profile_id": "onboarding-synthetic-v1",
+  "rows": {
+    "1": {
+      "authorities": [
+        "assisted.age-check.rp.bg-open-wallet.test",
+        "assisted.egov-login.rp.bg-open-wallet.test",
+        "attest.bg-open-wallet.test",
+        "build.bg-open-wallet.test",
+        "certification.bg-open-wallet.test",
+        "dpa.bg-open-wallet.test",
+        "egov-login.rp.bg-open-wallet.test",
+        "incident.bg-open-wallet.test",
+        "mailbox.bg-open-wallet.test",
+        "pid.bg-open-wallet.test",
+        "report.age-check.rp.bg-open-wallet.test",
+        "report.egov-login.rp.bg-open-wallet.test",
+        "rights.age-check.rp.bg-open-wallet.test",
+        "rights.bg-open-wallet.test",
+        "rights.egov-login.rp.bg-open-wallet.test",
+        "selfcare.bg-open-wallet.test",
+        "status.bg-open-wallet.test",
+        "support.age-check.rp.bg-open-wallet.test",
+        "support.bg-open-wallet.test",
+        "support.egov-login.rp.bg-open-wallet.test",
+        "trust.bg-open-wallet.test",
+        "updates.bg-open-wallet.test",
+        "wallet-provider.bg-open-wallet.test",
+        "wallet.bg-open-wallet.test"
+      ],
+      "authority_source": "synthetic_transport.exact_https_dns_authorities",
+      "profiles_by_authority": {
+        "assisted.age-check.rp.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "assisted.egov-login.rp.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "attest.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "build.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "certification.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "dpa.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "egov-login.rp.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "incident.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "mailbox.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "pid.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "report.age-check.rp.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "report.egov-login.rp.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "rights.age-check.rp.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "rights.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "rights.egov-login.rp.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "selfcare.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "status.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "support.age-check.rp.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "support.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "support.egov-login.rp.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "trust.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "updates.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "wallet-provider.bg-open-wallet.test": "synthetic-run-transport-v1",
+        "wallet.bg-open-wallet.test": "synthetic-run-transport-v1"
+      },
+      "trust_inputs": [
+        "TASK_LOCAL_SYNTHETIC_TRANSPORT_ROOT"
+      ]
+    },
+    "10": {
+      "not_after": "2026-10-02T00:00:00Z",
+      "not_before": "2026-08-02T00:00:00Z",
+      "ordinary_time_valid": true,
+      "run_start": "2026-08-02T00:00:00Z",
+      "teardown": "2026-09-01T00:00:00Z",
+      "validation_time_status": "VALID",
+      "validity_locally_rewritten": false
+    },
+    "11": {
+      "caller_shape": "TYPED_BROKER",
+      "issuer_actor": "OPS-KEYS"
+    },
+    "12": {
+      "machine_profile_edge_leaf_count": 1
+    },
+    "13": {
+      "san_dns": [
+        "assisted.age-check.rp.bg-open-wallet.test",
+        "assisted.egov-login.rp.bg-open-wallet.test",
+        "attest.bg-open-wallet.test",
+        "build.bg-open-wallet.test",
+        "certification.bg-open-wallet.test",
+        "dpa.bg-open-wallet.test",
+        "egov-login.rp.bg-open-wallet.test",
+        "incident.bg-open-wallet.test",
+        "mailbox.bg-open-wallet.test",
+        "pid.bg-open-wallet.test",
+        "report.age-check.rp.bg-open-wallet.test",
+        "report.egov-login.rp.bg-open-wallet.test",
+        "rights.age-check.rp.bg-open-wallet.test",
+        "rights.bg-open-wallet.test",
+        "rights.egov-login.rp.bg-open-wallet.test",
+        "selfcare.bg-open-wallet.test",
+        "status.bg-open-wallet.test",
+        "support.age-check.rp.bg-open-wallet.test",
+        "support.bg-open-wallet.test",
+        "support.egov-login.rp.bg-open-wallet.test",
+        "trust.bg-open-wallet.test",
+        "updates.bg-open-wallet.test",
+        "wallet-provider.bg-open-wallet.test",
+        "wallet.bg-open-wallet.test"
+      ],
+      "san_email": [],
+      "san_ip": [],
+      "san_uri": []
+    },
+    "13A": {
+      "cn_fallback": false,
+      "hostname_authority": "DNS_SAN_ONLY",
+      "subject_cn": "BGOW_SYNTHETIC_RUN_EDGE_NON_AUTHORITATIVE_NAME_ONLY"
+    },
+    "14": {
+      "issued_at": "2026-08-01T23:59:59Z",
+      "run_start": "2026-08-02T00:00:00Z"
+    },
+    "15": {
+      "post_leaf_private_operation_succeeds": false,
+      "pre_run_root_operations": [
+        "SELF_SIGN_ROOT",
+        "SIGN_DECLARED_EDGE_LEAF"
+      ]
+    },
+    "15A": {
+      "fresh_run_required": true,
+      "injected_condition": "COMPROMISE",
+      "old_run_reused": false,
+      "online_revocation_workaround": false,
+      "recovery_action": "RESEED_RUN",
+      "run_rejected": true
+    },
+    "16": {
+      "channel": "OUT_OF_BAND_WITH_BOOTSTRAP",
+      "encoding": "DER",
+      "filename": "transport-root.der",
+      "root_der_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    },
+    "17": {
+      "root_source": "OUT_OF_BAND_BOOTSTRAP_SIDECAR"
+    },
+    "18": {
+      "acceptance_stage": "AFTER_BOOTSTRAP_VERIFICATION",
+      "bootstrap_trust_source": "INDEPENDENT_DURABLE_BOOTSTRAP_SPKI_PIN",
+      "installation_stage": "AFTER_BOOTSTRAP_VERIFICATION",
+      "matching_stage": "AFTER_BOOTSTRAP_VERIFICATION"
+    },
+    "19": {
+      "der_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "digest_algorithm": "SHA-256"
+    },
+    "2": {
+      "cipher_suites": [
+        "TLS_AES_128_GCM_SHA256",
+        "TLS_AES_256_GCM_SHA384"
+      ],
+      "maximum_version": "TLS_1_3",
+      "minimum_version": "TLS_1_3",
+      "selected_cipher": "TLS_AES_128_GCM_SHA256"
+    },
+    "20": {
+      "parsed_spki_match": true,
+      "spki_parse_succeeded": true
+    },
+    "21": {
+      "authenticated_validity": [
+        "2026-08-02T00:00:00Z",
+        "2026-10-02T00:00:00Z"
+      ]
+    },
+    "22": {
+      "logical_key_id": "transport-tls-root-ca"
+    },
+    "23": {
+      "purpose": "TRANSPORT_TLS"
+    },
+    "24": {
+      "trust_row_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "25": {
+      "authenticated_run_id": "run-a",
+      "certificate_run_id": "run-a"
+    },
+    "26": {
+      "authorities": [
+        "assisted.age-check.rp.bg-open-wallet.test",
+        "assisted.egov-login.rp.bg-open-wallet.test",
+        "attest.bg-open-wallet.test",
+        "build.bg-open-wallet.test",
+        "certification.bg-open-wallet.test",
+        "dpa.bg-open-wallet.test",
+        "egov-login.rp.bg-open-wallet.test",
+        "incident.bg-open-wallet.test",
+        "mailbox.bg-open-wallet.test",
+        "pid.bg-open-wallet.test",
+        "report.age-check.rp.bg-open-wallet.test",
+        "report.egov-login.rp.bg-open-wallet.test",
+        "rights.age-check.rp.bg-open-wallet.test",
+        "rights.bg-open-wallet.test",
+        "rights.egov-login.rp.bg-open-wallet.test",
+        "selfcare.bg-open-wallet.test",
+        "status.bg-open-wallet.test",
+        "support.age-check.rp.bg-open-wallet.test",
+        "support.bg-open-wallet.test",
+        "support.egov-login.rp.bg-open-wallet.test",
+        "trust.bg-open-wallet.test",
+        "updates.bg-open-wallet.test",
+        "wallet-provider.bg-open-wallet.test",
+        "wallet.bg-open-wallet.test"
+      ],
+      "authority": "assisted.age-check.rp.bg-open-wallet.test"
+    },
+    "27": {
+      "global_root_installed": false,
+      "jvm_global_store_mutated": false,
+      "system_trust_store_mutated": false
+    },
+    "28": {
+      "bypass_mechanisms": []
+    },
+    "29": {
+      "coredns_version": "1.14.6"
+    },
+    "3": {
+      "advertised_alpn": [
+        "h2",
+        "http/1.1"
+      ],
+      "negotiated_alpn": "h2"
+    },
+    "31": {
+      "answers_after": [
+        "assisted.age-check.rp.bg-open-wallet.test",
+        "assisted.egov-login.rp.bg-open-wallet.test",
+        "attest.bg-open-wallet.test",
+        "build.bg-open-wallet.test",
+        "certification.bg-open-wallet.test",
+        "dpa.bg-open-wallet.test",
+        "egov-login.rp.bg-open-wallet.test",
+        "incident.bg-open-wallet.test",
+        "mailbox.bg-open-wallet.test",
+        "pid.bg-open-wallet.test",
+        "report.age-check.rp.bg-open-wallet.test",
+        "report.egov-login.rp.bg-open-wallet.test",
+        "rights.age-check.rp.bg-open-wallet.test",
+        "rights.bg-open-wallet.test",
+        "rights.egov-login.rp.bg-open-wallet.test",
+        "selfcare.bg-open-wallet.test",
+        "status.bg-open-wallet.test",
+        "support.age-check.rp.bg-open-wallet.test",
+        "support.bg-open-wallet.test",
+        "support.egov-login.rp.bg-open-wallet.test",
+        "trust.bg-open-wallet.test",
+        "updates.bg-open-wallet.test",
+        "wallet-provider.bg-open-wallet.test",
+        "wallet.bg-open-wallet.test"
+      ],
+      "answers_before": [
+        "assisted.age-check.rp.bg-open-wallet.test",
+        "assisted.egov-login.rp.bg-open-wallet.test",
+        "attest.bg-open-wallet.test",
+        "build.bg-open-wallet.test",
+        "certification.bg-open-wallet.test",
+        "dpa.bg-open-wallet.test",
+        "egov-login.rp.bg-open-wallet.test",
+        "incident.bg-open-wallet.test",
+        "mailbox.bg-open-wallet.test",
+        "pid.bg-open-wallet.test",
+        "report.age-check.rp.bg-open-wallet.test",
+        "report.egov-login.rp.bg-open-wallet.test",
+        "rights.age-check.rp.bg-open-wallet.test",
+        "rights.bg-open-wallet.test",
+        "rights.egov-login.rp.bg-open-wallet.test",
+        "selfcare.bg-open-wallet.test",
+        "status.bg-open-wallet.test",
+        "support.age-check.rp.bg-open-wallet.test",
+        "support.bg-open-wallet.test",
+        "support.egov-login.rp.bg-open-wallet.test",
+        "trust.bg-open-wallet.test",
+        "updates.bg-open-wallet.test",
+        "wallet-provider.bg-open-wallet.test",
+        "wallet.bg-open-wallet.test"
+      ],
+      "records_after": [
+        "assisted.age-check.rp.bg-open-wallet.test",
+        "assisted.egov-login.rp.bg-open-wallet.test",
+        "attest.bg-open-wallet.test",
+        "build.bg-open-wallet.test",
+        "certification.bg-open-wallet.test",
+        "dpa.bg-open-wallet.test",
+        "egov-login.rp.bg-open-wallet.test",
+        "incident.bg-open-wallet.test",
+        "mailbox.bg-open-wallet.test",
+        "pid.bg-open-wallet.test",
+        "report.age-check.rp.bg-open-wallet.test",
+        "report.egov-login.rp.bg-open-wallet.test",
+        "rights.age-check.rp.bg-open-wallet.test",
+        "rights.bg-open-wallet.test",
+        "rights.egov-login.rp.bg-open-wallet.test",
+        "selfcare.bg-open-wallet.test",
+        "status.bg-open-wallet.test",
+        "support.age-check.rp.bg-open-wallet.test",
+        "support.bg-open-wallet.test",
+        "support.egov-login.rp.bg-open-wallet.test",
+        "trust.bg-open-wallet.test",
+        "updates.bg-open-wallet.test",
+        "wallet-provider.bg-open-wallet.test",
+        "wallet.bg-open-wallet.test"
+      ],
+      "records_before": [
+        "assisted.age-check.rp.bg-open-wallet.test",
+        "assisted.egov-login.rp.bg-open-wallet.test",
+        "attest.bg-open-wallet.test",
+        "build.bg-open-wallet.test",
+        "certification.bg-open-wallet.test",
+        "dpa.bg-open-wallet.test",
+        "egov-login.rp.bg-open-wallet.test",
+        "incident.bg-open-wallet.test",
+        "mailbox.bg-open-wallet.test",
+        "pid.bg-open-wallet.test",
+        "report.age-check.rp.bg-open-wallet.test",
+        "report.egov-login.rp.bg-open-wallet.test",
+        "rights.age-check.rp.bg-open-wallet.test",
+        "rights.bg-open-wallet.test",
+        "rights.egov-login.rp.bg-open-wallet.test",
+        "selfcare.bg-open-wallet.test",
+        "status.bg-open-wallet.test",
+        "support.age-check.rp.bg-open-wallet.test",
+        "support.bg-open-wallet.test",
+        "support.egov-login.rp.bg-open-wallet.test",
+        "trust.bg-open-wallet.test",
+        "updates.bg-open-wallet.test",
+        "wallet-provider.bg-open-wallet.test",
+        "wallet.bg-open-wallet.test"
+      ],
+      "targets_after": [
+        "192.0.2.10"
+      ],
+      "targets_before": [
+        "192.0.2.10"
+      ],
+      "ttl_after": 30,
+      "ttl_before": 30,
+      "zone_bytes_after": "$ORIGIN bg-open-wallet.test.\n",
+      "zone_bytes_before": "$ORIGIN bg-open-wallet.test.\n",
+      "zone_digest_after": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "zone_digest_before": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "zone_public": false,
+      "zone_shared": false
+    },
+    "31A": {
+      "authoritative_apex": "bg-open-wallet.test",
+      "more_specific_partitions": [],
+      "partition_kind": "NONE",
+      "records_served_with_apex_authority": true,
+      "root_zone_authoritative": false
+    },
+    "32": {
+      "zone_names": [
+        "assisted.age-check.rp.bg-open-wallet.test",
+        "assisted.egov-login.rp.bg-open-wallet.test",
+        "attest.bg-open-wallet.test",
+        "build.bg-open-wallet.test",
+        "certification.bg-open-wallet.test",
+        "dpa.bg-open-wallet.test",
+        "egov-login.rp.bg-open-wallet.test",
+        "incident.bg-open-wallet.test",
+        "mailbox.bg-open-wallet.test",
+        "pid.bg-open-wallet.test",
+        "report.age-check.rp.bg-open-wallet.test",
+        "report.egov-login.rp.bg-open-wallet.test",
+        "rights.age-check.rp.bg-open-wallet.test",
+        "rights.bg-open-wallet.test",
+        "rights.egov-login.rp.bg-open-wallet.test",
+        "selfcare.bg-open-wallet.test",
+        "status.bg-open-wallet.test",
+        "support.age-check.rp.bg-open-wallet.test",
+        "support.bg-open-wallet.test",
+        "support.egov-login.rp.bg-open-wallet.test",
+        "trust.bg-open-wallet.test",
+        "updates.bg-open-wallet.test",
+        "wallet-provider.bg-open-wallet.test",
+        "wallet.bg-open-wallet.test"
+      ]
+    },
+    "33": {
+      "authority_address_shapes": {
+        "assisted.age-check.rp.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "assisted.egov-login.rp.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "attest.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "build.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "certification.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "dpa.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "egov-login.rp.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "incident.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "mailbox.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "pid.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "report.age-check.rp.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "report.egov-login.rp.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "rights.age-check.rp.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "rights.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "rights.egov-login.rp.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "selfcare.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "status.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "support.age-check.rp.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "support.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "support.egov-login.rp.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "trust.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "updates.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "wallet-provider.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        },
+        "wallet.bg-open-wallet.test": {
+          "A": [
+            "192.0.2.10"
+          ],
+          "AAAA": []
+        }
+      },
+      "single_edge_addresses": [
+        "192.0.2.10"
+      ]
+    },
+    "34": {
+      "ttl_seconds": 30
+    },
+    "35": {
+      "wildcard_record": false,
+      "wildcard_success": false
+    },
+    "36": {
+      "delegation_paths": [],
+      "ns_records": []
+    },
+    "37": {
+      "fallthrough": false,
+      "forward": false,
+      "public_retry": false
+    },
+    "38": {
+      "authority_after": "AUTHORITATIVE",
+      "authority_before": "AUTHORITATIVE",
+      "observable_answers_after": {
+        "addresses": [
+          "192.0.2.10"
+        ],
+        "owners": [
+          "assisted.age-check.rp.bg-open-wallet.test",
+          "assisted.egov-login.rp.bg-open-wallet.test",
+          "attest.bg-open-wallet.test",
+          "build.bg-open-wallet.test",
+          "certification.bg-open-wallet.test",
+          "dpa.bg-open-wallet.test",
+          "egov-login.rp.bg-open-wallet.test",
+          "incident.bg-open-wallet.test",
+          "mailbox.bg-open-wallet.test",
+          "pid.bg-open-wallet.test",
+          "report.age-check.rp.bg-open-wallet.test",
+          "report.egov-login.rp.bg-open-wallet.test",
+          "rights.age-check.rp.bg-open-wallet.test",
+          "rights.bg-open-wallet.test",
+          "rights.egov-login.rp.bg-open-wallet.test",
+          "selfcare.bg-open-wallet.test",
+          "status.bg-open-wallet.test",
+          "support.age-check.rp.bg-open-wallet.test",
+          "support.bg-open-wallet.test",
+          "support.egov-login.rp.bg-open-wallet.test",
+          "trust.bg-open-wallet.test",
+          "updates.bg-open-wallet.test",
+          "wallet-provider.bg-open-wallet.test",
+          "wallet.bg-open-wallet.test"
+        ],
+        "ttl_seconds": 30
+      },
+      "observable_answers_before": {
+        "addresses": [
+          "192.0.2.10"
+        ],
+        "owners": [
+          "assisted.age-check.rp.bg-open-wallet.test",
+          "assisted.egov-login.rp.bg-open-wallet.test",
+          "attest.bg-open-wallet.test",
+          "build.bg-open-wallet.test",
+          "certification.bg-open-wallet.test",
+          "dpa.bg-open-wallet.test",
+          "egov-login.rp.bg-open-wallet.test",
+          "incident.bg-open-wallet.test",
+          "mailbox.bg-open-wallet.test",
+          "pid.bg-open-wallet.test",
+          "report.age-check.rp.bg-open-wallet.test",
+          "report.egov-login.rp.bg-open-wallet.test",
+          "rights.age-check.rp.bg-open-wallet.test",
+          "rights.bg-open-wallet.test",
+          "rights.egov-login.rp.bg-open-wallet.test",
+          "selfcare.bg-open-wallet.test",
+          "status.bg-open-wallet.test",
+          "support.age-check.rp.bg-open-wallet.test",
+          "support.bg-open-wallet.test",
+          "support.egov-login.rp.bg-open-wallet.test",
+          "trust.bg-open-wallet.test",
+          "updates.bg-open-wallet.test",
+          "wallet-provider.bg-open-wallet.test",
+          "wallet.bg-open-wallet.test"
+        ],
+        "ttl_seconds": 30
+      },
+      "zone_bytes_after": "$ORIGIN bg-open-wallet.test.\n; canonical fixture\n",
+      "zone_bytes_before": "$ORIGIN bg-open-wallet.test.\n; canonical fixture\n",
+      "zone_digest_after": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "zone_digest_before": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "39": {
+      "authoritative": true,
+      "unknown_in_zone_rcode": "NXDOMAIN"
+    },
+    "39A": {
+      "container_default_fallback": false,
+      "direct_public_resolution": false,
+      "eligible_zone_resolvers": [
+        "192.0.2.53"
+      ],
+      "public_fallback": false,
+      "run_coredns_address": "192.0.2.53",
+      "zone": "bg-open-wallet.test"
+    },
+    "39B": {
+      "early_removal": false,
+      "eligible_zone_resolvers": [
+        "192.0.2.53"
+      ],
+      "global_mutation": false,
+      "owner": "MAIN_CAMPAIGN_MANAGER",
+      "permanent_mutation": false,
+      "public_fallback": false,
+      "removed_at_horizon": true,
+      "resolver": "192.0.2.53",
+      "scope": "EPHEMERAL_SPLIT_RESOLVER"
+    },
+    "39C": {
+      "independent_inventory": true,
+      "outside_scope_entries": []
+    },
+    "4": {
+      "poa_cover_alpn": "h2"
+    },
+    "40": {
+      "crypto_stack": "OPENSSL3",
+      "listener_addresses": [
+        "192.0.2.10"
+      ],
+      "owner_declarations": [
+        "OPS-PLATFORM"
+      ],
+      "port": 443,
+      "terminator": "NGINX",
+      "transport": "TCP"
+    },
+    "41": {
+      "extractable": false,
+      "fallback_kind": "NONE",
+      "forbidden_copies": [],
+      "key_count": 1,
+      "key_id": "transport-tls-edge-signer",
+      "opaque": true
+    },
+    "42": {
+      "key_in_token": true,
+      "key_outside_token": false,
+      "token": "ISOLATED_TRANSPORT_SOFTHSM"
+    },
+    "43": {
+      "acl": [
+        "READ_OBJECT",
+        "SIGN_CERTIFICATE_VERIFY"
+      ],
+      "pin_location": "TMPFS_SECRET",
+      "pin_mode": "0600",
+      "signature_purpose": "TLS13_ECDSA_P256_SHA256_CERTIFICATE_VERIFY",
+      "visible_keys": [
+        "transport-tls-edge-signer"
+      ]
+    },
+    "43A": {
+      "application_pin_access": false,
+      "application_pkcs11_module": false,
+      "application_private_key_access": false,
+      "edge_enumerable_keys": [
+        "transport-tls-edge-signer"
+      ],
+      "edge_signable_keys": [
+        "transport-tls-edge-signer"
+      ]
+    },
+    "46": {
+      "expected_svid_match": true,
+      "upstream_transport": "SPIFFE_MTLS"
+    },
+    "47": {
+      "identity_establishing_forwarded_claims": []
+    },
+    "48": {
+      "client_root_digest_match": true,
+      "client_root_present": true,
+      "http_request_sent_before_validation": false,
+      "http_response_accepted_before_validation": false,
+      "root_chain_valid": true,
+      "root_source": "BOOTSTRAP_AUTHENTICATED_OUT_OF_BAND_TRANSPORT_ROOT_DER",
+      "root_substitution": false,
+      "verification_location": "CLIENT"
+    },
+    "49": {
+      "http_reached": false,
+      "san_failure_kind": "NONE"
+    },
+    "5": {
+      "early_data_accepted": false
+    },
+    "50": {
+      "failure_destination_reached": "NONE",
+      "sni_matches_expected_exact_authority": true,
+      "sni_present": true
+    },
+    "51": {
+      "hostname_failure_kind": "NONE",
+      "http_reached": false
+    },
+    "52": {
+      "fallback_kind": "NONE",
+      "handshake_on_failure": false,
+      "provider_state": "READY"
+    },
+    "53": {
+      "fallback_on_failure": false,
+      "handshake_on_failure": false,
+      "pin_exposure": "NONE",
+      "pin_location": "TMPFS_SECRET",
+      "pin_mode": "0600",
+      "pin_state": "READY"
+    },
+    "54": {
+      "fallback_on_failure": false,
+      "handshake_on_failure": false,
+      "token_isolated": true,
+      "token_state": "READY"
+    },
+    "55": {
+      "authorized": true,
+      "broader_access": false,
+      "fallback_on_failure": false,
+      "handshake_on_failure": false,
+      "key_state": "READY"
+    },
+    "56": {
+      "failing_connection_closed": true,
+      "identity_failure_caused_file_fallback": false,
+      "identity_failure_caused_plaintext_fallback": false,
+      "identity_failure_injected": true,
+      "request_served": false
+    },
+    "57": {
+      "aggregate_success_masks_failure": false,
+      "binding_checks_independent": true,
+      "http_reached_before_all_checks": false,
+      "projection_bootstrap_binding_match": true,
+      "projection_embedded_digest_match": true,
+      "projection_sequence": 0,
+      "server_pin_match": true,
+      "transport_root_trust_row_match": true
+    },
+    "58": {
+      "bootstrap_masks_projection_failure": false,
+      "initial_projection_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "projection_masks_bootstrap_failure": false,
+      "trust_bootstrap_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "59": {
+      "fallback_kind": "NONE"
+    },
+    "6": {
+      "resumption_mechanism": "NONE",
+      "session_resumed": false
+    },
+    "60": {
+      "plaintext_downgrade_source": "NONE"
+    },
+    "61": {
+      "cutover_timing": "EXACT",
+      "decision_sets_observed": [
+        "COMPLETE_PRE_TEARDOWN",
+        "COMPLETE_STATIC_GONE"
+      ],
+      "dynamic_upstream_after_teardown": false
+    },
+    "62": {
+      "dynamic": false,
+      "exact_bytes": true,
+      "final_bytes": true,
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "resource": "FINAL_STATUS"
+    },
+    "63": {
+      "exact_bytes": true,
+      "final_bytes": true,
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "resource": "FINAL_TRUST"
+    },
+    "64": {
+      "exact_bytes": true,
+      "final_bytes": true,
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "resource": "FINAL_TIME"
+    },
+    "65": {
+      "exact_bytes": true,
+      "final_bytes": true,
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "resource": "FINAL_CERTIFICATION"
+    },
+    "66": {
+      "exact_bytes": true,
+      "final_bytes": true,
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "resource": "FINAL_RELEASE"
+    },
+    "67": {
+      "content_addressed": true,
+      "exact_bytes": true,
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "mutable": false,
+      "resource": "CONTENT_ADDRESSED_HISTORY"
+    },
+    "69": {
+      "current_time": "2026-09-15T00:00:00Z",
+      "dns_plane": "STATIC_PUBLICATION_ONLY",
+      "horizon": "2026-10-02T00:00:00Z",
+      "service_available": true,
+      "teardown": "2026-09-01T00:00:00Z"
+    },
+    "7": {
+      "fresh_certificate_verify_count": 1,
+      "fresh_certificate_verify_present": true,
+      "new_connection": true
+    },
+    "70": {
+      "current_time": "2026-09-15T00:00:00Z",
+      "horizon": "2026-10-02T00:00:00Z",
+      "profile_conformant": true,
+      "service_available": true,
+      "teardown": "2026-09-01T00:00:00Z",
+      "tls_plane": "STATIC_PUBLICATION_ONLY"
+    },
+    "71": {
+      "current_time": "2026-09-15T00:00:00Z",
+      "custody_state": "PRESENT",
+      "horizon": "2026-10-02T00:00:00Z",
+      "key_purpose": "STATIC_PUBLICATION_TLS_ONLY",
+      "teardown": "2026-09-01T00:00:00Z"
+    },
+    "72": {
+      "event_time": "2026-10-02T00:00:00Z",
+      "horizon": "2026-10-02T00:00:00Z",
+      "listener_running_after": false,
+      "listener_stopped_before": false
+    },
+    "73": {
+      "event_time": "2026-10-02T00:00:00Z",
+      "fallback_after": false,
+      "horizon": "2026-10-02T00:00:00Z",
+      "split_rules_available_after": false,
+      "zone_view_available_after": false
+    },
+    "74": {
+      "event_time": "2026-10-02T00:00:00Z",
+      "horizon": "2026-10-02T00:00:00Z",
+      "key_destroyed": true,
+      "key_destruction_order": 2,
+      "listener_shutdown_order": 1
+    },
+    "75": {
+      "current_time": "2026-10-02T00:00:00Z",
+      "horizon": "2026-10-02T00:00:00Z",
+      "new_connection_accepted": false
+    },
+    "76": {
+      "current_time": "2026-10-02T00:00:00Z",
+      "horizon": "2026-10-02T00:00:00Z",
+      "route_accepted": false
+    },
+    "77": {
+      "current_time": "2026-10-02T00:00:00Z",
+      "edge_private_object_present": false,
+      "horizon": "2026-10-02T00:00:00Z",
+      "successful_edge_private_operations": []
+    },
+    "8": {
+      "artifact_id": "ROOT_SYNTHETIC_TRANSPORT_TLS_CA_CERTIFICATE",
+      "ca": true,
+      "curve": "P-256",
+      "domain": "TRANSPORT_TLS",
+      "key_usage": [
+        "cRLSign",
+        "keyCertSign"
+      ],
+      "logical_key_id": "transport-tls-root-ca",
+      "path_len": 0,
+      "root_count": 1,
+      "self_signed": true,
+      "signature_hash": "SHA-256"
+    },
+    "8A": {
+      "not_after": "2026-10-02T00:00:00Z",
+      "not_before": "2026-08-02T00:00:00Z",
+      "run_start": "2026-08-02T00:00:00Z",
+      "teardown": "2026-09-01T00:00:00Z"
+    },
+    "9": {
+      "aki_matches_root_ski": true,
+      "artifact_id": "CREDENTIAL_SYNTHETIC_TRANSPORT_TLS_EDGE_CERTIFICATE",
+      "ca": false,
+      "chain": [
+        "leaf",
+        "root"
+      ],
+      "curve": "P-256",
+      "eku": [
+        "serverAuth"
+      ],
+      "key_usage": [
+        "digitalSignature"
+      ],
+      "logical_key_id": "transport-tls-edge-signer",
+      "signature_hash": "SHA-256",
+      "ski_present": true
+    },
+    "9A": {
+      "mount_read_only": true,
+      "mounted_chain_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mutable_copy_used": false,
+      "served_chain_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "9B": {
+      "generation_methods": [
+        {
+          "api": "os.urandom",
+          "source_class": "OS_CSPRNG"
+        },
+        {
+          "api": "os.urandom",
+          "source_class": "OS_CSPRNG"
+        },
+        {
+          "api": "os.urandom",
+          "source_class": "OS_CSPRNG"
+        },
+        {
+          "api": "os.urandom",
+          "source_class": "OS_CSPRNG"
+        },
+        {
+          "api": "os.urandom",
+          "source_class": "OS_CSPRNG"
+        },
+        {
+          "api": "os.urandom",
+          "source_class": "OS_CSPRNG"
+        }
+      ],
+      "serial_batches": [
+        [
+          "80111111111111111111111111111111",
+          "90222222222222222222222222222222",
+          "a0333333333333333333333333333333"
+        ],
+        [
+          "b0444444444444444444444444444444",
+          "c0555555555555555555555555555555",
+          "d0666666666666666666666666666666"
+        ]
+      ]
+    }
+  }
+}
