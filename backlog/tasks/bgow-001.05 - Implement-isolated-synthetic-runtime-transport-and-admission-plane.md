@@ -61,8 +61,8 @@ delivery_gate_ids: DOD-009; DOD-011
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Docker Engine 29.6.2 Compose projects implement isolated networks/volumes and no workload receives a Docker socket, host secret or undeclared egress; the validator for infra/platform/local/locks/synthetic-run-transport-v1.lock.json enforces its indexed G1 path-specific schema and common envelope, requires owner BGOW-001.05 and status ACCEPTED_TRANSPORT_INPUT, binds the immutable baseline digest and fails closed on a missing/placeholder/mismatched instance without baseline mutation; no accepted instance is written at this gate, and the two canonical obstacles are recorded verbatim rather than worked around: the closed G1 schema carries no CoreDNS artifact field although canon requires that digest in this lock, and no task in the current graph can honestly write an accepted instance because the roots are created by OPS-KEYS whose custody is BGOW-001.22, which itself depends on this task and consumes this lock read-only
-- [ ] #2 The one-use bootstrap validator and transition state machine implement exactly the pinned bootstrap transition table in the Plan section: its closed state set, its closed event set, and every row's guard, next state and guard-failure outcome, with no row widened, merged or added; every accepted transition and every refused transition is exercised individually, an event outside the closed set is refused, and rules the table marks as inferred closure rather than canonical are implemented as stated without being presented as canon
-- [ ] #3 CoreDNS and TLS-edge code implements exactly the pinned TLS proof matrix in the Plan section, each row proved by its own positive case admitted and its own negative case refused, with no row widened, merged or added; the authority inventory comes solely from synthetic_transport.exact_https_dns_authorities and is validated as exactly 24 distinct lowercase ASCII-sorted entries suffixed .bg-open-wallet.test; rows marked UNRESOLVED are not implemented and no behaviour is inferred for them, since canon does not decide them and a guess cannot be reconstructed from the specification; a row marked PARTLY UNRESOLVED implements and proves exactly the part canon decides, stated in its own positive and negative cases, and infers nothing for the part its text names as undecided; before OPS-KEYS exists the brokered issuance and Nginx handshake paths use task-local non-deployable fixtures generated under infra/platform/local with declared paths, a validation contract and non-deployable markers, owned by this task rather than by the G2 tree, and neither can enter active admission, release output or runtime fallback
+- [ ] #2 The one-use bootstrap validator and transition state machine implement exactly the pinned bootstrap transition table in the Plan section: its closed state set, its closed event set, and every row's guard, next state and guard-failure outcome, with no row widened, merged or added; every accepted transition and every refused transition is exercised individually, an event outside the closed set is refused, and rules the table marks as inferred closure rather than canonical are implemented as stated without being presented as canon; the row's pinned obligation count in the Plan is matched exactly by one named declared condition each, and every condition is proved by deleting exactly its own enforcement and requiring exactly its own case to fail by name
+- [ ] #3 CoreDNS and TLS-edge code implements exactly the pinned TLS proof matrix in the Plan section, each row proved by its own positive case admitted and its own negative case refused, with no row widened, merged or added; the authority inventory comes solely from synthetic_transport.exact_https_dns_authorities and is validated as exactly 24 distinct lowercase ASCII-sorted entries suffixed .bg-open-wallet.test; rows marked UNRESOLVED are not implemented and no behaviour is inferred for them, since canon does not decide them and a guess cannot be reconstructed from the specification; a row marked PARTLY UNRESOLVED implements and proves exactly the part canon decides, stated in its own positive and negative cases, and infers nothing for the part its text names as undecided; the row's pinned obligation count in the Plan is matched exactly by one named declared condition each, the evidence contract accepts exactly the observations those conditions require and nothing else, and where a condition names a property of a value the row also receives the observation is that value and never a boolean asserting the property; before OPS-KEYS exists the brokered issuance and Nginx handshake paths use task-local non-deployable fixtures generated under infra/platform/local with declared paths, a validation contract and non-deployable markers, owned by this task rather than by the G2 tree, and neither can enter active admission, release output or runtime fallback
 - [ ] #4 Real-data, production, external-provider, production-root, backup and fallback configuration is rejected; fixture loss/rebuild and edge partition-escape tests pass, active admission fails closed without the real OPS-KEYS broker plus real edge token/PIN/ACL custody, and this task makes no operational key-custody or active-runtime READY claim
 <!-- AC:END -->
 
@@ -393,6 +393,73 @@ Additional dimensions:
 - **Row 73:** resolver scope narrowed to the exact zone/view.
 - **Row 74:** destruction ordered after listener shutdown.
 - **Row 77:** private operation narrowed to the transport edge key/token.
+
+## Pinned obligation counts
+
+Four attempts and four independent reviews on this task each found the same
+defect at new sites: the evidence contract was invented by the implementation,
+so a row accepted whatever fields the implementer chose. Three consequences
+followed and all three occurred — a caller assertion could mask a concrete
+failure, retiring a field silently removed an obligation nothing noticed, and a
+row acquired an enforcement its own text declines to grade. A syntactic guard
+cannot see any of them, and a suite whose fixtures only ever supply agreeing
+values cannot represent the first.
+
+The counts below are ledger data. They are extracted from the negative case of
+each TLS row and the guard of each bootstrap row, decomposed and never merged,
+because two conditions checkable by one comparison are still two and merging is
+how an obligation disappears unnoticed. Where the extraction offered a compound
+and a decomposed reading, the decomposed reading is pinned: it over-counts at
+worst, while merging loses a requirement outright.
+
+**TLS proof matrix — 355 conditions across 87 rows**
+
+- 1 = 5 | 2 = 3 | 3 = 3 | 4 = 2 | 5 = 1 | 6 = 3
+- 7 = 2 | 8 = 13 | 8A = 3 | 9 = 13 | 9A = 5 | 9B = 6
+- 10 = 6 | 11 = 2 | 12 = 1 | 13 = 8 | 13A = 3 | 14 = 1
+- 15 = 3 | 15A = 4 | 16 = 5 | 17 = 5 | 18 = 4 | 19 = 3
+- 20 = 2 | 21 = 2 | 22 = 2 | 23 = 2 | 24 = 2 | 25 = 1
+- 26 = 1 | 27 = 3 | 28 = 4 | 29 = 1 | 30 = 4 | 31 = 8
+- 31A = 5 | 32 = 4 | 33 = 5 | 34 = 1 | 35 = 2 | 36 = 2
+- 37 = 3 | 38 = 6 | 39 = 5 | 39A = 5 | 39B = 6 | 39C = 4
+- 40 = 9 | 41 = 14 | 42 = 3 | 43 = 11 | 43A = 7 | 44 = 0
+- 45 = 0 | 46 = 4 | 47 = 3 | 48 = 4 | 49 = 4 | 50 = 4
+- 51 = 4 | 52 = 6 | 53 = 6 | 54 = 6 | 55 = 6 | 56 = 4
+- 57 = 8 | 58 = 6 | 59 = 4 | 60 = 2 | 61 = 4 | 62 = 4
+- 63 = 3 | 64 = 3 | 65 = 3 | 66 = 3 | 67 = 3 | 68 = 0
+- 69 = 5 | 70 = 4 | 71 = 4 | 72 = 3 | 73 = 3 | 74 = 3
+- 75 = 2 | 76 = 1 | 77 = 8
+
+**Bootstrap transition table — 150 conditions across 23 rows**
+
+- 1 = 5 | 2 = 11 | 3 = 28 | 4 = 3 | 5 = 11 | 5A = 5
+- 6 = 6 | 7 = 8 | 8 = 4 | 9A = 13 | 9B = 5 | 10 = 6
+- 11 = 4 | 12 = 4 | 13 = 9 | 14 = 3 | 15 = 4 | 16 = 3
+- 17 = 3 | 18 = 3 | 19 = 7 | 20 = 5 | 21 = 0
+
+Total pinned: **505 conditions**.
+
+Rows 44, 45 and 68 and bootstrap row 21 carry zero because they are unresolved,
+recorded elsewhere or inferred closure; a nonzero count for any of them means
+something was implemented that must not be.
+
+**What the counts oblige.** The implementation declares, per row, one named
+condition per pinned condition, and the evidence contract accepts exactly the
+observations those conditions require and nothing else. A count that falls
+means an obligation was dropped; a count that rises means a redundant or
+invented field entered. Each declared condition is proved by deleting exactly
+its own enforcement and requiring exactly its own case to fail by name — not
+that the run was unsuccessful, and not some other assertion in the same test.
+
+Where a condition names a property of a value the row also receives, the
+observation is the value, never a boolean asserting the property. That single
+rule is what four attempts failed to hold: a contract of caller-supplied
+assertions let a caller mask real failures while the suite stayed green.
+
+If a pinned count is wrong, say so by name with the row and the reading that
+makes it wrong, and leave the row failing. Do not adjust an implementation to
+match a count, and do not adjust a count to match an implementation; the count
+is the manager's to correct.
 
 ## Coverage audit
 
