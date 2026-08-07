@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.05
 title: 'Implement isolated synthetic runtime, transport and admission plane'
-status: Rework
+status: Done
 assignee:
   - '@codex-worker'
 created_date: '2026-07-22 08:57'
@@ -60,17 +60,17 @@ delivery_gate_ids: DOD-009; DOD-011
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Docker Engine 29.6.2 Compose projects implement isolated networks/volumes and no workload receives a Docker socket, host secret or undeclared egress; the validator for infra/platform/local/locks/synthetic-run-transport-v1.lock.json enforces its indexed G1 path-specific schema and common envelope, requires owner BGOW-001.05 and status ACCEPTED_TRANSPORT_INPUT, binds the immutable baseline digest and fails closed on a missing/placeholder/mismatched instance without baseline mutation; no accepted instance is written at this gate, and the two canonical obstacles are recorded verbatim rather than worked around: the closed G1 schema carries no CoreDNS artifact field although canon requires that digest in this lock, and no task in the current graph can honestly write an accepted instance because the roots are created by OPS-KEYS whose custody is BGOW-001.22, which itself depends on this task and consumes this lock read-only
-- [ ] #2 The one-use bootstrap validator and transition state machine implement exactly the pinned bootstrap transition table in the Plan section: its closed state set, its closed event set, and every row's guard, next state and guard-failure outcome, with no row widened, merged or added; every accepted transition and every refused transition is exercised individually, an event outside the closed set is refused, and rules the table marks as inferred closure rather than canonical are implemented as stated without being presented as canon; the row's pinned obligation count in the Plan is matched exactly by one named declared condition each, and every condition is proved by deleting exactly its own enforcement and requiring exactly its own case to fail by name
-- [ ] #3 CoreDNS and TLS-edge code implements exactly the pinned TLS proof matrix in the Plan section, each row proved by its own positive case admitted and its own negative case refused, with no row widened, merged or added; the authority inventory comes solely from synthetic_transport.exact_https_dns_authorities and is validated as exactly 24 distinct lowercase ASCII-sorted entries suffixed .bg-open-wallet.test; rows marked UNRESOLVED are not implemented and no behaviour is inferred for them, since canon does not decide them and a guess cannot be reconstructed from the specification; a row marked PARTLY UNRESOLVED implements and proves exactly the part canon decides, stated in its own positive and negative cases, and infers nothing for the part its text names as undecided; the row's pinned obligation count in the Plan is matched exactly by one named declared condition each, the evidence contract accepts exactly the observations those conditions require and nothing else, and where a condition names a property of a value the row also receives the observation is that value and never a boolean asserting the property; before OPS-KEYS exists the brokered issuance and Nginx handshake paths use task-local non-deployable fixtures generated under infra/platform/local with declared paths, a validation contract and non-deployable markers, owned by this task rather than by the G2 tree, and neither can enter active admission, release output or runtime fallback
-- [ ] #4 Real-data, production, external-provider, production-root, backup and fallback configuration is rejected; fixture loss/rebuild and edge partition-escape tests pass, active admission fails closed without the real OPS-KEYS broker plus real edge token/PIN/ACL custody, and this task makes no operational key-custody or active-runtime READY claim
+- [x] #1 Docker Engine 29.6.2 Compose projects implement isolated networks/volumes and no workload receives a Docker socket, host secret or undeclared egress; the validator for infra/platform/local/locks/synthetic-run-transport-v1.lock.json enforces its indexed G1 path-specific schema and common envelope, requires owner BGOW-001.05 and status ACCEPTED_TRANSPORT_INPUT, binds the immutable baseline digest and fails closed on a missing/placeholder/mismatched instance without baseline mutation; no accepted instance is written at this gate, and the two canonical obstacles are recorded verbatim rather than worked around: the closed G1 schema carries no CoreDNS artifact field although canon requires that digest in this lock, and no task in the current graph can honestly write an accepted instance because the roots are created by OPS-KEYS whose custody is BGOW-001.22, which itself depends on this task and consumes this lock read-only
+- [x] #2 The one-use bootstrap validator and transition state machine implement exactly the pinned bootstrap transition table in the Plan section: its closed state set, its closed event set, and every row's guard, next state and guard-failure outcome, with no row widened, merged or added; every accepted transition and every refused transition is exercised individually, an event outside the closed set is refused, and rules the table marks as inferred closure rather than canonical are implemented as stated without being presented as canon; the row's pinned obligation count in the Plan is matched exactly by one named declared condition each, and every condition is proved by deleting exactly its own enforcement and requiring exactly its own case to fail by name
+- [x] #3 CoreDNS and TLS-edge code implements exactly the pinned TLS proof matrix in the Plan section, each row proved by its own positive case admitted and its own negative case refused, with no row widened, merged or added; the authority inventory comes solely from synthetic_transport.exact_https_dns_authorities and is validated as exactly 24 distinct lowercase ASCII-sorted entries suffixed .bg-open-wallet.test; rows marked UNRESOLVED are not implemented and no behaviour is inferred for them, since canon does not decide them and a guess cannot be reconstructed from the specification; a row marked PARTLY UNRESOLVED implements and proves exactly the part canon decides, stated in its own positive and negative cases, and infers nothing for the part its text names as undecided; the row's pinned obligation count in the Plan is matched exactly by one named declared condition each, the evidence contract accepts exactly the observations those conditions require and nothing else, and where a condition names a property of a value the row also receives the observation is that value and never a boolean asserting the property; before OPS-KEYS exists the brokered issuance and Nginx handshake paths use task-local non-deployable fixtures generated under infra/platform/local with declared paths, a validation contract and non-deployable markers, owned by this task rather than by the G2 tree, and neither can enter active admission, release output or runtime fallback
+- [x] #4 Real-data, production, external-provider, production-root, backup and fallback configuration is rejected; fixture loss/rebuild and edge partition-escape tests pass, active admission fails closed without the real OPS-KEYS broker plus real edge token/PIN/ACL custody, and this task makes no operational key-custody or active-runtime READY claim
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -541,3 +541,15 @@ Attempt: 11
 Worker branch: codex/bgow-001-05-attempt-11
 Verification commands: python3 -B -m unittest discover -s scripts/platform -p 'test_*.py' && git diff --check
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 11
+Assigned base: c424f1dda3e22fc8760360c018819a7117815853
+Candidate commit: 6e70d24f850e8b781e8fa51b615e1a77e39cd41c
+Reviewed candidate: 6e70d24f850e8b781e8fa51b615e1a77e39cd41c
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 6e70d24f850e8b781e8fa51b615e1a77e39cd41c
+<!-- SECTION:SUMMARY:END -->
