@@ -439,6 +439,20 @@ worst, while merging loses a requirement outright.
 
 Total pinned: **506 conditions**.
 
+**Every proof runs through the public entry point.** A harness that validates a
+lower-level path proves ownership of something the system does not use: the
+registry can be perfectly owned while the public validator intercepts a
+condition or never reads a field, and the proof stays green throughout. This is
+the same defect as taking an expectation from the object under test, one level
+up, and it is why the ordering between the positive contract and the negative
+conditions must be exercised by the proof rather than bypassed by it.
+
+**Every accepted field is read or declared.** A field the contract accepts is
+either read by a predicate or by the positive contract, or declared as an
+observation the row does not grade. There is no third category: a field that is
+accepted and never read admits a contradictory value with no effect, which is
+absence-satisfiability wearing a value.
+
 **Absence is graded by the positive case, not by a negative condition.** The
 counts enumerate each row's negative column. A row whose required element is
 absent — no serial, no surviving read method, no signing key — fails that row's
