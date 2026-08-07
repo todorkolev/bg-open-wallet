@@ -1,8 +1,9 @@
 ---
 id: BGOW-001.05
 title: 'Implement isolated synthetic runtime, transport and admission plane'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex-worker'
 created_date: '2026-07-22 08:57'
 updated_date: '2026-08-06 08:53'
 labels:
@@ -423,3 +424,11 @@ A closure sweep over every enumerable set in both tables returned bootstrap row 
 
 Finally, CONF 176’s early-shutdown lifecycle rule remains deliberately ungraded by the bootstrap table, exactly as the Plan’s “Canon material judged out of scope” section records. It is not a hidden omission, and it is no longer an unowned obligation: BGOW-001.21 AC#4 owns both halves of the rule — immediate prohibition of new issuance and operations, and the guarantee that neither early shutdown nor teardown rewrites, backdates or extends a signed certificate, credential, status, key-history or retention horizon.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-05-attempt-1
+Verification commands: python3 -B -m unittest discover -s scripts/platform -p 'test_*.py' && git diff --check
+<!-- SECTION:NOTES:END -->
