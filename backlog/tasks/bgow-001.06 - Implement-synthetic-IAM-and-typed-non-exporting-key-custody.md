@@ -1,8 +1,9 @@
 ---
 id: BGOW-001.06
 title: 'Implement synthetic IAM, workload identity and privileged governance'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex-worker'
 created_date: '2026-07-22 08:59'
 updated_date: '2026-07-27 17:33'
 labels:
@@ -164,3 +165,11 @@ BGOW-001.40, .43, .34, .35, .10, .11, .48 and .49. They are recorded here so
 they are neither silently implemented — which would move self-care, presentation
 and rights obligations into `infra/iam` — nor reported as unimplemented gaps.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-06-attempt-1
+Verification commands: python3 -B -m unittest discover -s scripts/iam -p 'test_*.py' && git diff --check
+<!-- SECTION:NOTES:END -->
