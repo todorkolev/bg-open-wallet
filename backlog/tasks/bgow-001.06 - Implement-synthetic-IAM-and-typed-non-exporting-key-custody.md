@@ -156,6 +156,35 @@ Every one is a concrete observation. The extraction proposed no summary boolean
 anywhere, because a contract of caller-supplied assertions let a caller mask
 real failures for four consecutive attempts on the previous task.
 
+**An artefact contains substance only. There is no answer field.** Five
+candidates have now put the expected side somewhere other than the artefact
+under test, and the fifth did it by writing both the substance and a
+pre-computed `observations` block into the same file, then reading the block. A
+review added a real `superadmin` role to the Keycloak realm while leaving
+`observations.superadmin_prohibited` empty, and the check passed. Mutating an
+answer field changes the verdict, but that only proves the checker reads its own
+answers.
+
+So the materialised artefact carries the realm, the Compose file, the
+registration entries, the approval and audit records — and nothing else. Every
+observation is derived by the checker parsing that substance. With no answer
+field there is nothing to read but the content, and the defect class is closed by
+construction rather than guarded against.
+
+**A parser may not return a value the bytes do not contain.** One parser read
+whether a service name appeared and then returned a hard-coded address absent
+from the file, matched against the same address hard-coded in the registry. If a
+fact is not in the artefact, the observation is missing, not invented.
+
+**A deferral is valid only when no artefact this lane can write would settle the
+condition.** Deferral is not the easier path for a condition that is merely
+awkward. Review found IAM threat obligations deferred to an already-completed
+task, audit obligations deferred while this lane writes audit records, and
+four-eyes, PAM and superadmin controls deferred while this fixture already
+observes them. Each deferral names the artefact that would be required and the
+task that will produce it, and a condition observable from any file this lane
+emits is not deferrable.
+
 **An observation is parsed from an artefact the lane materialises.** This gate
 runs before OPS-KEYS exists and before anything is deployed, so there is no
 running system to observe, and four candidates have each produced a different
