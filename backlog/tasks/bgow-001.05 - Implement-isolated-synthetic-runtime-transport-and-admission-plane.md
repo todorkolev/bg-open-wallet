@@ -439,7 +439,14 @@ worst, while merging loses a requirement outright.
 
 Total pinned: **506 conditions**.
 
-**Every proof runs through the public entry point.** A harness that validates a
+**Every proof runs through the public entry point, and an audit is not a proof.**
+Any claim that a condition is owned, reached or refused is made through the
+public entry the system itself uses, with its schema step and its ordering
+between a row's positive contract and its named conditions. A static audit of
+which predicate reads which field may inspect predicates directly, because the
+public path returns one refusal rather than the set of readers and the property
+is otherwise unobservable; such an audit must be labelled an audit and must
+never be the basis of an ownership assertion. A harness that validates a
 lower-level path proves ownership of something the system does not use: the
 registry can be perfectly owned while the public validator intercepts a
 condition or never reads a field, and the proof stays green throughout. This is
