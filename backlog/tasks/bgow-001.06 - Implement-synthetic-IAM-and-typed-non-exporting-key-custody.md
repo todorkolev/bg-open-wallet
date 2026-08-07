@@ -156,6 +156,21 @@ Every one is a concrete observation. The extraction proposed no summary boolean
 anywhere, because a contract of caller-supplied assertions let a caller mask
 real failures for four consecutive attempts on the previous task.
 
+**Every condition carries its canon phrase as data, and its predicate is
+derived from that phrase.** A predicate generated from the condition's own
+identifier checks whether an input matches a name the implementation chose, not
+whether it matches canon — so uppercase restatements pass while real canonical
+observations fail, and a full proof over every condition can be structurally
+sound and semantically empty at the same time. Each registry entry therefore
+carries the exact canon phrase and its file and line, and a check verifies that
+every entry has one. Nothing anchors a predicate to canon except the phrase
+itself.
+
+**A check with no negative proof is not a check.** Every enforcement, including
+those outside the counted conditions such as an exact version pin, must have a
+case that fails when that enforcement alone is disabled. An enforcement whose
+removal leaves the suite green is indistinguishable from an absent one.
+
 **What the counts oblige.** The implementation declares one named condition per
 pinned condition, and the evidence contract accepts exactly the observations
 those conditions require and nothing else. A count that falls means an
