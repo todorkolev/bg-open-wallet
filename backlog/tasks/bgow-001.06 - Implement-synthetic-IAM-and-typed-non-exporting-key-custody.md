@@ -99,4 +99,68 @@ sovereignty claims and managed-provider failover, and forbid a production
 readiness verdict from synthetic fixtures. PAM authentication, scoped and
 four-eyes approval, break-glass expiry and retrospective review, immutable audit
 evidence and their negative tests all survive that exclusion and are owed here.
+## Pinned obligation counts
+
+The previous task closed only when its obligations became ledger data rather
+than prose, after eleven attempts spent rediscovering that. These counts are
+pinned before implementation begins, not after.
+
+They were produced by four passes and the order matters: an extraction, an
+independent verification that found the range set both too narrow and too broad,
+a delta extraction for the passages the first pass missed, and a consolidation
+that recounted everything and deduplicated across ranges. The verification is
+why this is not the first pass's answer — it found one range collapsed, two
+subranges belonging to other tasks, and seven governing passages omitted
+entirely. A thirteenth range was added afterwards because the consolidation
+reported criterion 4 unsupported, which was true of its ranges and false of
+canon: `journeys.md` J-22 and `ACC-058` carry it and neither had been read.
+
+| Range | Canon | Subject | Conditions |
+|---:|---|---|---:|
+| 1 | CONF 18–23, 48–60; ONB 24–35 | synthetic and admission boundary | 28 |
+| 2 | ONB 7424–7457 | human and witness roles, superadmin, two-role approval | 35 |
+| 3 | ONB 137–138, 4397–4401, 4517–4523 | SPIFFE workload identity and upstream routing | 22 |
+| 4 | ONB 7459–7517 | typed key custody, broker boundary, maker/checker | 137 |
+| 5 | ONB 5349–5351, 6818–6820, 9420–9427, 9531–9533 | component manifest and contract readiness | 28 |
+| 6 | cross-cutting 19–21; ACC-055, ACC-062, ACC-080; services 34, 51 | cross-cutting controls and service obligations | 50 |
+| 7 | ONB 8357–8361, 8623–8627 | spire-upstream-ca purpose, class, ownership and CA_SIGN binding | 9 |
+| 8 | ONB 8889–8892 | fixture signature state and the fixture-key activation prohibition | 7 |
+| 9 | ONB 8899–8928 | transparency and witness workload identities and domain separation | 55 |
+| 10 | ACC-038; SRV-019 | synthetic test-key admission and the three witness domains | 46 |
+| 11 | ONB 5101, 5111–5116, 5129–5135 | witness domains, signers and the 2-of-3 policy | 2 |
+| 12 | CONF 165, 169, 174, 177, 179 | key binding, witness separation, broker-only SPIRE, fixed-seed limits | 49 |
+| 13 | journeys J-22; ACC-058; SRV-030-C03–C04 | privileged operation, PAM, break-glass and immutable audit | 32 |
+
+Total pinned: **500 conditions**.
+
+Every one is a concrete observation. The extraction proposed no summary boolean
+anywhere, because a contract of caller-supplied assertions let a caller mask
+real failures for four consecutive attempts on the previous task.
+
+**What the counts oblige.** The implementation declares one named condition per
+pinned condition, and the evidence contract accepts exactly the observations
+those conditions require and nothing else. A count that falls means an
+obligation was dropped; one that rises means a redundant or invented field
+entered. Each condition is proved by disabling exactly its own enforcement and
+requiring exactly its own case to fail by name, through the public entry the
+system itself uses.
+
+Where a condition names a property of a value the row also receives, the
+observation is that value and never a boolean asserting the property.
+
+**Confidence and where this is most likely wrong.** The consolidation reported
+about 85% confidence, and named ONB 7459–7517 as the likeliest error — whether
+its compound edge, OpenBao and PIN scalars should split one step further — with
+SRV-019's external signature-line grammar second. Both were counted decomposed,
+because collapsing is the failure this whole exercise exists to prevent. If a
+pinned count is wrong, say so by name with the range and the reading that makes
+it wrong, and leave that part failing. Do not adjust an implementation to reach
+a count, and do not adjust a count to match an implementation.
+
+**Declared identifiers that are not obligations here.** The task declares
+`SRV-029`, `ACC-055`, `CTR-024`, `J-21`, `ACC-063`, `ACC-068`, `R-08`, `R-09`
+and `R-29`, none of which has any nexus with its four criteria. They belong to
+BGOW-001.40, .43, .34, .35, .10, .11, .48 and .49. They are recorded here so
+they are neither silently implemented — which would move self-care, presentation
+and rights obligations into `infra/iam` — nor reported as unimplemented gaps.
 <!-- SECTION:PLAN:END -->
