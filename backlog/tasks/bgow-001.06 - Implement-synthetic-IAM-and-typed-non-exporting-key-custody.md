@@ -156,6 +156,35 @@ Every one is a concrete observation. The extraction proposed no summary boolean
 anywhere, because a contract of caller-supplied assertions let a caller mask
 real failures for four consecutive attempts on the previous task.
 
+**An artefact is a file in an externally defined format, parsed by a parser for
+that format.** Seven candidates have relocated the expected side rather than
+removed it: the condition's identifier spelling, the canon phrase, literals
+beside the predicate, a pre-computed `observations` block, and finally top-level
+JSON keys named after the conditions themselves. Every rule naming where the
+answer may not sit was satisfied by moving it, because as long as this project
+chooses the field names, there is always somewhere for the writer to put an
+answer the reader knows to find.
+
+The degree of freedom is the field names, so the fix removes them. An artefact
+must be a genuine artefact of a real format — a Keycloak realm export, a
+docker-compose file, a SPIRE registration entry, an X.509 certificate, a
+JSON-Lines audit log — and the observation must be obtained by navigating that
+format's own structure with a parser for it. A Keycloak realm has
+`roles.realm[].name`; it has nowhere to record that superadmin is prohibited.
+That is the point: the format decides what can be said, so a conclusion cannot
+be stated, only computed. No artefact may contain a property whose name matches
+a condition identifier or is derived from its tokens, and a check must fail
+naming any that does.
+
+The fixture SVID already worked this way, decoded from PEM bytes, and it is the
+one observation no review has faulted.
+
+**Where a fact has no format-defined artefact at this gate, it is deferred by
+name**, with the artefact and the owning task recorded. That is the honest
+consequence of this rule and is expected to move conditions back into the
+deferral list. A deferral with a named owner and a named artefact is worth more
+than an observation of a file we invented to be observed.
+
 **An artefact contains substance only. There is no answer field.** Five
 candidates have now put the expected side somewhere other than the artefact
 under test, and the fifth did it by writing both the substance and a
