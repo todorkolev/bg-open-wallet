@@ -497,7 +497,7 @@ Finally, CONF 176’s early-shutdown lifecycle rule remains deliberately ungrade
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 5
-Worker branch: codex/bgow-001-05-attempt-5
+Attempt: 6
+Worker branch: codex/bgow-001-05-attempt-6
 Verification commands: python3 -B -m unittest discover -s scripts/platform -p 'test_*.py' && git diff --check
 <!-- SECTION:NOTES:END -->
