@@ -156,8 +156,37 @@ Every one is a concrete observation. The extraction proposed no summary boolean
 anywhere, because a contract of caller-supplied assertions let a caller mask
 real failures for four consecutive attempts on the previous task.
 
-**Every condition carries its canon phrase as data, and its predicate is
-derived from that phrase.** A predicate generated from the condition's own
+**Three things, and the phrase is never the expected value.** A condition has a
+canon phrase, an observation and a predicate, and confusing any two of them
+produces a proof of nothing.
+
+The *phrase* states the property that must hold. It is recorded with its file
+and line so a reader can check the predicate against canon, and so a check can
+fail for any condition lacking one. It is documentation of why the predicate is
+what it is.
+
+The *observation* is a value the running system produces — an encoded TTL, an
+algorithm identifier, the set of methods a route answers, the mode of a mounted
+file. It is never the canon text. If satisfying a condition requires feeding
+specification bytes back as evidence, the condition observes the specification
+rather than the system, and the whole apparatus proves that canon equals canon.
+
+The *predicate* encodes the phrase's property and applies it to the observation.
+
+This has now failed twice in different costumes: first predicates generated from
+the condition's identifier spelling, then predicates comparing a field to the
+entire prose or YAML block the phrase was cut from. Both are the same defect —
+the expected side taken from something other than the artefact under test.
+
+**Where canon is prose, model the fact rather than matching the text.** Much of
+this task's canon is requirement-table prose, not scalar YAML. A prose sentence
+stating that privileged actions are four-eyes and tamper-evident is not observed
+by comparing a field to that sentence; it is observed by whether an action
+carries two distinct approver identities and an append-only audit record. Model
+what the prose requires as a structured observation, and record the phrase
+beside it.
+
+**Every condition carries its canon phrase as data.** A predicate generated from the condition's own
 identifier checks whether an input matches a name the implementation chose, not
 whether it matches canon — so uppercase restatements pass while real canonical
 observations fail, and a full proof over every condition can be structurally
