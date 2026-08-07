@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.05
 title: 'Implement isolated synthetic runtime, transport and admission plane'
-status: In Progress
+status: Rework
 assignee:
   - '@codex-worker'
 created_date: '2026-07-22 08:57'
@@ -428,7 +428,7 @@ Finally, CONF 176’s early-shutdown lifecycle rule remains deliberately ungrade
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-05-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-05-attempt-2
 Verification commands: python3 -B -m unittest discover -s scripts/platform -p 'test_*.py' && git diff --check
 <!-- SECTION:NOTES:END -->
