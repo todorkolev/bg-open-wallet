@@ -156,6 +156,31 @@ Every one is a concrete observation. The extraction proposed no summary boolean
 anywhere, because a contract of caller-supplied assertions let a caller mask
 real failures for four consecutive attempts on the previous task.
 
+**An observation is parsed from an artefact the lane materialises.** This gate
+runs before OPS-KEYS exists and before anything is deployed, so there is no
+running system to observe, and four candidates have each produced a different
+simulacrum in its place: the condition's identifier text, the canon phrase, and
+literals stored beside the predicate and handed straight back to it. Each
+satisfied the letter of "observe the system" and observed nothing.
+
+The mechanism this gate does have is the one AC#3 names: task-local
+non-deployable fixtures. An observation is obtained by parsing a file the lane
+writes — a rendered Compose or realm configuration, a generated fixture SVID, an
+approval record, an audit line, a mounted file's mode. The positive and negative
+cases of a condition differ by **the bytes of that artefact**, not by a literal
+passed to the predicate. If a condition's positive and negative cases can be
+produced without changing any file the lane emits, the condition observes
+nothing and must be reported rather than implemented.
+
+**What cannot be materialised here is deferred by name, not simulated.** Some
+pinned conditions describe artefacts a later task produces — real broker
+operations, real SVIDs from the SPIRE upstream CA, real composed-runtime
+readiness. Those are recorded with the task that will own the observation, in
+the same way BGOW-001.05 recorded TLS 68 for BGOW-001.36 and bootstrap 9B for
+BGOW-001.50, and they are neither implemented against an invented artefact nor
+quietly dropped. A deferred condition still counts; what changes is that its
+proof is owed elsewhere and said so.
+
 **Three things, and the phrase is never the expected value.** A condition has a
 canon phrase, an observation and a predicate, and confusing any two of them
 produces a proof of nothing.
