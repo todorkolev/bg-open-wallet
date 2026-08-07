@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.06
 title: 'Implement synthetic IAM, workload identity and privileged governance'
-status: In Progress
+status: Rework
 assignee:
   - '@codex-worker'
 created_date: '2026-07-22 08:59'
@@ -195,7 +195,7 @@ and rights obligations into `infra/iam` — nor reported as unimplemented gaps.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-06-attempt-1
-Verification commands: python3 -B -m unittest discover -s scripts/iam -p 'test_*.py' && git diff --check
+Attempt: 2
+Worker branch: codex/bgow-001-06-attempt-2
+Verification commands: python3 -B -m unittest discover -s infra/iam/scripts/iam -p 'test_*.py' && git diff --check
 <!-- SECTION:NOTES:END -->
