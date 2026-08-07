@@ -439,6 +439,16 @@ worst, while merging loses a requirement outright.
 
 Total pinned: **506 conditions**.
 
+**Absence is graded by the positive case, not by a negative condition.** The
+counts enumerate each row's negative column. A row whose required element is
+absent — no serial, no surviving read method, no signing key — fails that row's
+positive case, which every row must independently admit, and the refusal is
+named for the row rather than borrowing one of its negative conditions. Adding a
+negative condition for absence would raise a pinned count above what the row
+states, and refusing absence under a neighbouring condition would let that
+condition do another's work while the count still passed. Both are defects; the
+positive contract is the third thing, and it is not a condition.
+
 One count was corrected after independent verification of a 32-row sample. TLS row 14 was pinned at 1 and states two conditions: issuance *at* `run_start` and issuance *after* it. One comparison enforces both, which is exactly why the no-merge rule exists — at a count of 1 an implementation could cover the strict case and leave the boundary permanently uncovered while the count still passed. The other 31 sampled rows agreed, including bootstrap row 3 at 28, the largest count in either table.
 
 Rows 44, 45 and 68 and bootstrap row 21 carry zero because they are unresolved,
