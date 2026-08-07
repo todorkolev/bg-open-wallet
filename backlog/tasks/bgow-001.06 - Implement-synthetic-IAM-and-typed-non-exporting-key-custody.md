@@ -339,7 +339,7 @@ and rights obligations into `infra/iam` — nor reported as unimplemented gaps.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 8
-Worker branch: codex/bgow-001-06-attempt-8
+Attempt: 9
+Worker branch: codex/bgow-001-06-attempt-9
 Verification commands: python3 -B -m unittest discover -s infra/iam/scripts/iam -p 'test_*.py' && git diff --check
 <!-- SECTION:NOTES:END -->
