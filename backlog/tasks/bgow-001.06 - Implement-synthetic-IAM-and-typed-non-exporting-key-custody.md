@@ -156,6 +156,23 @@ Every one is a concrete observation. The extraction proposed no summary boolean
 anywhere, because a contract of caller-supplied assertions let a caller mask
 real failures for four consecutive attempts on the previous task.
 
+**Validity is decided outside this project.** Requiring an external format was
+evaded by keeping the judgement internal: the candidate accepted a Keycloak
+realm and then applied its own whitelist of permitted fields, rejecting clients,
+protocol mappers, authentication flows, required actions, components and
+admin-event configuration that a real `RealmRepresentation` carries. Controlling
+what the format may contain controls what can be observed, which is the answer
+channel in negative form.
+
+So an artefact must be checkable by something outside this project — the
+format's published schema, a real parser, a real cryptographic verification, or
+the tool that consumes it — and the checker may read only paths that the
+format's own specification defines. A JWKS key must be an actual point on its
+named curve, not a value of the right type. A Compose file must declare the
+components the profile requires and be accepted by `docker compose config`. An
+append-only log must chain such that rewriting it and recomputing the hashes is
+detectable. No project-authored allowlist decides what a format may hold.
+
 **An artefact is a file in an externally defined format, parsed by a parser for
 that format.** Seven candidates have relocated the expected side rather than
 removed it: the condition's identifier spelling, the canon phrase, literals
