@@ -412,11 +412,11 @@ how an obligation disappears unnoticed. Where the extraction offered a compound
 and a decomposed reading, the decomposed reading is pinned: it over-counts at
 worst, while merging loses a requirement outright.
 
-**TLS proof matrix — 355 conditions across 87 rows**
+**TLS proof matrix — 356 conditions across 87 rows**
 
 - 1 = 5 | 2 = 3 | 3 = 3 | 4 = 2 | 5 = 1 | 6 = 3
 - 7 = 2 | 8 = 13 | 8A = 3 | 9 = 13 | 9A = 5 | 9B = 6
-- 10 = 6 | 11 = 2 | 12 = 1 | 13 = 8 | 13A = 3 | 14 = 1
+- 10 = 6 | 11 = 2 | 12 = 1 | 13 = 8 | 13A = 3 | 14 = 2
 - 15 = 3 | 15A = 4 | 16 = 5 | 17 = 5 | 18 = 4 | 19 = 3
 - 20 = 2 | 21 = 2 | 22 = 2 | 23 = 2 | 24 = 2 | 25 = 1
 - 26 = 1 | 27 = 3 | 28 = 4 | 29 = 1 | 30 = 4 | 31 = 8
@@ -437,7 +437,9 @@ worst, while merging loses a requirement outright.
 - 11 = 4 | 12 = 4 | 13 = 9 | 14 = 3 | 15 = 4 | 16 = 3
 - 17 = 3 | 18 = 3 | 19 = 7 | 20 = 5 | 21 = 0
 
-Total pinned: **505 conditions**.
+Total pinned: **506 conditions**.
+
+One count was corrected after independent verification of a 32-row sample. TLS row 14 was pinned at 1 and states two conditions: issuance *at* `run_start` and issuance *after* it. One comparison enforces both, which is exactly why the no-merge rule exists — at a count of 1 an implementation could cover the strict case and leave the boundary permanently uncovered while the count still passed. The other 31 sampled rows agreed, including bootstrap row 3 at 28, the largest count in either table.
 
 Rows 44, 45 and 68 and bootstrap row 21 carry zero because they are unresolved,
 recorded elsewhere or inferred closure; a nonzero count for any of them means
