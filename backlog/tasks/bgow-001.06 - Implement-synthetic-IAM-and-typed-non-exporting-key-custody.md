@@ -57,7 +57,7 @@ risk_ids: R-08; R-09; R-16; R-18; R-22; R-29
 - [ ] #1 Four distinct human roles, three mutually exclusive witness roles, no superadmin and two distinct-role approval are enforced with immutable audit and expiry
 - [ ] #2 SPIRE workload-identity policy and typed upstream-signing contract enforce scoped mTLS SVIDs of at most 24 hours and reject wrong workload, role, audience, profile or run; before OPS-KEYS exists they are exercised only in a non-deployable G2 fixture contract lane and fail closed for active admission
 - [ ] #3 Pinned Keycloak, SPIRE and Guacamole definitions pass bounded policy and component-contract tests only inside a non-deployable G2 harness with generated broker/material fixtures; fixture keys, file/JWK/JKS fallback, composed-runtime READY claims, production admission and external identity fallback are prohibited, and every key-dependent service fails closed without the real OPS-KEYS broker
-- [ ] #4 Every privileged operation begins with PAM authentication and an expiring scoped approval, and break-glass use has bounded expiry, immutable evidence and a mandatory retrospective review by a distinct role; a privileged operation without PAM authentication, an approval that does not expire, or break-glass left unreviewed or reviewed by the same role fails
+- [ ] #4 Every privileged operation begins with PAM authentication and a narrowly scoped approval confirmed by a secondary approver, break-glass use is bounded by an expiry and receives a mandatory retrospective review, and immutable audit evidence binds each action to its exact change; a privileged operation without PAM authentication, an approval that is not narrowly scoped or lacks its secondary approver, break-glass without an expiry or left unreviewed, or an action whose evidence is absent or mutable fails
 <!-- AC:END -->
 
 ## Definition of Done
@@ -71,4 +71,32 @@ risk_ids: R-08; R-09; R-16; R-18; R-22; R-29
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement pinned Keycloak, SPIRE and Guacamole component definitions, human/workload identity schemas, typed key-operation interfaces and policy enforcement. Exercise them only through an isolated non-deployable G2 broker/material fixture harness before OPS-KEYS exists; label every fixture non-admissible, expose no runtime fallback and assert fail-closed behavior without the real broker. Add mutual-exclusion, maker/checker, expiry, workload-audience and cross-profile/run negative suites; leave actual realm signing, SPIRE upstream CA/bootstrap credential, composed-runtime readiness and active mTLS startup to BGOW-001.22 and BGOW-001.09.
+
+## Two canon gaps in the privileged-operation criterion
+
+Criterion 4 was widened from journey J-22 during the journey-coverage sweep, and
+extraction found two of its clauses unsupported by canon. Both are narrowed out
+rather than implemented on assumption, and recorded here so a later reader can
+see the choice was made rather than overlooked.
+
+**An ordinary scoped approval is not said to expire.** J-22 requires the approval
+to be narrowly scoped and confirmed by a secondary approver, and says only that
+break-glass has an expiry; the privileged-operation flow states "four-eyes or
+expiring break-glass" as alternatives. Minimal canonical addition that would
+close it: "A scoped approval carries an explicit expiry and an operation
+performed after that expiry rejects."
+
+**The retrospective reviewer is not required to be a distinct role.** J-22
+mandates retrospective review of break-glass use but does not say who performs
+it; its secondary approver belongs to the ordinary approval sequence, which the
+flow treats as the alternative to break-glass. Minimal canonical addition:
+"Retrospective break-glass review is performed by a role distinct from the
+break-glass actor, and a review recorded by that actor does not discharge it."
+
+Nothing in criterion 4 is gated out of the active profile. ACC-058 and
+SRV-030-C05 exclude production zones and endpoints, HA/DR, SLO/RTO/RPO and
+sovereignty claims and managed-provider failover, and forbid a production
+readiness verdict from synthetic fixtures. PAM authentication, scoped and
+four-eyes approval, break-glass expiry and retrospective review, immutable audit
+evidence and their negative tests all survive that exclusion and are owed here.
 <!-- SECTION:PLAN:END -->
