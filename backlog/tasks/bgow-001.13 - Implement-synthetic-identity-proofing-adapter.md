@@ -4,7 +4,7 @@ title: Implement synthetic identity-proofing adapter
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 20:21'
+updated_date: '2026-08-08 20:48'
 labels:
   - feature
   - implementation
@@ -34,6 +34,7 @@ modified_files:
   - packages/contracts/identity-proofing-result
   - packages/testkit/onboarding/reference-traces
   - packages/testkit/onboarding/scenarios
+  - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 14000
