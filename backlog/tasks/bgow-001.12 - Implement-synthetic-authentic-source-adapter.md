@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.12
 title: Implement synthetic authentic-source adapter
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 12:46'
+updated_date: '2026-08-08 13:18'
 labels:
   - feature
   - implementation
@@ -55,17 +55,17 @@ risk_ids: R-05; R-17; R-21–R-26
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance
-- [ ] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override
-- [ ] #3 No real endpoint, credential, PII-derived fixture, external egress or production source fallback exists
-- [ ] #4 TS11/catalogue invocation rejects before fetch or state and the adapter produces reproducible contract evidence and deletion behavior
+- [x] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance
+- [x] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override
+- [x] #3 No real endpoint, credential, PII-derived fixture, external egress or production source fallback exists
+- [x] #4 TS11/catalogue invocation rejects before fetch or state and the adapter produces reproducible contract evidence and deletion behavior
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -398,3 +398,15 @@ Attempt: 8
 Worker branch: codex/bgow-001-12-attempt-8
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 8
+Assigned base: ab1e19f4469ca47ae94d602062f46013fae763c3
+Candidate commit: b3141111eadc57e8d419bcc4029b0ca81f120f4a
+Reviewed candidate: b3141111eadc57e8d419bcc4029b0ca81f120f4a
+Review verdict: PASS
+Verification result: PASS
+Integration commit: b3141111eadc57e8d419bcc4029b0ca81f120f4a
+<!-- SECTION:SUMMARY:END -->
