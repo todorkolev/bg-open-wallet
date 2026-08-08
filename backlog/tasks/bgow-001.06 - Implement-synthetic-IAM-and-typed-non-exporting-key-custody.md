@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@codex-worker'
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-08 01:30'
+updated_date: '2026-08-08 02:40'
 labels:
   - feature
   - implementation
@@ -456,7 +456,7 @@ verifier consumes. Deferring them to BGOW-001.09 does not implement them.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 10
-Worker branch: codex/bgow-001-06-attempt-10
+Attempt: 11
+Worker branch: codex/bgow-001-06-attempt-11
 Verification commands: python3 -B -m unittest discover -s infra/iam/scripts/iam -p 'test_*.py' && git diff --check
 <!-- SECTION:NOTES:END -->
