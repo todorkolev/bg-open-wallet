@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@codex-worker'
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-08 03:20'
+updated_date: '2026-08-08 04:25'
 labels:
   - feature
   - implementation
@@ -503,6 +503,45 @@ unlike an unbounded free-text field.
 Relocation 2 failed because a predicate compared a field against the phrase
 itself while the artefact had been shaped to contain that phrase. The value
 compared must be the one the format's own path yields.
+
+## "Real parser" was not enough — the precision fix after attempt 12
+
+Attempt 12 applied the rule above and reached 106 observed. Review found that
+**73 of them read `iam-profile.json`, `key-inventory.json` and
+`component-manifest.json` — structures this project invented.** They are parsed
+by `json.loads`, which is a real parser, so the rule was satisfied to the letter
+and defeated in substance. JSON fixes *syntax*; it fixes nothing about where
+`plaintext_backup` lives. The shaping is visible: canon states one key,
+`plaintext_or_token_backup: PROHIBITED` at ONB 7511, and the fixture splits it
+into a convenient `plaintext_backup` field so a literal lands at a path we chose.
+
+I conflated two different things when I wrote "a real parser for its format":
+
+- **Syntax formats** — JSON, YAML, CBOR. They constrain encoding only. Any
+  member name and nesting is ours, so both sides of the comparison are ours
+  again, and this is the same tautology in a new wrapper.
+- **Schema formats** — Keycloak RealmRepresentation, X.509, RFC 7517 JWKS,
+  Compose, COSE_Key, ECS. Someone other than this project publishes what the
+  fields are and where they sit.
+
+**Only a schema format qualifies.** An artefact whose member names this project
+chose is not an observation surface, however valid its encoding. The test is
+blunt and mechanical: *is the schema published by someone other than us?* If the
+answer is no, every condition reading it is deferred.
+
+That admits the Keycloak realm, JWKS, X.509, Compose and COSE_Key observations —
+about thirty — and removes the seventy-three. It is the honest capacity of this
+gate, and the deferral ledger, already the larger part of this task, is its
+primary deliverable rather than a shortfall.
+
+**Also fix, as ordinary defects:** the eight conditions that synthesise an
+expected value instead of comparing a canon scalar or list literally; and the
+cardinality, certificate-duration, signer-mapping, PAM and retrospective-review
+conditions, which are relational or behavioural and must be deferred. Range 13
+binding PAM to record zero and accepting any `review` action, with the fixture
+shaped to match, is not an observation.
+
+Do not replace the deleted artefacts with differently-named project JSON.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
