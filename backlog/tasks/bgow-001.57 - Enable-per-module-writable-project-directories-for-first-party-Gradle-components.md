@@ -3,7 +3,7 @@ id: BGOW-001.57
 title: >-
   Enable per-module writable project directories for first-party Gradle
   components
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-08 13:43'
 labels:
@@ -40,17 +40,17 @@ component_ids: PKG-BUILD
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The build entrypoint provides each registered first-party Gradle module its own writable project directory inside the container, so two or more components build in the same run; a second component must not fail on duplicate project directories
-- [ ] #2 settings.gradle.kts registers a component with a plain include and projectDir, carrying no absolute container path, no conditional and no source copy at settings-evaluation time
-- [ ] #3 BGOW-001.12's single-module fallback and the README limitation it records are removed once the entrypoint support lands, and the adapter still builds and passes its declared verification
-- [ ] #4 A second module registered alongside BGOW-001.12's proves the arrangement scales: both compile and run their tests in one build-image invocation, and removing the entrypoint support makes exactly that proof fail
+- [x] #1 The build entrypoint provides each registered first-party Gradle module its own writable project directory inside the container, so two or more components build in the same run; a second component must not fail on duplicate project directories
+- [x] #2 settings.gradle.kts registers a component with a plain include and projectDir, carrying no absolute container path, no conditional and no source copy at settings-evaluation time
+- [x] #3 BGOW-001.12's single-module fallback and the README limitation it records are removed once the entrypoint support lands, and the adapter still builds and passes its declared verification
+- [x] #4 A second module registered alongside BGOW-001.12's proves the arrangement scales: both compile and run their tests in one build-image invocation, and removing the entrypoint support makes exactly that proof fail
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -66,3 +66,15 @@ Attempt: 1
 Worker branch: codex/bgow-001-57-attempt-1
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 1
+Assigned base: 47e2dba9420b3879e4d811ee8f966716c9231edf
+Candidate commit: 63f189bc181c4d03867288093ee402d3085876b1
+Reviewed candidate: 63f189bc181c4d03867288093ee402d3085876b1
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 63f189bc181c4d03867288093ee402d3085876b1
+<!-- SECTION:SUMMARY:END -->
