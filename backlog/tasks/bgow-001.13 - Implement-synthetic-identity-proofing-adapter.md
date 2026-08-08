@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.13
 title: Implement synthetic identity-proofing adapter
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 16:05'
+updated_date: '2026-08-08 16:06'
 labels:
   - feature
   - implementation
@@ -175,3 +175,11 @@ Temurin 25 inside the build image, reached only through
 exercise the compiled Kotlin, never a Python re-implementation; any Python may
 only be an oracle.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-13-attempt-1
+Verification commands: ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
