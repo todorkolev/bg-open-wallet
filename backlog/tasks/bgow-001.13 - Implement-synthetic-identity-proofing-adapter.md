@@ -4,7 +4,7 @@ title: Implement synthetic identity-proofing adapter
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 21:01'
+updated_date: '2026-08-08 21:52'
 labels:
   - feature
   - implementation
@@ -172,6 +172,35 @@ Make the check-and-record atomic and prove it under actual concurrency, not by
 inspection. This is an ordinary defect and the most valuable finding of the
 review: it is a real fault in the deliverable rather than in the evidence
 apparatus.
+
+### The concurrency proof must be deterministic, after attempt 5
+
+The implementation is fixed: check, insert and audit share one critical section.
+The **proof** is not. Its barrier releases contenders before they enter the
+store, so removing the lock still passed 98 of 100 runs; the mutation that does
+kill adds a sleep after the check, which widens the window by scheduling luck
+rather than forcing the race. A test that catches a violation two times in a
+hundred is not evidence.
+
+**The rendezvous must happen after the check and before the insert**, so more
+than one thread provably observes the pre-insertion count. Two acceptable routes:
+
+- Give the guarded operation a test-visible seam — a hook or injected strategy
+  the production path calls with a no-op default and the test replaces with a
+  rendezvous. The seam must not change production behaviour or relax the lock.
+- Drive the interleaving directly by exercising the guarded operation itself
+  with a controlled scheduler, rather than through the public request path where
+  authentication serialises the contenders first.
+
+Whichever you choose, the lock-removal mutant must be killed deterministically —
+100 of 100, not 98 of 100 — and you must report the observed kill rate rather
+than asserting it.
+
+**If neither route works without weakening the design**, say so plainly with
+what you tried, keep the strongest proof you have, and state its exact kill rate
+in the component README so the limitation is recorded rather than implied. A
+known-probabilistic proof that is labelled is acceptable; one presented as
+deterministic is not.
 
 ## The CTR-004 outcome gap, and the scope widened for it
 
