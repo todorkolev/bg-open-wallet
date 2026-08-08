@@ -4,7 +4,7 @@ title: Implement synthetic authentic-source adapter
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 09:23'
+updated_date: '2026-08-08 09:35'
 labels:
   - feature
   - implementation
@@ -137,6 +137,39 @@ mechanically checkable; aboutness never is.
 
 **A check with no negative proof is not a check**, and every condition needs an
 isolated failing case that violates only itself.
+
+## Three freedoms removed, after attempt 4
+
+Attempt 4 reproduced the BGOW-001.06 defect family on its first review, although
+my dispatch listed every one of these forms as prohibited. Listing forbidden
+locations does not work; removing the freedom does. These are not guidance.
+
+**1. There is no expected refusal string.** `condition_harness.py` built the
+expected reason as `f"{identifier.replace('-','_')}_CONDITION_VIOLATED"` and
+compared it against a reason produced the same way — the expected side generated
+from the condition's own identifier spelling, on both sides. Delete it. A
+condition is proved by exactly this and nothing else: the control artefact is
+accepted; the artefact with only that fact violated is refused; disabling only
+that condition's enforcement makes the same artefact accepted; restoring it
+makes it refused again. Ownership is established by the disable step, never by
+matching a string. If a refusal carries a reason at all, no test may assert a
+reason derived from an identifier.
+
+**2. No test may enumerate the observed set.** `test_conditions.py` asserted
+`set(OBSERVED_SOURCES) == {"S-01", ...}` — an exact-values table keyed by
+condition. The observed set is whatever rows carry observed status in the
+catalogue; the only assertion permitted about it is that observed plus deferred
+equals the pinned per-block totals, read from the Plan.
+
+**3. Deferral owners are checked by capability, not membership.**
+`test_conditions.py` constrained owners with a hand-written whitelist and
+`deferral_errors` never checked capability at all, so a wrong-but-open owner
+survives. Replace both: for each deferral, read the owner task's file, require
+its status to be open, and require the path named in `artefact_needed` to fall
+within that task's declared `modified_files`. A deferral whose artefact no
+declared scope could produce is an error, and that check needs its own negative
+proof — point one row at an open task that could not produce its artefact and
+require exactly that row to fail.
 
 ## Artefact formats, chosen before any predicate
 
