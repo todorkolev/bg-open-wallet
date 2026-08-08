@@ -547,7 +547,7 @@ Do not replace the deleted artefacts with differently-named project JSON.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 12
-Worker branch: codex/bgow-001-06-attempt-12
+Attempt: 13
+Worker branch: codex/bgow-001-06-attempt-13
 Verification commands: python3 -B -m unittest discover -s infra/iam/scripts/iam -p 'test_*.py' && git diff --check
 <!-- SECTION:NOTES:END -->
