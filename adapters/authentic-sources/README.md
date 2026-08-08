@@ -79,42 +79,6 @@ and the exact named `unittest` reached `FAIL`. A Kotlin mutation counts only
 when the Kotlin source and test compile, the selected named test runs and that
 test fails. The campaign does not inspect a failure marker, token or reason.
 
-## Read-only Gradle registration record
-
-The build image entrypoint stages only the foundation settings/build files,
-`gradle/`, `build-logic/` and selected build scripts. It already invokes Gradle
-with `--project-cache-dir /cache/gradle-project` and supplies writable `/work`,
-but it does not stage `adapters/authentic-sources`.
-
-The following in-scope arrangements were retried on attempt 6:
-
-1. `./scripts/build/run-target.sh bootstrap` with
-   `projectDir = file("/workspace/adapters/authentic-sources")`, project cache
-   `/cache/gradle-project` and module build directory
-   `/work/gradle-build/adp-reg` failed exactly with:
-   `Configuring project ':adp-reg' without an existing directory is not
-   allowed. The configured projectDirectory
-   '/workspace/adapters/authentic-sources' does not exist, can't be written to
-   or is not a directory.` The directory existed but the repository mount was
-   deliberately read-only.
-2. The same command with writable `projectDir = file("/work")` and absolute
-   `buildFileName = "/workspace/adapters/authentic-sources/build.gradle.kts"`
-   configured successfully, but `./scripts/build/run-target.sh verify` ran
-   only the foundation `:check`; no `:adp-reg:*` task was present. This was
-   rejected as an unexercised registration.
-3. The retained arrangement uses writable `projectDir = file("/work")`, the
-   relative external build-file name
-   `../workspace/adapters/authentic-sources/build.gradle.kts`, absolute
-   read-only source inputs under `/workspace/adapters/authentic-sources`, the
-   existing `/cache/gradle-project` project cache and
-   `/work/gradle-build/adp-reg` outputs. `:adp-reg:check` compiles on Temurin 25
-   and runs both Kotlin and condition tests. No settings-time copy remains.
-
-This registration supports exactly one component. A second component following
-the same arrangement will fail because Gradle rejects duplicate project
-directories. The prerequisite fix is build-entrypoint support for per-module
-writable project directories under `scripts/build/`, owned by BGOW-001.02.
-
 Run:
 
 ```text

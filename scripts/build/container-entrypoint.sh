@@ -37,7 +37,7 @@ image_lock_sha256="$(sha256sum /opt/bgow/toolchains.lock.json | awk '{print $1}'
 [[ "$(command -v go)" == "/usr/local/go/bin/go" ]] || fail "unexpected Go executable"
 node /workspace/scripts/build/verify-image-licenses.mjs /opt/bgow/toolchains.lock.json
 
-readonly work_root="/tmp/bgow-source"
+readonly work_root="/work/bgow-source"
 mkdir -p "$work_root/scripts/build"
 cp /workspace/settings.gradle.kts /workspace/build.gradle.kts /workspace/gradle.properties "$work_root/"
 cp /workspace/package.json /workspace/package-lock.json /workspace/go.work "$work_root/"
@@ -46,6 +46,81 @@ cp -R /workspace/gradle /workspace/build-logic "$work_root/"
 cp /workspace/scripts/build/node-check.mjs /workspace/scripts/build/toolchains.lock.json "$work_root/scripts/build/"
 cp /workspace/scripts/build/workload-isolation-probe.mjs "$work_root/scripts/build/"
 cp /workspace/scripts/build/verify-image-licenses.mjs "$work_root/scripts/build/"
+
+stage_gradle_projects() {
+  local settings_file="/workspace/settings.gradle.kts"
+  local include_count project_count project_name module_path source_project writable_project
+  local source_entry destination
+  local -a included_projects registered_projects project_names module_paths
+  local -A included=() registered_names=() registered_paths=()
+
+  mapfile -t included_projects < <(
+    sed -nE 's/^[[:space:]]*include\("(:[^"]+)"\)[[:space:]]*$/\1/p' "$settings_file"
+  )
+  mapfile -t registered_projects < <(
+    sed -nE 's/^[[:space:]]*project\("(:[^"]+)"\)\.projectDir[[:space:]]*=[[:space:]]*file\("([^"]+)"\)[[:space:]]*$/\1\t\2/p' "$settings_file"
+  )
+  include_count="$(grep -Ec '^[[:space:]]*include\("' "$settings_file" || true)"
+  project_count="$(grep -Ec '^[[:space:]]*project\("[^"]+"\)\.projectDir' "$settings_file" || true)"
+  [[ "${#included_projects[@]}" -eq "$include_count" ]] \
+    || fail "settings include declarations must use one plain include per line"
+  [[ "${#registered_projects[@]}" -eq "$project_count" ]] \
+    || fail "settings project directories must use plain relative file declarations"
+  [[ "${#included_projects[@]}" -eq "${#registered_projects[@]}" ]] \
+    || fail "every included Gradle project must declare one project directory"
+
+  for project_name in "${included_projects[@]}"; do
+    [[ "$project_name" =~ ^:[A-Za-z0-9._-]+(:[A-Za-z0-9._-]+)*$ ]] \
+      || fail "unsafe Gradle project name: $project_name"
+    [[ -z "${included[$project_name]:-}" ]] || fail "duplicate included Gradle project: $project_name"
+    included["$project_name"]=1
+  done
+
+  for registered_project in "${registered_projects[@]}"; do
+    IFS=$'\t' read -r project_name module_path <<< "$registered_project"
+    [[ -n "${included[$project_name]:-}" ]] \
+      || fail "Gradle project directory has no matching include: $project_name"
+    [[ -z "${registered_names[$project_name]:-}" ]] \
+      || fail "duplicate Gradle project directory declaration: $project_name"
+    [[ "$module_path" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$ ]] \
+      || fail "Gradle project directory must be a safe relative module path: $module_path"
+    [[ -z "${registered_paths[$module_path]:-}" ]] \
+      || fail "duplicate Gradle project directory path: $module_path"
+    source_project="/workspace/$module_path"
+    [[ -d "$source_project" && ! -L "$source_project" ]] \
+      || fail "Gradle project source directory is missing or indirect: $module_path"
+    [[ -r "$source_project/build.gradle.kts" ]] \
+      || fail "Gradle project build file is missing: $module_path/build.gradle.kts"
+    registered_names["$project_name"]=1
+    registered_paths["$module_path"]=1
+    project_names+=("$project_name")
+    module_paths+=("$module_path")
+  done
+
+  # Create every root before adding links so nested modules keep distinct,
+  # writable Gradle project directories.
+  for module_path in "${module_paths[@]}"; do
+    mkdir -p "$work_root/$module_path"
+  done
+  for module_path in "${module_paths[@]}"; do
+    source_project="/workspace/$module_path"
+    writable_project="$work_root/$module_path"
+    while IFS= read -r -d '' source_entry; do
+      destination="$writable_project/${source_entry##*/}"
+      if [[ -e "$destination" || -L "$destination" ]]; then
+        [[ -d "$destination" && ! -L "$destination" ]] \
+          || fail "Gradle project mirror collision: ${destination#"$work_root/"}"
+        continue
+      fi
+      ln -s "$source_entry" "$destination"
+    done < <(find "$source_project" -mindepth 1 -maxdepth 1 -print0)
+    [[ -w "$writable_project" ]] || fail "Gradle project directory is not writable: $module_path"
+    [[ -r "$writable_project/build.gradle.kts" ]] \
+      || fail "Gradle project mirror lacks its build file: $module_path"
+  done
+}
+
+stage_gradle_projects
 
 mkdir -p /cache/markers
 if [[ -f "/cache/markers/$target" ]]; then

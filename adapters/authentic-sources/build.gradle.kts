@@ -6,8 +6,7 @@ val kotlinVersion = "2.3.20"
 val gradleLib = requireNotNull(gradle.gradleHomeDir).resolve("lib")
 val compilerClasspath = files(fileTree(gradleLib) { include("*.jar") })
 val kotlinRuntime = files(gradleLib.resolve("kotlin-stdlib-$kotlinVersion.jar"))
-val adapterRoot = file("/workspace/adapters/authentic-sources")
-layout.buildDirectory.set(file("/work/gradle-build/adp-reg"))
+val adapterRoot = projectDir
 val mainClasses = layout.buildDirectory.dir("classes/main")
 val testClasses = layout.buildDirectory.dir("classes/test")
 val observationOutput = layout.buildDirectory.file("condition-observation.txt")

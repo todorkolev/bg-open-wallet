@@ -7,7 +7,7 @@
         "end_line": 58,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 58,
-        "phrase": "- [ ] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
+        "phrase": "- [x] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
       },
       "identifier": "T-01",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -23,7 +23,7 @@
         "end_line": 58,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 58,
-        "phrase": "- [ ] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
+        "phrase": "- [x] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
       },
       "identifier": "T-02",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -39,7 +39,7 @@
         "end_line": 58,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 58,
-        "phrase": "- [ ] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
+        "phrase": "- [x] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
       },
       "identifier": "T-03",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -55,7 +55,7 @@
         "end_line": 58,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 58,
-        "phrase": "- [ ] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
+        "phrase": "- [x] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
       },
       "identifier": "T-04",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -71,7 +71,7 @@
         "end_line": 58,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 58,
-        "phrase": "- [ ] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
+        "phrase": "- [x] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
       },
       "identifier": "T-05",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -87,7 +87,7 @@
         "end_line": 58,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 58,
-        "phrase": "- [ ] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
+        "phrase": "- [x] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
       },
       "identifier": "T-06",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -103,7 +103,7 @@
         "end_line": 58,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 58,
-        "phrase": "- [ ] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
+        "phrase": "- [x] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
       },
       "identifier": "T-07",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -119,7 +119,7 @@
         "end_line": 58,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 58,
-        "phrase": "- [ ] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
+        "phrase": "- [x] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
       },
       "identifier": "T-08",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -135,7 +135,7 @@
         "end_line": 58,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 58,
-        "phrase": "- [ ] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
+        "phrase": "- [x] #1 Only generated reserved SYN-* records are accepted and every normalized result binds exact version, authority, purpose, audience, issuance transaction, source time and provenance"
       },
       "identifier": "T-09",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -151,7 +151,7 @@
         "end_line": 59,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 59,
-        "phrase": "- [ ] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override"
+        "phrase": "- [x] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override"
       },
       "identifier": "T-10",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -167,7 +167,7 @@
         "end_line": 59,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 59,
-        "phrase": "- [ ] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override"
+        "phrase": "- [x] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override"
       },
       "identifier": "T-11",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -183,7 +183,7 @@
         "end_line": 59,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 59,
-        "phrase": "- [ ] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override"
+        "phrase": "- [x] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override"
       },
       "identifier": "T-12",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -199,7 +199,7 @@
         "end_line": 59,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 59,
-        "phrase": "- [ ] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override"
+        "phrase": "- [x] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override"
       },
       "identifier": "T-13",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -215,7 +215,7 @@
         "end_line": 59,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 59,
-        "phrase": "- [ ] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override"
+        "phrase": "- [x] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override"
       },
       "identifier": "T-14",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -231,7 +231,7 @@
         "end_line": 59,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 59,
-        "phrase": "- [ ] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override"
+        "phrase": "- [x] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override"
       },
       "identifier": "T-15",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -247,7 +247,7 @@
         "end_line": 59,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 59,
-        "phrase": "- [ ] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override"
+        "phrase": "- [x] #2 Partial, ambiguous, stale, wrong-authority, wrong-schema or wrong-binding source results fail closed without operator free-text override"
       },
       "identifier": "T-16",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -263,7 +263,7 @@
         "end_line": 60,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 60,
-        "phrase": "- [ ] #3 No real endpoint, credential, PII-derived fixture, external egress or production source fallback exists"
+        "phrase": "- [x] #3 No real endpoint, credential, PII-derived fixture, external egress or production source fallback exists"
       },
       "identifier": "T-17",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -279,7 +279,7 @@
         "end_line": 60,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 60,
-        "phrase": "- [ ] #3 No real endpoint, credential, PII-derived fixture, external egress or production source fallback exists"
+        "phrase": "- [x] #3 No real endpoint, credential, PII-derived fixture, external egress or production source fallback exists"
       },
       "identifier": "T-18",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -295,7 +295,7 @@
         "end_line": 60,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 60,
-        "phrase": "- [ ] #3 No real endpoint, credential, PII-derived fixture, external egress or production source fallback exists"
+        "phrase": "- [x] #3 No real endpoint, credential, PII-derived fixture, external egress or production source fallback exists"
       },
       "identifier": "T-19",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -311,7 +311,7 @@
         "end_line": 60,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 60,
-        "phrase": "- [ ] #3 No real endpoint, credential, PII-derived fixture, external egress or production source fallback exists"
+        "phrase": "- [x] #3 No real endpoint, credential, PII-derived fixture, external egress or production source fallback exists"
       },
       "identifier": "T-20",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -327,7 +327,7 @@
         "end_line": 60,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 60,
-        "phrase": "- [ ] #3 No real endpoint, credential, PII-derived fixture, external egress or production source fallback exists"
+        "phrase": "- [x] #3 No real endpoint, credential, PII-derived fixture, external egress or production source fallback exists"
       },
       "identifier": "T-21",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -343,7 +343,7 @@
         "end_line": 61,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 61,
-        "phrase": "- [ ] #4 TS11/catalogue invocation rejects before fetch or state and the adapter produces reproducible contract evidence and deletion behavior"
+        "phrase": "- [x] #4 TS11/catalogue invocation rejects before fetch or state and the adapter produces reproducible contract evidence and deletion behavior"
       },
       "identifier": "T-22",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -359,7 +359,7 @@
         "end_line": 61,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 61,
-        "phrase": "- [ ] #4 TS11/catalogue invocation rejects before fetch or state and the adapter produces reproducible contract evidence and deletion behavior"
+        "phrase": "- [x] #4 TS11/catalogue invocation rejects before fetch or state and the adapter produces reproducible contract evidence and deletion behavior"
       },
       "identifier": "T-23",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -375,7 +375,7 @@
         "end_line": 61,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 61,
-        "phrase": "- [ ] #4 TS11/catalogue invocation rejects before fetch or state and the adapter produces reproducible contract evidence and deletion behavior"
+        "phrase": "- [x] #4 TS11/catalogue invocation rejects before fetch or state and the adapter produces reproducible contract evidence and deletion behavior"
       },
       "identifier": "T-24",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
@@ -391,7 +391,7 @@
         "end_line": 61,
         "file": "backlog/tasks/bgow-001.12 - Implement-synthetic-authentic-source-adapter.md",
         "line": 61,
-        "phrase": "- [ ] #4 TS11/catalogue invocation rejects before fetch or state and the adapter produces reproducible contract evidence and deletion behavior"
+        "phrase": "- [x] #4 TS11/catalogue invocation rejects before fetch or state and the adapter produces reproducible contract evidence and deletion behavior"
       },
       "identifier": "T-25",
       "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
