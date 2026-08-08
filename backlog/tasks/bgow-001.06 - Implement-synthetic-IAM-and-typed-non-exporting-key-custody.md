@@ -568,6 +568,25 @@ for the obligation it discharges.
 
 Delete the `authority` truthiness gate. Any condition that cannot show an actual
 external non-zero exit is deferred.
+
+**Amended after attempt 14: execute, do not record.** I wrote "admission follows
+from the recorded execution and exit status", and "recorded" was the loophole.
+Review seeded the memoised `(identifier, exit_status)` map with a stub and both
+registry validators accepted the condition with zero real Keycloak invocations.
+Any stored result can be seeded by whatever can write the store, so a record of
+an execution is not evidence of one.
+
+**Admission must run the consumer at the moment it admits, and use the exit
+status immediately without storing it.** There is then no record to forge,
+because none exists. A cache may exist for speed only if a cache miss is
+indistinguishable in outcome from a hit and admission still cannot succeed
+without a real process exit in that same call.
+
+If that cannot be done cleanly, **defer `IAM-9-all_admin_roles_distinct` and
+delete the consumer-refusal mechanism entirely.** Twenty observations that are
+all canon literals, with one honest deferral naming Keycloak's import refusal as
+the settling artefact, is a better outcome than a mechanism that keeps producing
+findings. Do not spend a further attempt defending one condition.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
