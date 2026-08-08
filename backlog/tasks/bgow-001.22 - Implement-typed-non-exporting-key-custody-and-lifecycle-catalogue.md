@@ -14,6 +14,7 @@ dependencies:
   - BGOW-001.03
   - BGOW-001.05
   - BGOW-001.06
+  - BGOW-001.57
 references:
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
   - baseline/versions.lock
