@@ -4,7 +4,7 @@ title: Implement synthetic identity-proofing adapter
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 20:49'
+updated_date: '2026-08-08 21:00'
 labels:
   - feature
   - implementation
@@ -141,6 +141,37 @@ refusal string, marker or reason may be asserted anywhere.
 task cannot write: the owner task file exists, its status is open, and it is not
 this task. Do not check owner capability — that was tried twice and satisfied
 circularly both times, and it is a judgement for the manager and review.
+
+### Deferral enforcement reads backlog files and nothing else, after attempt 4
+
+The Plan already said deferral checks are limited to facts read from
+`backlog/tasks/`. Attempt 4 kept those three checks and added candidate-authored
+evidence beside them — `canon`, `status`, `predicate`, `isolated_failing_case`,
+`artefact_description`, specification citations, and a project-authored
+forbidden-name set — so enforcement again consults data this project writes.
+That is the expected side relocated into new evidence fields, the fourteenth
+distinct location across three tasks.
+
+**Apply exactly three checks to every one of the 111 rows, and consult nothing
+else**: the owner names a task file that exists, its status is open, and it is
+not this task. Delete the rest. No enforcement may read a field this project
+authors — not prose, not a citation, not a status, not a predicate description,
+not a name list. Descriptive prose may exist for a human reader, and no code may
+read it.
+
+### The remediation rate limit must be atomic
+
+`SyntheticIdentityProofingAdapter.kt:455` guards a maximum of three remediation
+attempts with unsynchronized mutable maps and lists inside a
+`ConcurrentHashMap`. Two simultaneous requests with two attempts recorded can
+both observe size two and admit, yielding four accepted attempts; `getOrPut` and
+the audit-list appends are unsafe the same way. The tests exercise only
+sequential calls, so the limit is asserted rather than enforced.
+
+Make the check-and-record atomic and prove it under actual concurrency, not by
+inspection. This is an ordinary defect and the most valuable finding of the
+review: it is a real fault in the deliverable rather than in the evidence
+apparatus.
 
 ## The CTR-004 outcome gap, and the scope widened for it
 
