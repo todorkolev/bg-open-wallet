@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@codex-worker'
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-08 04:25'
+updated_date: '2026-08-08 05:20'
 labels:
   - feature
   - implementation
@@ -573,7 +573,7 @@ external non-zero exit is deferred.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 13
-Worker branch: codex/bgow-001-06-attempt-13
+Attempt: 14
+Worker branch: codex/bgow-001-06-attempt-14
 Verification commands: python3 -B -m unittest discover -s infra/iam/scripts/iam -p 'test_*.py' && git diff --check
 <!-- SECTION:NOTES:END -->
