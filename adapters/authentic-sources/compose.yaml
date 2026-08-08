@@ -1,19 +1,22 @@
-# Repository-owned BGOW scaffold Compose profile for ADP-REG.
-# Bounded skeleton over the empty component skeleton: it declares the future
-# inner image build binding only. It is not DOD-011 deployable runtime
-# evidence, it does not require the component Dockerfile or inner image to
-# exist yet, and it implements no transport, network or admission plane.
+# Synthetic-only ADP-REG component profile.  The image is supplied by the
+# composed runtime task; pull_policy and network_mode prevent this component
+# definition from becoming an image-download or source-egress path.
 name: bgow-adp-reg
 services:
   adp-reg:
-    build:
-      context: "."
-      dockerfile: "Dockerfile"
+    image: "bgow/adp-reg:synthetic"
+    pull_policy: "never"
     profiles:
-      - "scaffold"
+      - "synthetic"
     network_mode: "none"
     read_only: true
     user: "1000:1000"
+    environment:
+      BGOW_EXECUTION_OVERLAY: "SYNTHETIC_E2E_V1"
+      BGOW_SOURCE_PROFILE: "synthetic-registry-v1"
+      BGOW_SOURCE_SCHEMA_VERSION: "SYN-PID-SNAPSHOT-V1"
+    tmpfs:
+      - "/var/lib/adp-reg:rw,noexec,nosuid,nodev,size=4m,mode=0700,uid=1000,gid=1000"
     cap_drop:
       - "ALL"
     security_opt:
