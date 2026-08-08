@@ -4,7 +4,7 @@ title: Implement synthetic authentic-source adapter
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 09:36'
+updated_date: '2026-08-08 10:26'
 labels:
   - feature
   - implementation
@@ -170,6 +170,35 @@ within that task's declared `modified_files`. A deferral whose artefact no
 declared scope could produce is an error, and that check needs its own negative
 proof — point one row at an open task that could not produce its artefact and
 require exactly that row to fail.
+
+### A fourth freedom, after attempt 5
+
+The owner-capability check I required was satisfied circularly.
+`condition_catalog.py:69` derived each row's `artefact_needed` from the proposed
+owner's own `modified_files[0]`, so containment always held and a wrong owner
+manufactured its own passing path. A check whose expected value is computed from
+the thing under test proves nothing — the same defect as the identifier-derived
+refusal string, one level up.
+
+**`artefact_needed` is a property of the condition, not of the owner.** State,
+for each deferral, the artefact that would settle *that* obligation, chosen
+before any owner is considered and never computed from one. Then the capability
+check means something: the named path must fall within the owner's declared
+`modified_files`. Its negative proof must move an owner while leaving the
+artefact fixed, and require exactly that row to fail.
+
+Three further requirements from the same review:
+
+- **Observe the emitted snapshot, not the stored registry.** The S-03 conditions
+  govern the snapshot the adapter emits; the harness read the registry fixture
+  instead, so they graded the wrong artefact.
+- **A regression proof must fail for its own reason.** The mutation harness
+  combined a Kotlin compile marker with Python execution output, so a Python
+  syntax or import failure could count as proof. Each case must show the mutated
+  code built and then that its own named test failed for its own reason.
+- **Seven conditions are over-deferred.** They read immutable CTR-003 paths with
+  canon literals available. Observe them or state, per condition, why the path or
+  the literal is not what it appears to be.
 
 ## Artefact formats, chosen before any predicate
 
