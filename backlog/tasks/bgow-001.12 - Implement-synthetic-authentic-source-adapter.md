@@ -4,7 +4,7 @@ title: Implement synthetic authentic-source adapter
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 11:51'
+updated_date: '2026-08-08 12:45'
 labels:
   - feature
   - implementation
@@ -230,6 +230,45 @@ them with another field.
 Also fix, as an ordinary defect: `external_mutation_proof.py:29` and `:201`
 accept any assertion from the selected Kotlin test, so an unrelated failure
 counts as proof. A mutation must fail for its own behaviour.
+
+### The own-reason check is withdrawn, after attempt 7
+
+Review returned `BLOCKED` and asked me to decide rather than request a sixth
+formulation. It is right, and the reasoning is the one that withdrew the
+capability check one round earlier.
+
+I required a mutation to fail "for its own behaviour". Attempt 7 implemented
+that with a marker token, and an unrelated assertion tagged `"partial-guard"`
+was accepted as proof: the assertion chooses its own marker, so the expected
+side sits in a label this project writes. Every marker scheme is co-authorable,
+so a sixth phrasing would be satisfied a sixth way.
+
+**Withdraw it.** Delete the marker requirement and any token vocabulary. What
+already establishes ownership without a co-authorable datum is the four-step
+proof: the control artefact is accepted; the mutated artefact is refused; the
+same artefact is accepted when **only that enforcement** is disabled; and it is
+refused again on restore. The disable step names an enforcement in the source,
+which this project cannot fake by labelling, and that is precisely why it
+survived every review while five labelling schemes did not.
+
+A mutation campaign may therefore require compilation and that the named test
+fails. It may not require, or read, any marker, token or reason string.
+
+### The Gradle registration is single-module, and that must be recorded
+
+Review found that `settings.gradle.kts` consumes the one reusable writable
+project directory, so a second component following the same pattern is rejected
+by Gradle for duplicate project directories. That is a real limitation and it
+cannot be fixed inside this task's scope: unique writable project directories
+need runner or entrypoint support, which belongs to `scripts/build/` under
+BGOW-001.02.
+
+Keep the arrangement — it builds, and it removed the prohibited copy — but
+`adapters/authentic-sources/README.md` must state plainly that it supports
+exactly one component, that a second component will fail on duplicate project
+directories, and that the prerequisite fix is entrypoint support for per-module
+writable project directories under BGOW-001.02. A later component task must find
+that written down rather than rediscover it.
 
 ## Artefact formats, chosen before any predicate
 
