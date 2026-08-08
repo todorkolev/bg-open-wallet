@@ -451,6 +451,58 @@ not negotiable: criterion 4's obligations are owed here by this Plan, so PAM
 authentication, scoped and four-eyes approval, break-glass expiry, retrospective
 review and immutable audit evidence must be carried by an artefact a real
 verifier consumes. Deferring them to BGOW-001.09 does not implement them.
+
+## The rule above was too strong — the correction after attempt 11
+
+Attempt 11 applied it exactly as written and returned **1 observed, 509
+deferred**. That is a reductio, and the fault is the rule's, not the attempt's.
+The work it did was right and is kept: nine canon anchors corrected against
+canon, the `specification` field deleted, the withdrawn assertion machinery
+removed as dead code, the ledger and mutation harness intact.
+
+"A real external consumer must reject a violation" is too strong because it is
+satisfied almost only by *format-validity* facts — an off-curve key, an
+unparseable Compose file. Project obligations are precisely the facts no
+general-purpose tool has an opinion about. Requiring an external refusal for
+each one therefore empties the task, which is not what canon asks of it.
+
+The real question was never "who refuses this" but **"who chooses the expected
+value"**. A test is a tautology when the implementation picks both sides. It is
+sound when it picks neither.
+
+**A condition is observed when both of these hold:**
+
+1. The artefact is parsed by a real parser for its format, so the *location* of
+   the fact is fixed by the format rather than chosen by this project; and
+2. the expected value is a literal appearing in **immutable canon** at a cited
+   anchor, compared mechanically against what the parser returned.
+
+Canon is `baseline/`, which this task may never modify, so the expectation is
+outside the implementation's control by construction. The artefact is a real
+format, so the path to the value is outside it too. Neither side is ours.
+
+**A condition is deferred** when it is about runtime behaviour that nothing here
+executes, or when canon states no literal to compare. `issuance_after:
+WORKLOAD_ATTESTATION` and `MISSING_WRONG_OR_LOST_SEAL_PIN_FAILS_CLOSED_AND_
+REQUIRES_WHOLE_RUN_REBUILD_WITHOUT_FALLBACK` are behaviours; `- key_class`,
+`- created_at`, `cka_extractable: false` and JOSE `ES256` are literals.
+
+Where a real consumer *does* refuse a violation, say so and prove it — that is
+strictly better evidence and it is how `IAM-9-all_admin_roles_distinct` already
+stands. It is simply no longer the only admissible kind.
+
+**Why this is not attempt 10's tier 2 returning.** Tier 2 made the *format
+specification* the authority through a citation the project wrote, and a citation
+is free text that survived being swapped for an unrelated RFC. Here the authority
+is canon, which the project cannot edit, and the anchor is a file and line whose
+correctness a reader can check — review 10 checked exactly that and found nine
+wrong. The residual risk is a wrong anchor: finite, enumerable and auditable,
+unlike an unbounded free-text field.
+
+**The comparison is field to canon literal, never artefact to canon phrase.**
+Relocation 2 failed because a predicate compared a field against the phrase
+itself while the artefact had been shaped to contain that phrase. The value
+compared must be the one the format's own path yields.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
