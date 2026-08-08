@@ -334,6 +334,65 @@ and `R-29`, none of which has any nexus with its four criteria. They belong to
 BGOW-001.40, .43, .34, .35, .10, .11, .48 and .49. They are recorded here so
 they are neither silently implemented — which would move self-care, presentation
 and rights obligations into `infra/iam` — nor reported as unimplemented gaps.
+
+## How a condition qualifies as observed
+
+Nine attempts failed here, and the ninth is why this section exists. Attempt 9
+obeyed the standing rule — every artefact a file in an externally defined
+format, parsed by a parser for that format — and still failed independent
+review, in both directions at once: about twenty-five conditions were deferred
+that the emitted formats already settle, while about six were counted as
+observed although the format leaves their slot free-form. The defect was never
+the absence of real formats. It was that "real format" does not by itself decide
+whether a particular fact is readable from one.
+
+So the rule is no longer about the file. It is about the field.
+
+**Tier 1 — the consumer enforces it.** Violating the condition makes a real
+consumer of that artefact reject it: a public key that is not a point on its
+curve, a Compose file `docker compose config` refuses, a realm the Keycloak
+importer refuses, a JWS whose signature does not verify. Counted as observed.
+
+**Tier 2 — the format fixes the field's meaning and the project computes over
+it.** No consumer enforces the project's rule, but the field is not ours to
+define: an X.509 `notBefore`/`notAfter` pair, a `subjectAltName` URI, a JWKS
+`kid`, a Compose `services[].secrets[].target` and `mode`. Counted as observed
+**only when the registry entry carries a citation to the format's own
+specification** — RFC number and section, or the format's published schema — for
+the meaning being relied on. A tier-2 entry without that citation is tier 3.
+This is the same discipline the canon phrase already imposes, pointed at the
+format specification instead of at canon.
+
+**Tier 3 — the slot is free-form.** The format accepts any string, any provider
+name, any configuration map, so the project would be authoring both sides:
+Keycloak `authenticatorConfig[].config.eligibleRoles`, a `providerId` naming a
+provider that need not exist, an audit `action` whose vocabulary no one governs,
+a TUF `targets.threshold` reinterpreted as witness quorum. **Not observable at
+this gate.** Defer it by name with the artefact that would settle it and the
+task that could produce it. Deferring here is correct and expected; a deferral
+that names what is missing is worth more than an observation of a slot chosen
+because it was permissive.
+
+Two rules follow from the same review and are not optional.
+
+**An external parser must sit on the decision path.** Attempt 9 defined
+`validate_keycloak_with_consumer` and called it only from tests, while the
+public checker fell back to a plain JSON object check. An authority reachable
+only from a test is not an authority; every external parser is invoked from the
+same public entry that decides the observations, and a candidate must prove it
+by corrupting the artefact so the external tool itself rejects it and showing
+the public verdict follow.
+
+**A check that can check nothing is not a check.** Attempt 9's TUF loop skipped
+every non-Ed25519 key, so a document carrying none passed with no external call
+made. Any loop that skips asserts the number of items it actually checked, and
+that assertion has its own negative proof.
+
+**What this does to the ledger.** The pinned total of 510 is unchanged and stays
+immutable; only the split between observed and deferred moves, and it moves in
+both directions. Reclassification is a per-condition judgement with a written
+reason, not a target — do not tune the split to reach a number, and report any
+condition whose tier you believe misjudged rather than adjusting to it.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
