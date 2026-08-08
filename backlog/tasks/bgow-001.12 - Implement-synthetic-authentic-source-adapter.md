@@ -4,7 +4,7 @@ title: Implement synthetic authentic-source adapter
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 07:55'
+updated_date: '2026-08-08 08:30'
 labels:
   - feature
   - implementation
@@ -29,6 +29,7 @@ references:
   - docs/requirements/services.md
 modified_files:
   - adapters/authentic-sources
+  - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 13000
@@ -156,6 +157,42 @@ implementation. For this task the admissible path authorities are:
 
 Anything whose member names this task invents is not an observation surface.
 
+## The Kotlin component must actually build — scope widened by one path
+
+Attempt 1 delivered 356 lines of Kotlin that were never compiled, beside 1491
+lines of Python that the tests actually exercised. That is two implementations
+of one behaviour with only one tested, and the untested one is the declared
+deliverable. It is the module-level form of the two-representations defect: one
+representation masks failures in the other.
+
+The cause was scope, not judgement. `settings.gradle.kts` registers first-party
+modules and belongs to BGOW-001.02, which is Done, so no later task could add
+itself to the build. BGOW-001.02 anticipated exactly this and recorded the
+remedy in its own plan: a later task that cannot register itself without
+editing a file outside its declared scope should have "that task's scope
+widened by that one path in its own plan commit before dispatch rather than
+discovering it as a red gate". This is that commit, and `settings.gradle.kts`
+is that one path.
+
+This is not optional work. `scripts/build/component_registry.py:71` already
+declares `Component("ADP-REG", "adapters/authentic-sources/COMPONENT.yaml",
+True, (GRADLE_LOCK,))` — BGOW-001.02 pre-registered this component as active
+and expecting a Gradle lock. The component is required to build.
+
+There is no JVM in the manager devcontainer; `java` is absent. The toolchain
+lives in the build image, which carries Temurin 25.0.3.9, and workloads run
+through `./scripts/build/run-target.sh`. Compile and test the Kotlin there.
+Register only this module in `settings.gradle.kts` and touch nothing else in
+it.
+
+**The Kotlin is the deliverable and must be exercised by the tests.** If a
+Python model remains, it may only be an oracle the Kotlin is checked against,
+never a parallel implementation carrying behaviour of its own. If the component
+cannot be made to build, remove the Kotlin rather than shipping it unverified,
+and defer it by name with the artefact and owning task — an unverifiable
+artefact is a claim without evidence, which is what every rejected attempt on
+the previous task had in common.
+
 ## Two decisions canon leaves open
 
 Canon declines to choose here, so I choose, and record it rather than letting
@@ -203,5 +240,5 @@ Nine of fifteen reported ambiguities were not ambiguous. Resolved against canon:
 <!-- SECTION:NOTES:BEGIN -->
 Attempt: 1
 Worker branch: codex/bgow-001-12-attempt-1
-Verification commands: python3 -B -m unittest discover -s adapters/authentic-sources/scripts -p 'test_*.py' && git diff --check
+Verification commands: ./scripts/build/run-target.sh verify-component-adp-reg && git diff --check
 <!-- SECTION:NOTES:END -->
