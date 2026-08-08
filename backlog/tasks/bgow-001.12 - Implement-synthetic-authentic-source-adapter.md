@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.12
 title: Implement synthetic authentic-source adapter
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
 updated_date: '2026-08-08 07:55'
@@ -197,3 +197,11 @@ Nine of fifteen reported ambiguities were not ambiguous. Resolved against canon:
   `SYNTHETIC_ENDPOINT_ALLOWLIST_ONLY` permits allowlisted synthetic endpoints.
   No route to a real authentic source; not zero network.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-12-attempt-1
+Verification commands: python3 -B -m unittest discover -s adapters/authentic-sources/scripts -p 'test_*.py' && git diff --check
+<!-- SECTION:NOTES:END -->
