@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@codex-worker'
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-08 05:20'
+updated_date: '2026-08-08 06:00'
 labels:
   - feature
   - implementation
@@ -592,7 +592,7 @@ findings. Do not spend a further attempt defending one condition.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 14
-Worker branch: codex/bgow-001-06-attempt-14
+Attempt: 15
+Worker branch: codex/bgow-001-06-attempt-15
 Verification commands: python3 -B -m unittest discover -s infra/iam/scripts/iam -p 'test_*.py' && git diff --check
 <!-- SECTION:NOTES:END -->
