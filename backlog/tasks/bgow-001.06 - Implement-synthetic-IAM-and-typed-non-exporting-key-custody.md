@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@codex-worker'
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-08 02:40'
+updated_date: '2026-08-08 03:20'
 labels:
   - feature
   - implementation
@@ -508,7 +508,7 @@ compared must be the one the format's own path yields.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 11
-Worker branch: codex/bgow-001-06-attempt-11
+Attempt: 12
+Worker branch: codex/bgow-001-06-attempt-12
 Verification commands: python3 -B -m unittest discover -s infra/iam/scripts/iam -p 'test_*.py' && git diff --check
 <!-- SECTION:NOTES:END -->
