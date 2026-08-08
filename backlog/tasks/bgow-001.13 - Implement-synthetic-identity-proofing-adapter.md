@@ -4,7 +4,7 @@ title: Implement synthetic identity-proofing adapter
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 16:06'
+updated_date: '2026-08-08 19:40'
 labels:
   - feature
   - implementation
@@ -32,6 +32,7 @@ references:
 modified_files:
   - adapters/identity-proofing
   - packages/contracts/identity-proofing-result
+  - packages/testkit/onboarding/reference-traces
 parent_task_id: BGOW-001
 type: task
 ordinal: 14000
@@ -156,6 +157,20 @@ editing a file outside its scope, and the one that resolved `settings.gradle.kts
 for BGOW-001.12. Add the member to the outcome payload, change nothing else in
 that package, and record in the component README why a G1 contract gained a
 field, since every CTR-004 consumer sees it.
+
+**Amended after attempt 1: the change must be made coherent.** Attempt 1
+judged the gap real and added the member, then hit a wall my own instruction
+created. "Change nothing else in that package" was meant to forbid redesign, not
+to forbid completing the edit: adding the member makes
+`contract-fixtures.json` stale, and regenerating it moves a pinned digest in
+`packages/testkit/onboarding/reference-traces/contract-readiness-vectors-v1.json`.
+
+The worker left the declared gate visibly failing rather than weaken the
+contract or silently edit outside its scope, which was the right call and is
+what I want in that situation. The scope is therefore widened by
+`packages/testkit/onboarding/reference-traces` so the change can be completed:
+regenerate the fixture and the derived vector, and change nothing in either
+package beyond what adding this one member requires.
 
 **The residual risk, stated rather than hidden.** The same shape proved false on
 BGOW-001.12, where an apparent CTR-003 gap dissolved once its sentence was read
