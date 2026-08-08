@@ -542,6 +542,32 @@ binding PAM to record zero and accepting any `review` action, with the fixture
 shaped to match, is not an observation.
 
 Do not replace the deleted artefacts with differently-named project JSON.
+
+### Consumer refusal is admissible, but structurally — the fix after attempt 13
+
+This section superseded the earlier clause "where a real consumer does refuse a
+violation, keep that and say so" without carrying it forward. That was my
+drafting error, and attempt 13 kept `IAM-9-all_admin_roles_distinct` on my
+instruction through a mechanism the Plan no longer sanctioned.
+
+The observation is sound: Keycloak genuinely refuses to import a realm defining
+the same role twice, and the mutation proof holds. The **gate** is not. A
+project-written `authority` string routes a condition around the canon-literal
+machinery by its truthiness alone, at `policy.py:282` and again at
+`policy.py:557`. That is the same shape as the `specification` citation defeated
+at attempt 10 — a field the project writes about itself, whose presence exempts
+it — and it must not survive.
+
+So consumer refusal remains admissible and is strictly better evidence than a
+canon literal, on one structural condition: **the harness executes the real
+consumer against the mutated artefact and asserts its non-zero exit.** Admission
+follows from the recorded execution and exit status, never from a descriptive
+string being non-empty. A condition admitted this way needs no canon literal,
+because the refusal is the observation; it still needs a correct canon anchor
+for the obligation it discharges.
+
+Delete the `authority` truthiness gate. Any condition that cannot show an actual
+external non-zero exit is deferred.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
