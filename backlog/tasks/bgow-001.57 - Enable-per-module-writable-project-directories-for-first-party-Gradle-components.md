@@ -3,7 +3,7 @@ id: BGOW-001.57
 title: >-
   Enable per-module writable project directories for first-party Gradle
   components
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-08 13:43'
 labels:
@@ -58,3 +58,11 @@ component_ids: PKG-BUILD
 <!-- SECTION:PLAN:BEGIN -->
 Give the container entrypoint a writable per-module project root derived from each registered module path, keeping repository sources read-only at /workspace and Gradle state under /cache and /work. Then reduce settings.gradle.kts to plain include and projectDir declarations, delete BGOW-001.12's fallback block and its README limitation, and prove the arrangement with two modules building together in one invocation.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-57-attempt-1
+Verification commands: ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
