@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.13
 title: Implement synthetic identity-proofing adapter
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 21:53'
+updated_date: '2026-08-08 22:25'
 labels:
   - feature
   - implementation
@@ -60,17 +60,17 @@ risk_ids: R-17; R-20–R-26
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Normalized positive output is visibly SYNTHETIC_ONLY and binds exact route, profile, purpose, freshness, opaque transaction and source/key provenance
-- [ ] #2 Cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/transaction/source/key, incomplete, ambiguous and downgrade inputs never become issuance success
-- [ ] #3 Remediation is separately authenticated and rate limited and raw ceremony or reusable subject identifiers do not cross the boundary
-- [ ] #4 Real LoA High and ADP-MATCH invocation reject before external call, egress, queue, state, remediation or PID mutation
+- [x] #1 Normalized positive output is visibly SYNTHETIC_ONLY and binds exact route, profile, purpose, freshness, opaque transaction and source/key provenance
+- [x] #2 Cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/transaction/source/key, incomplete, ambiguous and downgrade inputs never become issuance success
+- [x] #3 Remediation is separately authenticated and rate limited and raw ceremony or reusable subject identifiers do not cross the boundary
+- [x] #4 Real LoA High and ADP-MATCH invocation reject before external call, egress, queue, state, remediation or PID mutation
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -282,3 +282,15 @@ Attempt: 6
 Worker branch: codex/bgow-001-13-attempt-6
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 6
+Assigned base: 51ccff49546d04031c94417021b0463a520cafed
+Candidate commit: efa37e7fb94473a68515ad2a6e3e5b5825d17906
+Reviewed candidate: efa37e7fb94473a68515ad2a6e3e5b5825d17906
+Review verdict: PASS
+Verification result: PASS
+Integration commit: efa37e7fb94473a68515ad2a6e3e5b5825d17906
+<!-- SECTION:SUMMARY:END -->
