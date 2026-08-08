@@ -4,7 +4,7 @@ title: Implement synthetic authentic-source adapter
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 08:32'
+updated_date: '2026-08-08 09:05'
 labels:
   - feature
   - implementation
@@ -184,6 +184,30 @@ lives in the build image, which carries Temurin 25.0.3.9, and workloads run
 through `./scripts/build/run-target.sh`. Compile and test the Kotlin there.
 Register only this module in `settings.gradle.kts` and touch nothing else in
 it.
+
+**Registration must not copy the module.** Attempt 2 built successfully, but
+its `settings.gradle.kts` hardcodes `/workspace/adapters/authentic-sources` and
+performs a recursive copy during settings evaluation, because Gradle wants a
+writable project directory and `scripts/build/run-target.sh` mounts the
+repository read-only at `/workspace` under a `--read-only` container.
+
+That works and is the wrong precedent: it bakes an environment-specific absolute
+path and a configuration-time side effect into a foundational file that roughly
+twenty further component tasks must each edit. Twenty copies of this would be
+twenty copies of a workaround.
+
+The runner already supplies writable space — `--tmpfs /work:rw,exec` and a
+`/cache` volume — so the intended shape is read-only sources with writable
+scratch. Keep `settings.gradle.kts` to a plain `include` and `projectDir`, and
+put the writability where Gradle expects it: a project cache directory and build
+directory under `/work` or `/cache`, set from this module's own
+`build.gradle.kts` and the declared command, both of which are in scope. Check
+what `/opt/bgow/bin/build-entrypoint` already does before adding anything.
+
+If no in-scope arrangement works, say so with the exact commands and errors and
+leave the minimal workaround in place with a comment naming what would fix it
+properly — but report it rather than letting it stand silently as the pattern
+every later component copies.
 
 **The Kotlin is the deliverable and must be exercised by the tests.** If a
 Python model remains, it may only be an oracle the Kotlin is checked against,
