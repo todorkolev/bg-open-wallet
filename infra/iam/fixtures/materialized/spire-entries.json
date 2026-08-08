@@ -1,0 +1,39 @@
+{
+  "entries": [
+    {
+      "entry_id": "entry-controller",
+      "spiffe_id": "spiffe://bg-open-wallet.test/iam/controller",
+      "parent_id": "spiffe://bg-open-wallet.test/spire/agent/synthetic-node",
+      "selectors": [{"type": "unix", "value": "uid:1000"}],
+      "x509_svid_ttl": 86400
+    },
+    {
+      "entry_id": "entry-log",
+      "spiffe_id": "spiffe://bg-open-wallet.test/transparency/log",
+      "parent_id": "spiffe://bg-open-wallet.test/spire/agent/synthetic-node",
+      "selectors": [{"type": "unix", "value": "uid:1001"}],
+      "x509_svid_ttl": 86400
+    },
+    {
+      "entry_id": "entry-release",
+      "spiffe_id": "spiffe://bg-open-wallet.test/witness/release-operator",
+      "parent_id": "spiffe://bg-open-wallet.test/spire/agent/synthetic-node",
+      "selectors": [{"type": "unix", "value": "uid:1002"}],
+      "x509_svid_ttl": 86400
+    },
+    {
+      "entry_id": "entry-review",
+      "spiffe_id": "spiffe://bg-open-wallet.test/witness/independent-review",
+      "parent_id": "spiffe://bg-open-wallet.test/spire/agent/synthetic-node",
+      "selectors": [{"type": "unix", "value": "uid:1003"}],
+      "x509_svid_ttl": 86400
+    },
+    {
+      "entry_id": "entry-audit",
+      "spiffe_id": "spiffe://bg-open-wallet.test/witness/audit",
+      "parent_id": "spiffe://bg-open-wallet.test/spire/agent/synthetic-node",
+      "selectors": [{"type": "unix", "value": "uid:1004"}],
+      "x509_svid_ttl": 86400
+    }
+  ]
+}

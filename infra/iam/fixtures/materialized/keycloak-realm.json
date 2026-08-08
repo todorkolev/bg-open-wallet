@@ -1,0 +1,100 @@
+{
+  "realm": "bgow-synthetic-control-plane",
+  "enabled": true,
+  "roles": {
+    "realm": [
+      {"name": "MAKER"},
+      {"name": "CHECKER"},
+      {"name": "KEY_CUSTODIAN"},
+      {"name": "AUDITOR"},
+      {"name": "WITNESS_RELEASE_OPERATOR_ADMIN"},
+      {"name": "WITNESS_INDEPENDENT_REVIEW_ADMIN"},
+      {"name": "WITNESS_AUDIT_ADMIN"}
+    ]
+  },
+  "groups": [
+    {
+      "name": "witness-release-operators",
+      "path": "/witness-release-operators",
+      "realmRoles": ["WITNESS_RELEASE_OPERATOR_ADMIN"]
+    },
+    {
+      "name": "witness-independent-reviewers",
+      "path": "/witness-independent-reviewers",
+      "realmRoles": ["WITNESS_INDEPENDENT_REVIEW_ADMIN"]
+    },
+    {
+      "name": "witness-auditors",
+      "path": "/witness-auditors",
+      "realmRoles": ["WITNESS_AUDIT_ADMIN"]
+    }
+  ],
+  "users": [
+    {
+      "username": "witness-release",
+      "enabled": true,
+      "realmRoles": ["WITNESS_RELEASE_OPERATOR_ADMIN"],
+      "groups": ["/witness-release-operators"],
+      "credentials": [
+        {"type": "password", "value": "synthetic-release-witness-only", "temporary": true}
+      ]
+    },
+    {
+      "username": "witness-review",
+      "enabled": true,
+      "realmRoles": ["WITNESS_INDEPENDENT_REVIEW_ADMIN"],
+      "groups": ["/witness-independent-reviewers"],
+      "credentials": [
+        {"type": "password", "value": "synthetic-independent-review-witness-only", "temporary": true}
+      ]
+    },
+    {
+      "username": "witness-audit",
+      "enabled": true,
+      "realmRoles": ["WITNESS_AUDIT_ADMIN"],
+      "groups": ["/witness-auditors"],
+      "credentials": [
+        {"type": "password", "value": "synthetic-audit-witness-only", "temporary": true}
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "ops-privileged-administration",
+      "enabled": true,
+      "publicClient": false,
+      "protocol": "openid-connect",
+      "protocolMappers": [
+        {
+          "name": "realm roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "realm_access.roles",
+            "jsonType.label": "String",
+            "multivalued": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "components": {
+    "org.keycloak.keys.KeyProvider": [
+      {
+        "name": "synthetic-realm-rsa",
+        "providerId": "rsa-generated",
+        "subType": "",
+        "config": {
+          "priority": ["100"],
+          "enabled": ["true"],
+          "active": ["true"],
+          "keySize": ["2048"],
+          "algorithm": ["RS256"]
+        }
+      }
+    ]
+  },
+  "adminEventsEnabled": true,
+  "adminEventsDetailsEnabled": true,
+  "eventsListeners": ["jboss-logging"]
+}

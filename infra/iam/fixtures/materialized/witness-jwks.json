@@ -1,0 +1,73 @@
+{
+  "keys": [
+    {
+      "alg": "ES256",
+      "crv": "P-256",
+      "kid": "transparency-log-signer",
+      "kty": "EC",
+      "use": "sig",
+      "x": "5jNRkwPrAqIA32GYlyB3T96HAuIDJcbhKU2XTIzcXl8",
+      "y": "wiII-5aN4jBKC2rgViRhShGlLEEUF7GmACgPAi0clN8"
+    },
+    {
+      "alg": "ES256",
+      "crv": "P-256",
+      "kid": "transparency-log-c2sp-note-signer",
+      "kty": "EC",
+      "use": "sig",
+      "x": "ZG1RcZShhg9KNfle4hoQmhpo9Fx24Kuz1lTPhykEkek",
+      "y": "hJiVjLa_DGkt2as1VfwQUPlP5BWJO4g7dfuFG_d2lF8"
+    },
+    {
+      "alg": "ES256",
+      "crv": "P-256",
+      "kid": "witness-release-operator",
+      "kty": "EC",
+      "use": "sig",
+      "x": "Pdl7q4VeZEtu44AxIUKBBdo74p8JmT_-b1iUHpTT9uU",
+      "y": "RdK-7UVSxzKVeCWOJ9Q8NDqmH4tipaGGVyeS5n__5eY"
+    },
+    {
+      "alg": "EdDSA",
+      "crv": "Ed25519",
+      "kid": "witness-release-operator-c2sp",
+      "kty": "OKP",
+      "use": "sig",
+      "x": "lYLip6ZaofGob5eWxlPiw1gr3-f2sjOg-rZfvjIadh8"
+    },
+    {
+      "alg": "ES256",
+      "crv": "P-256",
+      "kid": "witness-independent-review",
+      "kty": "EC",
+      "use": "sig",
+      "x": "PvmebJpsUheWN7QZLsPRLU1WzU8MXpO8wfNtArdJhEg",
+      "y": "SQHYRYFyeUO-eFgcOosZzGH14Jw53IOCphCShmkPZ-M"
+    },
+    {
+      "alg": "EdDSA",
+      "crv": "Ed25519",
+      "kid": "witness-independent-review-c2sp",
+      "kty": "OKP",
+      "use": "sig",
+      "x": "rIS8gZGICeehLpNzIM4VAt76Y1EnbafrDWDQvJPIar4"
+    },
+    {
+      "alg": "ES256",
+      "crv": "P-256",
+      "kid": "witness-audit",
+      "kty": "EC",
+      "use": "sig",
+      "x": "t3VTKBe1IX-npzaIO5uOabfaUklm5XmZqaOvFlaiNzY",
+      "y": "Gd7RzWDUi4DKfJAZaJO0dQeQBZbRV96pxVPJom5sZxA"
+    },
+    {
+      "alg": "EdDSA",
+      "crv": "Ed25519",
+      "kid": "witness-audit-c2sp",
+      "kty": "OKP",
+      "use": "sig",
+      "x": "kGUMKlN6cOQMBduf_t2F3hI2Zyy3IpLWqgXMx4TFFGQ"
+    }
+  ]
+}

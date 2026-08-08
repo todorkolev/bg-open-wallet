@@ -1,11 +1,8 @@
-# Repository-owned BGOW scaffold Compose profile for OPS-IAM.
-# Bounded skeleton over the empty component skeleton: it declares the future
-# inner image build binding only. It is not DOD-011 deployable runtime
-# evidence, it does not require the component Dockerfile or inner image to
-# exist yet, and it implements no transport, network or admission plane.
+# Non-deployable Compose fixture: Dockerfile and runtime broker are absent.
 name: bgow-ops-iam
 services:
-  ops-iam:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.6.2
     build:
       context: "."
       dockerfile: "Dockerfile"
@@ -18,3 +15,67 @@ services:
       - "ALL"
     security_opt:
       - "no-new-privileges:true"
+  openbao:
+    # The canonical exact version/digest is PENDING. This service exists only
+    # so the Compose model can express the seal-secret placement owned by the
+    # OpenBao process; the scaffold profile remains non-deployable.
+    image: openbao/openbao
+    profiles:
+      - "scaffold"
+    network_mode: "none"
+    read_only: true
+    user: "1000:1000"
+    cap_drop:
+      - "ALL"
+    security_opt:
+      - "no-new-privileges:true"
+    tmpfs:
+      - "/run/secrets:rw,noexec,nosuid,nodev,mode=0700,uid=1000,gid=1000"
+    secrets:
+      - source: "a"
+        target: "/run/secrets/openbao-seal-pin"
+        uid: "1000"
+        gid: "1000"
+        mode: "0600"
+  edge:
+    # The edge image is intentionally untagged while its exact runtime pin is
+    # unresolved. It is a Compose-format placement fixture, not an active edge.
+    image: nginx
+    profiles:
+      - "scaffold"
+    network_mode: "none"
+    read_only: true
+    user: "1000:1000"
+    cap_drop:
+      - "ALL"
+    security_opt:
+      - "no-new-privileges:true"
+    tmpfs:
+      - "/run/secrets:rw,noexec,nosuid,nodev,mode=0700,uid=1000,gid=1000"
+    secrets:
+      - source: "b"
+        target: "/run/secrets/transport-edge-pin"
+        uid: "1000"
+        gid: "1000"
+        mode: "0600"
+  spire:
+    # The canonical exact version/digest is PENDING.  This untagged image name
+    # declares the selected consumer without inventing a pin; the scaffold is
+    # non-deployable and component admission reports the unresolved pin.
+    image: ghcr.io/spiffe/spire-server
+    profiles:
+      - "scaffold"
+    network_mode: "none"
+    read_only: true
+  guacamole:
+    # The canonical exact version/digest is PENDING for this component too.
+    image: guacamole/guacamole
+    profiles:
+      - "scaffold"
+    network_mode: "none"
+    read_only: true
+secrets:
+  a:
+    file: "fixtures/materialized/secret-a.fixture"
+  b:
+    file: "fixtures/materialized/secret-b.fixture"
