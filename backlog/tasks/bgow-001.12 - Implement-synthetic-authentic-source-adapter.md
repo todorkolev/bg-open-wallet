@@ -4,7 +4,7 @@ title: Implement synthetic authentic-source adapter
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-08-08 07:55'
 labels:
   - feature
   - implementation
@@ -71,4 +71,129 @@ risk_ids: R-05; R-17; R-21–R-26
 
 <!-- SECTION:PLAN:BEGIN -->
 Build the Kotlin adapter with a signed/versioned deterministic synthetic registry, strict normalized result schema and bounded persistence. Add positive, mismatch, ambiguity, freshness, purpose, deletion and no-egress/no-TS11 tests plus component dossier and Compose profile.
+
+## Pinned obligation counts
+
+245 obligations, pinned as ledger data before implementation begins. A count
+that falls means a dropped obligation; one that rises means an invented or
+redundant one. A wrong count is mine to correct, reported by name with the row —
+never adjusted by the implementation, and never adjusted to match one.
+
+| Block | Subject | Conditions |
+|---|---|---:|
+| T | acceptance boundary stated by the task | 25 |
+| S | canonical snapshot, claims, provenance and binding | 57 |
+| F | fail-closed and non-disclosure behaviour | 23 |
+| B | synthetic-only boundary, retention, evidence and TS11 | 73 |
+| G | governance, journey and work-package conditions | 67 |
+| **Total** | | **245** |
+
+**Why these numbers and not the first extraction's.** An initial extraction
+reported 247. An independent adversarial re-derivation of all five blocks
+reported 245 — a net difference of two that conceals the real result. G fell
+from 103 to 67 and B rose from 52 to 73; S rose from 39 to 57 and F fell from
+28 to 23. The near-identical total was under-counting by merged conditions
+cancelling over-counting by out-of-scope rows.
+
+The G reduction is almost entirely obligations belonging to other tasks, each
+named with its owner: release and profile governance to BGOW-001.04, RP
+registry to BGOW-001.25, evidence inventory to BGOW-001.23, presentation
+unlinkability to BGOW-001.34, dual-format issuance to BGOW-001.14, generic and
+PoA attestation routes to BGOW-001.16 and BGOW-001.20, proofing to
+BGOW-001.13, cross-component activation to BGOW-001.17. I verified those owner
+tasks exist with those titles and that the cited canon lines say what is
+claimed. The S and B increases are single rows that stated several
+independently violable conditions.
+
+**Report a count you believe wrong by name with the row and the reading that
+makes it wrong, and leave that part failing.** Two derivations disagreeing by
+36 rows in one block is exactly the situation where a third reader finds more.
+
+## How a condition qualifies as observed
+
+This rule cost BGOW-001.06 sixteen attempts and eleven reviews. It is settled;
+do not re-derive it.
+
+> **Observed** — a value read at a path fixed by a schema this task cannot
+> choose, compared to a literal in immutable canon at a cited, verified anchor.
+> **Deferred** — everything else, by name, with the artefact that would settle
+> it and an open task that could produce it.
+
+Both sides must sit outside the implementation. A test is a tautology when the
+implementation picks both sides and sound when it picks neither. The question
+is never who *refuses* a fact; it is who *chooses the expected value*.
+
+**A real parser is not a schema.** JSON, YAML and CBOR fix encoding only, so a
+project-invented document parsed by `json.loads` leaves every member name ours.
+BGOW-001.06 lost 73 observations to exactly that. Ask only: **can this task
+choose where the value sits?**
+
+**Never add a field the harness reads about its own evidence.** Every mechanism
+defeated on BGOW-001.06 was one: a canon phrase that was verbatim but wrongly
+anchored, a specification citation swapped for an unrelated RFC, a truthy
+`authority` string, and a seedable record of an external execution. Presence is
+mechanically checkable; aboutness never is.
+
+**A check with no negative proof is not a check**, and every condition needs an
+isolated failing case that violates only itself.
+
+## Artefact formats, chosen before any predicate
+
+The format list is a design decision and belongs here, not in the
+implementation. For this task the admissible path authorities are:
+
+- **The generated CTR-003 contract schema**,
+  `packages/contracts/authentic-source/v1/contract.schema.json`. It is
+  canon-derived, owned by BGOW-001.01, and this task's `modified_files` is
+  `adapters/authentic-sources` only — so this task cannot choose its field
+  names. Both payloads are `additionalProperties: false`. This is the decisive
+  difference from BGOW-001.06's self-authored fixtures.
+- **RFC 8785 JCS**, which canon names directly at profile line 2449
+  (`serialization: RFC8785_JCS_UTF8`). Canonicalisation is externally checkable:
+  re-canonicalise and compare bytes.
+- **Compose**, validated by `docker compose config`.
+- **X.509 and RFC 7515**, if and only if a signature carrier is adopted below.
+
+Anything whose member names this task invents is not an observation surface.
+
+## Two decisions canon leaves open
+
+Canon declines to choose here, so I choose, and record it rather than letting
+the implementation decide silently.
+
+**Provenance carrier.** `docs/components/adp-reg.md:56` says "a signed **or
+otherwise verifiable** provenance result". That is a deliberate freedom, not a
+gap. **Decision: verifiable by recomputation, not signature.** The snapshot is
+RFC 8785 JCS bytes with a lowercase-hex SHA-256 digest, per profile line 2478
+(`digest: SHA256_CANONICAL_JSON_LOWERCASE_HEX`); verification re-canonicalises
+and recomputes. No signing key exists at this gate, and inventing one would be
+the fixture-as-fallback that AC#3 forbids. `bgow-project-wire-v1` is not
+inherited: `services.md:8-14` names SRV-002/008/009/014/025/030 and not CTR-003.
+
+**Implementation-evidence schema.** AC#4 requires "reproducible contract
+evidence" and canon defines no ADP-REG evidence instance format.
+**Decision: reproducibility is proved by byte-identical re-derivation of the
+JCS snapshot and its digest from the same inputs**, not by a project-invented
+evidence document. If a fact needs an evidence file this task would design, it
+is deferred instead.
+
+## Ambiguities already resolved — do not re-litigate
+
+Nine of fifteen reported ambiguities were not ambiguous. Resolved against canon:
+
+- **CTR-003 carries no audience, nonce, Wallet Unit or target key, and must
+  not.** `services.md:22` binds the snapshot to those "**чрез opaque
+  references**"; `interfaces.md:641-643` names exactly three envelope groups —
+  purpose, authorization, opaque issuance-transaction binding — which map onto
+  `purpose`, `authorization_digest`, `transaction_id` and
+  `issuance_binding_digest`. The closed schema is correct. Do not add fields.
+- **`SYN-` scope.** DEC-005:77-79 scopes the rule by "не следват
+  структура/контролна сума на ЕГН/ЛНЧ", so it governs person and source
+  identifiers, not `transaction_id`, `request_id`, `run_id` or `message_id`.
+- **Portrait is mandatory** (DEC-005:46-48); DEC-005:79-80 governs its value.
+- **Duplicate subject is an ambiguous match** — `CAP-ADP-REG-004` fixes the four
+  categories and DEC-005:84-85 makes partial/ambiguous a hard failure.
+- **Egress.** AC#3 forbids *external* egress; profile line 295
+  `SYNTHETIC_ENDPOINT_ALLOWLIST_ONLY` permits allowlisted synthetic endpoints.
+  No route to a real authentic source; not zero network.
 <!-- SECTION:PLAN:END -->
