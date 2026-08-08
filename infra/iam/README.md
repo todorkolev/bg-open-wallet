@@ -17,7 +17,7 @@ expectations and project-invented schemas remain `DEFERRED` with the artefact
 and open task that would settle them.
 
 `IAM-9-all_admin_roles_distinct` is deferred to uncached Keycloak 26.6.2
-duplicate-admin-role import-refusal evidence owned by the open BGOW-001.06
+duplicate-admin-role import-refusal evidence owned by the open BGOW-001.56
 task. The consumer-refusal admission mechanism is absent: no stored exit,
 catalogue or index field can claim that a process ran, and the ordinary format
 validator cache cannot promote this deferral. The 20 remaining
@@ -65,8 +65,8 @@ The ECS JSON-Lines fixture is not proof of PAM authentication or retrospective
 review: its producer chooses both record zero and the action vocabulary. Those
 conditions and the remaining narrowly scoped approval, distinct-person,
 unexpired execution, exact-change, immutability and tamper-evidence obligations
-remain named deferrals owned by BGOW-001.06 rather than being shifted to
-BGOW-001.09.
+remain named deferrals owned by BGOW-001.56, which will settle all 24 through
+external consumers after BGOW-001.06, BGOW-001.09 and BGOW-001.22.
 
 Attempt 10's terminal-hash JWS is intentionally absent: OpenSSL accepted an
 edited interior record when its project hash chain was recomputed. Settling the

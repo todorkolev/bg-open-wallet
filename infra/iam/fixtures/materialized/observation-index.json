@@ -630,7 +630,7 @@
   },
   "IAM-13-admin_authenticated_through_pam": {
     "artefact_needed": "externally verified PAM privileged-operation and retrospective-review evidence under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-admin_surface_independently_testable": {
@@ -640,12 +640,12 @@
   },
   "IAM-13-approval_narrowly_scoped": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-audit_binds_exact_change": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-backup_dr_independently_testable": {
@@ -655,17 +655,17 @@
   },
   "IAM-13-break_glass_audited": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-break_glass_expiry_present": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-break_glass_not_expired": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-data_plane_purpose_isolated": {
@@ -675,22 +675,22 @@
   },
   "IAM-13-evidence_binds_exact_change": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-four_eyes_action": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-immutable_audit_present": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-immutable_evidence_present": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-key_ceremony_independently_testable": {
@@ -700,17 +700,17 @@
   },
   "IAM-13-least_privilege_action": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-no_mutable_audit": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-no_mutable_evidence": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-no_privileged_bulk_export": {
@@ -725,7 +725,7 @@
   },
   "IAM-13-no_unaudited_privileged_action": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-no_undeclared_cross_purpose_join": {
@@ -745,7 +745,7 @@
   },
   "IAM-13-privileged_action_exact_scope": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-processor_plane_purpose_isolated": {
@@ -760,22 +760,22 @@
   },
   "IAM-13-retrospective_review_present": {
     "artefact_needed": "externally verified PAM privileged-operation and retrospective-review evidence under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-secondary_approver_distinct": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-secondary_approver_present": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-tamper_evident_action": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-13-versioned_evidence_allowlist": {
@@ -1964,7 +1964,7 @@
   },
   "IAM-6-append_only_security_audit": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-6-applicable_negative_security_tests": {
@@ -2044,7 +2044,7 @@
   },
   "IAM-6-immutable_audit_continuity": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-6-immutable_audit_plane_separate": {
@@ -2099,7 +2099,7 @@
   },
   "IAM-6-pam_separate": {
     "artefact_needed": "external PAM consumer policy and privileged-operation refusal trace not authored by the fixture",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-6-passive_network_observer_threat": {
@@ -2119,7 +2119,7 @@
   },
   "IAM-6-privileged_four_eyes": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-6-public_commitment_correlation_threat": {
@@ -2299,7 +2299,7 @@
   },
   "IAM-9-all_admin_roles_distinct": {
     "artefact_needed": "Keycloak 26.6.2 duplicate-admin-role import-refusal evidence from an uncached real consumer execution",
-    "owner": "BGOW-001.06",
+    "owner": "BGOW-001.56",
     "status": "DEFERRED"
   },
   "IAM-9-all_control_domains_distinct": {

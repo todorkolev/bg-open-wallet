@@ -369,7 +369,7 @@ def _deferral_rows() -> list[dict[str, Any]]:
 
 
 _OWNER_ARTEFACT_SCOPE = {
-    "BGOW-001.06": re.compile(r"pam|privileged-operation|c2sp|checkpoint|audit|evidence|break-glass|approval"),
+    "BGOW-001.56": re.compile(r"pam|privileged-operation|c2sp|checkpoint|audit|evidence|break-glass|approval|keycloak"),
     "BGOW-001.08": re.compile(r"transparency|witness"),
     "BGOW-001.09": re.compile(r"control-plane|privileged-operation|startup|failure|partition|teardown|audit|evidence|edge route"),
     "BGOW-001.22": re.compile(r"ops-keys|key|custody|spire|broker|provider|inventory"),
@@ -381,7 +381,7 @@ _OWNER_ARTEFACT_SCOPE = {
 
 
 @lru_cache(maxsize=None)
-def _deferral_owner_scope_valid(owner: str, artefact_needed: str) -> bool:
+def deferral_owner_is_open(owner: str) -> bool:
     matches = list((_ROOT / "backlog/tasks").glob(owner.lower() + " - *.md"))
     if len(matches) != 1:
         return False
@@ -392,10 +392,18 @@ def _deferral_owner_scope_valid(owner: str, artefact_needed: str) -> bool:
     metadata = yaml.safe_load(parts[1])
     if not isinstance(metadata, Mapping):
         return False
-    if str(metadata.get("status", "")).casefold() not in {"to do", "in progress", "rework"}:
+    return (
+        str(metadata.get("status", "")).casefold() in {"to do", "in progress", "rework"}
+        and bool(metadata.get("modified_files"))
+    )
+
+
+@lru_cache(maxsize=None)
+def _deferral_owner_scope_valid(owner: str, artefact_needed: str) -> bool:
+    if not deferral_owner_is_open(owner):
         return False
-    if not metadata.get("modified_files"):
-        return False
+    matches = list((_ROOT / "backlog/tasks").glob(owner.lower() + " - *.md"))
+    task_text = matches[0].read_text(encoding="utf-8")
     needed_tokens = {token for token in re.findall(r"[a-z0-9]+", artefact_needed.casefold()) if len(token) >= 4}
     declared_tokens = set(re.findall(r"[a-z0-9]+", task_text.casefold()))
     scope = _OWNER_ARTEFACT_SCOPE.get(owner)

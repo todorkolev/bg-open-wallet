@@ -53,6 +53,7 @@ from fixture_contract.policy import (
     caller_assertion_errors,
     canonical_iam_pin_status,
     deferral_errors,
+    deferral_owner_is_open,
     evaluate,
     evaluate_component_definitions,
     registry_observation_errors,
@@ -110,7 +111,7 @@ class ExternalConsumerFixtureTest(unittest.TestCase):
         self.assertEqual(parser_value_source_errors(self.root), ())
         source = SOURCES["IAM-9-all_admin_roles_distinct"]
         self.assertEqual(source.status, "DEFERRED")
-        self.assertEqual(source.owner, "BGOW-001.06")
+        self.assertEqual(source.owner, "BGOW-001.56")
         self.assertIn("Keycloak 26.6.2", source.artefact_needed or "")
         self.assertIn("import-refusal evidence", source.artefact_needed or "")
 
@@ -164,25 +165,43 @@ class ExternalConsumerFixtureTest(unittest.TestCase):
         self.assertTrue(all(SOURCES[identifier].owner == "BGOW-001.22" for identifier in dialect_ids))
         self.assertTrue(all(SOURCES[identifier].parser is None for identifier in dialect_ids))
 
-    def test_criterion_4_claims_remain_local_named_deferrals(self) -> None:
-        current_task = {
+    def test_criterion_4_claims_are_owned_by_external_consumer_task(self) -> None:
+        external_consumer_task = {
             identifier for identifier, source in SOURCES.items()
-            if source.status == "DEFERRED" and source.owner == "BGOW-001.06"
+            if source.status == "DEFERRED" and source.owner == "BGOW-001.56"
         }
-        required = {
+        inherited = {
+            "IAM-13-admin_authenticated_through_pam",
+            "IAM-13-approval_narrowly_scoped",
+            "IAM-13-audit_binds_exact_change",
+            "IAM-13-break_glass_audited",
+            "IAM-13-break_glass_expiry_present",
+            "IAM-13-break_glass_not_expired",
+            "IAM-13-evidence_binds_exact_change",
+            "IAM-13-four_eyes_action",
+            "IAM-13-immutable_audit_present",
+            "IAM-13-immutable_evidence_present",
+            "IAM-13-least_privilege_action",
+            "IAM-13-no_mutable_audit",
+            "IAM-13-no_mutable_evidence",
+            "IAM-13-no_unaudited_privileged_action",
+            "IAM-13-privileged_action_exact_scope",
+            "IAM-13-retrospective_review_present",
+            "IAM-13-secondary_approver_distinct",
+            "IAM-13-secondary_approver_present",
+            "IAM-13-tamper_evident_action",
             "IAM-6-append_only_security_audit",
             "IAM-6-immutable_audit_continuity",
-            "IAM-13-approval_narrowly_scoped",
-            "IAM-13-secondary_approver_present",
-            "IAM-13-break_glass_expiry_present",
-            "IAM-13-no_mutable_audit",
-            "IAM-13-tamper_evident_action",
+            "IAM-6-pam_separate",
+            "IAM-6-privileged_four_eyes",
+            "IAM-9-all_admin_roles_distinct",
         }
-        self.assertTrue(required.issubset(current_task))
+        self.assertEqual(external_consumer_task, inherited)
+        self.assertEqual(len(external_consumer_task), 24)
         self.assertEqual(SOURCES["IAM-13-admin_authenticated_through_pam"].status, "DEFERRED")
-        self.assertEqual(SOURCES["IAM-13-admin_authenticated_through_pam"].owner, "BGOW-001.06")
+        self.assertEqual(SOURCES["IAM-13-admin_authenticated_through_pam"].owner, "BGOW-001.56")
         self.assertEqual(SOURCES["IAM-13-retrospective_review_present"].status, "DEFERRED")
-        self.assertEqual(SOURCES["IAM-13-retrospective_review_present"].owner, "BGOW-001.06")
+        self.assertEqual(SOURCES["IAM-13-retrospective_review_present"].owner, "BGOW-001.56")
         self.assertFalse((IAM_ROOT / "external").exists())
         self.assertFalse((IAM_ROOT / "fixtures/materialized/audit-chain.jws").exists())
 
@@ -271,11 +290,17 @@ class ConditionAndDeferralLedgerTest(unittest.TestCase):
         self.assertEqual(caller_assertion_errors(), ())
         self.assertEqual(evaluate("1", {"value": "PENDING"}).refusal_id, "IAM-1-SCHEMA-TYPE")  # type: ignore[arg-type]
 
-    def test_all_490_deferrals_name_open_owner_and_needed_artefact(self) -> None:
+    def test_all_490_deferrals_name_open_owner_and_done_owner_fails(self) -> None:
         self.assertEqual(deferral_errors(), ())
         rows = json.loads((IAM_ROOT / "fixtures/materialized/deferred-conditions.json").read_text())["conditions"]
         self.assertEqual(len(rows), 490)
         self.assertEqual(sum(row["moved_from_attempt_7"] for row in rows), 247)
+        self.assertTrue(all(deferral_owner_is_open(row["owner"]) for row in rows))
+        done_tasks = {
+            "BGOW-001.01", "BGOW-001.02", "BGOW-001.03", "BGOW-001.04",
+            "BGOW-001.05", "BGOW-001.51", "BGOW-001.55",
+        }
+        self.assertEqual({owner for owner in done_tasks if deferral_owner_is_open(owner)}, set())
         done_owner = json.loads(json.dumps(rows))
         done_owner[0]["owner"] = "BGOW-001.03"
         self.assertEqual(deferral_errors(done_owner), (done_owner[0]["condition"],))

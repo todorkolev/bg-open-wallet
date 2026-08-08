@@ -762,7 +762,7 @@
         "relational_or_behavioral"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
@@ -774,13 +774,13 @@
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-approval_narrowly_scoped",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-audit_binds_exact_change",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
@@ -792,19 +792,19 @@
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-break_glass_audited",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-break_glass_expiry_present",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-break_glass_not_expired",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
@@ -816,25 +816,25 @@
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-evidence_binds_exact_change",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-four_eyes_action",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-immutable_audit_present",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-immutable_evidence_present",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
@@ -846,19 +846,19 @@
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-least_privilege_action",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-no_mutable_audit",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-no_mutable_evidence",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
@@ -876,7 +876,7 @@
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-no_unaudited_privileged_action",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
@@ -900,7 +900,7 @@
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-privileged_action_exact_scope",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
@@ -922,25 +922,25 @@
         "relational_or_behavioral"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-secondary_approver_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-secondary_approver_present",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-tamper_evident_action",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
@@ -2454,7 +2454,7 @@
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-6-append_only_security_audit",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
@@ -2550,7 +2550,7 @@
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-6-immutable_audit_continuity",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
@@ -2616,7 +2616,7 @@
       "artefact_needed": "external PAM consumer policy and privileged-operation refusal trace not authored by the fixture",
       "condition": "IAM-6-pam_separate",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
@@ -2640,7 +2640,7 @@
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-6-privileged_four_eyes",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
@@ -2904,7 +2904,7 @@
       "artefact_needed": "Keycloak 26.6.2 duplicate-admin-role import-refusal evidence from an uncached real consumer execution",
       "condition": "IAM-9-all_admin_roles_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.06"
+      "owner": "BGOW-001.56"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
