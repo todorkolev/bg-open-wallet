@@ -1,0 +1,1787 @@
+{
+  "conditions": [
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-01",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-01 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "normalized result is versioned"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-02",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-02 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "only an approved route is normalized"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-03",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-03 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "exact provider identity is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-04",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-04 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "exact provider version is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-05",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-05 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "exact proofing profile is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-06",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-06 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "exact purpose is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-07",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-07 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "exact audience is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-08",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-08 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "exact OAuth state is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-09",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-09 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "exact nonce is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-10",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-10 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "exact issuer transaction is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-11",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-11 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "exact proofing transaction is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-12",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-12 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "issued time is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-13",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-13 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "expiry time is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-14",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-14 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "freshness interval is bounded"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-15",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-15 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "opaque subject reference is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-16",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-16 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "opaque evidence reference is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-17",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.14",
+      "predicate": "deferred; AC1-17 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "source provenance is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-18",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.14",
+      "predicate": "deferred; AC1-18 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "provider signing-key provenance is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC1-19",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.14",
+      "predicate": "deferred; AC1-19 is read from an adapter result field whose path is chosen by this task, or canon supplies no single literal value for that field",
+      "status": "DEFERRED",
+      "title": "adapter result-signing-key provenance is bound"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC1-20",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-20 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "normalized outcome is deterministic at business-fixture level"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC1-21",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-21 states a SYN namespace/prefix rule rather than one literal value, and the emitted reference path is chosen by this task",
+      "status": "DEFERRED",
+      "title": "subject reference uses reserved SYN namespace"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC1-22",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-22 states a SYN namespace/prefix rule rather than one literal value, and the emitted reference path is chosen by this task",
+      "status": "DEFERRED",
+      "title": "evidence reference uses reserved SYN namespace"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC1-23",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-23 has canon literal SYNTHETIC_ONLY, but this candidate adds the proofing_outcome.assurance_claim model member and regenerates its schema while also emitting the compared value, so the settling path is not independent",
+      "status": "DEFERRED",
+      "title": "outcome carries assurance_claim SYNTHETIC_ONLY"
+    },
+    {
+      "artefact_description": "issuer-consumed CTR-004 request/result and signature-verification transcript under an independently published consumer schema",
+      "block": "AC#1",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC1-24",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC1-24 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "outcome never carries a LoA High claim"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-01",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-01 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "cancelled outcome fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-02",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-02 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "expired outcome fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-03",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-03 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "replayed callback fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-04",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-04 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "liveness failure fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-05",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-05 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "device failure fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-06",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-06 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "evidence failure fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-07",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-07 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "wrong audience fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-08",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-08 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "wrong state fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-09",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-09 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "wrong nonce fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-10",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-10 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "wrong issuance transaction fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-11",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-11 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "subject mismatch fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-12",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-12 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "source mismatch fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-13",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-13 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "key mismatch fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-14",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-14 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "incomplete data fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-15",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-15 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "ambiguous result fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-16",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-16 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "assurance downgrade fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-17",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-17 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "partial result fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-18",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-18 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "missing transaction binding fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-19",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-19 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "wrong route fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-20",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-20 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "wrong provider identity fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-21",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-21 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "wrong provider version fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-22",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-22 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "wrong profile fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-23",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-23 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "wrong purpose fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-24",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-24 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "invalid provider signature fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-25",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-25 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "future-issued callback fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-26",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-26 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "expired request fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-27",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-27 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "non-SYN subject reference fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-28",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-28 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "non-SYN evidence reference fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-29",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-29 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "non-SYN source reference fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-30",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-30 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "non-SYN signing-key reference fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-31",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-31 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "conflicting replay fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-32",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-32 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "duplicate delivery fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-33",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-33 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "remediation-required result is not success"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-34",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-34 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "provider outage is not success"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-35",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-35 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "unknown or failed result is not success"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-36",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-36 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "missing evidence reference fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-37",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-37 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "missing subject reference fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-38",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-38 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "mismatched proofing transaction fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 43,
+        "file": "docs/components/adp-idproof.md",
+        "line": 43,
+        "phrase": "| `CTR-029` | `ADP-IDPROOF ↔ EXT-IDPROOF` logical port implemented by `synthetic-proofing-v1`; a real provider only after promotion | `001`–`005` | Non-`SYN-*`, cancelled, expired, replayed, downgraded, ambiguous, wrong-bound or remediation-required results never become success. |"
+      },
+      "identifier": "AC2-39",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-39 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "mismatched expiry fails closed"
+    },
+    {
+      "artefact_description": "real-component black-box fault transcript with ordered issuer state and network effects",
+      "block": "AC#2",
+      "canon": {
+        "end_line": 81,
+        "file": "docs/requirements/acceptance-criteria.md",
+        "line": 81,
+        "phrase": "| <a id=\"acc-059\"></a>ACC-059 | synthetic proofing negative matrix and LoA High promotion gate | `synthetic-proofing-v1` exercises cancellation, expiry, replay, liveness/device/evidence failure, wrong audience/state/nonce/issuance transaction, subject/source/key mismatch, incomplete data, ambiguous result and downgrade; normalized output preserves exact route/profile, purpose, freshness, opaque binding and provenance and never turns `AMBIGUOUS`, partial or lower-assurance evidence into issuance success. Its remediation route is a separately authenticated/rate-limited simulator and every result says `SYNTHETIC_ONLY`, never LoA High. A real proofing provider, authority, route-specific LoA High evidence and approved remediation channel require a separate promotion suite. |"
+      },
+      "identifier": "AC2-40",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC2-40 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "lower-assurance evidence never becomes issuance success"
+    },
+    {
+      "artefact_description": "separately authenticated remediation and issuer-boundary black-box transcript",
+      "block": "AC#3",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC3-01",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC3-01 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "remediation uses separate authentication"
+    },
+    {
+      "artefact_description": "separately authenticated remediation and issuer-boundary black-box transcript",
+      "block": "AC#3",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC3-02",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC3-02 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "remediation is rate limited"
+    },
+    {
+      "artefact_description": "allowlisted immutable remediation audit stream with actor and payload canaries",
+      "block": "AC#3",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC3-03",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.07",
+      "predicate": "deferred; AC3-03 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "remediation is audited"
+    },
+    {
+      "artefact_description": "separately authenticated remediation and issuer-boundary black-box transcript",
+      "block": "AC#3",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC3-04",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC3-04 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "remediation cannot change authoritative data"
+    },
+    {
+      "artefact_description": "separately authenticated remediation and issuer-boundary black-box transcript",
+      "block": "AC#3",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC3-05",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC3-05 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "remediation cannot become issuance success"
+    },
+    {
+      "artefact_description": "separately authenticated remediation and issuer-boundary black-box transcript",
+      "block": "AC#3",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC3-06",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC3-06 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "raw ceremony does not cross the adapter boundary"
+    },
+    {
+      "artefact_description": "separately authenticated remediation and issuer-boundary black-box transcript",
+      "block": "AC#3",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC3-07",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC3-07 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "raw document artefacts do not cross the adapter boundary"
+    },
+    {
+      "artefact_description": "separately authenticated remediation and issuer-boundary black-box transcript",
+      "block": "AC#3",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC3-08",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC3-08 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "raw biometric artefacts do not cross the adapter boundary"
+    },
+    {
+      "artefact_description": "separately authenticated remediation and issuer-boundary black-box transcript",
+      "block": "AC#3",
+      "canon": {
+        "end_line": 47,
+        "file": "docs/requirements/services.md",
+        "line": 47,
+        "phrase": "| <a id=\"srv-026\"></a>SRV-026 | ADP-IDPROOF + SVC-PID + SVC-ATTEST | `EU + ARF + PROJECT + OPEN` | `SRV-026-C01`: Identity-proofing adapter нормализира само approved routes до versioned result, bound към exact provider/profile version, purpose, audience, state, nonce, issuer transaction, issued/expiry time и opaque subject/evidence references; raw document/biometric artefacts и reusable cross-system subject ID не преминават към issuer-а. `SRV-026-C02`: Ambiguous/partial match, missing transaction binding, wrong audience/state/nonce, downgraded assurance, replay и expired session са hard failures; assisted remediation е отделен authenticated, rate-limited и audited workflow и не променя authoritative data без competent-source process. `SRV-026-C03`: Active `synthetic-proofing-v1` връща deterministic normalized outcome само със `SYN-*` references и `assurance_claim: SYNTHETIC_ONLY`, никога LoA High. `SRV-026-C04`: еАвтентикация и всеки real proofing provider са executable-disabled replaceable promotion adapters и не са runtime dependency на synthetic stage; активирането им изисква separate approved actor/route/LoA/remediation profile. |"
+      },
+      "identifier": "AC3-09",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC3-09 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "reusable cross-system subject identifiers do not cross the boundary"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 7,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 7,
+        "phrase": "> **Active profile allocation:** `SYNTHETIC_E2E_V1` selects"
+      },
+      "identifier": "AC4-01",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-01 is runtime disablement or no-egress behaviour: Compose fixes configuration member names, but canon does not require one Compose literal and the BGOW environment paths are chosen by this task",
+      "status": "DEFERRED",
+      "title": "eAuthentication is executable-disabled"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 7,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 7,
+        "phrase": "> **Active profile allocation:** `SYNTHETIC_E2E_V1` selects"
+      },
+      "identifier": "AC4-02",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-02 is runtime disablement or no-egress behaviour: Compose fixes configuration member names, but canon does not require one Compose literal and the BGOW environment paths are chosen by this task",
+      "status": "DEFERRED",
+      "title": "every real proofing provider is executable-disabled"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 7,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 7,
+        "phrase": "> **Active profile allocation:** `SYNTHETIC_E2E_V1` selects"
+      },
+      "identifier": "AC4-03",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-03 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "real proofing remains a replaceable promotion adapter"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 7,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 7,
+        "phrase": "> **Active profile allocation:** `SYNTHETIC_E2E_V1` selects"
+      },
+      "identifier": "AC4-04",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-04 is runtime disablement or no-egress behaviour: Compose fixes configuration member names, but canon does not require one Compose literal and the BGOW environment paths are chosen by this task",
+      "status": "DEFERRED",
+      "title": "real proofing is not a synthetic runtime dependency"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 7,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 7,
+        "phrase": "> **Active profile allocation:** `SYNTHETIC_E2E_V1` selects"
+      },
+      "identifier": "AC4-05",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-05 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "real proofing requires an approved actor"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 7,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 7,
+        "phrase": "> **Active profile allocation:** `SYNTHETIC_E2E_V1` selects"
+      },
+      "identifier": "AC4-06",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-06 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "real proofing requires an approved route"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 7,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 7,
+        "phrase": "> **Active profile allocation:** `SYNTHETIC_E2E_V1` selects"
+      },
+      "identifier": "AC4-07",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-07 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "real proofing requires an approved LoA profile"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 7,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 7,
+        "phrase": "> **Active profile allocation:** `SYNTHETIC_E2E_V1` selects"
+      },
+      "identifier": "AC4-08",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-08 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "real proofing requires an approved remediation profile"
+    },
+    {
+      "artefact_description": "exact release-candidate image, process, route, endpoint, credential, queue and store inventory",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 42,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 42,
+        "phrase": "Outage, ambiguous identity, weak assurance, cancelled/expired session or invalid"
+      },
+      "identifier": "AC4-09",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.45",
+      "predicate": "deferred; AC4-09 is an absence/inventory claim with no value path fixed by an external schema and requires the exact release-candidate inventory",
+      "status": "DEFERRED",
+      "title": "no real proofing endpoint exists"
+    },
+    {
+      "artefact_description": "exact release-candidate image, process, route, endpoint, credential, queue and store inventory",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 42,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 42,
+        "phrase": "Outage, ambiguous identity, weak assurance, cancelled/expired session or invalid"
+      },
+      "identifier": "AC4-10",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.45",
+      "predicate": "deferred; AC4-10 is an absence/inventory claim with no value path fixed by an external schema and requires the exact release-candidate inventory",
+      "status": "DEFERRED",
+      "title": "no real proofing credential exists"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 42,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 42,
+        "phrase": "Outage, ambiguous identity, weak assurance, cancelled/expired session or invalid"
+      },
+      "identifier": "AC4-11",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-11 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "real proofing invocation rejects before external call"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 42,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 42,
+        "phrase": "Outage, ambiguous identity, weak assurance, cancelled/expired session or invalid"
+      },
+      "identifier": "AC4-12",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-12 is runtime disablement or no-egress behaviour: Compose fixes configuration member names, but canon does not require one Compose literal and the BGOW environment paths are chosen by this task",
+      "status": "DEFERRED",
+      "title": "real proofing invocation rejects before egress"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 42,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 42,
+        "phrase": "Outage, ambiguous identity, weak assurance, cancelled/expired session or invalid"
+      },
+      "identifier": "AC4-13",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-13 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "real proofing invocation rejects before queue"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 42,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 42,
+        "phrase": "Outage, ambiguous identity, weak assurance, cancelled/expired session or invalid"
+      },
+      "identifier": "AC4-14",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-14 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "real proofing invocation rejects before state"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 42,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 42,
+        "phrase": "Outage, ambiguous identity, weak assurance, cancelled/expired session or invalid"
+      },
+      "identifier": "AC4-15",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-15 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "real proofing invocation rejects before remediation"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 42,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 42,
+        "phrase": "Outage, ambiguous identity, weak assurance, cancelled/expired session or invalid"
+      },
+      "identifier": "AC4-16",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-16 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "real proofing invocation rejects before PID mutation"
+    },
+    {
+      "artefact_description": "exact release-candidate image, process, route, endpoint, credential, queue and store inventory",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 42,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 42,
+        "phrase": "Outage, ambiguous identity, weak assurance, cancelled/expired session or invalid"
+      },
+      "identifier": "AC4-17",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.45",
+      "predicate": "deferred; AC4-17 is an absence/inventory claim with no value path fixed by an external schema and requires the exact release-candidate inventory",
+      "status": "DEFERRED",
+      "title": "no LoA High route exists"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 42,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 42,
+        "phrase": "Outage, ambiguous identity, weak assurance, cancelled/expired session or invalid"
+      },
+      "identifier": "AC4-18",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-18 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "real-provider outage cannot trigger fallback success"
+    },
+    {
+      "artefact_description": "exact release-candidate image, process, route, endpoint, credential, queue and store inventory",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 42,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 42,
+        "phrase": "Outage, ambiguous identity, weak assurance, cancelled/expired session or invalid"
+      },
+      "identifier": "AC4-19",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.45",
+      "predicate": "deferred; AC4-19 is an absence/inventory claim with no value path fixed by an external schema and requires the exact release-candidate inventory",
+      "status": "DEFERRED",
+      "title": "no real-provider key exists"
+    },
+    {
+      "artefact_description": "exact release-candidate image, process, route, endpoint, credential, queue and store inventory",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 42,
+        "file": "docs/integrations/ext-idproof.md",
+        "line": 42,
+        "phrase": "Outage, ambiguous identity, weak assurance, cancelled/expired session or invalid"
+      },
+      "identifier": "AC4-20",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.45",
+      "predicate": "deferred; AC4-20 is an absence/inventory claim with no value path fixed by an external schema and requires the exact release-candidate inventory",
+      "status": "DEFERRED",
+      "title": "no real-provider metadata exists"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 19,
+        "file": "docs/components/adp-match.md",
+        "line": 19,
+        "phrase": "В `SYNTHETIC_E2E_V1` `CAP-007` е `DISABLED`: няма matching engine,"
+      },
+      "identifier": "AC4-21",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-21 is runtime disablement or no-egress behaviour: Compose fixes configuration member names, but canon does not require one Compose literal and the BGOW environment paths are chosen by this task",
+      "status": "DEFERRED",
+      "title": "CAP-007 matching is disabled"
+    },
+    {
+      "artefact_description": "exact release-candidate image, process, route, endpoint, credential, queue and store inventory",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 19,
+        "file": "docs/components/adp-match.md",
+        "line": 19,
+        "phrase": "В `SYNTHETIC_E2E_V1` `CAP-007` е `DISABLED`: няма matching engine,"
+      },
+      "identifier": "AC4-22",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.45",
+      "predicate": "deferred; AC4-22 is an absence/inventory claim with no value path fixed by an external schema and requires the exact release-candidate inventory",
+      "status": "DEFERRED",
+      "title": "no matching engine or process exists"
+    },
+    {
+      "artefact_description": "exact release-candidate image, process, route, endpoint, credential, queue and store inventory",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 19,
+        "file": "docs/components/adp-match.md",
+        "line": 19,
+        "phrase": "В `SYNTHETIC_E2E_V1` `CAP-007` е `DISABLED`: няма matching engine,"
+      },
+      "identifier": "AC4-23",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.45",
+      "predicate": "deferred; AC4-23 is an absence/inventory claim with no value path fixed by an external schema and requires the exact release-candidate inventory",
+      "status": "DEFERRED",
+      "title": "no matching endpoint exists"
+    },
+    {
+      "artefact_description": "exact release-candidate image, process, route, endpoint, credential, queue and store inventory",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 19,
+        "file": "docs/components/adp-match.md",
+        "line": 19,
+        "phrase": "В `SYNTHETIC_E2E_V1` `CAP-007` е `DISABLED`: няма matching engine,"
+      },
+      "identifier": "AC4-24",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.45",
+      "predicate": "deferred; AC4-24 is an absence/inventory claim with no value path fixed by an external schema and requires the exact release-candidate inventory",
+      "status": "DEFERRED",
+      "title": "no matching credential exists"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 19,
+        "file": "docs/components/adp-match.md",
+        "line": 19,
+        "phrase": "В `SYNTHETIC_E2E_V1` `CAP-007` е `DISABLED`: няма matching engine,"
+      },
+      "identifier": "AC4-25",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-25 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "no matching adapter call occurs"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 19,
+        "file": "docs/components/adp-match.md",
+        "line": 19,
+        "phrase": "В `SYNTHETIC_E2E_V1` `CAP-007` е `DISABLED`: няма matching engine,"
+      },
+      "identifier": "AC4-26",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-26 is runtime disablement or no-egress behaviour: Compose fixes configuration member names, but canon does not require one Compose literal and the BGOW environment paths are chosen by this task",
+      "status": "DEFERRED",
+      "title": "no matching egress occurs"
+    },
+    {
+      "artefact_description": "exact release-candidate image, process, route, endpoint, credential, queue and store inventory",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 19,
+        "file": "docs/components/adp-match.md",
+        "line": 19,
+        "phrase": "В `SYNTHETIC_E2E_V1` `CAP-007` е `DISABLED`: няма matching engine,"
+      },
+      "identifier": "AC4-27",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.45",
+      "predicate": "deferred; AC4-27 is an absence/inventory claim with no value path fixed by an external schema and requires the exact release-candidate inventory",
+      "status": "DEFERRED",
+      "title": "no matching queue exists"
+    },
+    {
+      "artefact_description": "exact release-candidate image, process, route, endpoint, credential, queue and store inventory",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 19,
+        "file": "docs/components/adp-match.md",
+        "line": 19,
+        "phrase": "В `SYNTHETIC_E2E_V1` `CAP-007` е `DISABLED`: няма matching engine,"
+      },
+      "identifier": "AC4-28",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.45",
+      "predicate": "deferred; AC4-28 is an absence/inventory claim with no value path fixed by an external schema and requires the exact release-candidate inventory",
+      "status": "DEFERRED",
+      "title": "no matching state exists"
+    },
+    {
+      "artefact_description": "exact release-candidate image, process, route, endpoint, credential, queue and store inventory",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 19,
+        "file": "docs/components/adp-match.md",
+        "line": 19,
+        "phrase": "В `SYNTHETIC_E2E_V1` `CAP-007` е `DISABLED`: няма matching engine,"
+      },
+      "identifier": "AC4-29",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.45",
+      "predicate": "deferred; AC4-29 is an absence/inventory claim with no value path fixed by an external schema and requires the exact release-candidate inventory",
+      "status": "DEFERRED",
+      "title": "no matching remediation route exists"
+    },
+    {
+      "artefact_description": "exact release-candidate image, process, route, endpoint, credential, queue and store inventory",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 19,
+        "file": "docs/components/adp-match.md",
+        "line": 19,
+        "phrase": "В `SYNTHETIC_E2E_V1` `CAP-007` е `DISABLED`: няма matching engine,"
+      },
+      "identifier": "AC4-30",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.45",
+      "predicate": "deferred; AC4-30 is an absence/inventory claim with no value path fixed by an external schema and requires the exact release-candidate inventory",
+      "status": "DEFERRED",
+      "title": "no stable matching identifier exists"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 45,
+        "file": "docs/components/adp-match.md",
+        "line": 45,
+        "phrase": "| `CTR-032` | future/disabled `SVC-PID/SVC-ATTEST ↔ ADP-MATCH ↔ EXT matching source` | negative gate only; future `001`–`005` | Active invocation rejects before call, egress, remediation or durable state. After promotion, no-match, ambiguity, unauthorised access, stale provenance or endpoint failure blocks continuation. |"
+      },
+      "identifier": "AC4-31",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-31 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "matching invocation rejects before call"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 45,
+        "file": "docs/components/adp-match.md",
+        "line": 45,
+        "phrase": "| `CTR-032` | future/disabled `SVC-PID/SVC-ATTEST ↔ ADP-MATCH ↔ EXT matching source` | negative gate only; future `001`–`005` | Active invocation rejects before call, egress, remediation or durable state. After promotion, no-match, ambiguity, unauthorised access, stale provenance or endpoint failure blocks continuation. |"
+      },
+      "identifier": "AC4-32",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-32 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "matching invocation rejects before egress"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 45,
+        "file": "docs/components/adp-match.md",
+        "line": 45,
+        "phrase": "| `CTR-032` | future/disabled `SVC-PID/SVC-ATTEST ↔ ADP-MATCH ↔ EXT matching source` | negative gate only; future `001`–`005` | Active invocation rejects before call, egress, remediation or durable state. After promotion, no-match, ambiguity, unauthorised access, stale provenance or endpoint failure blocks continuation. |"
+      },
+      "identifier": "AC4-33",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-33 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "matching invocation rejects before queue"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 45,
+        "file": "docs/components/adp-match.md",
+        "line": 45,
+        "phrase": "| `CTR-032` | future/disabled `SVC-PID/SVC-ATTEST ↔ ADP-MATCH ↔ EXT matching source` | negative gate only; future `001`–`005` | Active invocation rejects before call, egress, remediation or durable state. After promotion, no-match, ambiguity, unauthorised access, stale provenance or endpoint failure blocks continuation. |"
+      },
+      "identifier": "AC4-34",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-34 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "matching invocation rejects before state"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 45,
+        "file": "docs/components/adp-match.md",
+        "line": 45,
+        "phrase": "| `CTR-032` | future/disabled `SVC-PID/SVC-ATTEST ↔ ADP-MATCH ↔ EXT matching source` | negative gate only; future `001`–`005` | Active invocation rejects before call, egress, remediation or durable state. After promotion, no-match, ambiguity, unauthorised access, stale provenance or endpoint failure blocks continuation. |"
+      },
+      "identifier": "AC4-35",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-35 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "matching invocation rejects before remediation"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 45,
+        "file": "docs/components/adp-match.md",
+        "line": 45,
+        "phrase": "| `CTR-032` | future/disabled `SVC-PID/SVC-ATTEST ↔ ADP-MATCH ↔ EXT matching source` | negative gate only; future `001`–`005` | Active invocation rejects before call, egress, remediation or durable state. After promotion, no-match, ambiguity, unauthorised access, stale provenance or endpoint failure blocks continuation. |"
+      },
+      "identifier": "AC4-36",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-36 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "matching invocation rejects before PID mutation"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 45,
+        "file": "docs/components/adp-match.md",
+        "line": 45,
+        "phrase": "| `CTR-032` | future/disabled `SVC-PID/SVC-ATTEST ↔ ADP-MATCH ↔ EXT matching source` | negative gate only; future `001`–`005` | Active invocation rejects before call, egress, remediation or durable state. After promotion, no-match, ambiguity, unauthorised access, stale provenance or endpoint failure blocks continuation. |"
+      },
+      "identifier": "AC4-37",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-37 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "matching invocation rejects before account mutation"
+    },
+    {
+      "artefact_description": "ordered disabled-route invocation transcript with call, egress, queue, state, remediation, PID and account effects",
+      "block": "AC#4",
+      "canon": {
+        "end_line": 45,
+        "file": "docs/components/adp-match.md",
+        "line": 45,
+        "phrase": "| `CTR-032` | future/disabled `SVC-PID/SVC-ATTEST ↔ ADP-MATCH ↔ EXT matching source` | negative gate only; future `001`–`005` | Active invocation rejects before call, egress, remediation or durable state. After promotion, no-match, ambiguity, unauthorised access, stale provenance or endpoint failure blocks continuation. |"
+      },
+      "identifier": "AC4-38",
+      "isolated_failing_case": "point only this row at a nonexistent, Done, or self owner",
+      "owner": "BGOW-001.17",
+      "predicate": "deferred; AC4-38 is runtime behaviour or an absence/relationship claim, not a canon literal at an independently fixed emitted-artifact path",
+      "status": "DEFERRED",
+      "title": "matching ambiguity can never silently merge identities"
+    }
+  ],
+  "pinned_counts": {
+    "AC#1": 24,
+    "AC#2": 40,
+    "AC#3": 9,
+    "AC#4": 38
+  },
+  "schema_version": 1
+}

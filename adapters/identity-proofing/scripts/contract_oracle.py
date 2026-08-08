@@ -1,0 +1,72 @@
+"""Independent CTR-004 JSON Schema oracle; it contains no adapter behaviour."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from typing import Any, Mapping
+
+
+ROOT = Path(os.environ["BGOW_REPOSITORY_ROOT"]) if "BGOW_REPOSITORY_ROOT" in os.environ else next(
+    (parent for parent in Path(__file__).resolve().parents if (parent / "packages/contracts").is_dir()),
+    Path("/workspace"),
+)
+CONTRACT_SCHEMA = ROOT / "packages/contracts/identity-proofing-result/v1/contract.schema.json"
+
+
+class Refusal(ValueError):
+    pass
+
+
+def _type_matches(expected: str, value: Any) -> bool:
+    return {
+        "object": isinstance(value, dict),
+        "array": isinstance(value, list),
+        "string": isinstance(value, str),
+        "boolean": isinstance(value, bool),
+        "integer": isinstance(value, int) and not isinstance(value, bool),
+        "null": value is None,
+    }.get(expected, True)
+
+
+def validate_schema(instance: Any, schema: Mapping[str, Any], path: str = "") -> None:
+    if "oneOf" in schema:
+        accepted = 0
+        for branch in schema["oneOf"]:
+            try:
+                validate_schema(instance, branch, path)
+                accepted += 1
+            except Refusal:
+                pass
+        if accepted != 1:
+            raise Refusal(f"CTR004_SCHEMA_ONE_OF:{path}:{accepted}")
+        return
+    if "type" in schema and not _type_matches(schema["type"], instance):
+        raise Refusal(f"CTR004_SCHEMA_TYPE:{path or '/'}")
+    if "const" in schema and instance != schema["const"]:
+        raise Refusal(f"CTR004_SCHEMA_CONST:{path or '/'}")
+    if "enum" in schema and instance not in schema["enum"]:
+        raise Refusal(f"CTR004_SCHEMA_ENUM:{path or '/'}")
+    if isinstance(instance, str):
+        if "pattern" in schema and re.fullmatch(schema["pattern"], instance) is None:
+            raise Refusal(f"CTR004_SCHEMA_PATTERN:{path or '/'}")
+        if len(instance) < schema.get("minLength", 0) or len(instance) > schema.get("maxLength", 2**31):
+            raise Refusal(f"CTR004_SCHEMA_LENGTH:{path or '/'}")
+    if isinstance(instance, dict):
+        required = set(schema.get("required", []))
+        if required - set(instance):
+            raise Refusal(f"CTR004_SCHEMA_REQUIRED:{path or '/'}")
+        properties = schema.get("properties", {})
+        if schema.get("additionalProperties") is False and set(instance) - set(properties):
+            raise Refusal(f"CTR004_SCHEMA_ADDITIONAL:{path or '/'}")
+        for key, value in instance.items():
+            if key in properties:
+                validate_schema(value, properties[key], f"{path}/{key}")
+
+
+if __name__ == "__main__":
+    validate_schema(json.load(sys.stdin), json.loads(CONTRACT_SCHEMA.read_text(encoding="utf-8")))
+    print("CTR-004 schema valid")

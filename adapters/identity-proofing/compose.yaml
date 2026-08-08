@@ -1,19 +1,23 @@
-# Repository-owned BGOW scaffold Compose profile for ADP-IDPROOF.
-# Bounded skeleton over the empty component skeleton: it declares the future
-# inner image build binding only. It is not DOD-011 deployable runtime
-# evidence, it does not require the component Dockerfile or inner image to
-# exist yet, and it implements no transport, network or admission plane.
+# Synthetic-only ADP-IDPROOF profile. The later composed-runtime task supplies
+# the image; this component definition cannot pull, expose or egress.
 name: bgow-adp-idproof
 services:
   adp-idproof:
-    build:
-      context: "."
-      dockerfile: "Dockerfile"
+    image: "bgow/adp-idproof:synthetic"
+    pull_policy: "never"
     profiles:
-      - "scaffold"
+      - "synthetic"
     network_mode: "none"
     read_only: true
     user: "1000:1000"
+    environment:
+      BGOW_EXECUTION_OVERLAY: "SYNTHETIC_E2E_V1"
+      BGOW_PROOFING_PROFILE: "synthetic-proofing-v1"
+      BGOW_ASSURANCE_CLAIM: "SYNTHETIC_ONLY"
+      BGOW_REAL_PROVIDER_ROUTE: "DISABLED"
+      BGOW_MATCHING_ROUTE: "DISABLED"
+    tmpfs:
+      - "/var/lib/adp-idproof:rw,noexec,nosuid,nodev,size=4m,mode=0700,uid=1000,gid=1000"
     cap_drop:
       - "ALL"
     security_opt:

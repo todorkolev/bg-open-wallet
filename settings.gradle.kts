@@ -20,3 +20,6 @@ project(":adp-reg").projectDir = file("adapters/authentic-sources")
 
 include(":gradle-project-root-proof")
 project(":gradle-project-root-proof").projectDir = file("adapters/authentic-sources/gradle-project-root-proof")
+
+include(":adp-idproof")
+project(":adp-idproof").projectDir = file("adapters/identity-proofing")

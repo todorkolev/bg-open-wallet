@@ -232,6 +232,11 @@
         "payload": {
           "additionalProperties": false,
           "properties": {
+            "assurance_claim": {
+              "enum": [
+                "SYNTHETIC_ONLY"
+              ]
+            },
             "binding_digest": {
               "pattern": "^[0-9a-f]{64}$",
               "type": "string"
@@ -262,6 +267,7 @@
             }
           },
           "required": [
+            "assurance_claim",
             "binding_digest",
             "evidence_digest",
             "outcome",
