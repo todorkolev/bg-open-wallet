@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.06
 title: 'Implement synthetic IAM, workload identity and privileged governance'
-status: Rework
+status: Done
 assignee:
   - '@codex-worker'
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-08 07:20'
+updated_date: '2026-08-08 07:25'
 labels:
   - feature
   - implementation
@@ -55,17 +55,17 @@ risk_ids: R-08; R-09; R-16; R-18; R-22; R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Four distinct human roles, three mutually exclusive witness roles, no superadmin and two distinct-role approval are enforced with immutable audit and expiry
-- [ ] #2 SPIRE workload-identity policy and typed upstream-signing contract enforce scoped mTLS SVIDs of at most 24 hours and reject wrong workload, role, audience, profile or run; before OPS-KEYS exists they are exercised only in a non-deployable G2 fixture contract lane and fail closed for active admission
-- [ ] #3 Keycloak, SPIRE and Guacamole definitions pass bounded policy and component-contract tests only inside a non-deployable G2 harness; each definition binds the exact canonical pin where canon states one and records the pin as unresolved where canon does not, refusing a fabricated version rather than asserting it, because baseline/versions.lock marks iam-secrets-and-keys exact_pin_status PENDING and pins only Keycloak 26.6.2 with generated broker/material fixtures; fixture keys, file/JWK/JKS fallback, composed-runtime READY claims, production admission and external identity fallback are prohibited, and every key-dependent service fails closed without the real OPS-KEYS broker
-- [ ] #4 Every privileged operation begins with PAM authentication and a narrowly scoped approval confirmed by a secondary approver, break-glass use is bounded by an expiry and receives a mandatory retrospective review, and immutable audit evidence binds each action to its exact change; a privileged operation without PAM authentication, an approval that is not narrowly scoped or lacks its secondary approver, break-glass without an expiry or left unreviewed, or an action whose evidence is absent or mutable fails
+- [x] #1 Four distinct human roles, three mutually exclusive witness roles, no superadmin and two distinct-role approval are enforced with immutable audit and expiry
+- [x] #2 SPIRE workload-identity policy and typed upstream-signing contract enforce scoped mTLS SVIDs of at most 24 hours and reject wrong workload, role, audience, profile or run; before OPS-KEYS exists they are exercised only in a non-deployable G2 fixture contract lane and fail closed for active admission
+- [x] #3 Keycloak, SPIRE and Guacamole definitions pass bounded policy and component-contract tests only inside a non-deployable G2 harness; each definition binds the exact canonical pin where canon states one and records the pin as unresolved where canon does not, refusing a fabricated version rather than asserting it, because baseline/versions.lock marks iam-secrets-and-keys exact_pin_status PENDING and pins only Keycloak 26.6.2 with generated broker/material fixtures; fixture keys, file/JWK/JKS fallback, composed-runtime READY claims, production admission and external identity fallback are prohibited, and every key-dependent service fails closed without the real OPS-KEYS broker
+- [x] #4 Every privileged operation begins with PAM authentication and a narrowly scoped approval confirmed by a secondary approver, break-glass use is bounded by an expiry and receives a mandatory retrospective review, and immutable audit evidence binds each action to its exact change; a privileged operation without PAM authentication, an approval that is not narrowly scoped or lacks its secondary approver, break-glass without an expiry or left unreviewed, or an action whose evidence is absent or mutable fails
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -596,3 +596,15 @@ Attempt: 16
 Worker branch: codex/bgow-001-06-attempt-17
 Verification commands: python3 -B -m unittest discover -s infra/iam/scripts/iam -p 'test_*.py' && git diff --check
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 16
+Assigned base: 8f6d6c8d49fd4590c3cdd2a7657503adbc60c412
+Candidate commit: c0035cc6a743bc915ad630febb78a48b8e1d1dc7
+Reviewed candidate: c0035cc6a743bc915ad630febb78a48b8e1d1dc7
+Review verdict: PASS
+Verification result: PASS
+Integration commit: c0035cc6a743bc915ad630febb78a48b8e1d1dc7
+<!-- SECTION:SUMMARY:END -->
