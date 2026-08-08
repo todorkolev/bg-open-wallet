@@ -393,6 +393,64 @@ immutable; only the split between observed and deferred moves, and it moves in
 both directions. Reclassification is a per-condition judgement with a written
 reason, not a target — do not tune the split to reach a number, and report any
 condition whose tier you believe misjudged rather than adjusting to it.
+
+## Tier 2 is withdrawn — the correction after attempt 10
+
+Tier 2 above was my error and attempt 10 proved it. I required a tier-2 entry to
+carry a citation to the format's own specification, as data, and a check that
+every entry has one. Independent review replaced a tier-2 citation with an
+unrelated but well-formed RFC 9110 reference and the registry accepted it; a
+tier-3 `tier_reason` of `"x"` was accepted too. I reproduced both myself.
+
+This is the second time a mechanism of mine has failed the same way. The canon
+phrase must be present and verbatim — and a condition can still cite true text
+that is not about it, which is how `IAM-9-log_keys_distinct` came to cite ONB
+8900–8902 instead of 8898. **Presence is mechanically checkable; aboutness is
+not.** Every rule of the form "make the project write a field justifying itself,
+then check the field" therefore fails, and adding an eleventh such field would
+fail identically.
+
+Tier 2 was worse than the others, because it is *by construction* the set of
+conditions no external consumer enforces. Nothing the project supplies can make
+that set sound. So it is withdrawn rather than repaired.
+
+**The rule is now two-valued.**
+
+**Observed** — a real external consumer rejects a violation. The consumer's
+non-zero exit or thrown rejection *is* the observation; the project states no
+expectation anywhere. A candidate proves each one by emitting the artefact with
+the fact violated and showing the external tool itself refuses it.
+
+**Deferred** — everything else, by name, with the artefact that would settle it
+and the open task that could produce it.
+
+There is no third category and no citation field. `specification` is deleted,
+not re-checked.
+
+**This makes the artefact design the whole task.** Where a fact matters and no
+consumer enforces it, the answer is not to assert it — it is to choose an
+artefact and a consumer that do. Three worked examples, none hypothetical:
+
+- Audit tamper-evidence is currently a project hash chain that `_audit_chain_valid`
+  grades, while OpenSSL verifies only a signature over the stored terminal hash
+  and so accepts an edited interior record. This task already owes C2SP
+  transparency-log obligations at ONB 8896–8928. A checkpoint or signed note in
+  that externally specified form, verified by an implementation of it, makes
+  tamper-evidence externally enforced instead of asserted.
+- Distinct role names are enforced by the Keycloak importer itself, which
+  refuses a realm defining the same role twice. That is an observation; a
+  predicate comparing strings is not.
+- A universal-privilege role is currently rejected only by the literal spelling
+  `superadmin`, so a composite role holding every other role passes. Whatever
+  replaces it must reject by what the role *grants*, computed from the realm the
+  importer accepted.
+
+Where no such construction exists at this gate, defer — and say so plainly. A
+smaller honest observed set is the correct outcome, with one exception that is
+not negotiable: criterion 4's obligations are owed here by this Plan, so PAM
+authentication, scoped and four-eyes approval, break-glass expiry, retrospective
+review and immutable audit evidence must be carried by an artefact a real
+verifier consumes. Deferring them to BGOW-001.09 does not implement them.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
