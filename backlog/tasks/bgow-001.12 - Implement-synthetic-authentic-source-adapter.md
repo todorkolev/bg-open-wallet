@@ -4,7 +4,7 @@ title: Implement synthetic authentic-source adapter
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 09:22'
+updated_date: '2026-08-08 09:23'
 labels:
   - feature
   - implementation
@@ -262,7 +262,7 @@ Nine of fifteen reported ambiguities were not ambiguous. Resolved against canon:
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-12-attempt-3
+Attempt: 4
+Worker branch: codex/bgow-001-12-attempt-4
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
