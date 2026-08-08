@@ -4,7 +4,7 @@ title: Implement synthetic identity-proofing adapter
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 19:41'
+updated_date: '2026-08-08 20:20'
 labels:
   - feature
   - implementation
@@ -33,6 +33,7 @@ modified_files:
   - adapters/identity-proofing
   - packages/contracts/identity-proofing-result
   - packages/testkit/onboarding/reference-traces
+  - packages/testkit/onboarding/scenarios
 parent_task_id: BGOW-001
 type: task
 ordinal: 14000
@@ -171,6 +172,28 @@ what I want in that situation. The scope is therefore widened by
 `packages/testkit/onboarding/reference-traces` so the change can be completed:
 regenerate the fixture and the derived vector, and change nothing in either
 package beyond what adding this one member requires.
+
+**Amended again after attempt 2: the blast radius is three file sets.** Adding
+one member to a G1 contract invalidates the package fixture, the testkit
+reference vectors, and two BGOW-001.03 scenarios that pin the model digest. All
+three are mechanically derived from the contract, so the scope now covers
+`packages/testkit/onboarding/scenarios` as well. Regenerate the pinned digests
+and nothing else; if regeneration wants to alter a scenario's substance rather
+than its digest, stop and report it.
+
+That radius is itself worth recording: a G1 contract change is not a local edit,
+and any later task proposing one should expect to widen by every derived
+artefact before dispatch rather than discover them one gate at a time.
+
+**Zero observations is not accepted without an argument.** Attempt 2 returned 0
+observed and 111 deferred. That may be honest — this gate has no running system,
+no real provider and no downstream services — but BGOW-001.12 settled 9 of 245
+against the same kind of contract schema, and the newly added
+`assurance_claim` is itself a canon literal at a path this task does not choose.
+Either observe what the emitted artefacts and canon literals genuinely settle,
+or state per candidate condition why the path or the literal is not what it
+appears to be. Do not manufacture observations, and do not tune toward any
+number: an argued zero is acceptable, an unexamined zero is not.
 
 **The residual risk, stated rather than hidden.** The same shape proved false on
 BGOW-001.12, where an apparent CTR-003 gap dissolved once its sentence was read
