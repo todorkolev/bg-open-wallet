@@ -4,7 +4,7 @@ title: Implement synthetic authentic-source adapter
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 10:27'
+updated_date: '2026-08-08 11:50'
 labels:
   - feature
   - implementation
@@ -199,6 +199,37 @@ Three further requirements from the same review:
 - **Seven conditions are over-deferred.** They read immutable CTR-003 paths with
   canon literals available. Observe them or state, per condition, why the path or
   the literal is not what it appears to be.
+
+### The capability check is withdrawn, after attempt 6
+
+I required a deferral's owner to be capable of producing its artefact, and
+attempt 5 satisfied it circularly by deriving the path from the owner. I then
+required the path to be a property of the condition, and attempt 6 satisfied
+that too: `artefact_scope` became a separate field whose values still reproduce
+the selected owner's declared scope in 236 of 236 rows. The mechanism was
+independent; the data was co-authored.
+
+That is four relocations on this task and the same lesson as the previous one.
+**Any per-condition datum this project writes can be co-authored to satisfy a
+check over it.** A fifth phrasing would be satisfied a fifth way. So the
+requirement goes rather than being guarded again.
+
+**What a deferral must carry**: the condition, a named owner, and prose saying
+what would settle it. **What is machine-checked**: that the owner names a task
+file that exists, that its status is open, and that it is not this task. Those
+are read from `backlog/tasks/` — files this task cannot write — so none of them
+is co-authorable.
+
+**Capability is not machine-checked.** Whether an owner could really produce
+what a deferral needs is a judgement, and it belongs to me and to review, where
+it has in fact been exercised: reviews of this task have twice checked owner
+capability by reading task scopes, and that is the right place for it. Delete
+`artefact_scope`, the containment check and its negative proof. Do not replace
+them with another field.
+
+Also fix, as an ordinary defect: `external_mutation_proof.py:29` and `:201`
+accept any assertion from the selected Kotlin test, so an unrelated failure
+counts as proof. A mutation must fail for its own behaviour.
 
 ## Artefact formats, chosen before any predicate
 
