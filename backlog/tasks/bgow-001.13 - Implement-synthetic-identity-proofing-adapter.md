@@ -4,7 +4,7 @@ title: Implement synthetic identity-proofing adapter
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-08-08 16:05'
 labels:
   - feature
   - implementation
@@ -31,6 +31,7 @@ references:
   - docs/requirements/services.md
 modified_files:
   - adapters/identity-proofing
+  - packages/contracts/identity-proofing-result
 parent_task_id: BGOW-001
 type: task
 ordinal: 14000
@@ -73,4 +74,104 @@ risk_ids: R-17; R-20–R-26
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement the proofing simulator adapter and normalized signed result with bounded transaction state. Drive all negative branches through G2 fixtures, prove privacy/minimization and rate limits, and include component dossier, contract tests and Docker profile without real-provider code.
+
+## Pinned obligation counts
+
+111 obligations, pinned as ledger data before implementation begins.
+
+| Acceptance criterion | Conditions |
+|---|---:|
+| AC#1 normalized result and bindings | 24 |
+| AC#2 fail-closed matrix | 40 |
+| AC#3 no real route or leakage | 9 |
+| AC#4 disabled matching and promotion-only | 38 |
+| **Total** | **111** |
+
+**How this number was reached, because it is not either extraction's answer.**
+Two extractions ran blind against the same canon and disagreed badly: one
+reported 330, the other 185. A reconciliation adjudicated them to 111 under
+four rules — out-of-scope obligations are excluded from the count and named with
+their owner; a sentence listing N independently violable things is N
+obligations; canon that repeats itself is counted once at its earliest source,
+though a behaviour and canonically required evidence *of* that behaviour stay
+separate; and every clause is read to its terminating punctuation before its
+requirement is decided. The 330 was inflated by counting the same condition
+across requirement, component, journey and risk layers and by including rows it
+had itself marked out of scope.
+
+**Report a count you believe wrong by name, with the row and the reading that
+makes it wrong, and leave that part failing.** Three readings have now produced
+330, 185 and 111; a fourth may find more. Never adjust an implementation to
+reach a count, and never adjust a count to match an implementation.
+
+## How a condition qualifies as observed
+
+Settled by BGOW-001.06 over sixteen attempts and carried by BGOW-001.12. Do not
+re-derive it.
+
+> **Observed** — a value read at a path fixed by a schema this task cannot
+> choose, compared to a literal in immutable canon at a cited, verified anchor.
+> **Deferred** — everything else, by name, with the artefact that would settle
+> it and an open task that could produce it.
+
+A test is a tautology when the implementation picks both sides and sound when it
+picks neither. **A real parser is not a schema**: JSON and YAML fix encoding
+only, so a document whose member names you invent leaves both sides yours.
+
+**Never add a field the harness reads about its own evidence.** Defeated so far:
+predicates from identifier spelling, the canon phrase as the compared value,
+literals beside the predicate, precomputed observations, properties named after
+conditions, exact-values tables, name-synthesised expectations, project-authored
+whitelists, specification citations, project-invented JSON, truthy exemption
+fields, seedable execution records, owner-derived artefact paths, and behaviour
+markers chosen by the assertion they qualify. Presence is checkable; aboutness
+never is.
+
+**What survives is the four-step proof**, because it names an enforcement in the
+source rather than comparing data this project writes: the control artefact is
+accepted; the artefact with only that fact violated is refused; the same
+artefact is accepted when **only that enforcement** is disabled; and it is
+refused again on restore. Ownership comes from the disable step. No expected
+refusal string, marker or reason may be asserted anywhere.
+
+**Deferral checks are limited** to facts read from `backlog/tasks/`, which this
+task cannot write: the owner task file exists, its status is open, and it is not
+this task. Do not check owner capability — that was tried twice and satisfied
+circularly both times, and it is a judgement for the manager and review.
+
+## The CTR-004 outcome gap, and the scope widened for it
+
+`SRV-026-C03` requires the normalized **outcome** to carry `assurance_claim:
+SYNTHETIC_ONLY`. `packages/contracts/identity-proofing-result/v1/contract.schema.json`
+gives `proofing_outcome` exactly `binding_digest`, `evidence_digest`, `outcome`,
+`proofing_transaction_id` and `reason_code`, with `additionalProperties: false`,
+and carries `assurance_claim` only on `proofing_request`. So the outcome cannot
+express what canon and AC#1 require, and `production_claim: false` is a
+different literal that does not discharge it.
+
+`packages/contracts` belongs to BGOW-001.01 and BGOW-001.02, both Done, so this
+task's scope is widened by `packages/contracts/identity-proofing-result` — the
+remedy BGOW-001.02 recorded for a later task that cannot register itself without
+editing a file outside its scope, and the one that resolved `settings.gradle.kts`
+for BGOW-001.12. Add the member to the outcome payload, change nothing else in
+that package, and record in the component README why a G1 contract gained a
+field, since every CTR-004 consumer sees it.
+
+**The residual risk, stated rather than hidden.** The same shape proved false on
+BGOW-001.12, where an apparent CTR-003 gap dissolved once its sentence was read
+to the end. Here the sentence is quoted whole and names the outcome, and the
+schema is closed, so I judge it real. If on reading canon you conclude the
+request-side `assurance_claim` plus the envelope already discharges
+`SRV-026-C03`, say so and leave the schema untouched — that finding is worth
+more than the change.
+
+## Build registration
+
+BGOW-001.57 made this simple. Register with one plain `include(":adp-idproof")`
+and one relative `projectDir`; no container path, no conditional, no
+settings-time copy. There is no JVM in this devcontainer — the toolchain is
+Temurin 25 inside the build image, reached only through
+`./scripts/build/run-target.sh`. The Kotlin is the deliverable and the tests must
+exercise the compiled Kotlin, never a Python re-implementation; any Python may
+only be an oracle.
 <!-- SECTION:PLAN:END -->
