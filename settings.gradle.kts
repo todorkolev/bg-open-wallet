@@ -23,3 +23,6 @@ project(":gradle-project-root-proof").projectDir = file("adapters/authentic-sour
 
 include(":adp-idproof")
 project(":adp-idproof").projectDir = file("adapters/identity-proofing")
+
+include(":ops-keys")
+project(":ops-keys").projectDir = file("infra/key-management")
