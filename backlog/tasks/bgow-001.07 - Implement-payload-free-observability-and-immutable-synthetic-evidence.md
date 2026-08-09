@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.07
 title: Implement payload-free observability and deterministic detection
-status: Rework
+status: Done
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-09 20:11'
+updated_date: '2026-08-09 20:26'
 labels:
   - feature
   - implementation
@@ -377,3 +377,14 @@ Worker branch: codex/bgow-001-07-attempt-10
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 10
+Assigned base: 9ed6be2372c5a3e1b9e674f4d00f627bcba4f49e
+Candidate commit: 7a3582a0242dda56b17ed108c552992ad6323524
+Reviewed candidate: 7a3582a0242dda56b17ed108c552992ad6323524
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 7a3582a0242dda56b17ed108c552992ad6323524
+<!-- SECTION:SUMMARY:END -->
