@@ -4,7 +4,7 @@ title: Implement payload-free observability and deterministic detection
 status: In Progress
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-09 14:58'
+updated_date: '2026-08-09 15:36'
 labels:
   - feature
   - implementation
@@ -162,6 +162,29 @@ be a new project-authored surface, which is the defect this campaign rejects.
 
 If you disagree after examining it, say so with the obligation that would be lost
 by a rename, and leave it failing rather than adjusting.
+
+### The task source must not be injectable, after review 4
+
+The relocation defect moved from a constant to a parameter. `Ledger.kt:80`
+accepts an arbitrary task directory and derives repository identity, the owner-ID
+set and the Plan pins from it, while `OpsObservabilityTest.kt:10` supplies that
+directory from candidate-authored source. Candidate files can therefore provide
+all three inputs, so a self-deferral still passes. My previous instruction was
+satisfied literally — identity no longer comes from a constant — and defeated in
+substance, which is this campaign's oldest pattern.
+
+**The task source is not a parameter.** Resolve it structurally and
+unconditionally: locate the repository root from the harness's own location and
+read `backlog/tasks/` beneath it, with no argument, environment variable,
+property or default that can point elsewhere. If a seam is needed for testing,
+there is no seam — this is precisely the input a candidate must not choose.
+
+**And the regression must fail for the right reason.** My earlier repair made the
+relocation escape fail through a neighbouring Plan-count check, which proves the
+Plan pin, not the self-owner rule. Removing only the self-owner check must fail
+only the self-owned row, and the relocation attempt must be refused by that rule
+rather than by a bystander. A proof that fails for a neighbour's reason is the
+hollow-mutation defect a predecessor task had to correct twice.
 
 ## How a condition qualifies as observed
 
