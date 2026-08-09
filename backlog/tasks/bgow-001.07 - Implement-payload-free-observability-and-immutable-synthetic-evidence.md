@@ -4,7 +4,7 @@ title: Implement payload-free observability and deterministic detection
 status: In Progress
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-09 14:26'
+updated_date: '2026-08-09 14:57'
 labels:
   - feature
   - implementation
@@ -135,6 +135,33 @@ This is the "quote to the terminating punctuation" rule applied to line ranges
 rather than sentences. Correct these three, then re-audit every row for a
 citation that stops before its obligation does — a truncated anchor is verbatim
 and wrong, which no mechanical check can see.
+
+### The self-owner check must not be relocatable, after review 3
+
+Review 3 executed six escapes. Four failed correctly against immutable sides —
+the Plan-pinned total, the Plan-pinned distinct count, the Plan's named
+identifiers, and the live canon bytes when an anchor was truncated. Two exited 0,
+and they are not equally serious.
+
+**Real, and blocking: the self-deferral bypass.** Relocating the current-task
+constant together with a self-deferral exits 0, so "the owner is not this task"
+can be defeated by moving the constant the check reads. A check that a candidate
+can disarm by moving its own input is not a check. Derive this task's identity
+from something the candidate cannot relocate — the task file path or id under
+`backlog/tasks/` that the harness already reads for existence — and prove it:
+attempt the same relocation and require exactly the self-owned row to fail.
+
+**Not a defect: renaming an identifier the Plan does not mention.** Review found
+`R-DAT-001` can be renamed to `R-FAKE-999` with exit 0. An identifier is a label
+this project chooses and has no canon counterpart to compare against; a rename
+that preserves the row's canon anchor, its stored phrase and the totals changes
+no obligation. The immutable checks that matter — Plan-pinned counts and live
+canon bytes at each anchor — still hold across it. **Do not add a check for
+this.** Inventing an identifier registry to close a hole that costs nothing would
+be a new project-authored surface, which is the defect this campaign rejects.
+
+If you disagree after examining it, say so with the obligation that would be lost
+by a rename, and leave it failing rather than adjusting.
 
 ## How a condition qualifies as observed
 
