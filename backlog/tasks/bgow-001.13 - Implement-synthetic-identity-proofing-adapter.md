@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.13
 title: Implement synthetic identity-proofing adapter
-status: Done
+status: Rework
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-08 22:25'
+updated_date: '2026-08-09 01:25'
 labels:
   - feature
   - implementation
@@ -77,6 +77,25 @@ risk_ids: R-17; R-20–R-26
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement the proofing simulator adapter and normalized signed result with bounded transaction state. Drive all negative branches through G2 fixtures, prove privacy/minimization and rate limits, and include component dossier, contract tests and Docker profile without real-provider code.
+
+### Reopened: a proof that broke when this task closed
+
+`test_self_owner_attack` asserts `owner_checks(TASK_ID) == (True, True, False)`
+at `adapters/identity-proofing/scripts/test_conditions.py:36`. The middle member
+is "the owner task's status is open", which was true while this task was open
+and became false the moment it was marked Done. The suite now receives
+`(True, False, False)` and fails, blocking the declared verification of every
+later task.
+
+The test encoded three intermediate values when what it actually proves is one
+thing: **self-ownership is rejected**. Assert that conjunction, so the proof
+holds whether this task is open, in rework or Done, and keep the row-level
+negative proof that exactly the self-owned row fails.
+
+This is the same family as a deferral naming its own closing task: a check that
+is correct until a state transition and invisible to every review that runs
+before it. Do not assert any task's status directly in a test that outlives the
+task.
 
 ## Pinned obligation counts
 
