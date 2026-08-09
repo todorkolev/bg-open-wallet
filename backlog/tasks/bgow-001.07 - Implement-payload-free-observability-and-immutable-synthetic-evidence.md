@@ -4,7 +4,7 @@ title: Implement payload-free observability and deterministic detection
 status: In Progress
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-09 16:57'
+updated_date: '2026-08-09 17:11'
 labels:
   - feature
   - implementation
@@ -245,6 +245,22 @@ asserts containment that the code does not implement. If after attempting this
 you find containment cannot be enforced from inside the candidate either, say so
 with what you tried, and I will withdraw the canon comparison as machine evidence
 exactly as I withdrew identity — an honest absence beats a false claim.
+
+### The symlink fixture must be created at run time
+
+Attempt 7's containment rule is correct, but its symlink case was committed as a
+tracked Git symlink object, `infra/observability/src/test/fixtures/outside-workspace`
+with mode 120000. The candidate gate refuses symlink and gitlink modes without a
+separate controlled workflow, so the candidate cannot be accepted in that form.
+
+The logic is sound and only the fixture's storage is wrong. **Create the symlink
+during the test**, under the scratch directory or a temporary path, exercise the
+refusal, and remove it — committing no symlink object. The other three refusals
+already use ordinary files and stay as they are.
+
+This is a repository-workflow constraint rather than an evidence defect: a
+symlink in the tree is a mode the release tooling will not carry, and finding it
+at the gate rather than at release is the gate working as intended.
 
 ## How a condition qualifies as observed
 
