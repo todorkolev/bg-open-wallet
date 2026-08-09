@@ -66,6 +66,37 @@ private fun testCandidateOwnedCanonCopyIsRefused() {
     ) { CanonSourcePaths.resolve("infra/observability/src/test/fixtures/candidate-owned-canon-copy.md") }
 }
 
+private fun testExactlyOneBacklogAnchoredRowIsRefused() {
+    val targetIdentifier = "R-ACC-001"
+    val backlogSource =
+        "backlog/tasks/bgow-001.07 - Implement-payload-free-observability-and-immutable-synthetic-evidence.md"
+    val originalRows = Files.readAllLines(moduleRoot.resolve("condition-ledger.tsv"))
+    val deferralHeader = Files.readAllLines(moduleRoot.resolve("deferrals.tsv")).first()
+    val scratchDirectory = Files.createTempDirectory(Path.of("/work"), "ops-observability-backlog-anchor-")
+    val failedIdentifiers = mutableSetOf<String>()
+    try {
+        Files.write(scratchDirectory.resolve("deferrals.tsv"), listOf(deferralHeader))
+        for (row in originalRows.drop(1)) {
+            val columns = row.split('\t', limit = 4).toMutableList()
+            if (columns[0] == targetIdentifier) columns[1] = backlogSource
+            Files.write(
+                scratchDirectory.resolve("condition-ledger.tsv"),
+                listOf(originalRows.first(), columns.joinToString("\t")),
+            )
+            try {
+                LedgerFiles.load(scratchDirectory)
+            } catch (_: IllegalArgumentException) {
+                failedIdentifiers.add(columns[0])
+            }
+        }
+    } finally {
+        Files.deleteIfExists(scratchDirectory.resolve("condition-ledger.tsv"))
+        Files.deleteIfExists(scratchDirectory.resolve("deferrals.tsv"))
+        Files.deleteIfExists(scratchDirectory)
+    }
+    checkThat(failedIdentifiers == setOf(targetIdentifier), "exact backlog-anchored row refusal")
+}
+
 private fun testLiveCanonAnchors() {
     val ledger = LedgerFiles.load(moduleRoot)
     for (obligation in ledger.obligations) {
@@ -81,6 +112,7 @@ fun main() {
     testTraversalOutsideMountIsRefusedAfterNormalization()
     testSymlinkOutsideMountIsRefusedAfterResolution()
     testCandidateOwnedCanonCopyIsRefused()
+    testExactlyOneBacklogAnchoredRowIsRefused()
     testLiveCanonAnchors()
     val ledger = LedgerFiles.load(moduleRoot)
     println("OPS-OBS: ${ledger.obligations.size} obligations anchored; 0 observed; ${ledger.deferrals.size} deferred")

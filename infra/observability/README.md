@@ -7,7 +7,7 @@ lifecycle service, or downstream evidence service runs at this gate.
 
 ## Classification
 
-All 87 obligations are deferred and none is observed. A row is observed only
+All 84 obligations are deferred and none is observed. A row is observed only
 when a publisher outside this task supplies an artefact whose value is read at
 a schema-fixed path and compared directly with an immutable canon literal. No
 such published artefact exists here.
@@ -34,12 +34,11 @@ direction fields, reason strings, or any other self-authored answer channel.
 
 ## Ledger checks
 
-`condition-ledger.tsv` contains the exact 87 manager-verified identifiers, line
+`condition-ledger.tsv` contains the exact 84 manager-verified identifiers, line
 anchors and base64-encoded exact UTF-8 canon bytes. The compiled verifier reads
 each row and byte-compares its stored canon phrase with the cited range under
-`docs/`, `baseline/` or task canon.
-`R-TASK-001`, `R-TASK-002` and `R-TASK-003` name line 61, where the quoted AC #3
-literal appears; line 60 is the unrelated pinned-OSS criterion.
+`docs/` or `baseline/`. Sources outside those two immutable canon roots are
+refused before their bytes are read.
 `deferrals.tsv` names one settling artefact and successor task per row.
 "No deferral names this task" and owner-task existence are manager-verified and
 independently reviewed outside this candidate; there is no in-candidate owner
@@ -70,8 +69,7 @@ The pinned per-source counts are:
 | `docs/components/ops-keys.md` | 1 | 0 |
 | `baseline/test-profiles/onboarding-synthetic-v1.yaml` | 4 | 0 |
 | `baseline/versions.lock` | 1 | 0 |
-| BGOW-001.07 task specification | 3 | 0 |
-| **Total** | **87** | **0** |
+| **Total** | **84** | **0** |
 
 ## Paths in this scope
 

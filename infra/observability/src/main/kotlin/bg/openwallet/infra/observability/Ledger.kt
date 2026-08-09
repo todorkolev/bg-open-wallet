@@ -26,6 +26,10 @@ data class DeferredLedger(
 
 object CanonSourcePaths {
     private val mountRoot = Path.of("/workspace").toAbsolutePath().normalize()
+    private val immutableCanonRoots = listOf(
+        mountRoot.resolve("docs"),
+        mountRoot.resolve("baseline"),
+    )
     private val candidateModuleRoot = mountRoot.resolve("infra/observability")
     private val candidateSettings = mountRoot.resolve("settings.gradle.kts")
 
@@ -35,8 +39,14 @@ object CanonSourcePaths {
 
         val normalizedSource = mountRoot.resolve(relativeSource).normalize()
         require(normalizedSource.startsWith(mountRoot)) { "canon source escapes the workspace mount" }
+        require(immutableCanonRoots.any(normalizedSource::startsWith)) {
+            "canon source must be under docs or baseline"
+        }
 
         val realSource = resolveRealSourceWithinMount(normalizedSource, mountRoot)
+        require(immutableCanonRoots.any(realSource::startsWith)) {
+            "canon source resolves outside docs and baseline"
+        }
         require(!realSource.startsWith(candidateModuleRoot) && realSource != candidateSettings) {
             "canon source resolves to a candidate-owned path"
         }

@@ -83,6 +83,3 @@ R-PRF-002	BGOW-001.09	accepted CTR-036 key creation and signing transcript with 
 R-PRF-003	BGOW-001.09	accepted observability envelope-key loss rebuild and reseed transcript
 R-PRF-004	BGOW-001.09	accepted protected audit-batch encryption expiry deletion and key-destruction transcript
 R-VER-001	BGOW-001.44	accepted exact observability implementation lock after canon supplies the missing pin literal
-R-TASK-001	BGOW-001.09	accepted real ordered CTR-036 CTR-037 CTR-038 closure and digest-only handoff transcript
-R-TASK-002	BGOW-001.09	accepted isolated unsigned fixture wrong-key and wrong-direction closure rejection transcript
-R-TASK-003	BGOW-001.09	accepted isolated malformed leakage expiry and fail-open rejection transcript
