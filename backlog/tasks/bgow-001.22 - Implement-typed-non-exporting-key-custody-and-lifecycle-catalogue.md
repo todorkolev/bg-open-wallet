@@ -4,7 +4,7 @@ title: Implement typed non-exporting key custody and lifecycle catalogue
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:07'
-updated_date: '2026-08-09 09:35'
+updated_date: '2026-08-09 09:36'
 labels:
   - feature
   - implementation
@@ -197,7 +197,7 @@ and its tests must exercise compiled Kotlin, never a Python re-implementation.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-22-attempt-3
+Attempt: 4
+Worker branch: codex/bgow-001-22-attempt-4
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
