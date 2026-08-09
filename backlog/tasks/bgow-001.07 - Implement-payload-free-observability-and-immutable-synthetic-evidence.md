@@ -4,7 +4,7 @@ title: Implement payload-free observability and deterministic detection
 status: In Progress
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-09 13:51'
+updated_date: '2026-08-09 14:25'
 labels:
   - feature
   - implementation
@@ -108,6 +108,33 @@ removed or reclassified; only the citation moves. A wrong anchor is mine to
 correct and never the implementation's to accommodate, and this is the second
 time the discipline has paid — a predecessor's reviewer found nine
 verbatim-but-wrongly-anchored rows the same way.
+
+### Two faults from review 2
+
+**The test validates the ledger with the ledger's own values.**
+`OpsObservabilityTest.kt:13-50` and `:55-76` assert candidate-controlled
+identifiers, counts and literal tokens against the candidate-controlled ledger,
+so both sides of every comparison belong to this project. That is the
+eighteenth distinct location of the same defect across five tasks.
+
+Delete it. A test may assert that the ledger's totals equal the **pinned counts
+read from this Plan**, which this task cannot write, and that each row's stored
+canon phrase byte-matches its cited file and line range in `docs/` or
+`baseline/`, which this task also cannot write. It may not assert an identifier,
+a count or a token that the ledger itself supplies.
+
+**An anchor must span its whole obligation.** Three rows cite a single line where
+the obligation continues: `R-EVT-001` cites canon line 154 and ends "in one"
+while the transaction and outbox-or-audit atomicity runs to 157; `R-EVT-002`
+cites 188 ending "schema and" while freshness, rebuild cursor, fail-closed
+behaviour and non-authoritative reconciliation run to 193; `R-EVT-003` cites 222
+ending "indexes," while the copy inventory and separately approved append-only
+basis run to 226.
+
+This is the "quote to the terminating punctuation" rule applied to line ranges
+rather than sentences. Correct these three, then re-audit every row for a
+citation that stops before its obligation does — a truncated anchor is verbatim
+and wrong, which no mechanical check can see.
 
 ## How a condition qualifies as observed
 
