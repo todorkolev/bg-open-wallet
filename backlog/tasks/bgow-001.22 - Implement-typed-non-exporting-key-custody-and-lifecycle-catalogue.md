@@ -4,7 +4,7 @@ title: Implement typed non-exporting key custody and lifecycle catalogue
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:07'
-updated_date: '2026-08-09 09:17'
+updated_date: '2026-08-09 09:19'
 labels:
   - feature
   - implementation
@@ -33,6 +33,7 @@ references:
   - docs/requirements/services.md
 modified_files:
   - infra/key-management
+  - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 7500
