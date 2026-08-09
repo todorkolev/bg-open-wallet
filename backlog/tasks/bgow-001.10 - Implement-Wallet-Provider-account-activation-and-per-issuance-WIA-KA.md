@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.10
 title: Implement Wallet Provider account activation and per-issuance WIA/KA
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-09 19:40'
+updated_date: '2026-08-09 20:28'
 labels:
   - feature
   - implementation
@@ -159,3 +159,10 @@ JVM in this devcontainer — the toolchain is Temurin 25 inside the build image 
 exercise compiled Kotlin, never a Python re-implementation.
 <!-- SECTION:PLAN:END -->
 
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-10-attempt-2
+Verification commands: ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
