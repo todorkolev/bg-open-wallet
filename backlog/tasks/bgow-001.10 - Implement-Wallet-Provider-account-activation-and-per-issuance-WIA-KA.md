@@ -4,7 +4,7 @@ title: Implement Wallet Provider account activation and per-issuance WIA/KA
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-08-09 18:52'
 labels:
   - feature
   - implementation
@@ -33,6 +33,7 @@ references:
   - docs/requirements/wallet.md
 modified_files:
   - services/wallet-provider
+  - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 11000
@@ -75,4 +76,85 @@ risk_ids: R-14–R-17; R-22; R-29
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement the Ktor-based Wallet Provider state machines and APIs over PostgreSQL, typed OPS-KEYS operations and G1 contracts. Add WebAuthn virtual-authenticator, activation, nonce/WIA/KA, idempotency, expiry/replay and WUS no-route tests plus component dossier, migration, Compose and verification assets.
+
+## Pinned obligation counts
+
+**61 obligations**, pinned as ledger data before implementation begins.
+
+Two extractions ran blind and returned 94 and 73; reconciliation adjudicated
+them to 61, with B twelve high and A thirty-three high, and all 57 semantic
+disagreements individually resolved. The dominant corrections were repeated
+requirement, decision and profile statements surviving as separate rows, and
+"exact profile" rows split into individual header and claim tokens against the
+compound-value rule.
+
+**Report a count you believe wrong by name, with the row and the reading that
+makes it wrong, and leave that part failing.** Three readings produced 94, 73 and
+61. Never adjust an implementation to reach a count, and never adjust a count to
+match an implementation.
+
+## This task has real observations — unlike the two before it
+
+BGOW-001.07 and BGOW-001.22 were honestly all-deferred because observability and
+key custody are runtime facts at this gate. **This task is different**:
+reconciliation found that several exact profile fields are structurally
+settleable, because WebAuthn and COSE structures are specified outside this
+project and fix where their values sit.
+
+So do not assume a zero. Where a value sits at a path a published specification
+fixes — WebAuthn or CTAP structures, COSE, the generated contract schemas under
+`packages/contracts/`, X.509, RFC 7517, RFC 8785 JCS, Compose — and canon states
+the literal it must equal, **observe it**. Where the fact is runtime behaviour
+nothing executes here, defer it by name.
+
+## How a condition qualifies as observed
+
+Settled across BGOW-001.06, .12, .13, .22 and .07. Do not re-derive it.
+
+> **Observed** — a value read at a path fixed by a schema this task cannot
+> choose, compared to a literal in immutable canon at a cited, verified anchor.
+> **Deferred** — everything else, by name, with the artefact that would settle
+> it and an open task that could produce it.
+
+A test is a tautology when the implementation picks both sides and sound when it
+picks neither. **A real parser is not a schema**: JSON and YAML fix encoding
+only. **Never add a field the harness reads about its own evidence** — citation,
+authority, tier, marker, token, reason string, or a path derived from an owner.
+Twenty such mechanisms have been defeated across five tasks.
+
+**Ownership comes only from the four-step proof**: control accepted; the artefact
+with only that fact violated refused; the same artefact accepted when **only that
+enforcement** is disabled; refused again on restore. No expected refusal string,
+marker or reason may be asserted anywhere.
+
+**Deferral checks are exactly two**, read from `backlog/tasks/`: the owner task
+file exists, and it is not this task. Do not check owner status — withdrawn as
+unsound, because every owner eventually closes. Do not check owner capability —
+satisfied circularly twice.
+
+**Do not build an in-candidate identity or trust root.** BGOW-001.07 tried four
+times — a constant, an injected parameter, a zero-argument API, a code-source
+location — and each was relocatable because the task owns its own
+`build.gradle.kts`. That check is withdrawn campaign-wide: "no deferral names this
+task" is verified by the manager and independent review, outside the candidate.
+If your harness reads canon bytes, resolve them beneath the runner's read-only
+`/workspace` mount, reject absolute and traversing paths, resolve symlinks before
+checking, and refuse candidate-owned locations.
+
+**Three standards earned since:** a concurrency proof must be deterministic and
+measured over at least 100 runs; a mutation must fail for the check it names
+rather than through a neighbouring catch-all; and a check placed at one path is a
+check at one path, so enumerate every path in scope that can produce or accept
+the artefact under test.
+
+**No symlink or gitlink objects.** The candidate gate refuses modes other than
+100644 and 100755. Create any symlink fixture at run time under scratch and
+remove it.
+
+## Build registration
+
+One plain `include` and one relative `projectDir`, per BGOW-001.57. There is no
+JVM in this devcontainer — the toolchain is Temurin 25 inside the build image via
+`./scripts/build/run-target.sh`. Any Kotlin is the deliverable and its tests must
+exercise compiled Kotlin, never a Python re-implementation.
 <!-- SECTION:PLAN:END -->
