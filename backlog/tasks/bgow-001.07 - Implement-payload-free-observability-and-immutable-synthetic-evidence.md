@@ -4,7 +4,7 @@ title: Implement payload-free observability and deterministic detection
 status: In Progress
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-09 14:25'
+updated_date: '2026-08-09 14:26'
 labels:
   - feature
   - implementation
@@ -188,7 +188,7 @@ its tests must exercise compiled Kotlin, never a Python re-implementation.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-07-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-07-attempt-3
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
