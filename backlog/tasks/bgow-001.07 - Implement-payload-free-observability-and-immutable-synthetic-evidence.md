@@ -4,7 +4,7 @@ title: Implement payload-free observability and deterministic detection
 status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-08-09 13:00'
 labels:
   - feature
   - implementation
@@ -32,6 +32,7 @@ references:
   - docs/requirements/services.md
 modified_files:
   - infra/observability
+  - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 8000
@@ -71,4 +72,73 @@ risk_ids: R-11; R-18; R-21–R-28
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement the pinned observability pipeline, strict schemas and field allowlists, immutable security/audit streams, retention and deletion reconciliation, deterministic alerts and no-egress enforcement. Use CTR-036 for the typed audit-dsse-signer operation, CTR-037 for telemetry/audit ingestion and CTR-038 for digest-only evidence handoff; reject unsigned, fixture, wrong-profile/run/key, wrong-direction or direct-key fallback. Run canary, leakage, mutation, stale-lineage and expiry tests in Docker.
+
+## Pinned obligation counts
+
+**87 obligations**, pinned as ledger data before implementation begins.
+
+Two extractions ran blind and returned 98 and 77; reconciliation adjudicated
+them to 87, with B ten rows away and A eleven. That convergence is itself
+evidence: on the previous task the same method returned 989 and 1719 against a
+true 763, and the difference is an instruction added since — **do not decompose
+a compound value into a row per token**, and do not count the same rule again at
+each canon layer.
+
+The largest single correction was scope: `SRV-030-C03` mixes an OPS-OBS
+allowlist and test slice with key, backup/DR, release and universal-admin
+obligations owned by other control-plane tasks, and only the OPS-OBS slice
+belongs here. Each exclusion names its owner.
+
+**Report a count you believe wrong by name, with the row and the reading that
+makes it wrong, and leave that part failing.** Three readings produced 98, 77 and
+87; a fourth may find more. Never adjust an implementation to reach a count, and
+never adjust a count to match an implementation.
+
+## How a condition qualifies as observed
+
+Settled across BGOW-001.06, .12, .13 and .22. Do not re-derive it.
+
+> **Observed** — a value read at a path fixed by a schema this task cannot
+> choose, compared to a literal in immutable canon at a cited, verified anchor.
+> **Deferred** — everything else, by name, with the artefact that would settle
+> it and an open task that could produce it.
+
+A test is a tautology when the implementation picks both sides and sound when it
+picks neither. **A real parser is not a schema**: JSON and YAML fix encoding
+only. **Never add a field the harness reads about its own evidence** — citation,
+authority, tier, marker, token, reason string, or a path derived from an owner.
+Seventeen such mechanisms have been defeated across four tasks.
+
+**Ownership comes only from the four-step proof**: control accepted; the artefact
+with only that fact violated refused; the same artefact accepted when **only that
+enforcement** is disabled; refused again on restore. No expected refusal string,
+marker or reason may be asserted anywhere.
+
+**Deferral checks are exactly two**, read from `backlog/tasks/` which this task
+cannot write: the owner task file exists, and it is not this task. Do not check
+owner status — that rule was withdrawn as unsound, because every owner eventually
+closes. Do not check owner capability — that was satisfied circularly twice.
+
+**Expect most of the 87 to be deferred.** Nothing runs at this gate: there is no
+composed runtime, no collector, no detection pipeline and no downstream service.
+The reconciliation marks nearly every row runtime-settleable only.
+
+**Two standards from the last two tasks.** A concurrency proof must be
+deterministic — place the rendezvous where the race is and measure the mutant
+kill rate over at least 100 runs. And a mutation must fail for the check it
+names: if removing a guard still fails through a neighbouring catch-all, say so
+and describe the guard as redundant rather than claiming a kill it does not make.
+
+**A check placed at one path is a check at one path.** On BGOW-001.22 a
+placeholder rejection was closed at materialisation and reappeared at admission,
+then at a downstream indexer. Enumerate every path within this task's scope that
+can produce or accept the artefact under test, give each its own case, and report
+paths outside the scope rather than reaching into them.
+
+## Build registration
+
+BGOW-001.57 made this simple: one plain `include` and one relative `projectDir`.
+There is no JVM in this devcontainer — the toolchain is Temurin 25 inside the
+build image via `./scripts/build/run-target.sh`. Any Kotlin is the deliverable and
+its tests must exercise compiled Kotlin, never a Python re-implementation.
 <!-- SECTION:PLAN:END -->
