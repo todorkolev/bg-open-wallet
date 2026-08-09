@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.22
 title: Implement typed non-exporting key custody and lifecycle catalogue
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:07'
-updated_date: '2026-08-09 11:25'
+updated_date: '2026-08-09 11:57'
 labels:
   - feature
   - implementation
@@ -58,17 +58,17 @@ risk_ids: R-08; R-09; R-16; R-18; R-22; R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Separate domain tokens and the complete static/pattern catalogue, including supply-chain-tool-signer in the supply-chain-tooling domain and RELEASE_SUPPLY_CHAIN_TOOL_IMAGE binding, reject missing, duplicate, wrong-domain, cross-run, expired and unapproved key operations
-- [ ] #2 Before active admission, infra/key-management/locks/synthetic-key-provider-v1.lock.json validates against its indexed G1 path-specific schema/common envelope with owner BGOW-001.22, ACCEPTED_KEY_PROVIDER_INPUT and exact OpenBao/SoftHSM2/PKCS11/plugin pins plus baseline digest; it consumes .05 transport lock read-only. Typed OPS-KEYS is sole general direct PKCS11 caller except exact edge CertificateVerify, provides realm/SPIRE/transport/run-bootstrap operations and real edge custody, and no PIN/private material or fallback escapes
-- [ ] #3 OpenBao is limited to auto-unseal and non-seal PIN wrapping; only the exact seal initializer/plugin boundary and exact single-key edge handshake exception are admitted, while direct application/plugin general signing, direct active-SPIRE CA PKCS11, plaintext PIN/key, backup, fallback, G2 fixture admission and production admission fail under the resolved owner schemas/locks
-- [ ] #4 The manager-issued one-use SPIRE bootstrap credential is bound to run/profile/audience and only spire-upstream-ca CA operations; after first broker SVID, destruction/endpoint disablement is atomic and replay-proof, subsequent access uses SPIFFE, and rotation/destruction/loss/reseed plus project/external transparency separation remain deterministic under broker, SoftHSM and Docker tests
+- [x] #1 Separate domain tokens and the complete static/pattern catalogue, including supply-chain-tool-signer in the supply-chain-tooling domain and RELEASE_SUPPLY_CHAIN_TOOL_IMAGE binding, reject missing, duplicate, wrong-domain, cross-run, expired and unapproved key operations
+- [x] #2 Before active admission, infra/key-management/locks/synthetic-key-provider-v1.lock.json validates against its indexed G1 path-specific schema/common envelope with owner BGOW-001.22, ACCEPTED_KEY_PROVIDER_INPUT and exact OpenBao/SoftHSM2/PKCS11/plugin pins plus baseline digest; it consumes .05 transport lock read-only. Typed OPS-KEYS is sole general direct PKCS11 caller except exact edge CertificateVerify, provides realm/SPIRE/transport/run-bootstrap operations and real edge custody, and no PIN/private material or fallback escapes
+- [x] #3 OpenBao is limited to auto-unseal and non-seal PIN wrapping; only the exact seal initializer/plugin boundary and exact single-key edge handshake exception are admitted, while direct application/plugin general signing, direct active-SPIRE CA PKCS11, plaintext PIN/key, backup, fallback, G2 fixture admission and production admission fail under the resolved owner schemas/locks
+- [x] #4 The manager-issued one-use SPIRE bootstrap credential is bound to run/profile/audience and only spire-upstream-ca CA operations; after first broker SVID, destruction/endpoint disablement is atomic and replay-proof, subsequent access uses SPIFFE, and rotation/destruction/loss/reseed plus project/external transparency separation remain deterministic under broker, SoftHSM and Docker tests
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -224,3 +224,15 @@ Attempt: 6
 Worker branch: codex/bgow-001-22-attempt-6
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 6
+Assigned base: 48edc8ff2fdf15474a84b7af1e495a70874fae62
+Candidate commit: 42bad33e9c3464990c46541658b58a145979cbce
+Reviewed candidate: 42bad33e9c3464990c46541658b58a145979cbce
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 42bad33e9c3464990c46541658b58a145979cbce
+<!-- SECTION:SUMMARY:END -->
