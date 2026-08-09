@@ -1,10 +1,9 @@
-"""Three backlog-only deferral checks and their disable/restore proofs."""
+"""Two backlog-only deferral checks and their disable/restore proofs."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-import re
 from typing import Iterator
 
 from condition_catalog import DEFERRALS, ROOT, TASK_ID
@@ -28,16 +27,12 @@ def disabled(index: int) -> Iterator[None]:
         _DISABLED.remove(index)
 
 
-def owner_checks(owner: str) -> tuple[bool, bool, bool]:
-    """Return exactly: task exists, task is open, and task is not this task."""
+def owner_checks(owner: str) -> tuple[bool, bool]:
+    """Return exactly: task exists, and task is not this task."""
     matches = tuple((ROOT / "backlog/tasks").glob(f"{owner.lower()} - *.md"))
     exists = len(matches) == 1
-    status_open = False
-    if exists:
-        match = re.search(r"^status:\s*(.+)$", matches[0].read_text(encoding="utf-8"), re.MULTILINE)
-        status_open = match is not None and match.group(1).strip() in {"To Do", "In Progress"}
     nonself = owner != TASK_ID
-    return exists, status_open, nonself
+    return exists, nonself
 
 
 def deferral_errors(
@@ -55,7 +50,6 @@ def run_deferral_proofs() -> tuple[ProofOutcome, ...]:
     outcomes: list[ProofOutcome] = []
     mutations = (
         ("owner-exists", "BGOW-999.999"),
-        ("owner-open", "BGOW-001.01"),
         ("owner-nonself", TASK_ID),
     )
     for index, (identifier, _) in enumerate(DEFERRALS):

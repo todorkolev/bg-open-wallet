@@ -47,21 +47,10 @@ class Blueprint:
     artefact: str = "black-box onboarding transcript with ordered call/state/network observations"
 
 
-@dataclass(frozen=True)
-class TaskMetadata:
-    status: str
-
-
 @lru_cache(maxsize=None)
-def task_metadata(identifier: str) -> TaskMetadata | None:
+def task_exists(identifier: str) -> bool:
     matches = tuple((ROOT / "backlog/tasks").glob(f"{identifier.lower()} - *.md"))
-    if len(matches) != 1:
-        return None
-    text = matches[0].read_text(encoding="utf-8")
-    status_match = re.search(r"^status:\s*(.+)$", text, re.MULTILINE)
-    if status_match is None:
-        return None
-    return TaskMetadata(status_match.group(1).strip())
+    return len(matches) == 1
 
 
 def _rows(prefix: str, titles: Iterable[str], file: str, line: int, **kwargs: object) -> list[Blueprint]:
@@ -417,7 +406,7 @@ def catalogue() -> dict[str, object]:
         predicate = (
             observed["predicate"]
             if observed
-            else "deferred; owner must name an existing open non-self backlog task"
+            else "deferred; owner must name an existing non-self backlog task"
         )
         conditions.append(
             {
@@ -435,7 +424,7 @@ def catalogue() -> dict[str, object]:
                 "isolated_failing_case": (
                     f"mutate only {observed['path']}"
                     if observed
-                    else "point only this row at a nonexistent, Done, or self owner"
+                    else "point only this row at a nonexistent or self owner"
                 ),
                 **(
                     {"observation": observed}

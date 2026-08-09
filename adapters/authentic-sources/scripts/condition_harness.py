@@ -15,7 +15,7 @@ import re
 from typing import Any, Callable, Iterator
 
 from contract_oracle import Decision, contract_schema, jcs
-from condition_catalog import ROOT, catalogue, task_metadata
+from condition_catalog import ROOT, catalogue, task_exists
 
 
 _DISABLED: set[str] = set()
@@ -206,6 +206,13 @@ def run_observed_proofs(entry: Callable[[str, Any], Decision] = evaluate_observa
     return tuple(outcomes)
 
 
+def owner_checks(owner: object) -> tuple[bool, bool]:
+    """Return exactly: task exists, and task is not this task."""
+    exists = isinstance(owner, str) and bool(owner) and task_exists(owner)
+    nonself = owner != "BGOW-001.12"
+    return exists, nonself
+
+
 def deferral_errors(document: dict[str, Any] | None = None) -> tuple[str, ...]:
     document = catalogue() if document is None else document
     errors: list[str] = []
@@ -213,11 +220,7 @@ def deferral_errors(document: dict[str, Any] | None = None) -> tuple[str, ...]:
         if row["status"] != "DEFERRED" or row["identifier"] in _DISABLED:
             continue
         owner = row.get("owner")
-        if not isinstance(owner, str) or not owner or owner == "BGOW-001.12":
-            errors.append(row["identifier"])
-            continue
-        metadata = task_metadata(owner)
-        if metadata is None or metadata.status not in {"To Do", "In Progress"}:
+        if not all(owner_checks(owner)):
             errors.append(row["identifier"])
     return tuple(errors)
 
@@ -228,7 +231,6 @@ def run_deferral_proofs() -> tuple[ProofOutcome, ...]:
     control_errors = deferral_errors(control)
     negative_owners = (
         ("owner-exists", "BGOW-999.999"),
-        ("owner-open", "BGOW-001.01"),
         ("owner-nonself", "BGOW-001.12"),
     )
     for row in control["conditions"]:

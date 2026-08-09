@@ -67,9 +67,8 @@ CTR-003 path/literal facts identified by the attempt-5 review. The other 236
 rows are deferred. A deferral carries a named owner and prose describing what
 would settle it. That prose is documentation only: no harness code reads,
 parses or derives evidence from it. The only deferral checks read the owner task
-from `backlog/tasks/` and require that it exists, remains open and is not
-BGOW-001.12. Isolated proofs substitute a nonexistent owner, a Done owner and
-BGOW-001.12 itself.
+from `backlog/tasks/` and require that it exists and is not BGOW-001.12.
+Isolated proofs substitute a nonexistent owner and BGOW-001.12 itself.
 
 The Python files contain no adapter model: they are schema, catalogue and
 mutation oracles whose subject is the compiled Kotlin implementation. The

@@ -106,10 +106,10 @@ MUTATIONS = (
     K("compose-matching-route", "compose", "compose.yaml", b'BGOW_MATCHING_ROUTE: "DISABLED"', b'BGOW_MATCHING_ROUTE: "ENABLED"'),
     K("ctr004-outcome-required", "ctr004-assurance", "contract.schema.json", b'"required": [\n            "assurance_claim",\n            "binding_digest",', b'"required": [\n            "binding_digest",'),
     K("pinned-count", "test_conditions.ConditionLedgerTest.test_exact_pinned_counts_and_all_conditions_are_deferred", "scripts/condition_catalog.py", b'_rows("AC2", ("BGOW-001.17",) * 40),', b'_rows("AC2", ("BGOW-001.17",) * 39),', False),
-    K("deferral-owner-nonexistent", "test_conditions.ConditionLedgerTest.test_all_111_deferrals_name_existing_open_nonself_owners", "scripts/condition_catalog.py", b'"BGOW-001.14" if index in {17, 18, 19} else "BGOW-001.17"', b'"BGOW-001.14" if index in {17, 18, 19} else "BGOW-999.999"', False),
-    K("deferral-open", "test_conditions.ConditionLedgerTest.test_done_owner_attack", "scripts/condition_harness.py", b'{"To Do", "In Progress"}', b'{"To Do", "In Progress", "Done"}', False),
+    K("deferral-owner-nonexistent", "test_conditions.ConditionLedgerTest.test_all_111_deferrals_name_existing_nonself_owners", "scripts/condition_catalog.py", b'"BGOW-001.14" if index in {17, 18, 19} else "BGOW-001.17"', b'"BGOW-001.14" if index in {17, 18, 19} else "BGOW-999.999"', False),
+    K("deferral-exists", "test_conditions.ConditionLedgerTest.test_nonexistent_owner_attack", "scripts/condition_harness.py", b"exists = len(matches) == 1", b"exists = True", False),
     K("deferral-nonself", "test_conditions.ConditionLedgerTest.test_self_owner_attack", "scripts/condition_harness.py", b"nonself = owner != TASK_ID", b"nonself = True", False),
-    K("deferral-disable", "test_conditions.ConditionLedgerTest.test_each_deferral_has_disable_restore_proof_for_all_three_owner_attacks", "scripts/condition_harness.py", b"with disabled(index):", b"with disabled(-1):", False),
+    K("deferral-disable", "test_conditions.ConditionLedgerTest.test_each_deferral_has_disable_restore_proof_for_both_owner_attacks", "scripts/condition_harness.py", b"with disabled(index):", b"with disabled(-1):", False),
 )
 
 

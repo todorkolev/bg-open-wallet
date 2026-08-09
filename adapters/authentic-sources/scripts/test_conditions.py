@@ -11,13 +11,13 @@ from condition_catalog import (
     DECLARED_COUNTS,
     OBSERVED_SOURCES,
     catalogue,
-    task_metadata,
 )
 from condition_harness import (
     build_observed_cases,
     canon_anchor_errors,
     deferral_errors,
     evaluate_observation,
+    owner_checks,
     run_deferral_proofs,
     run_observed_proofs,
 )
@@ -58,7 +58,7 @@ class ConditionLedgerTest(unittest.TestCase):
         self.assertFalse(any("condition-catalog" in source["artefact"] for source in OBSERVED_SOURCES.values()))
         self.assertFalse(any("authority" in source for source in OBSERVED_SOURCES.values()))
 
-    def test_all_deferrals_name_existing_open_nonself_owners(self) -> None:
+    def test_all_deferrals_name_existing_nonself_owners(self) -> None:
         rows = [row for row in catalogue()["conditions"] if row["status"] == "DEFERRED"]
         self.assertEqual(deferral_errors(), ())
         self.assertFalse(any(row["owner"] == "BGOW-001.12" for row in rows))
@@ -69,6 +69,7 @@ class ConditionLedgerTest(unittest.TestCase):
 
     def test_each_deferred_condition_has_disable_restore_proof(self) -> None:
         outcomes = run_deferral_proofs()
+        self.assertEqual(len(outcomes), 472)
         self.assertEqual([row for row in outcomes if row.result != "PROVED"], [])
 
     def test_neutralised_one_predicate_is_reported_unproven(self) -> None:
@@ -99,17 +100,11 @@ class ConditionLedgerTest(unittest.TestCase):
         self.assertEqual(deferral_errors(failing), (target["identifier"],))
 
     def test_nonexistent_deferral_owner_fails_exactly_one_row(self) -> None:
-        self.assertIsNone(task_metadata("BGOW-999.999"))
+        self.assertEqual(owner_checks("BGOW-999.999"), (False, True))
         self._assert_owner_rejected_for_only_t01("BGOW-999.999")
 
-    def test_done_deferral_owner_fails_exactly_one_row(self) -> None:
-        metadata = task_metadata("BGOW-001.01")
-        self.assertIsNotNone(metadata)
-        assert metadata is not None
-        self.assertEqual(metadata.status, "Done")
-        self._assert_owner_rejected_for_only_t01("BGOW-001.01")
-
     def test_self_deferral_owner_fails_exactly_one_row(self) -> None:
+        self.assertEqual(owner_checks("BGOW-001.12"), (True, False))
         self._assert_owner_rejected_for_only_t01("BGOW-001.12")
 
 

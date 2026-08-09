@@ -91,8 +91,8 @@ condition values. There is no running issuer, real provider or downstream
 service at this gate. `condition-catalog.json` records that reason per row for a
 human reader and upgrades nothing to observed; enforcement never loads any of
 its descriptive fields. Its complete machine input is only 111 condition-ID /
-owner-task pairs. For every pair the harness applies exactly three checks from
-`backlog/tasks/`: the named task file exists, its status is open and it is not
+owner-task pairs. For every pair the harness applies exactly two checks from
+`backlog/tasks/`: the named task file exists and it is not
 BGOW-001.13. It reads no candidate-authored evidence classification, prose,
 citation, predicate, expected case, artefact description or semantic name set.
 
