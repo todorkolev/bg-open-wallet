@@ -4,7 +4,7 @@ title: Implement payload-free observability and deterministic detection
 status: In Progress
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-09 13:01'
+updated_date: '2026-08-09 13:50'
 labels:
   - feature
   - implementation
@@ -93,6 +93,21 @@ belongs here. Each exclusion names its owner.
 makes it wrong, and leave that part failing.** Three readings produced 98, 77 and
 87; a fourth may find more. Never adjust an implementation to reach a count, and
 never adjust a count to match an implementation.
+
+### Anchor correction, after attempt 1
+
+Attempt 1 left the gate failing rather than adjusting to a wrong pin, which is
+what the standing instruction asks for. It was right: the reconciliation anchors
+`R-TASK-001`, `R-TASK-002` and `R-TASK-003` to task line 60, which is acceptance
+criterion #2 on pinned OSS configurations, while the literal those three rows
+quote — "Audit, alert, retention, legal-hold and deletion/rebuild paths are
+deterministic and immutable where required" — is criterion #3 at line **61**.
+
+**Those three rows anchor to line 61.** The total stays 87 and no row is added,
+removed or reclassified; only the citation moves. A wrong anchor is mine to
+correct and never the implementation's to accommodate, and this is the second
+time the discipline has paid — a predecessor's reviewer found nine
+verbatim-but-wrongly-anchored rows the same way.
 
 ## How a condition qualifies as observed
 
