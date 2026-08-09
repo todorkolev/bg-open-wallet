@@ -4,7 +4,7 @@ title: Implement typed non-exporting key custody and lifecycle catalogue
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:07'
-updated_date: '2026-08-09 09:36'
+updated_date: '2026-08-09 10:32'
 labels:
   - feature
   - implementation
@@ -170,7 +170,30 @@ Plan sets. A control fixture may exercise the *rejection* path; it may not
 produce an accepted lock from input the profile would refuse. Fabricating a lock
 through a test is fabricating a lock.
 
-## The transport lock is not this task's to write
+### Placeholder rejection belongs at admission, after review 4
+
+Attempt 4 fixed placeholder rejection during **materialisation** and review then
+built canonical, schema-valid provider and transport locks with correct baseline
+and root bindings but all-zero `edge_image_manifest_sha256` and
+`openssl_provider_module_sha256`, and the production **admission** path returned
+`accepted=true`. `ProviderLock.kt:141` validates only the transport baseline and
+root digests before accepting.
+
+The defect did not recur; it moved. That is this campaign's most persistent
+shape: a check placed at one path is a check at one path, and the next reader
+walks through the other one.
+
+**Reject placeholders wherever a lock is produced or accepted, with admission as
+the decisive point.** Admission must refuse any required digest that is an
+all-zero value or otherwise unresolved, regardless of how the bytes were
+produced, because admission is what the rest of the system relies on. Its
+negative proof must run **through the production admission path** — the existing
+test exercises materialisation and missing files only, which is precisely why
+this survived.
+
+Enumerate every entry point that can produce or accept a lock and give each its
+own case, then attack them: construct a schema-valid lock with placeholder
+digests and confirm every path refuses it.
 
 Canon assigns `synthetic-run-transport-v1` producer and acceptance to
 BGOW-001.05 (profile 5260–5263), which is Done and recorded that it wrote no
