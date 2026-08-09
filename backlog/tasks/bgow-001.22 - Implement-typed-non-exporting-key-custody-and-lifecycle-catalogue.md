@@ -4,7 +4,7 @@ title: Implement typed non-exporting key custody and lifecycle catalogue
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:07'
-updated_date: '2026-08-09 09:20'
+updated_date: '2026-08-09 09:35'
 labels:
   - feature
   - implementation
@@ -141,6 +141,34 @@ both times.
 shipped a rate-limit proof that let the lock be removed and still passed 98 of
 100 runs. Place the rendezvous where the race actually is, and measure the
 mutant kill rate over at least 100 runs rather than asserting it.
+
+### Three faults from review 3, after attempt 1
+
+**Seal before signing, not after.** `TransportRoot.kt:63` reads the open state,
+signs the edge certificate, and only then attempts the sealing CAS at line 76,
+so concurrent callers can each perform a root private-key signature even though
+one returns. A run-scoped CA that must issue exactly one certificate has to win
+the CAS *before* it signs. Prove it deterministically with a rendezvous between
+the state read and the signature, and measure the mutant kill rate over at least
+100 runs — a predecessor shipped a proof that passed 98 of 100 with its lock
+removed.
+
+**Keep the certified key with its certificate.** The edge key pair is generated
+at line 64 and the private key discarded at line 77, so the certificate's key
+cannot perform the TLS 1.3 `CertificateVerify` it exists for, while the broker
+generates an unrelated catalogue key. Either the certified key is retained under
+custody so the operation is possible, or the certificate is not the edge signing
+certificate and the obligation must be deferred by name. Do not leave a
+certificate whose key cannot sign.
+
+**The no-placeholder boundary applies to fixtures too.** `OpsKeysTest.kt:46`
+materialises a provider lock over `schema-proof-transport-input-not-an-active-lock`
+bytes, and `ProviderLock.kt:25` accepts arbitrary transport bytes and hashes
+them in, producing a schema-valid ACCEPTED provider lock built on placeholder
+transport input. That contradicts this task's own README and the boundary the
+Plan sets. A control fixture may exercise the *rejection* path; it may not
+produce an accepted lock from input the profile would refuse. Fabricating a lock
+through a test is fabricating a lock.
 
 ## The transport lock is not this task's to write
 
