@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.22
 title: Implement typed non-exporting key custody and lifecycle catalogue
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:07'
-updated_date: '2026-08-09 02:30'
+updated_date: '2026-08-09 09:17'
 labels:
   - feature
   - implementation
@@ -165,3 +165,10 @@ build image via `./scripts/build/run-target.sh`. Any Kotlin is the deliverable
 and its tests must exercise compiled Kotlin, never a Python re-implementation.
 <!-- SECTION:PLAN:END -->
 
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-22-attempt-2
+Verification commands: ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
