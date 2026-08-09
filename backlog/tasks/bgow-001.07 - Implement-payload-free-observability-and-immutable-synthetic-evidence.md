@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.07
 title: Implement payload-free observability and deterministic detection
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-09 17:12'
+updated_date: '2026-08-09 17:38'
 labels:
   - feature
   - implementation
@@ -56,16 +56,16 @@ risk_ids: R-11; R-18; R-21–R-28
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every telemetry field is allowlisted, classified and retention-bound; tests prove absence of tokens, attributes, documents, disclosure payloads, stable identity/device/install IDs and cross-RP join keys
-- [ ] #2 OTel, Prometheus, Alertmanager, Jaeger, Fluent Bit, OpenSearch and Grafana use pinned OSS configurations with deterministic alerts and no external telemetry egress
-- [ ] #3 Audit, alert, retention, legal-hold and deletion/rebuild paths are deterministic and immutable where required; operational audit DSSE batches close only by invoking the real OPS-KEYS audit-dsse-signer through CTR-036, enter OPS-OBS through CTR-037 and hand digest-only evidence through CTR-038, while unsigned/fixture/wrong-key/wrong-direction closure and malformed, leakage, expiry or fail-open behavior reject
+- [x] #1 Every telemetry field is allowlisted, classified and retention-bound; tests prove absence of tokens, attributes, documents, disclosure payloads, stable identity/device/install IDs and cross-RP join keys
+- [x] #2 OTel, Prometheus, Alertmanager, Jaeger, Fluent Bit, OpenSearch and Grafana use pinned OSS configurations with deterministic alerts and no external telemetry egress
+- [x] #3 Audit, alert, retention, legal-hold and deletion/rebuild paths are deterministic and immutable where required; operational audit DSSE batches close only by invoking the real OPS-KEYS audit-dsse-signer through CTR-036, enter OPS-OBS through CTR-037 and hand digest-only evidence through CTR-038, while unsigned/fixture/wrong-key/wrong-direction closure and malformed, leakage, expiry or fail-open behavior reject
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -318,3 +318,15 @@ Attempt: 8
 Worker branch: codex/bgow-001-07-attempt-8
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 8
+Assigned base: a55d712c5354707104d900827adc6bda455ead65
+Candidate commit: 0b60f778c16fb26d32ccec6577e04657c8ff9d0e
+Reviewed candidate: 0b60f778c16fb26d32ccec6577e04657c8ff9d0e
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 0b60f778c16fb26d32ccec6577e04657c8ff9d0e
+<!-- SECTION:SUMMARY:END -->
