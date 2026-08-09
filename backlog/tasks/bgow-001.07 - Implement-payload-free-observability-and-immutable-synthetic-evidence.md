@@ -4,7 +4,7 @@ title: Implement payload-free observability and deterministic detection
 status: Rework
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-09 19:42'
+updated_date: '2026-08-09 20:10'
 labels:
   - feature
   - implementation
@@ -75,7 +75,7 @@ Implement the pinned observability pipeline, strict schemas and field allowlists
 
 ## Pinned obligation counts
 
-**87 obligations**, pinned as ledger data before implementation begins.
+**84 obligations**, pinned as ledger data before implementation begins. This was 87 until review 9; see the correction below.
 
 Two extractions ran blind and returned 98 and 77; reconciliation adjudicated
 them to 87, with B ten rows away and A eleven. That convergence is itself
@@ -291,6 +291,34 @@ move.
 
 Add a check that no row's source path begins with `backlog/`, with its own
 negative proof.
+
+### The pinned count is corrected to 84 — three rows were not canon
+
+Three rows have now been anchored three times: to task line 60, to task line 61,
+and finally to canon lines about timeline, audit, retention and deletion. Review 9
+read those ranges and found they do **not** state what the rows claim — there is
+no canon for ordered CTR-036/037/038 closure, for the four isolated closure
+refusals, or for malformed, expiry and fail-open rejection. The bytes matched;
+the obligation did not.
+
+I said I would correct the count rather than accept a manufactured citation, and
+that is the honest outcome here. `R-TASK-001`, `R-TASK-002` and `R-TASK-003`
+restate acceptance criterion #3 of this task, which is a task criterion rather
+than a canon obligation. **Remove all three. The pinned total becomes 84.**
+
+Nothing is lost by this. The criterion still governs the task and is graded by
+review; what changes is that the ledger no longer claims canon states it. A
+ledger row asserting a canon obligation that canon does not contain is worse than
+an absent row, because every later reader trusts the ledger to mean what it says.
+
+Correct `README.md:42` too: it currently calls those anchors "complete canonical
+lines", which is false.
+
+**Why this took three attempts to see.** Each earlier fix answered the question I
+asked — is the citation the right line, does it point outside `backlog/` — and
+none asked whether canon states the obligation at all. Mechanical anchor checks
+cannot answer that; only a reader can. That is why anchor adequacy is now a named
+review duty rather than a checksum.
 
 ## How a condition qualifies as observed
 
