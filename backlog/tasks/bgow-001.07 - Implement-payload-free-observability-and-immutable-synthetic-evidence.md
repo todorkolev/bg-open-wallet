@@ -4,7 +4,7 @@ title: Implement payload-free observability and deterministic detection
 status: In Progress
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-09 15:37'
+updated_date: '2026-08-09 16:24'
 labels:
   - feature
   - implementation
@@ -185,6 +185,38 @@ Plan pin, not the self-owner rule. Removing only the self-owner check must fail
 only the self-owned row, and the relocation attempt must be refused by that rule
 rather than by a bystander. A proof that fails for a neighbour's reason is the
 hollow-mutation defect a predecessor task had to correct twice.
+
+### The in-candidate self-owner check is withdrawn, after review 5
+
+Four recurrences settle this. A relocatable constant became an injected
+parameter, became a zero-argument API rooted in the compiled code-source
+location — and an in-scope build configuration can relocate that output beneath
+a forged repository, redirecting the Plan, the identity, the owner set and canon
+together. Each repair satisfied my instruction and was defeated in substance.
+
+**The cause is structural, not a coding error.** This task owns its
+`build.gradle.kts`. Any mechanism by which the harness locates itself is rooted
+in an artefact the candidate can move, so no in-candidate check can establish a
+trust root the candidate does not control. A fifth phrasing would fail a fifth
+way, exactly as tier 2 did on BGOW-001.06 and the capability check did on
+BGOW-001.12.
+
+**So remove it.** Delete the self-owner check, the derived-identity mechanism and
+every Plan-pin read that depends on it. Do not replace them. The harness keeps
+only what compares against bytes it cannot forge *from outside its own trust
+root*: each row's stored canon phrase against `docs/` and `baseline/` at its
+cited anchor, resolved by a path this task does not compute.
+
+**Where the property is actually enforced.** "No deferral names this task" is a
+ledger-integrity property, and the manager and independent review check it by
+reading `deferred-conditions` against the task file — outside the candidate's
+control, which is the only place it can be checked soundly. It has been checked
+that way on every task in this campaign, and this review found the ledger correct
+at 87 rows, 0 observed, 67 to BGOW-001.09 and 20 to BGOW-001.44.
+
+Recording a property as manager-verified rather than machine-verified is an
+honest outcome. A machine check the candidate can point at its own forged inputs
+is not evidence, and keeping one would be worse than not having it.
 
 ## How a condition qualifies as observed
 
