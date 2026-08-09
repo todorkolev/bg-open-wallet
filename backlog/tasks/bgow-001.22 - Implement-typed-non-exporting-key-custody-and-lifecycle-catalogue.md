@@ -4,7 +4,7 @@ title: Implement typed non-exporting key custody and lifecycle catalogue
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:07'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-08-09 00:40'
 labels:
   - feature
   - implementation
@@ -74,4 +74,93 @@ risk_ids: R-08; R-09; R-16; R-18; R-22; R-29
 
 <!-- SECTION:PLAN:BEGIN -->
 Validate and materialize the key-provider owner lock only against its indexed G1 schema/common envelope and current baseline; consume .05 transport lock read-only and block drift/fallback. Implement typed broker, tokens, catalogue and wrapping boundary, real realm/SPIRE/transport/run-bootstrap operations, isolated edge custody and one-use SPIRE transition. Include supply-chain signer. Add schema/pin/non-export/fixture/replay/partition/direct-PKCS11/role/rotation/destruction/loss/cross-domain tests; .09 owns integrated startup and .50 later retains the exact Android signer/context through release qualification.
+
+## Pinned obligation counts
+
+763 obligations, pinned as ledger data before implementation begins.
+
+| Canon source | Conditions |
+|---|---:|
+| `baseline/test-profiles/onboarding-synthetic-v1.yaml` | 688 |
+| `packages/contracts/generated/implementation-locks/synthetic-key-provider-v1.schema.json` | 36 |
+| `docs/requirements/acceptance-criteria.md` | 20 |
+| `docs/requirements/cross-cutting.md` | 10 |
+| `docs/architecture/implementation-technology-stack.md` | 7 |
+| `docs/requirements/services.md` | 2 |
+| **Total** | **763** |
+
+`interfaces.md`, `journeys.md`, `ops-keys.md`, `security-and-privacy.md`,
+`operations.md` and `versions.lock` contribute **zero**: each restates the
+controlling profile or belongs to another task, and a restatement is a
+cross-citation rather than a new obligation.
+
+**How 763 was reached.** Two extractions ran blind and returned 989 and 1719.
+Both were inflated, chiefly by splitting single compound profile values into a
+row per token — one value was split five ways — and by counting the same rule
+again at each canon layer. A reconciliation reversed 107 such splits, reassigned
+out-of-scope rows to their owners, and verified all 763 identifiers and
+quotations against canon. Extraction A was 226 high; B was 956 high.
+
+This is the largest ledger in the campaign, above BGOW-001.06's 510, and that is
+expected: this task is the exhaustive typed key catalogue, and the profile block
+it owns is the single largest in canon.
+
+**Report a count you believe wrong by name, with the row and the reading that
+makes it wrong, and leave that part failing.** Three readings produced 989, 1719
+and 763; a fourth may find more. Never adjust an implementation to reach a
+count, and never adjust a count to match an implementation.
+
+## How a condition qualifies as observed
+
+Settled across BGOW-001.06, .12 and .13. Do not re-derive it.
+
+> **Observed** — a value read at a path fixed by a schema this task cannot
+> choose, compared to a literal in immutable canon at a cited, verified anchor.
+> **Deferred** — everything else, by name, with the artefact that would settle
+> it and an open task that could produce it.
+
+A test is a tautology when the implementation picks both sides and sound when it
+picks neither. **A real parser is not a schema**: JSON and YAML fix encoding
+only. **Never add a field the harness reads about its own evidence** — citation,
+authority, tier, marker, token, reason string, or a path derived from an owner.
+Fifteen such mechanisms have been defeated across three tasks.
+
+**Ownership comes only from the four-step proof**: the control artefact is
+accepted; the artefact with only that fact violated is refused; the same
+artefact is accepted when **only that enforcement** is disabled; and it is
+refused again on restore. No expected refusal string, marker or reason may be
+asserted anywhere.
+
+**Deferral checks are limited** to facts read from `backlog/tasks/`: the owner
+task file exists, its status is open, and it is not this task. Do not check
+owner capability — that was tried twice on BGOW-001.12 and satisfied circularly
+both times.
+
+**Where a proof depends on concurrency, it must be deterministic.** BGOW-001.13
+shipped a rate-limit proof that let the lock be removed and still passed 98 of
+100 runs. Place the rendezvous where the race actually is, and measure the
+mutant kill rate over at least 100 runs rather than asserting it.
+
+## The transport lock is not this task's to write
+
+Canon assigns `synthetic-run-transport-v1` producer and acceptance to
+BGOW-001.05 (profile 5260–5263), which is Done and recorded that it wrote no
+accepted instance. Of the twelve required fields this task could compute only
+`transport_root_der_sha256` and `transport_root_spki_sha256`, from the
+`transport-tls-root-ca` root it creates pre-run (`ops-keys.md:234`); it cannot
+compute `edge_image_manifest_sha256` or `openssl_provider_module_sha256`, which
+are an OCI build artefact and a provider binary digest.
+
+**So do not write, fabricate or placeholder that lock.** Produce and seal the
+root, and expose its DER and SPKI digests so a later task can bind them. I have
+assigned the accepted instance to BGOW-001.09, which holds the root, the built
+edge image and the provider module. Consume the transport lock read-only, and if
+it is absent fail closed and say so rather than inventing a value.
+
+## Build registration
+
+BGOW-001.57 made this simple: one plain `include` and one relative `projectDir`.
+There is no JVM in this devcontainer — the toolchain is Temurin 25 inside the
+build image via `./scripts/build/run-target.sh`. Any Kotlin is the deliverable
+and its tests must exercise compiled Kotlin, never a Python re-implementation.
 <!-- SECTION:PLAN:END -->
