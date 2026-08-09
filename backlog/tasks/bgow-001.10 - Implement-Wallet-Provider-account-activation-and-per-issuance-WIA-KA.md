@@ -4,7 +4,7 @@ title: Implement Wallet Provider account activation and per-issuance WIA/KA
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-09 20:28'
+updated_date: '2026-08-09 21:20'
 labels:
   - feature
   - implementation
@@ -34,6 +34,8 @@ references:
 modified_files:
   - services/wallet-provider
   - settings.gradle.kts
+  - gradle/libs.versions.toml
+  - gradle/verification-metadata.xml
 parent_task_id: BGOW-001
 type: task
 ordinal: 11000
@@ -106,6 +108,35 @@ fixes — WebAuthn or CTAP structures, COSE, the generated contract schemas unde
 `packages/contracts/`, X.509, RFC 7517, RFC 8785 JCS, Compose — and canon states
 the literal it must equal, **observe it**. Where the fact is runtime behaviour
 nothing executes here, defer it by name.
+
+### Scope widened for the Ktor and PostgreSQL dependencies
+
+Review found the module has no Ktor, no PostgreSQL driver, no routes, no
+executable entry point and no Dockerfile, while this Plan requires a Ktor API
+over PostgreSQL — and that adding verified external dependencies requires
+`gradle/libs.versions.toml` and `gradle/verification-metadata.xml`, owned by
+BGOW-001.02 (build foundation), which is Done. The implementation refused to
+reach outside its scope and deferred the affected rows instead, which is why this
+arrived as a decision rather than a violation.
+
+**The scope is widened by those two paths**, under the remedy BGOW-001.02
+recorded for a task that cannot register what it needs without editing a file
+outside its declared scope. This is the same shape as `settings.gradle.kts`
+before BGOW-001.57 (per-module Gradle project dirs).
+
+Add **only** the pins this component requires, with their verification entries,
+and change nothing else in either file. Every later service task will add its own
+pins the same way; that is the intended mechanism, not a workaround, so leave the
+files usable by the next task rather than restructuring them.
+
+### A real allocation defect
+
+`WalletProviderService.kt:152` checks status-index allocation only against
+previously **persisted** indices, not against indices already selected within the
+current issuance, so a constant allocator produced three accepted identical
+indices. Fresh per-WIA and per-KA allocation is the obligation; make the
+uniqueness check cover the in-flight selection as well as the stored set, and
+prove it with an allocator that returns a constant.
 
 ## How a condition qualifies as observed
 
