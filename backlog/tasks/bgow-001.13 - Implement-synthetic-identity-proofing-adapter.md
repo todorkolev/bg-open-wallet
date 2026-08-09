@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.13
 title: Implement synthetic identity-proofing adapter
-status: Rework
+status: Done
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-09 02:36'
+updated_date: '2026-08-09 09:15'
 labels:
   - feature
   - implementation
@@ -326,3 +326,14 @@ Worker branch: codex/bgow-001-13-attempt-10
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 10
+Assigned base: 643fcd72adfd04e7618a19154c4d556aecf39abf
+Candidate commit: f481ca92539346fe2940a9276d8f6daef3dc1e0a
+Reviewed candidate: f481ca92539346fe2940a9276d8f6daef3dc1e0a
+Review verdict: PASS
+Verification result: PASS
+Integration commit: f481ca92539346fe2940a9276d8f6daef3dc1e0a
+<!-- SECTION:SUMMARY:END -->
