@@ -4,7 +4,7 @@ title: Implement typed non-exporting key custody and lifecycle catalogue
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:07'
-updated_date: '2026-08-09 10:33'
+updated_date: '2026-08-09 11:24'
 labels:
   - feature
   - implementation
