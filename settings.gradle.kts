@@ -26,3 +26,6 @@ project(":adp-idproof").projectDir = file("adapters/identity-proofing")
 
 include(":ops-keys")
 project(":ops-keys").projectDir = file("infra/key-management")
+
+include(":ops-observability")
+project(":ops-observability").projectDir = file("infra/observability")

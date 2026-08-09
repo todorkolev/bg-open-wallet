@@ -1,0 +1,88 @@
+identifier	owner_task	settling_artefact
+R-DAT-001	BGOW-001.09	accepted composed real-data and production-input admission denial transcript
+R-DAT-002	BGOW-001.09	accepted composed per-source telemetry allowlist and classification transcript
+R-DAT-003	BGOW-001.09	accepted composed payload deny-by-default admission transcript
+R-DAT-004	BGOW-001.09	accepted multi-hop identifier rotation and non-propagation transcript
+R-DAT-005	BGOW-001.09	accepted runtime DNS and packet egress inventory transcript
+R-DAT-006	BGOW-001.09	accepted composed telemetry field lifecycle enforcement transcript
+R-DAT-007	BGOW-001.09	accepted store access rotation deletion and hold transcript for every admitted field
+R-SRV-001	BGOW-001.09	accepted emitted-log field inventory and prohibited-content canary transcript
+R-SRV-002	BGOW-001.09	accepted synthetic admission egress expiry and provenance transcript
+R-SRV-003	BGOW-001.09	accepted OPS-OBS allowlist and independently exercised administrative-surface transcript
+R-SRV-004	BGOW-001.09	accepted purpose-isolation egress and cross-purpose-access transcript
+R-SRV-005	BGOW-001.09	accepted active-topology absence and non-production-verdict transcript
+R-SRV-006	BGOW-001.09	accepted OPS-OBS deletion propagation and post-restore non-resurrection transcript
+R-ACC-001	BGOW-001.09	accepted emitted-log canary inspection for the complete prohibited payload set
+R-ACC-002	BGOW-001.09	accepted old-and-new CTR-037 client compatibility transcript
+R-ACC-003	BGOW-001.09	accepted retry and duplicate idempotency transcript
+R-ACC-004	BGOW-001.09	accepted sensitive administrative action to immutable security-audit linkage transcript
+R-ACC-005	BGOW-001.44	accepted system abuse-case coverage matrix for OPS-OBS
+R-ACC-006	BGOW-001.44	accepted negative-test and independent-review linkage index
+R-ACC-007	BGOW-001.44	accepted exact-candidate Critical High and exit-bypass disposition
+R-ACC-008	BGOW-001.09	accepted distinct OPS-OBS deployment-identity role and audit-scope transcript
+R-ACC-009	BGOW-001.09	accepted reserved-synthetic-only provenance and endpoint admission transcript
+R-ACC-010	BGOW-001.09	accepted 30-day operational and 180-day security expiry transcript
+R-ACC-011	BGOW-001.44	accepted mobile diagnostic filesystem endpoint DNS packet and dependency absence matrix
+R-ACC-012	BGOW-001.09	accepted crash restart revocation rollback and audit-continuity transcript
+R-ACC-013	BGOW-001.09	accepted missed-deadline deterministic alert transcript
+R-ACC-014	BGOW-001.09	accepted separate-role and failure-domain exercise transcript for OPS-OBS and adjacent planes
+R-ACC-015	BGOW-001.09	accepted telemetry-leakage and unaudited-privileged-action negative transcript
+R-ACC-016	BGOW-001.09	accepted complete synthetic telemetry activity and field inventory
+R-ACC-017	BGOW-001.09	accepted missing and conflicting real-data manifest admission transcript
+R-ACC-018	BGOW-001.44	accepted two-RP issuer and permitted-log linkability comparison matrix
+R-ACC-019	BGOW-001.44	accepted presentation packet log timing and size no-oracle transcript
+R-ACC-020	BGOW-001.44	accepted backend and edge forbidden-value and stable-handle canary transcript
+R-ACC-021	BGOW-001.44	accepted local mobile diagnostic lifetime and no-egress transcript
+R-ACC-022	BGOW-001.44	accepted mobile diagnostic DNS packet and dependency evidence bundle
+R-ACC-023	BGOW-001.44	accepted active-topology proof that future user-previewed diagnostic egress is absent
+R-ACC-024	BGOW-001.44	accepted per-field access rotation lifecycle processor-copy and restore evidence index
+R-ACC-025	BGOW-001.09	accepted all-store deletion propagation and rebuild non-resurrection transcript
+R-ACC-026	BGOW-001.09	accepted external-processor region shadow-copy and non-allowlisted-egress denial transcript
+R-ACC-027	BGOW-001.09	accepted local teardown queue store index cache and tombstone transcript
+R-ACC-028	BGOW-001.44	accepted active identity-publication substitute-event absence transcript
+R-ACC-029	BGOW-001.44	accepted negative no-call canary evidence for identity-adjacent publication
+R-CTR-001	BGOW-001.09	accepted producer-to-OPS-OBS direction transcript across every active component
+R-CTR-002	BGOW-001.09	accepted schema-valid real-producer CTR-037 transcript covering telemetry audit and SIEM alert variants
+R-CTR-003	BGOW-001.09	accepted CTR-037 drop redact coarsen quarantine alert expiry and fail-closed transcript
+R-CMP-001	BGOW-001.09	accepted composed signal-source and privacy-boundary packet-log transcript
+R-CMP-002	BGOW-001.09	accepted public admission transcript proving ordered schema purpose join payload and real-data gates
+R-CMP-003	BGOW-001.09	accepted append-only audit journal integrity sequence and administrative-action transcript
+R-CMP-004	BGOW-001.09	accepted health threshold dashboard error-budget and routed-alert transcript
+R-CMP-005	BGOW-001.09	accepted detection-router investigation-reference and tenant non-join transcript
+R-CMP-006	BGOW-001.09	accepted field-level lifecycle transcript across buffers indexes SIEM copies and backups
+R-CMP-007	BGOW-001.09	accepted schema allowlist outage buffer and explicit-loss-counter transcript
+R-CMP-008	BGOW-001.09	accepted body-sampling canary and OPS-EVIDENCE-only assurance handoff transcript
+R-CMP-009	BGOW-001.09	accepted per-source positive allowlist coarsening hop-isolation and non-propagation transcript
+R-CMP-010	BGOW-001.09	accepted permitted-data banned-data universal-trace and authorised-join transcript
+R-CMP-011	BGOW-001.09	accepted operational security-audit and application-state lifecycle-boundary transcript
+R-CMP-012	BGOW-001.09	accepted collector and SIEM outage buffer ordering overflow and fail-closed transcript
+R-CMP-013	BGOW-001.09	accepted aggregate-health and disabled-identity-event no-substitute transcript
+R-CMP-014	BGOW-001.44	accepted mobile no-ingest evidence paired with enabled allowlisted backend-signal transcript
+R-CMP-015	BGOW-001.09	accepted tenant role encryption lifecycle-job and four-eyes content-review transcript
+R-CMP-016	BGOW-001.44	accepted complete OPS-OBS verification suite with observer packet log and restore oracles
+R-OPS-001	BGOW-001.09	accepted source-provenance transcript distinguishing synthetic application data from workforce audit data
+R-OPS-002	BGOW-001.44	accepted final runtime signal source SDK destination body-sampling and mobile-profile transcript
+R-OPS-003	BGOW-001.44	accepted metric review registry and conditional-dashboard gate transcript
+R-OPS-004	BGOW-001.44	accepted synthetic-statistics field and label inspection with no anonymity claim
+R-OPS-005	BGOW-001.09	accepted synthetic retention schedule and disabled real-data-profile admission transcript
+R-OPS-006	BGOW-001.09	accepted lifecycle schedule legal-hold expiry and restore reconciliation transcript
+R-OPS-007	BGOW-001.09	accepted finalized-security-audit zero-loss transcript over the 180-day window
+R-OPS-008	BGOW-001.09	accepted default-deny egress exercise and immutable emergency-support audit transcript
+R-STK-001	BGOW-001.44	accepted exact deployed observability topology and implementation-lock closure
+R-STK-002	BGOW-001.09	accepted SPIFFE-authenticated audit-ingest and separately authorised lifecycle transcript
+R-STK-003	BGOW-001.09	accepted host and administrative audit-source adapter loss and parser-rejection transcript
+R-STK-004	BGOW-001.09	accepted signed drift-manifest cadence update and promotion-block transcript
+R-STK-005	BGOW-001.09	accepted five-minute-or-1000-record real OPS-KEYS DSSE closure transcript
+R-STK-006	BGOW-001.09	accepted independently verified CTR-038 digest handoff and rebuildable-projection transcript
+R-EVT-001	BGOW-001.09	accepted transactional state version and outbox-or-audit atomicity transcript
+R-EVT-002	BGOW-001.09	accepted projection lineage freshness rebuild and non-authoritative reconciliation transcript
+R-EVT-003	BGOW-001.09	accepted complete deletion-copy inventory and approved append-only basis transcript
+R-KEY-001	BGOW-001.09	accepted real audit-dsse-signer key history sign revoke expiry and unsigned-refusal transcript
+R-PRF-001	BGOW-001.09	accepted real operational-audit DSSE envelope bytes published by the audit-closure job
+R-PRF-002	BGOW-001.09	accepted CTR-036 key creation and signing transcript with published P-256 key history
+R-PRF-003	BGOW-001.09	accepted observability envelope-key loss rebuild and reseed transcript
+R-PRF-004	BGOW-001.09	accepted protected audit-batch encryption expiry deletion and key-destruction transcript
+R-VER-001	BGOW-001.44	accepted exact observability implementation lock after canon supplies the missing pin literal
+R-TASK-001	BGOW-001.09	accepted real ordered CTR-036 CTR-037 CTR-038 closure and digest-only handoff transcript
+R-TASK-002	BGOW-001.09	accepted isolated unsigned fixture wrong-key and wrong-direction closure rejection transcript
+R-TASK-003	BGOW-001.09	accepted isolated malformed leakage expiry and fail-open rejection transcript
