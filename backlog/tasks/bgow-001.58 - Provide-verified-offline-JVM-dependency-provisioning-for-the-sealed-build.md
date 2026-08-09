@@ -1,8 +1,9 @@
 ---
 id: BGOW-001.58
 title: Provide verified offline JVM dependency provisioning for the sealed build
-status: To Do
+status: In Progress
 assignee: []
+updated_date: '2026-08-09 22:52'
 created_date: '2026-08-09 22:45'
 labels:
   - implementation
@@ -52,6 +53,14 @@ component_ids: PKG-BUILD
 <!-- SECTION:PLAN:BEGIN -->
 Add a repository-tracked dependency manifest and a provisioning step that runs on the manager, where network access exists, and writes a local Maven repository outside the sealed container. Verify every fetched artefact against gradle/verification-metadata.xml before it is written, refusing unpinned coordinates and digest mismatches by name. Mount that repository read-only into the foundation container and declare it as the only Gradle repository, leaving the container with no network and Gradle offline. Make the runner fail closed with the offending coordinate when the tree is missing, incomplete or mismatched, and prove the enforcement owns the refusal by disabling only the digest check, admitting a mutated artefact, restoring the check and refusing it again.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-58-attempt-1
+Verification commands: ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
