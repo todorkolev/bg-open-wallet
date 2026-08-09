@@ -4,7 +4,7 @@ title: Implement Wallet Provider account activation and per-issuance WIA/KA
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-09 21:21'
+updated_date: '2026-08-09 22:38'
 labels:
   - feature
   - implementation
@@ -137,6 +137,35 @@ current issuance, so a constant allocator produced three accepted identical
 indices. Fresh per-WIA and per-KA allocation is the obligation; make the
 uniqueness check cover the in-flight selection as well as the stored set, and
 prove it with an allocator that returns a constant.
+
+### Four faults from review 3
+
+**1. The harness stores candidate-produced refusal answers.**
+`ConditionVerification.kt:253-290` stores answers the candidate produces, and
+`:304-371` consumes them together with fixture JWTs. Both sides of the comparison
+are yours again — the twenty-first appearance of this defect. Remove the stored
+answers: a condition is proved only by the four-step proof, where the mutated
+artefact is refused and disabling **only** that enforcement admits it.
+
+**2. Issuance is unauthenticated and trusts caller-asserted values.**
+`Api.kt:49-53` exposes issuance with no authentication, and `:143-173` accepts a
+caller-supplied nonce, times, client ID and keys. A nonce the caller asserts is
+not a nonce, and every one of those values must be established by the service or
+verified against something the caller cannot choose. This is a real security
+defect, not an evidence defect.
+
+**3. Readiness is unconditional.** `Api.kt:28-30` reports ready regardless of
+state; review started the container, stopped PostgreSQL, and it still reported
+ready. Readiness must reflect the dependencies the service actually needs. Where
+a peer does not exist in this repository — the external OPS-KEYS URL in
+`compose.yaml:7-18` — say so and fail closed rather than reporting healthy.
+
+**4. The deferral check does three things.** `ConditionVerification.kt:419-425`
+performs the two permitted checks and then also validates the settling-artefact
+name at line 421. The rule is exactly two: the owner task file exists, and it is
+not this task. Artefact-name validation is the capability check that was
+withdrawn on BGOW-001.12 (authentic-source adapter) after being satisfied
+circularly twice — do not reintroduce it.
 
 ## How a condition qualifies as observed
 
