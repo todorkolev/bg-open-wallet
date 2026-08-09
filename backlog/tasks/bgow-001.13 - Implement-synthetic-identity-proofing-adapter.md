@@ -4,7 +4,7 @@ title: Implement synthetic identity-proofing adapter
 status: Rework
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-09 02:32'
+updated_date: '2026-08-09 02:34'
 labels:
   - feature
   - implementation
@@ -326,14 +326,3 @@ Worker branch: codex/bgow-001-13-attempt-9
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
-## Final Summary
-
-<!-- SECTION:SUMMARY:BEGIN -->
-Attempt: 6
-Assigned base: 51ccff49546d04031c94417021b0463a520cafed
-Candidate commit: efa37e7fb94473a68515ad2a6e3e5b5825d17906
-Reviewed candidate: efa37e7fb94473a68515ad2a6e3e5b5825d17906
-Review verdict: PASS
-Verification result: PASS
-Integration commit: efa37e7fb94473a68515ad2a6e3e5b5825d17906
-<!-- SECTION:SUMMARY:END -->
