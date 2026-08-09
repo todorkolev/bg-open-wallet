@@ -4,7 +4,7 @@ title: Implement synthetic identity-proofing adapter
 status: Rework
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-09 01:26'
+updated_date: '2026-08-09 01:50'
 labels:
   - feature
   - implementation
@@ -31,6 +31,7 @@ references:
   - docs/requirements/services.md
 modified_files:
   - adapters/identity-proofing
+  - adapters/authentic-sources
   - packages/contracts/identity-proofing-result
   - packages/testkit/onboarding/reference-traces
   - packages/testkit/onboarding/scenarios
@@ -77,6 +78,29 @@ risk_ids: R-17; R-20–R-26
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement the proofing simulator adapter and normalized signed result with bounded transaction state. Drive all negative branches through G2 fixtures, prove privacy/minimization and rate limits, and include component dossier, contract tests and Docker profile without real-provider code.
+
+### The "owner must be open" rule is withdrawn — it cannot hold
+
+Attempt 7 fixed the self-owner assertion and immediately exposed a deeper fault
+in a rule I wrote. BGOW-001.12's `F-24` deferral names BGOW-001.13 as its owner
+and requires that owner's status to be `To Do` or `In Progress`. Reopening this
+task to `Rework` broke it; returning it to `Done` will break it again.
+
+The rule is unsound by construction. **Every owner eventually closes**, so a
+ledger that demands open owners is guaranteed to fail as the campaign advances —
+and would fail completely at the moment the campaign succeeds. It also silently
+excluded `Rework`, which is an open state here.
+
+Its purpose was to stop a deferral pointing at a task that can never run. Task
+existence and non-self-ownership already achieve that: a named task that exists
+is either open, or Done with its obligations discharged or inherited by a
+successor, which is what BGOW-001.56 was created to hold.
+
+**The deferral checks are now exactly two**: the owner names a task file that
+exists, and it is not this task. Remove the status check and its mutation from
+this task and from BGOW-001.12, whose harness carries the same rule — the scope
+is widened by `adapters/authentic-sources` for that repair only. Keep both
+remaining checks with their negative proofs.
 
 ### Reopened: a proof that broke when this task closed
 
