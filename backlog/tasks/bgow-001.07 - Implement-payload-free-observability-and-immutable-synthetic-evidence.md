@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.07
 title: Implement payload-free observability and deterministic detection
-status: Done
+status: Rework
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-09 17:38'
+updated_date: '2026-08-09 19:41'
 labels:
   - feature
   - implementation
@@ -262,6 +262,36 @@ This is a repository-workflow constraint rather than an evidence defect: a
 symlink in the tree is a mode the release tooling will not carry, and finding it
 at the gate rather than at release is the gate working as intended.
 
+### No anchor may point into `backlog/`, after closing broke three
+
+Closing this task flipped its acceptance checkboxes from `- [ ] #3` to
+`- [x] #3`, and `R-TASK-001`, `R-TASK-002` and `R-TASK-003` store the unchecked
+bytes of that very line. Their live-anchor comparison now fails, and because the
+declared runner builds every module, it blocks BGOW-001.10 and every task after
+it. BGOW-001.10 attempt 1 found it.
+
+This is mine twice over: I let the reconciliation anchor three rows at a task
+file, then edited that file. It is also the fourth occurrence of one family —
+deferrals naming their own closing task on BGOW-001.06, a catalogue embedding its
+own checkbox text on BGOW-001.12, a status assertion on BGOW-001.13, and now
+this — every one a proof bound to state that moves.
+
+**An anchor cites `docs/` or `baseline/` only.** Those are canon, immutable to
+every task. `backlog/` is the manager's working ledger: statuses, attempts and
+checkboxes change constantly by design, so nothing there can serve as an
+immutable comparand.
+
+Re-anchor those three rows to the canon that actually states their obligation —
+deterministic and immutable audit, alert, retention, legal-hold and
+deletion/rebuild paths — under `docs/requirements/` or `baseline/`. **If no canon
+line states it**, the row is a restatement of a task criterion rather than a canon
+obligation: say so and report it, and I will correct the pinned count rather than
+have you invent an anchor. The total of 87 is otherwise unchanged; only citations
+move.
+
+Add a check that no row's source path begins with `backlog/`, with its own
+negative proof.
+
 ## How a condition qualifies as observed
 
 Settled across BGOW-001.06, .12, .13 and .22. Do not re-derive it.
@@ -319,14 +349,3 @@ Worker branch: codex/bgow-001-07-attempt-8
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
-## Final Summary
-
-<!-- SECTION:SUMMARY:BEGIN -->
-Attempt: 8
-Assigned base: a55d712c5354707104d900827adc6bda455ead65
-Candidate commit: 0b60f778c16fb26d32ccec6577e04657c8ff9d0e
-Reviewed candidate: 0b60f778c16fb26d32ccec6577e04657c8ff9d0e
-Review verdict: PASS
-Verification result: PASS
-Integration commit: 0b60f778c16fb26d32ccec6577e04657c8ff9d0e
-<!-- SECTION:SUMMARY:END -->
