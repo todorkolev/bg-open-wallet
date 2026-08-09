@@ -4,7 +4,7 @@ title: Implement payload-free observability and deterministic detection
 status: In Progress
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-09 16:25'
+updated_date: '2026-08-09 16:56'
 labels:
   - feature
   - implementation
@@ -217,6 +217,34 @@ at 87 rows, 0 observed, 67 to BGOW-001.09 and 20 to BGOW-001.44.
 Recording a property as manager-verified rather than machine-verified is an
 honest outcome. A machine check the candidate can point at its own forged inputs
 is not evidence, and keeping one would be worse than not having it.
+
+### Constrain the canon path — this one is repairable, after review 6
+
+Review 6 found the surviving canon comparison redirectable: `obligation.source`
+is candidate-controlled and `Ledger.kt:35` accepts it unrestricted, so traversal,
+an absolute path, a candidate-owned location or a symlink all resolve. The
+README's claim that sources sit beneath `/workspace` is therefore false, and a
+false claim in a README is worse than an absent one.
+
+**This is not the identity case, and it is not withdrawn.** Identity was
+unfixable because its *root* was movable: the candidate owns `build.gradle.kts`,
+so every self-location mechanism sat on ground it could shift. Here the root is
+the build runner's read-only `/workspace` mount, established by
+`scripts/build/run-target.sh`, which this task may not modify. The root is
+immovable and only the path within it is unconstrained, so containment is a real
+property that can be checked.
+
+**Constrain it:** reject an absolute source, reject any path that escapes after
+normalisation, resolve symlinks before checking, and require the resolved real
+path to lie beneath the mount. Then prove each refusal separately — an absolute
+path, a `..` traversal, a symlink pointing outside, and a candidate-owned copy
+inside the module must each be refused by that check and not by a neighbour.
+
+**And correct the README** so it states what is actually enforced. It currently
+asserts containment that the code does not implement. If after attempting this
+you find containment cannot be enforced from inside the candidate either, say so
+with what you tried, and I will withdraw the canon comparison as machine evidence
+exactly as I withdrew identity — an honest absence beats a false claim.
 
 ## How a condition qualifies as observed
 
