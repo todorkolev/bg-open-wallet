@@ -57,8 +57,8 @@ Widen the component Compose schema from the bounded scaffold shape to one that e
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-59-attempt-3
+Attempt: 4
+Worker branch: codex/bgow-001-59-attempt-4
 Verification commands: ./scripts/build/verify-foundation.sh && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
