@@ -3,7 +3,7 @@ id: BGOW-001.58
 title: Provide verified offline JVM dependency provisioning for the sealed build
 status: In Progress
 assignee: []
-updated_date: '2026-08-09 22:52'
+updated_date: '2026-08-10 03:30'
 created_date: '2026-08-09 22:45'
 labels:
   - implementation
@@ -61,6 +61,27 @@ Attempt: 1
 Worker branch: codex/bgow-001-58-attempt-1
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
+
+## Fault from review 1
+
+**The full-tree verifier is copied into the container and never invoked, so the
+sealed runner accepts an invalid provisioned tree.** `run-target.sh:103` mounts
+the dependency volume after only `docker volume inspect`, and
+`container-entrypoint.sh:47` copies the verifier without running it, so the only
+enforcement left is `--dependency-verification=strict` at line 134 — which
+covers exactly the artefacts Gradle happens to resolve and nothing else.
+
+Reproduced by review: with the provisioned volume's manifest-binding marker
+altered by one character, `provision-dependencies.sh` refused it, and the sealed
+`run-target.sh dependency-probe` then mounted the same volume and returned
+`BUILD SUCCESSFUL` resolving 18 artefacts. Criterion 3 requires the runner to
+fail closed and name the offending coordinate when the tree is missing,
+**incomplete or digest-mismatched**; a tree whose binding no longer matches is
+digest-mismatched, and nothing stopped it.
+
+Everything else in the candidate held under independent attack, including the
+four-step proof at a review-chosen byte offset, a genuinely warm hostile Gradle
+cache, determinism across two provisioning runs, and the additive case.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
