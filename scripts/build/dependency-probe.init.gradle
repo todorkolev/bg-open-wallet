@@ -1,0 +1,23 @@
+import org.gradle.api.artifacts.VersionCatalogsExtension
+
+gradle.projectsEvaluated {
+    if (gradle.parent != null) {
+        return
+    }
+    def project = gradle.rootProject
+    def probe = project.configurations.create("bgowDependencyProbe")
+    def catalogs = project.extensions.getByType(VersionCatalogsExtension)
+    def pinned = catalogs.named("libs").findLibrary("ktor-server-core").orElseThrow {
+        new GradleException("pinned Ktor dependency alias is missing")
+    }
+    project.dependencies.add("bgowDependencyProbe", pinned)
+    project.tasks.register("bgowDependencyProbe") {
+        doLast {
+            def resolved = probe.resolve().collect { it.name }.sort()
+            if (!resolved.contains("ktor-server-core-jvm-3.5.1.jar")) {
+                throw new GradleException("pinned Ktor dependency did not resolve")
+            }
+            println("dependency_probe=resolved coordinate=io.ktor:ktor-server-core-jvm:3.5.1 artefacts=${resolved.size()}")
+        }
+    }
+}

@@ -127,6 +127,10 @@ for target, dependencies in target_dependencies.items():
         fail(f"root target does not delegate exactly once to the locked runner: {target}")
 if makefile.count("verify-workload:\n\t$(BUILD_RUNNER) verify\n") != 1:
     fail("root verify workload does not delegate exactly once to the locked runner")
+if makefile.count("provision-jvm-dependencies:\n\t./scripts/build/provision-dependencies.sh\n") != 1:
+    fail("JVM dependency provisioning target is missing or duplicated")
+if "verify: provision-jvm-dependencies" in makefile or "verify-workload: provision-jvm-dependencies" in makefile:
+    fail("verification must never invoke networked dependency provisioning")
 if "--require-hashes --requirement scripts/build/requirements.lock" not in makefile:
     fail("manager Python dependencies are not installed from the hashed lock")
 if makefile.count("npm ci --prefix automation") != 1:
@@ -145,6 +149,20 @@ for required in \
   'dst=/workspace,readonly'; do
   grep -F -- "$required" "$runner" >/dev/null || fail "workload isolation control is missing: $required"
 done
+grep -F -- 'dst=/dependencies/maven,readonly' "$runner" >/dev/null \
+  || fail "provisioned Maven repository is not mounted read-only"
+grep -F -- 'GRADLE_USER_HOME=/work/gradle-user-home' "$script_dir/container-entrypoint.sh" >/dev/null \
+  || fail "Gradle dependency resolution may reuse a persistent warm cache"
+grep -F -- 'readonly dependency_verification_mode="strict"' "$script_dir/container-entrypoint.sh" >/dev/null \
+  || fail "strict Gradle dependency verification is missing"
+grep -F -- '"--dependency-verification=$dependency_verification_mode"' \
+  "$script_dir/container-entrypoint.sh" >/dev/null \
+  || fail "Gradle dependency verification mode is not passed to Gradle"
+grep -F -- '--offline' "$script_dir/container-entrypoint.sh" >/dev/null \
+  || fail "offline Gradle resolution is missing"
+if grep -Eiq 'mavenCentral|gradlePluginPortal|https?://' "$repository_root/settings.gradle.kts"; then
+  fail "settings.gradle.kts declares a remote dependency repository"
+fi
 
 for forbidden in \
   '--privileged' \

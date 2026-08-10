@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Fetch and verify the repository-pinned Maven dependency closure."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import re
+import ssl
+import sys
+import tomllib
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+
+MAVEN_CENTRAL = "https://repo.maven.apache.org/maven2"
+XML_NAMESPACE = "https://schema.gradle.org/dependency-verification"
+COORDINATE = re.compile(
+    r"^(?P<group>[A-Za-z0-9_.-]+):(?P<name>[A-Za-z0-9_.-]+):(?P<version>[A-Za-z0-9_.+~-]+)$"
+)
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
+MARKER = ".bgow-dependency-manifest.sha256"
+
+
+class ProvisioningError(Exception):
+    """A fail-closed dependency provisioning error."""
+
+
+@dataclass(frozen=True, order=True)
+class Artifact:
+    group: str
+    name: str
+    version: str
+    filename: str
+    sha256: str
+
+    @property
+    def coordinate(self) -> str:
+        return f"{self.group}:{self.name}:{self.version}"
+
+    @property
+    def relative_path(self) -> PurePosixPath:
+        return PurePosixPath(*self.group.split("."), self.name, self.version, self.filename)
+
+
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):  # noqa: ANN001
+        raise ProvisioningError(f"redirect refused while fetching {request.full_url}: HTTP {code}")
+
+
+def fail(message: str) -> None:
+    raise ProvisioningError(message)
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def load_catalog(path: Path) -> dict[str, str]:
+    try:
+        catalog = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
+        fail(f"cannot read pinned version catalog {path}: {error}")
+    versions = catalog.get("versions")
+    libraries = catalog.get("libraries")
+    if not isinstance(versions, dict) or not isinstance(libraries, dict):
+        fail(f"pinned version catalog has no [versions]/[libraries]: {path}")
+    coordinates: dict[str, str] = {}
+    for alias, entry in libraries.items():
+        if not isinstance(alias, str) or not isinstance(entry, dict):
+            fail(f"invalid pinned library alias: {alias!r}")
+        module = entry.get("module")
+        version = entry.get("version")
+        if not isinstance(module, str) or module.count(":") != 1:
+            fail(f"pinned library alias {alias} has an invalid module")
+        if isinstance(version, dict):
+            reference = version.get("ref")
+            if not isinstance(reference, str) or not isinstance(versions.get(reference), str):
+                fail(f"pinned library alias {alias} has an invalid version.ref")
+            resolved_version = versions[reference]
+        elif isinstance(version, str):
+            resolved_version = version
+        else:
+            fail(f"pinned library alias {alias} has no exact version")
+        coordinate = f"{module}:{resolved_version}"
+        if COORDINATE.fullmatch(coordinate) is None:
+            fail(f"pinned library alias {alias} has an unsafe coordinate: {coordinate}")
+        if coordinate in coordinates.values():
+            fail(f"duplicate pinned coordinate: {coordinate}")
+        coordinates[alias] = coordinate
+    return coordinates
+
+
+def load_metadata(path: Path) -> list[Artifact]:
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError) as error:
+        fail(f"cannot read Gradle verification metadata {path}: {error}")
+    if root.tag != f"{{{XML_NAMESPACE}}}verification-metadata":
+        fail(f"unexpected Gradle verification metadata namespace: {path}")
+    components = root.find(f"{{{XML_NAMESPACE}}}components")
+    if components is None:
+        fail("Gradle verification metadata has no components")
+    result: list[Artifact] = []
+    seen_components: set[str] = set()
+    seen_paths: set[PurePosixPath] = set()
+    for component in components.findall(f"{{{XML_NAMESPACE}}}component"):
+        group = component.get("group", "")
+        name = component.get("name", "")
+        version = component.get("version", "")
+        coordinate = f"{group}:{name}:{version}"
+        if COORDINATE.fullmatch(coordinate) is None:
+            fail(f"unsafe coordinate in Gradle verification metadata: {coordinate}")
+        if coordinate in seen_components:
+            fail(f"duplicate coordinate in Gradle verification metadata: {coordinate}")
+        seen_components.add(coordinate)
+        artifact_elements = component.findall(f"{{{XML_NAMESPACE}}}artifact")
+        if not artifact_elements:
+            fail(f"missing digest for coordinate {coordinate}: no artefacts")
+        for artifact_element in artifact_elements:
+            filename = artifact_element.get("name", "")
+            if not filename or filename != PurePosixPath(filename).name:
+                fail(f"unsafe artefact name for coordinate {coordinate}: {filename!r}")
+            hashes = artifact_element.findall(f"{{{XML_NAMESPACE}}}sha256")
+            if len(hashes) != 1:
+                fail(f"missing digest for coordinate {coordinate}: {filename}")
+            expected = hashes[0].get("value", "")
+            if SHA256.fullmatch(expected) is None:
+                fail(f"missing digest for coordinate {coordinate}: {filename}")
+            artifact = Artifact(group, name, version, filename, expected)
+            if artifact.relative_path in seen_paths:
+                fail(f"duplicate artefact path for coordinate {coordinate}: {filename}")
+            seen_paths.add(artifact.relative_path)
+            result.append(artifact)
+    if not result:
+        fail("Gradle verification metadata pins no artefacts")
+    return sorted(result)
+
+
+def validate_requested_coordinate(requested: str | None, catalog: dict[str, str]) -> None:
+    if requested is None:
+        return
+    if COORDINATE.fullmatch(requested) is None or requested not in catalog.values():
+        fail(f"unpinned coordinate refused: {requested}")
+
+
+def manifest_digest(catalog_path: Path, metadata_path: Path) -> str:
+    digest = hashlib.sha256()
+    for path in (catalog_path, metadata_path):
+        data = path.read_bytes()
+        digest.update(path.name.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(data)
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def download(artifact: Artifact) -> bytes:
+    url = f"{MAVEN_CENTRAL}/{artifact.relative_path.as_posix()}"
+    opener = urllib.request.build_opener(
+        NoRedirectHandler(), urllib.request.HTTPSHandler(context=ssl.create_default_context())
+    )
+    request = urllib.request.Request(url, headers={"User-Agent": "bgow-verified-provisioner/1"})
+    try:
+        with opener.open(request, timeout=60) as response:
+            if response.status != 200 or response.geturl() != url:
+                fail(f"fetch refused for coordinate {artifact.coordinate}: HTTP {response.status}")
+            declared_length = response.headers.get("Content-Length")
+            if declared_length is not None and int(declared_length) > MAX_ARTIFACT_BYTES:
+                fail(f"oversize artefact refused for coordinate {artifact.coordinate}: {artifact.filename}")
+            data = response.read(MAX_ARTIFACT_BYTES + 1)
+    except ProvisioningError:
+        raise
+    except (OSError, ValueError, urllib.error.URLError) as error:
+        fail(f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: {error}")
+    if len(data) > MAX_ARTIFACT_BYTES:
+        fail(f"oversize artefact refused for coordinate {artifact.coordinate}: {artifact.filename}")
+    return data
+
+
+def verified_bytes(artifact: Artifact, data: bytes) -> bytes:
+    actual = sha256_bytes(data)
+    if actual != artifact.sha256:
+        fail(
+            f"digest mismatch for coordinate {artifact.coordinate}: {artifact.filename}: "
+            f"expected {artifact.sha256}, got {actual}"
+        )
+    return data
+
+
+def safe_destination(repository: Path, relative: PurePosixPath) -> Path:
+    destination = repository.joinpath(*relative.parts)
+    resolved_repository = repository.resolve(strict=True)
+    resolved_parent = destination.parent.resolve(strict=False)
+    if os.path.commonpath((resolved_repository, resolved_parent)) != str(resolved_repository):
+        fail(f"artefact path escapes repository: {relative}")
+    return destination
+
+
+def fetch_all(repository: Path, artifacts: list[Artifact], digest: str) -> None:
+    if repository.exists():
+        if repository.is_symlink() or not repository.is_dir() or any(repository.iterdir()):
+            fail(f"provisioning destination must be an empty regular directory: {repository}")
+    else:
+        repository.mkdir(parents=True, mode=0o700)
+    for artifact in artifacts:
+        data = verified_bytes(artifact, download(artifact))
+        destination = safe_destination(repository, artifact.relative_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists() or destination.is_symlink():
+            fail(f"duplicate write refused for coordinate {artifact.coordinate}: {artifact.filename}")
+        destination.write_bytes(data)
+        destination.chmod(0o444)
+        print(f"verified {artifact.coordinate} {artifact.filename} sha256={artifact.sha256}")
+    marker = repository / MARKER
+    marker.write_text(f"{digest}\n", encoding="ascii")
+    marker.chmod(0o444)
+
+
+def verify_all(repository: Path, artifacts: list[Artifact], digest: str) -> None:
+    if repository.is_symlink() or not repository.is_dir():
+        fail(f"provisioned Maven repository is missing: {repository}")
+    expected_paths = {artifact.relative_path.as_posix() for artifact in artifacts} | {MARKER}
+    actual_paths: set[str] = set()
+    for path in repository.rglob("*"):
+        if path.is_symlink():
+            fail(f"indirect path refused in provisioned Maven repository: {path.relative_to(repository)}")
+        if path.is_file():
+            actual_paths.add(path.relative_to(repository).as_posix())
+        elif not path.is_dir():
+            fail(f"non-regular path refused in provisioned Maven repository: {path.relative_to(repository)}")
+    extras = sorted(actual_paths - expected_paths)
+    if extras:
+        fail(f"unpinned artefact refused in provisioned Maven repository: {extras[0]}")
+    marker = repository / MARKER
+    if not marker.is_file() or marker.read_text(encoding="ascii") != f"{digest}\n":
+        fail("provisioned Maven repository manifest binding is missing or mismatched")
+    for artifact in artifacts:
+        path = repository.joinpath(*artifact.relative_path.parts)
+        if not path.is_file() or path.is_symlink():
+            fail(f"missing artefact for coordinate {artifact.coordinate}: {artifact.filename}")
+        actual = sha256_file(path)
+        if actual != artifact.sha256:
+            fail(
+                f"digest mismatch for coordinate {artifact.coordinate}: {artifact.filename}: "
+                f"expected {artifact.sha256}, got {actual}"
+            )
+        print(f"verified {artifact.coordinate} {artifact.filename} sha256={actual}")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("mode", choices=("fetch", "verify", "manifest-digest"))
+    parser.add_argument("--catalog", type=Path, required=True)
+    parser.add_argument("--metadata", type=Path, required=True)
+    parser.add_argument("--coordinate")
+    parser.add_argument("--repository", type=Path)
+    return parser.parse_args()
+
+
+def main() -> int:
+    arguments = parse_args()
+    try:
+        catalog = load_catalog(arguments.catalog)
+        artifacts = load_metadata(arguments.metadata)
+        validate_requested_coordinate(arguments.coordinate, catalog)
+        pinned_components = {artifact.coordinate for artifact in artifacts}
+        for coordinate in catalog.values():
+            if coordinate not in pinned_components:
+                fail(f"missing digest for coordinate {coordinate}: no component metadata")
+        digest = manifest_digest(arguments.catalog, arguments.metadata)
+        if arguments.mode == "manifest-digest":
+            if arguments.repository is not None:
+                fail("--repository is not valid with manifest-digest")
+            print(digest)
+            return 0
+        if arguments.repository is None:
+            fail(f"--repository is required with {arguments.mode}")
+        if arguments.mode == "fetch":
+            fetch_all(arguments.repository, artifacts, digest)
+        else:
+            verify_all(arguments.repository, artifacts, digest)
+        print(f"dependency_manifest_sha256={digest} artefacts={len(artifacts)}")
+        return 0
+    except (ProvisioningError, OSError, UnicodeError) as error:
+        print(f"dependency provisioning error: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

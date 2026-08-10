@@ -4,7 +4,7 @@ set -euo pipefail
 readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly repository_root="$(cd -- "$script_dir/../.." && pwd)"
 readonly target="${1:-}"
-readonly required_targets="bootstrap format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
+readonly required_targets="bootstrap dependency-probe format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
 readonly gradle_image="docker.io/library/gradle@sha256:03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6"
 readonly node_image="docker.io/library/node@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d"
 readonly go_image="docker.io/library/golang@sha256:b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b"
@@ -46,6 +46,14 @@ image_input_digest="$({
 image_tag="${BGOW_BUILD_IMAGE_TAG:-bgow-build-foundation:${image_input_digest:0:24}}"
 cache_key="$(printf '%s' "$repository_root" | sha256sum | awk '{print substr($1, 1, 16)}')"
 cache_name="${BGOW_BUILD_CACHE_NAME:-bgow-b10-cache-$cache_key}"
+dependency_manifest_digest="$({
+  printf 'libs.versions.toml\0'
+  cat gradle/libs.versions.toml
+  printf '\0verification-metadata.xml\0'
+  cat gradle/verification-metadata.xml
+  printf '\0'
+} | sha256sum | awk '{print $1}')"
+dependency_volume="${BGOW_JVM_DEPENDENCY_VOLUME:-bgow-b10-maven-${dependency_manifest_digest:0:24}}"
 output_dir="$(mktemp -d /tmp/bgow-b10-output.XXXXXXXX)"
 metadata_file="$output_dir/build-metadata.json"
 
@@ -58,6 +66,8 @@ trap cleanup EXIT
 
 [[ "$image_tag" =~ ^bgow-build-foundation:[a-z0-9_.-]+$ ]] || fail "unsafe image tag: $image_tag"
 [[ "$cache_name" =~ ^bgow-b10-[a-z0-9_.-]+$ ]] || fail "unsafe cache volume name: $cache_name"
+[[ "$dependency_volume" =~ ^bgow-b10-maven-[a-z0-9][a-z0-9_.-]*$ ]] \
+  || fail "unsafe dependency volume name: $dependency_volume"
 [[ "$(realpath --canonicalize-existing "$output_dir/..")" == "/tmp" ]] || fail "output path is outside /tmp"
 
 build_arguments=(
@@ -90,6 +100,16 @@ docker volume inspect "$cache_name" >/dev/null 2>&1 \
 printf 'build_image=%s image_digest=%s config_digest=%s cache_volume=%s\n' \
   "$image_tag" "$image_digest" "$config_digest" "$cache_name"
 
+dependency_mount=()
+if docker volume inspect "$dependency_volume" >/dev/null 2>&1; then
+  dependency_mount=(--mount "type=volume,src=$dependency_volume,dst=/dependencies/maven,readonly")
+  printf 'dependency_repository=mounted volume=%s manifest_sha256=%s\n' \
+    "$dependency_volume" "$dependency_manifest_digest"
+else
+  printf 'dependency_repository=absent expected_volume=%s manifest_sha256=%s\n' \
+    "$dependency_volume" "$dependency_manifest_digest"
+fi
+
 docker run \
   --rm \
   --platform linux/amd64 \
@@ -103,6 +123,7 @@ docker run \
   --tmpfs /work:rw,exec,nosuid,nodev,mode=0700,uid=1000,gid=1000,size=1073741824 \
   --mount "type=bind,src=$repository_root,dst=/workspace,readonly" \
   --mount "type=volume,src=$cache_name,dst=/cache" \
+  "${dependency_mount[@]}" \
   "$image_tag" "$target"
 
 if [[ "$target" == "sbom" || "$target" == "provenance" ]]; then

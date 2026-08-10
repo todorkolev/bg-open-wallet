@@ -2,7 +2,8 @@
 set -euo pipefail
 
 readonly expected_lock_sha256="cf9cd23d75db8bf987655efc51c68e510e3a5d8cf79ac1ca948fb386a71b3bd6"
-readonly required_targets="bootstrap format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
+readonly dependency_verification_mode="strict"
+readonly required_targets="bootstrap dependency-probe format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
 readonly target="${1:-}"
 
 fail() {
@@ -44,8 +45,27 @@ cp /workspace/package.json /workspace/package-lock.json /workspace/go.work "$wor
 if [[ -f /workspace/go.work.sum ]]; then cp /workspace/go.work.sum "$work_root/"; fi
 cp -R /workspace/gradle /workspace/build-logic "$work_root/"
 cp /workspace/scripts/build/node-check.mjs /workspace/scripts/build/toolchains.lock.json "$work_root/scripts/build/"
+cp /workspace/scripts/build/provision_dependencies.py "$work_root/scripts/build/"
 cp /workspace/scripts/build/workload-isolation-probe.mjs "$work_root/scripts/build/"
 cp /workspace/scripts/build/verify-image-licenses.mjs "$work_root/scripts/build/"
+
+# The separately provisioned volume is intentionally mutable outside this
+# sealed run, so its contents cannot be trusted by construction. Verify the
+# complete mounted tree against the repository-pinned manifest before Gradle
+# can resolve any coordinate from it. An absent volume remains valid for
+# targets whose modules declare no external coordinate.
+if [[ -e /dependencies/maven ]]; then
+  case "$dependency_verification_mode" in
+    strict)
+      python3 -B "$work_root/scripts/build/provision_dependencies.py" verify \
+        --catalog "$work_root/gradle/libs.versions.toml" \
+        --metadata "$work_root/gradle/verification-metadata.xml" \
+        --repository /dependencies/maven
+      ;;
+    off) ;;
+    *) fail "unsupported dependency verification mode: $dependency_verification_mode" ;;
+  esac
+fi
 
 stage_gradle_projects() {
   local settings_file="/workspace/settings.gradle.kts"
@@ -131,7 +151,7 @@ else
 fi
 
 run_gradle() {
-  (cd "$work_root" && gradle --console=plain --dependency-verification=strict --no-daemon --offline --project-cache-dir /cache/gradle-project "$@")
+  (cd "$work_root" && GRADLE_USER_HOME=/work/gradle-user-home gradle --console=plain "--dependency-verification=$dependency_verification_mode" --no-daemon --offline --project-cache-dir /work/gradle-project "$@")
 }
 run_npm_ci() { (cd "$work_root" && npm ci --ignore-scripts --include-workspace-root); }
 run_npm_script() { (cd "$work_root" && npm run "$1"); }
@@ -156,6 +176,9 @@ run_semantic_lab() {
 }
 
 case "$target" in
+  dependency-probe)
+    run_gradle --init-script /workspace/scripts/build/dependency-probe.init.gradle bgowDependencyProbe
+    ;;
   bootstrap)
     run_gradle tasks
     run_npm_ci
