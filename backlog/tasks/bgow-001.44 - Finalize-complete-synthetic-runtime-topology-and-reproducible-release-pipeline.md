@@ -4,7 +4,7 @@ title: Finalize complete synthetic runtime topology and reproducible release pip
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-09 11:22'
+updated_date: '2026-08-10 19:10'
 labels:
   - implementation
   - integration
@@ -88,6 +88,7 @@ risk_ids: R-01–R-29
 - [ ] #11 Android and iOS upgrade tests prove transactional credential-data schema migration with crash-safe rollback, no export of non-exportable keys or key material, and rejection of a prohibited downgrade; a partially migrated store after an injected crash, any key export, or an accepted downgrade fails
 - [ ] #12 For every adopted upstream component the candidate records and verifies its reuse class, the reuse-versus-fork decision, the bounded dependency or fork scope, licence and SBOM disposition, synthetic hardening gaps, prohibited demo defaults and a named maintenance owner; a component missing any of those, or carrying a demo default, fails
 - [ ] #13 The owner-lock index validates lock *contents*, not only their presence and schema: an index containing a schema-valid provider or transport lock whose required digests are all-zero or otherwise unresolved is rejected. `scripts/release/lock_index.py` currently accepts such an index because owner-lock contents are never inspected, which was found while reviewing BGOW-001.22 after the same placeholder defect had already been closed at that task's materialisation and admission paths. Removing the check must fail exactly this case.
+- [ ] #14 Every component Compose profile image reference that is still unresolved at this point is given its exact digest, or the component is refused: at minimum the Keycloak, OpenBao, Nginx edge and SPIRE references in `infra/iam/compose.yaml`, which BGOW-001.06 correctly declined to invent and BGOW-001.59 deferred here by name. A profile that reaches this gate with a floating or untagged reference fails.
 <!-- AC:END -->
 
 ## Definition of Done
