@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.59
 title: Restore the component Compose gate over real component profiles
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-10 11:39'
 labels:
@@ -53,6 +53,14 @@ component_ids: PKG-BUILD
 <!-- SECTION:PLAN:BEGIN -->
 Widen the component Compose schema from the bounded scaffold shape to one that expresses a real component: either a build binding or an image reference, plus the environment, tmpfs and secrets a component needs, while keeping every non-egress and non-privilege property refused by name. Decide the unresolved-pin question once, so a scaffold profile can declare a pin it does not yet know with its reason instead of an untagged name passing silently. Then bring the three failing profiles to the widened schema on their merits and prove each refusal class is load-bearing by disabling only that check.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-59-attempt-1
+Verification commands: ./scripts/build/verify-foundation.sh && ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
