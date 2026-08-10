@@ -102,6 +102,44 @@ rewritten profiles retain their services, secrets, tmpfs, environment and
 isolation properties; and `make verify` reaches its end on a fully provisioned
 scratch checkout.
 
+## Faults from review 2
+
+**BLOCKING — the deferrals name no owning task.** The Keycloak replacement and
+the OpenBao, Nginx edge and SPIRE deferrals at `infra/iam/compose.yaml` lines
+19, 43 and 66 name no task ID, so the two permitted deferral checks cannot be
+performed at all. Name **BGOW-001.44** for each; its acceptance criterion 14 now
+carries the obligation, the task file exists, and it is not this task. Those two
+checks are the whole rule — do not add an owner-status or owner-capability
+check, both of which were withdrawn as unsound on earlier tasks.
+
+**REJECTED — "scaffold confinement remains bypassable".** Review ran
+`docker compose -f services/wallet-provider/compose.yaml up --no-build svc-wp`
+and Compose started `bgow-svc-wp-svc-wp:latest` from the local cache. Three
+facts defeat the finding. That file is the untouched foundation scaffold from
+`e48dcb84`, outside this task's declared paths, and shares its shape with the 26
+profiles that always passed — refusing it would reject the foundation's own
+design. The cached image existed only because BGOW-001.10 attempt 3 built it 21
+hours earlier on this machine; it has been deleted, and on any other machine
+`--no-build` finds nothing. And no schema check over YAML can prove that no
+image is cached anywhere. Non-deployability is a property of the environment,
+not of the profile text.
+
+That said, the candidate must not claim what it cannot enforce: no comment or
+message may assert that a profile is non-executable. State only what the gate
+actually establishes.
+
+What review 2 confirmed: all seven services in the three rewritten profiles
+failed before execution by direct `run`, explicit `up` and profile-enabled
+routes; all eleven refusal classes and independent disable/restore ownership
+probes passed; self-attestation aliases refused; malformed OCI references
+refused while valid tag-plus-digest and registry-port forms were admitted; ten
+contradictory or duplicate tmpfs variants refused, with a running container
+reporting `rw,nosuid,nodev,noexec` and execution from it denied; the
+inline-comment YAML ambiguity now refuses; all 29 profiles pass
+`docker compose config`; the parent profiles' services, secrets, tmpfs,
+environment and isolation properties remain represented; and a fully provisioned
+scratch checkout completed `make verify` with exit 0.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
