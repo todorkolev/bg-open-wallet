@@ -62,6 +62,46 @@ Worker branch: codex/bgow-001-59-attempt-1
 Verification commands: ./scripts/build/verify-foundation.sh && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
+## Faults from review 1
+
+The widening introduced four unsafe relaxations. Each was reproduced by review
+against the exact candidate.
+
+**1. Unresolved scaffold images remain executable.** `docker compose -f
+infra/iam/compose.yaml run --rm --no-deps keycloak --version` printed
+`Keycloak 26.6.2`. Naming a service directly bypasses profile activation, and
+`pull_policy: never` stops a download but not the execution of an image already
+cached. Confinement to the `scaffold` profile is therefore not a control.
+
+**2. The unresolved status and reason are self-attested.** A profile declaring
+`image: "evil.example/unapproved:latest"` with `x-bgow-image-pin.status:
+unresolved` and `reason: "x"` was accepted. The checker verifies only that the
+reason is a non-empty string; nothing binds the declaration to a genuinely
+pending canonical selection. The expected side of the exception is chosen by the
+profile being admitted — the defect this campaign rejects above all others.
+
+**3. Contradictory tmpfs options disable every isolation flag.** The checker
+tests set inclusion of `noexec`, `nosuid` and `nodev` and permits their
+opposites, so `"/run/work:rw,noexec,exec,nosuid,suid,nodev,dev"` was accepted
+and mounted as `rw,relatime,inode64` with none of the three in effect.
+
+**4. Digest-shaped text is accepted as a pinned reference.**
+`UPPER/Repo@@sha256:` followed by 64 hex characters was classified as
+digest-pinned by both the checker and `docker compose config`, yet execution
+fails with `invalid reference format`. The gate can report a pinned image where
+no valid deployable reference exists.
+
+**5. Non-blocking.** `read_only: yes # inline comment` passes the ambiguous-YAML
+scan; an inline comment defeats it. Compose normalised the value, so the
+isolation property survived.
+
+What review confirmed is correct: all eleven refusal classes refuse by their own
+names; six independent four-step ownership samples hold; untagged non-scaffold
+references and dual scaffold/runtime profiles refuse by name; the three
+rewritten profiles retain their services, secrets, tmpfs, environment and
+isolation properties; and `make verify` reaches its end on a fully provisioned
+scratch checkout.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
