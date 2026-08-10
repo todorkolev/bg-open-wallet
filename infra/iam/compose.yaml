@@ -1,8 +1,10 @@
-# Non-deployable Compose fixture: Dockerfile and runtime broker are absent.
+# Compose pin-placement fixture: the referenced Dockerfile and runtime broker
+# are absent, and no resolvable image reference is admitted for these bindings.
 name: bgow-ops-iam
 services:
   keycloak:
-    image: quay.io/keycloak/keycloak:26.6.2
+    # BGOW-001.44 owns replacement of this placeholder binding with the exact
+    # Keycloak image digest.
     build:
       context: "."
       dockerfile: "Dockerfile"
@@ -18,8 +20,10 @@ services:
   openbao:
     # The canonical exact version/digest is PENDING. This service exists only
     # so the Compose model can express the seal-secret placement owned by the
-    # OpenBao process; the scaffold profile remains non-deployable.
-    image: openbao/openbao
+    # OpenBao process. BGOW-001.44 owns resolution of the exact image digest.
+    build:
+      context: "."
+      dockerfile: "Dockerfile"
     profiles:
       - "scaffold"
     network_mode: "none"
@@ -38,9 +42,11 @@ services:
         gid: "1000"
         mode: "0600"
   edge:
-    # The edge image is intentionally untagged while its exact runtime pin is
-    # unresolved. It is a Compose-format placement fixture, not an active edge.
-    image: nginx
+    # The exact Nginx runtime pin is unresolved. BGOW-001.44 owns resolution of
+    # the exact image digest; this service records its Compose placement.
+    build:
+      context: "."
+      dockerfile: "Dockerfile"
     profiles:
       - "scaffold"
     network_mode: "none"
@@ -59,21 +65,34 @@ services:
         gid: "1000"
         mode: "0600"
   spire:
-    # The canonical exact version/digest is PENDING.  This untagged image name
-    # declares the selected consumer without inventing a pin; the scaffold is
-    # non-deployable and component admission reports the unresolved pin.
-    image: ghcr.io/spiffe/spire-server
+    # The canonical exact version/digest is PENDING. BGOW-001.44 owns resolution
+    # of the exact image digest; this scaffold records the selected consumer.
+    build:
+      context: "."
+      dockerfile: "Dockerfile"
     profiles:
       - "scaffold"
     network_mode: "none"
     read_only: true
+    user: "1000:1000"
+    cap_drop:
+      - "ALL"
+    security_opt:
+      - "no-new-privileges:true"
   guacamole:
     # The canonical exact version/digest is PENDING for this component too.
-    image: guacamole/guacamole
+    build:
+      context: "."
+      dockerfile: "Dockerfile"
     profiles:
       - "scaffold"
     network_mode: "none"
     read_only: true
+    user: "1000:1000"
+    cap_drop:
+      - "ALL"
+    security_opt:
+      - "no-new-privileges:true"
 secrets:
   a:
     file: "fixtures/materialized/secret-a.fixture"

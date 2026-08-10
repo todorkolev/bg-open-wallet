@@ -5,18 +5,15 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 import component_compose as compose
 import component_registry as registry
 
 
+PINNED_IMAGE = "registry.example/bgow/component@sha256:" + "a" * 64
 CANONICAL_PROFILE = """\
 # Repository-owned BGOW scaffold Compose profile for {cid}.
-# Bounded skeleton over the empty component skeleton: it declares the future
-# inner image build binding only. It is not DOD-011 deployable runtime
-# evidence, it does not require the component Dockerfile or inner image to
-# exist yet, and it implements no transport, network or admission plane.
+# The bounded future build binding does not require a Dockerfile to exist yet.
 name: {project}
 services:
   {service}:
@@ -41,6 +38,65 @@ def render(component: registry.Component) -> str:
         project=compose.project_name(component),
         service=compose.service_name(component),
     )
+
+
+def replace_once(text: str, old: str, new: str) -> str:
+    if text.count(old) != 1:
+        raise AssertionError(f"mutation anchor is not unique: {old!r}")
+    return text.replace(old, new)
+
+
+def insert_service_field(text: str, field: str) -> str:
+    return replace_once(text, "    profiles:\n", field + "    profiles:\n")
+
+
+def render_image(
+    component: registry.Component,
+    image: str,
+    profile: str,
+    unresolved_reason: str | None = None,
+) -> str:
+    pin = ""
+    if unresolved_reason is not None:
+        pin = (
+            "    x-bgow-image-pin:\n"
+            "      status: \"unresolved\"\n"
+            f"      reason: \"{unresolved_reason}\"\n"
+        )
+    return f"""\
+name: {compose.project_name(component)}
+services:
+  {compose.service_name(component)}:
+    image: "{image}"
+    pull_policy: "never"
+{pin}    profiles:
+      - "{profile}"
+    network_mode: "none"
+    read_only: true
+    user: "1000:1000"
+    cap_drop:
+      - "ALL"
+    security_opt:
+      - "no-new-privileges:true"
+"""
+
+
+def render_with_real_fields(component: registry.Component) -> str:
+    text = render(component)
+    text = insert_service_field(
+        text,
+        "    environment:\n"
+        "      BGOW_EXECUTION_OVERLAY: \"SYNTHETIC_E2E_V1\"\n"
+        "    tmpfs:\n"
+        "      - \"/run/work:rw,noexec,nosuid,nodev,mode=0700,uid=1000,gid=1000\"\n"
+        "    secrets:\n"
+        "      - source: \"run-pin\"\n"
+        "        target: \"/run/secrets/run-pin\"\n"
+        "        uid: \"1000\"\n"
+        "        gid: \"1000\"\n"
+        "        mode: \"0600\"\n",
+    )
+    return text + "secrets:\n  run-pin:\n    file: \"fixtures/run-pin.fixture\"\n"
 
 
 class ComponentComposeTest(unittest.TestCase):
@@ -74,21 +130,29 @@ class ComponentComposeTest(unittest.TestCase):
         (self.root / compose.profile_path(component)).write_text(text, encoding="utf-8")
 
     def substitute(self, component: registry.Component, old: str, new: str) -> None:
-        """Replace exactly one unique occurrence so a mutation cannot miss."""
-
-        text = render(component)
-        self.assertEqual(text.count(old), 1, f"mutation anchor is not unique: {old!r}")
-        self.rewrite(component, text.replace(old, new))
+        self.rewrite(component, replace_once(render(component), old, new))
 
     def expect(self, message: str) -> None:
         with self.assertRaisesRegex(compose.ComposeError, message):
             compose.validate_repository(self.root, self.tracked)
 
-    def test_positive_twenty_nine_active_profiles_and_nine_without(self) -> None:
+    def expect_secret_path_interpolation(self, expression: str) -> None:
+        component = self.active()
+        text = replace_once(
+            render_with_real_fields(component),
+            'file: "fixtures/run-pin.fixture"',
+            f'file: "fixtures/{expression}"',
+        )
+        self.rewrite(component, text)
+        self.expect("Compose variable interpolation is prohibited")
+
+    def test_positive_profiles_follow_the_registry_without_a_count_or_filename_list(self) -> None:
         result = compose.validate_repository(self.root, self.tracked)
-        self.assertEqual(result["active_profiles"], 29)
-        self.assertEqual(result["inactive_components_without_profile"], 9)
-        self.assertEqual(len(result["profiles"]), 29)
+        active = tuple(item for item in registry.COMPONENTS if item.active)
+        inactive = tuple(item for item in registry.COMPONENTS if not item.active)
+        self.assertEqual(result["active_profiles"], len(active))
+        self.assertEqual(result["inactive_components_without_profile"], len(inactive))
+        self.assertEqual(set(result["profiles"]), compose.expected_profile_paths())
         for component in registry.COMPONENTS:
             exists = (self.root / compose.profile_path(component)).exists()
             self.assertEqual(exists, component.active, component.component_id)
@@ -100,20 +164,6 @@ class ComponentComposeTest(unittest.TestCase):
             if item.active
         }
         self.assertEqual(compose.expected_profile_paths(), expected)
-        self.assertEqual(len(expected), 29)
-
-    def test_population_cardinality_guard_rejects_registry_drift(self) -> None:
-        """The profile population must stay pinned to 29 active components."""
-
-        components = tuple(
-            registry.Component(item.component_id, item.path, False, ())
-            if item.component_id == "SVC-PID"
-            else item
-            for item in registry.COMPONENTS
-        )
-        with patch.object(compose, "COMPONENTS", components):
-            with self.assertRaisesRegex(compose.ComposeError, "expected exactly 29 active component profiles"):
-                compose.validate_repository(self.root, self.tracked)
 
     def test_profile_does_not_require_a_component_dockerfile_or_image(self) -> None:
         for component in registry.COMPONENTS:
@@ -168,8 +218,6 @@ class ComponentComposeTest(unittest.TestCase):
         self.expect("not a tracked regular file")
 
     def test_profile_placed_at_the_wrong_component_root_rejects(self) -> None:
-        """A profile that is individually valid but belongs to another component."""
-
         first, second = self.active(), self.component("APP-SELFCARE")
         self.rewrite(first, render(second))
         self.rewrite(second, render(first))
@@ -179,74 +227,108 @@ class ComponentComposeTest(unittest.TestCase):
         self.substitute(self.active(), "name: bgow-svc-pid\n", "name: bgow-other\n")
         self.expect("Compose project name must be")
 
-    def test_wrong_service_name_rejects(self) -> None:
-        self.substitute(self.active(), "  svc-pid:\n", "  api:\n")
-        self.expect("exactly one service named")
+    def test_unsafe_service_name_rejects(self) -> None:
+        self.substitute(self.active(), "  svc-pid:\n", "  Unsafe_Service:\n")
+        self.expect("unsafe service name")
 
-    def test_second_service_rejects(self) -> None:
-        text = render(self.active()) + '  sidecar:\n    build:\n      context: "."\n'
-        self.rewrite(self.active(), text)
-        self.expect("exactly one service named")
-
-    def test_extra_top_level_key_rejects(self) -> None:
-        self.rewrite(self.active(), render(self.active()) + "volumes:\n  state: {}\n")
-        self.expect("top-level fields must be exactly")
-
-    def test_extra_service_field_rejects(self) -> None:
-        self.rewrite(self.active(), render(self.active()) + '    ports:\n      - "8443:8443"\n')
-        self.expect("service fields must be exactly")
-
-    def test_privileged_service_field_rejects(self) -> None:
-        self.rewrite(self.active(), render(self.active()) + "    privileged: true\n")
-        self.expect("service fields must be exactly")
-
-    def test_docker_socket_bind_mount_rejects(self) -> None:
-        text = render(self.active()) + "    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n"
-        self.rewrite(self.active(), text)
-        self.expect("service fields must be exactly")
-
-    def test_prebuilt_image_instead_of_build_binding_rejects(self) -> None:
+    def test_each_service_is_checked_after_the_first_valid_service(self) -> None:
         component = self.active()
-        text = render(component).replace(
-            '    build:\n      context: "."\n      dockerfile: "Dockerfile"\n',
-            "    image: docker.io/library/busybox:latest\n",
+        sidecar = render(component).split("services:\n", 1)[1].replace("  svc-pid:\n", "  sidecar:\n", 1)
+        sidecar = replace_once(sidecar, "    read_only: true\n", "")
+        self.rewrite(component, render(component) + sidecar)
+        self.expect("service 'sidecar'.*field 'read_only'.*present and true")
+
+    def test_digest_pinned_image_profile_is_accepted(self) -> None:
+        component = self.active()
+        self.rewrite(component, render_image(component, PINNED_IMAGE, "synthetic"))
+        compose.validate_repository(self.root, self.tracked)
+
+    def test_profile_cannot_self_attest_an_unresolved_image_exception(self) -> None:
+        component = self.active()
+        self.rewrite(
+            component,
+            render_image(component, "evil.example/unapproved:latest", "scaffold", "x"),
         )
-        self.rewrite(component, text)
-        self.expect("service fields must be exactly")
+        self.expect("unresolved image reference is not admitted.*canonical selection.*owner-local")
+        compose.validate_repository(self.root, self.tracked, frozenset({"IMAGE_PIN"}))
+        self.expect("unresolved image reference is not admitted.*canonical selection.*owner-local")
 
-    def test_altered_build_binding_rejects(self) -> None:
-        self.substitute(self.active(), '      context: "."\n', '      context: "../.."\n')
-        self.expect("service build must be exactly")
+    def test_digest_shaped_invalid_oci_reference_rejects(self) -> None:
+        component = self.active()
+        malformed = "UPPER/Repo@@sha256:" + "a" * 64
+        self.rewrite(component, render_image(component, malformed, "synthetic"))
+        self.expect("invalid image reference outside.*valid OCI sha256 digest")
+        compose.validate_repository(self.root, self.tracked, frozenset({"IMAGE_PIN"}))
+        self.expect("invalid image reference outside.*valid OCI sha256 digest")
 
-    def test_removed_scaffold_profile_gate_rejects(self) -> None:
-        self.substitute(self.active(), '      - "scaffold"\n', '      - "runtime"\n')
-        self.expect("gated behind the 'scaffold' Compose profile")
+    def test_environment_tmpfs_and_secrets_are_accepted_together(self) -> None:
+        self.rewrite(self.active(), render_with_real_fields(self.active()))
+        compose.validate_repository(self.root, self.tracked)
 
-    def test_network_attachment_rejects(self) -> None:
-        self.substitute(self.active(), '    network_mode: "none"\n', '    network_mode: "bridge"\n')
-        self.expect("must not join a network")
+    def test_contradictory_tmpfs_isolation_options_reject(self) -> None:
+        text = render_with_real_fields(self.active())
+        text = replace_once(
+            text,
+            "rw,noexec,nosuid,nodev,mode=0700,uid=1000,gid=1000",
+            "rw,noexec,exec,nosuid,suid,nodev,dev",
+        )
+        self.rewrite(self.active(), text)
+        self.expect("tmpfs must use absolute targets with an unambiguous effective")
+        compose.validate_repository(self.root, self.tracked, frozenset({"TMPFS"}))
+        self.expect("tmpfs must use absolute targets with an unambiguous effective")
 
-    def test_writable_root_filesystem_rejects(self) -> None:
-        self.substitute(self.active(), "    read_only: true\n", "    read_only: false\n")
-        self.expect("root filesystem must be read-only")
+    def test_policy_refusals_are_load_bearing_by_single_check_disable(self) -> None:
+        component = self.active()
+        build = render(component)
+        real = render_with_real_fields(component)
+        proofs = (
+            ("TOP_LEVEL_FIELDS", "unknown-top-level", build, lambda value: value + "volumes:\n  state: {}\n", "top-level field.*volumes"),
+            ("SERVICE_FIELDS", "unknown-service", build, lambda value: insert_service_field(value, "    deploy: {}\n"), "unsupported field.*deploy"),
+            ("BUILD_OR_IMAGE", "missing-binding", build, lambda value: replace_once(value, '    build:\n      context: "."\n      dockerfile: "Dockerfile"\n', ""), "exactly one of 'build' or 'image'"),
+            ("BUILD_BINDING", "altered-build", build, lambda value: replace_once(value, '      context: "."\n', '      context: "../.."\n'), "build must be exactly"),
+            ("PROFILES", "non-scaffold-build", build, lambda value: replace_once(value, '      - "scaffold"\n', '      - "runtime"\n'), "build binding must use only 'scaffold'"),
+            ("PORTS", "ports", build, lambda value: insert_service_field(value, '    ports:\n      - "8443:8443"\n'), "field 'ports' is prohibited"),
+            ("NETWORK_MODE", "network-mode", build, lambda value: replace_once(value, '    network_mode: "none"\n', '    network_mode: "bridge"\n'), "network_mode must be 'none'"),
+            ("PRIVILEGED", "privileged", build, lambda value: insert_service_field(value, "    privileged: true\n"), "field 'privileged' is prohibited"),
+            ("HOST_BIND_MOUNT", "host-bind", build, lambda value: insert_service_field(value, "    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n"), "host bind mount field 'volumes'"),
+            ("CAP_ADD", "cap-add", build, lambda value: insert_service_field(value, '    cap_add:\n      - "NET_RAW"\n'), "field 'cap_add' is prohibited"),
+            ("PULL_POLICY", "pull-policy", build, lambda value: insert_service_field(value, '    pull_policy: "always"\n'), "pull_policy.*must be 'never'"),
+            ("READ_ONLY", "missing-read-only", build, lambda value: replace_once(value, "    read_only: true\n", ""), "field 'read_only'.*present and true"),
+            ("CAP_DROP_ALL", "missing-cap-drop", build, lambda value: replace_once(value, '    cap_drop:\n      - "ALL"\n', ""), "field 'cap_drop'.*present"),
+            ("NO_NEW_PRIVILEGES", "missing-no-new-privileges", build, lambda value: replace_once(value, '    security_opt:\n      - "no-new-privileges:true"\n', ""), "field 'security_opt'.*no-new-privileges"),
+            ("ROOT_USER", "root-user", build, lambda value: replace_once(value, '    user: "1000:1000"\n', '    user: "0:0"\n'), "field 'user'.*non-root"),
+            ("IMAGE_PIN", "untagged-outside-scaffold", build, lambda value: render_image(component, "nginx", "synthetic"), "untagged image reference outside"),
+            ("IMAGE_PIN", "floating-outside-scaffold", build, lambda value: render_image(component, "registry.example/component:latest", "synthetic"), "floating image reference outside"),
+            ("ENVIRONMENT", "environment-shape", build, lambda value: insert_service_field(value, "    environment: []\n"), "environment must be"),
+            ("TMPFS", "tmpfs-safety", build, lambda value: insert_service_field(value, '    tmpfs:\n      - "/run/work:rw"\n'), "tmpfs must use absolute targets"),
+            ("TOP_LEVEL_SECRETS", "top-secret-path", real, lambda value: replace_once(value, 'file: "fixtures/run-pin.fixture"', 'file: "../run-pin.fixture"'), "top-level secrets must be"),
+            ("SERVICE_SECRETS", "service-secret-mode", real, lambda value: replace_once(value, '        mode: "0600"\n', '        mode: "0644"\n'), "secrets must be unique.*mode-0600"),
+        )
+        self.assertEqual({row[0] for row in proofs}, compose.POLICY_CHECK_IDS)
+        self.assertEqual(len({row[1] for row in proofs}), len(proofs))
+        for check_id, case_id, control, mutate, message in proofs:
+            with self.subTest(case_id=case_id, phase="control"):
+                self.rewrite(component, control)
+                compose.validate_repository(self.root, self.tracked)
+            mutant = mutate(control)
+            self.assertNotEqual(mutant, control, case_id)
+            self.rewrite(component, mutant)
+            with self.subTest(case_id=case_id, phase="refuse"):
+                self.expect(message)
+            with self.subTest(case_id=case_id, phase="disable-only-owner"):
+                compose.validate_repository(self.root, self.tracked, frozenset({check_id}))
+            with self.subTest(case_id=case_id, phase="restore"):
+                self.expect(message)
 
-    def test_root_user_rejects(self) -> None:
-        self.substitute(self.active(), '    user: "1000:1000"\n', '    user: "0:0"\n')
-        self.expect("unprivileged 1000:1000 user")
-
-    def test_retained_capabilities_reject(self) -> None:
-        self.substitute(self.active(), '      - "ALL"\n', '      - "NET_RAW"\n')
-        self.expect("must drop all Linux capabilities")
-
-    def test_removed_no_new_privileges_rejects(self) -> None:
-        self.substitute(self.active(), '      - "no-new-privileges:true"\n', '      - "label:disable"\n')
-        self.expect("must set no-new-privileges")
+    def test_unknown_disabled_policy_check_id_rejects(self) -> None:
+        with self.assertRaisesRegex(compose.ComposeError, "unknown disabled policy check"):
+            compose.validate_repository(self.root, self.tracked, frozenset({"NOT_A_CHECK"}))
 
     def test_duplicate_yaml_key_rejects(self) -> None:
         self.substitute(self.active(), "    read_only: true\n", "    read_only: true\n    read_only: false\n")
         self.expect("duplicate YAML key")
 
-    def test_yaml_anchor_and_alias_reject(self) -> None:
+    def test_yaml_anchor_and_alias_rejects(self) -> None:
         self.substitute(self.active(), "    read_only: true\n", "    read_only: &flag true\n")
         self.expect("anchors, aliases, tags and merge keys")
 
@@ -258,9 +340,99 @@ class ComponentComposeTest(unittest.TestCase):
         self.substitute(self.active(), "    read_only: true\n", "    read_only: yes\n")
         self.expect("ambiguous YAML 1.1 boolean scalar")
 
-    def test_variable_interpolation_rejects(self) -> None:
-        self.substitute(self.active(), '    user: "1000:1000"\n', '    user: "${BGOW_UID}:1000"\n')
-        self.expect("variable interpolation is prohibited")
+    def test_ambiguous_yaml11_boolean_before_inline_comment_rejects(self) -> None:
+        self.substitute(
+            self.active(),
+            "    read_only: true\n",
+            "    read_only: yes # inline comment\n",
+        )
+        self.expect("ambiguous YAML 1.1 boolean scalar")
+
+    def test_ambiguous_yaml11_boolean_in_flow_style_rejects(self) -> None:
+        component = self.active()
+        profile = (
+            f"name: {compose.project_name(component)}\n"
+            "services: {svc-pid: {build: {context: \".\", dockerfile: \"Dockerfile\"}, "
+            "profiles: [\"scaffold\"], network_mode: \"none\", read_only: yes, "
+            "user: \"1000:1000\", cap_drop: [\"ALL\"], "
+            "security_opt: [\"no-new-privileges:true\"]}}\n"
+        )
+        self.rewrite(component, profile)
+        self.expect("ambiguous YAML 1.1 boolean scalar")
+
+    def test_unbraced_variable_interpolation_in_path_rejects(self) -> None:
+        self.expect_secret_path_interpolation("$BGOW_SECRET")
+
+    def test_braced_variable_interpolation_in_path_rejects(self) -> None:
+        self.expect_secret_path_interpolation("${BGOW_SECRET}")
+
+    def test_default_if_unset_or_empty_interpolation_in_path_rejects(self) -> None:
+        self.expect_secret_path_interpolation("${BGOW_SECRET:-default}")
+
+    def test_default_if_unset_interpolation_in_path_rejects(self) -> None:
+        self.expect_secret_path_interpolation("${BGOW_SECRET-default}")
+
+    def test_required_if_unset_or_empty_interpolation_in_path_rejects(self) -> None:
+        self.expect_secret_path_interpolation("${BGOW_SECRET:?required}")
+
+    def test_required_if_unset_interpolation_in_path_rejects(self) -> None:
+        self.expect_secret_path_interpolation("${BGOW_SECRET?required}")
+
+    def test_alternative_if_set_and_nonempty_interpolation_in_path_rejects(self) -> None:
+        self.expect_secret_path_interpolation("${BGOW_SECRET:+alternative}")
+
+    def test_alternative_if_set_interpolation_in_path_rejects(self) -> None:
+        self.expect_secret_path_interpolation("${BGOW_SECRET+alternative}")
+
+    def test_double_dollar_compose_escape_is_a_literal_path_dollar(self) -> None:
+        component = self.active()
+        text = replace_once(
+            render_with_real_fields(component),
+            'file: "fixtures/run-pin.fixture"',
+            'file: "fixtures/$$BGOW_SECRET"',
+        )
+        self.rewrite(component, text)
+        compose.validate_repository(self.root, self.tracked)
+
+    def test_interpolation_rejects_at_every_validated_path_kind(self) -> None:
+        component = self.active()
+        real = render_with_real_fields(component)
+        cases = (
+            (
+                "build-context",
+                render(component),
+                '      context: "."',
+                '      context: "$BGOW_CONTEXT"',
+            ),
+            (
+                "build-dockerfile",
+                render(component),
+                '      dockerfile: "Dockerfile"',
+                '      dockerfile: "$BGOW_DOCKERFILE"',
+            ),
+            (
+                "top-level-secret-file",
+                real,
+                'file: "fixtures/run-pin.fixture"',
+                'file: "fixtures/$BGOW_SECRET"',
+            ),
+            (
+                "service-secret-target",
+                real,
+                'target: "/run/secrets/run-pin"',
+                'target: "/run/secrets/$BGOW_SECRET_TARGET"',
+            ),
+            (
+                "tmpfs-target",
+                real,
+                '"/run/work:rw,noexec,nosuid,nodev,mode=0700,uid=1000,gid=1000"',
+                '"/run/$BGOW_TMPFS:rw,noexec,nosuid,nodev,mode=0700,uid=1000,gid=1000"',
+            ),
+        )
+        for case_id, control, old, new in cases:
+            with self.subTest(case_id=case_id):
+                self.rewrite(component, replace_once(control, old, new))
+                self.expect("Compose variable interpolation is prohibited")
 
     def test_document_marker_rejects(self) -> None:
         self.rewrite(self.active(), "---\n" + render(self.active()))

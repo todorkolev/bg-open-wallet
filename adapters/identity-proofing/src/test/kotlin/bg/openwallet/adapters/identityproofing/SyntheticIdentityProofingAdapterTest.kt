@@ -410,11 +410,12 @@ private fun testSourceHasNoTransportCredentialRealRouteOrRawCeremonySurface() {
 private fun testComposeIsClosedAndHasNoCredentialOrRouteSurface() {
     val compose = Files.readString(Path.of("compose.yaml"))
     listOf(
-        "network_mode: \"none\"", "pull_policy: \"never\"", "read_only: true", "user: \"1000:1000\"",
+        "build:", "context: \".\"", "dockerfile: \"Dockerfile\"", "- \"scaffold\"",
+        "network_mode: \"none\"", "read_only: true", "user: \"1000:1000\"",
         "- \"ALL\"", "- \"no-new-privileges:true\"", "BGOW_REAL_PROVIDER_ROUTE: \"DISABLED\"",
         "BGOW_MATCHING_ROUTE: \"DISABLED\"",
     ).forEach { required -> requireThat(compose.contains(required)) }
-    listOf("ports:", "volumes:", "secrets:", "build:", "http://", "https://").forEach { forbidden ->
+    listOf("image:", "pull_policy:", "ports:", "volumes:", "secrets:", "http://", "https://").forEach { forbidden ->
         requireThat(!compose.contains(forbidden))
     }
 }

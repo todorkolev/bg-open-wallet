@@ -260,8 +260,11 @@ private fun testGeneratedOnlyAndSyntheticOnlyConstruction() {
 private fun testComposeProfileIsClosedAndHasNoCredentialOrRouteSurface() {
     val compose = Files.readString(Path.of("compose.yaml"))
     listOf(
+        "build:",
+        "context: \".\"",
+        "dockerfile: \"Dockerfile\"",
+        "- \"scaffold\"",
         "network_mode: \"none\"",
-        "pull_policy: \"never\"",
         "read_only: true",
         "user: \"1000:1000\"",
         "- \"ALL\"",
@@ -269,7 +272,7 @@ private fun testComposeProfileIsClosedAndHasNoCredentialOrRouteSurface() {
     ).forEach { required ->
         requireThat(compose.contains(required)) { "missing Compose guard: $required" }
     }
-    listOf("ports:", "volumes:", "secrets:", "build:", "http://", "https://").forEach { forbidden ->
+    listOf("image:", "pull_policy:", "ports:", "volumes:", "secrets:", "http://", "https://").forEach { forbidden ->
         requireThat(!compose.contains(forbidden)) { "forbidden Compose surface: $forbidden" }
     }
 }

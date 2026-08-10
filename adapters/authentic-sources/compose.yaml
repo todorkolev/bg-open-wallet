@@ -1,13 +1,15 @@
-# Synthetic-only ADP-REG component profile.  The image is supplied by the
-# composed runtime task; pull_policy and network_mode prevent this component
-# definition from becoming an image-download or source-egress path.
+# Synthetic-only ADP-REG component scaffold. The canonical technology stack
+# selects the adapter-worker execution unit, but no owner-local image digest is
+# present yet. This binding names an absent Dockerfile and must be replaced by
+# its owner with the exact digest.
 name: bgow-adp-reg
 services:
   adp-reg:
-    image: "bgow/adp-reg:synthetic"
-    pull_policy: "never"
+    build:
+      context: "."
+      dockerfile: "Dockerfile"
     profiles:
-      - "synthetic"
+      - "scaffold"
     network_mode: "none"
     read_only: true
     user: "1000:1000"

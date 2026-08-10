@@ -1,12 +1,15 @@
-# Synthetic-only ADP-IDPROOF profile. The later composed-runtime task supplies
-# the image; this component definition cannot pull, expose or egress.
+# Synthetic-only ADP-IDPROOF component scaffold. The canonical technology stack
+# selects the adapter-worker execution unit, but no owner-local image digest is
+# present yet. This binding names an absent Dockerfile and must be replaced by
+# its owner with the exact digest.
 name: bgow-adp-idproof
 services:
   adp-idproof:
-    image: "bgow/adp-idproof:synthetic"
-    pull_policy: "never"
+    build:
+      context: "."
+      dockerfile: "Dockerfile"
     profiles:
-      - "synthetic"
+      - "scaffold"
     network_mode: "none"
     read_only: true
     user: "1000:1000"
