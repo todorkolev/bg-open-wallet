@@ -1,9 +1,9 @@
 ---
 id: BGOW-001.58
 title: Provide verified offline JVM dependency provisioning for the sealed build
-status: In Progress
+status: Done
 assignee: []
-updated_date: '2026-08-10 03:31'
+updated_date: '2026-08-10 11:40'
 created_date: '2026-08-09 22:45'
 labels:
   - implementation
@@ -41,11 +41,11 @@ component_ids: PKG-BUILD
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The sealed container resolves a declared external Maven coordinate while still running with no network and Gradle still offline: resolution comes only from a provisioned local repository mounted read-only, and settings.gradle.kts declares no remote repository
-- [ ] #2 Provisioning runs outside the sealed container, accepts only coordinates pinned in repository-tracked metadata, and verifies every artefact against gradle/verification-metadata.xml; an artefact with one flipped byte, an unpinned coordinate and a missing digest each refuse by name
-- [ ] #3 The sealed runner fails closed and names the offending coordinate when the provisioned tree is missing, incomplete or digest-mismatched, and never falls back to the network or to a warm Gradle cache left over from an earlier run
-- [ ] #4 Provisioning is reproducible and additive: two runs over the same manifest produce identical artefact digests, and with the provisioned tree absent every module that declares no external coordinate still builds and passes its tests
-- [ ] #5 Disabling only the digest enforcement admits a mutated artefact, and restoring it refuses that artefact again, so the refusal is owned by the enforcement rather than by any string the candidate writes
+- [x] #1 The sealed container resolves a declared external Maven coordinate while still running with no network and Gradle still offline: resolution comes only from a provisioned local repository mounted read-only, and settings.gradle.kts declares no remote repository
+- [x] #2 Provisioning runs outside the sealed container, accepts only coordinates pinned in repository-tracked metadata, and verifies every artefact against gradle/verification-metadata.xml; an artefact with one flipped byte, an unpinned coordinate and a missing digest each refuse by name
+- [x] #3 The sealed runner fails closed and names the offending coordinate when the provisioned tree is missing, incomplete or digest-mismatched, and never falls back to the network or to a warm Gradle cache left over from an earlier run
+- [x] #4 Provisioning is reproducible and additive: two runs over the same manifest produce identical artefact digests, and with the provisioned tree absent every module that declares no external coordinate still builds and passes its tests
+- [x] #5 Disabling only the digest enforcement admits a mutated artefact, and restoring it refuses that artefact again, so the refusal is owned by the enforcement rather than by any string the candidate writes
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -85,7 +85,19 @@ cache, determinism across two provisioning runs, and the additive case.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 2
+Assigned base: 1f209889c4ac8fa1b0be3575bb67a70ff3ae27c7
+Candidate commit: 43688c4aedf2b804d0dbf01a93661635323a6d5b
+Reviewed candidate: 43688c4aedf2b804d0dbf01a93661635323a6d5b
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 43688c4aedf2b804d0dbf01a93661635323a6d5b
+<!-- SECTION:SUMMARY:END -->
