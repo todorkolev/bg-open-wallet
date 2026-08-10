@@ -140,6 +140,36 @@ inline-comment YAML ambiguity now refuses; all 29 profiles pass
 environment and isolation properties remain represented; and a fully provisioned
 scratch checkout completed `make verify` with exit 0.
 
+## Faults from review 3
+
+**1. BLOCKING — unbraced Compose interpolation bypasses secret-path validation.**
+`component_compose.py:233` rejects only `${...}`. A profile carrying
+`secrets: {probe-secret: {file: "$BGOW_SECRET"}}` was admitted, and
+`BGOW_SECRET=/etc/passwd docker compose ... config` resolved it to
+`file: /etc/passwd`. The gate approves a nominally relative secret path that
+Compose turns into an arbitrary host file. Every interpolation form Compose
+accepts must be refused wherever a path is validated, not just the braced one.
+
+**2. BLOCKING — the multi-service regression does not test what its name claims.**
+`test_component_compose.py:224` adds only a second *valid* service. Mutating the
+validator to iterate `list(services.items())[:1]` left the test passing, so it
+cannot detect a checker that stops after the first service. A regression whose
+mutation does not fail it is not a regression.
+
+**3. Non-blocking — flow-style YAML bypasses the ambiguity scanner.**
+`component_compose.py:113` admits flow-style `read_only: yes`. Compose warned
+and normalised it to `true`, so the isolation property survived. Same area as the
+inline-comment finding from review 1.
+
+What review 3 confirmed: all four deferrals name BGOW-001.44, its file exists and
+differs from this task, and no owner-status or owner-capability check was added;
+the image-reference, self-attestation, tmpfs, malformed-OCI and deferral-owner
+faults have not regressed; live tmpfs reported `rw,nosuid,nodev,noexec` with
+execution refused at exit 126; all 29 profiles pass native `docker compose
+config`; the parent profiles' content is retained; and the declared command and a
+fully provisioned `make verify` both completed, including the reproducibility
+marker.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
