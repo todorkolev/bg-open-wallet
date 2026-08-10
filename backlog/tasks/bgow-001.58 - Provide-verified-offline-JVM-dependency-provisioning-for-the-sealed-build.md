@@ -3,7 +3,7 @@ id: BGOW-001.58
 title: Provide verified offline JVM dependency provisioning for the sealed build
 status: In Progress
 assignee: []
-updated_date: '2026-08-10 03:30'
+updated_date: '2026-08-10 03:31'
 created_date: '2026-08-09 22:45'
 labels:
   - implementation
@@ -57,8 +57,8 @@ Add a repository-tracked dependency manifest and a provisioning step that runs o
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-58-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-58-attempt-2
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
