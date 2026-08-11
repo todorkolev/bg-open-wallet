@@ -3,7 +3,7 @@ id: BGOW-001.60
 title: Pin the manager runtime closure so a rebuild reproduces it
 status: In Progress
 assignee: []
-updated_date: '2026-08-11 10:41'
+updated_date: '2026-08-11 12:05'
 created_date: '2026-08-11 04:02'
 labels:
   - implementation
@@ -148,6 +148,51 @@ Dockerfile line; three damaged regression cases each fail for their intended
 reason; Buildx has a running default builder, Compose 5.3.1 works and the
 privileged `docker-init` lifecycle with both named volumes is intact; the
 declared command passes; and `make verify` passes, ending with
+`Reproducibility OK`.
+
+## Review 3: one fault accepted, one rejected
+
+**ACCEPTED — a removed package still satisfies the installed-result check.**
+`verify-manager-runtime-packages.sh:42` and the installer's equivalent at
+`install-manager-runtime.sh:73` query only `${Version}`. dpkg reports a version
+for a package in `rc` state — removed but retaining config files — so a state
+with `Package: docker-ce`, `Status: deinstall ok config-files` and the pinned
+version, plus the other four correctly installed, made the layer exit 0 and
+print `Manager runtime packages match the repository pin.` Docker CE keeps
+conffiles, so an install followed by an ordinary removal produces exactly that
+state. This is a real defect on a realistic path: query the install status as
+well and require `install ok installed`, for every package, in both scripts.
+
+**REJECTED — `SHELL ["/bin/true", "-c"]` before the verification layer.** It is
+true that this leaves the required `RUN` text intact while making shell-form
+instructions return success, and that `check-config.py` and the regression suite
+both pass. It is not a defect of this control. The mutation does not disable
+*this* enforcement; it disables every shell-form `RUN` after it, including the
+Feature's own installation, so its effect is strictly broader than removing the
+verification layer — which the triage already designated as the legitimate
+disable step. By the four-step rule this campaign uses everywhere, ownership is
+established by disabling exactly the enforcement under test; a mutation that
+stops the build from executing anything is not a targeted bypass but a decision
+to build nothing. The consequence is also caught: an image built that way
+installs nothing, and `check-manager-runtime.sh` then fails at every gate,
+because it compares the installed closure against the pin twice inside
+`verify-foundation.sh`. No further work is owed on this point.
+
+The reviewer correctly declined to make that call itself and referred it here.
+
+What review 3 confirmed: all seven component mutations produce exactly one
+correctly named expected/observed mismatch and pass after restoration; all 17 pin
+keys are load-bearing; missing key, unparsable value, empty file, absent file,
+duplicate key and empty value refuse in both the checker and the provisioner;
+both directions of metadata/APT and metadata/Feature divergence refuse and
+`doctor.sh` retains no engine literal; four isolated regression mutations fail
+only their intended case; injection syntax is rejected without execution,
+versions are quoted, comparisons are whole-value and missing-command paths fail
+closed; Buildx has a running default builder, Compose 5.3.1 works, PID 1 is
+`docker-init` and both DinD named volumes are mounted, with the Feature retaining
+privileged mode, entrypoint and volumes; the coordinates are exact and an
+absent pinned version fails APT rather than falling back; and the declared
+command, `make verify` and `git diff --check` all pass, ending
 `Reproducibility OK`.
 
 ## Definition of Done
