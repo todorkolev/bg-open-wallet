@@ -3,7 +3,7 @@ id: BGOW-001.60
 title: Pin the manager runtime closure so a rebuild reproduces it
 status: In Progress
 assignee: []
-updated_date: '2026-08-11 15:16'
+updated_date: '2026-08-11 16:50'
 created_date: '2026-08-11 04:02'
 labels:
   - implementation
@@ -254,6 +254,46 @@ lifecycle and entrypoint and both DinD volumes remain intact, and the Feature's
 configured options prevent Buildx or Compose replacement; an exact-version APT
 install fails rather than falling back if a pinned version disappears upstream;
 and the declared command and `make verify` both pass, ending `Reproducibility OK`.
+
+## Fault from review 6, and the hard stop
+
+**BLOCKING — `BASH_ENV` functions shadow the hardened commands.** Both scripts
+set a fixed `PATH`, but non-interactive Bash sources `BASH_ENV` **before** those
+assignments execute, and a function defined there takes precedence over any
+`PATH` entry. The `command -v` preflights at `install-manager-runtime.sh:36` and
+`verify-manager-runtime-packages.sh:26` accept functions, so they confirm a
+shadow rather than the tool. With `BASH_ENV` defining fake `dpkg` and
+`dpkg-query`, an empty scratch dpkg database that correctly failed with
+`docker-ce ... observed not present` instead exited 0 and printed `Manager
+runtime packages match the repository pin`, and the installer's derived
+architecture changed from `amd64` to `arm64`. `check-config.py:264` accepts a
+Dockerfile carrying an earlier `ENV BASH_ENV=...` with the verification `RUN`
+still enabled, and `test-manager-runtime-pin.sh:42` covers the literal `PATH`
+rule and caller-`PATH` shadows but not Bash startup state or function lookup.
+
+**The remedy is mechanical and complete, not another increment.** A shell
+function, an alias and a `PATH` entry can all intercept a bare command name;
+none of them can intercept an absolute path. Invoke every external tool on this
+path by its absolute path directly, drop the `command -v` preflight in favour of
+testing the absolute path is executable, and neutralise the inherited startup
+state — `BASH_ENV` and anything equivalent — before doing anything else.
+
+**This is the hard stop for BGOW-001.60.** If anything in this family survives an
+absolute-path invocation, the task closes on a documented residual rather than a
+further attempt. Seven attempts is already more than a build pin should cost; the
+justification for this one is that the fix is provably complete for the class
+rather than one more field.
+
+What review 6 confirmed: every package identity, state, architecture and version
+case refuses in both predicates and dpkg normalisation is handled; the seven
+component ownership checks, six malformed-pin cases in both entry points, all 17
+keys, both single-source directions, injection rejection, exact comparisons and
+five isolated sensitivity mutations pass; the trusted-`PATH` regression is itself
+load-bearing; the runtime retains a working default Buildx builder, Compose
+5.3.1, `docker-init` and both DinD volumes; the Debian and Ubuntu coordinates are
+exact, installation precedes the Feature, holds and disabled downloaders prevent
+replacement, and a missing pinned version fails APT rather than falling back; and
+the declared command and `make verify` both pass, ending `Reproducibility OK`.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
