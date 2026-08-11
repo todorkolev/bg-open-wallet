@@ -3,7 +3,7 @@ id: BGOW-001.61
 title: Reconcile the generated CTR-001 WebAuthn RP identity with canon
 status: In Progress
 assignee: []
-updated_date: '2026-08-11 21:46'
+updated_date: '2026-08-11 22:35'
 created_date: '2026-08-11 18:14'
 labels:
   - feature
@@ -191,6 +191,35 @@ the pinned value; all 539 direct reproducibility-manifest output pins match the
 committed bytes; CTR-024 changed only its origin and consequential digests;
 CTR-004 and policy tree IDs equal the parent's; and the declared command and
 `make verify` both pass.
+
+## Fault from review 3
+
+**BLOCKING — the same mixed-version defect, one edge downstream.**
+`packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json` records
+`35a6c0a7…` for `packages/contracts/readiness/synthetic-e2e-v1.json`, while the
+committed bytes hash to `42704c5e…`. The pin describes freshly generated
+readiness state rather than the state actually committed. Of all 539
+reproducibility output pins it is the only mismatch, and review found it by
+recomputing rather than by reading the candidate's audit.
+
+**Root cause, so this stops recurring.** Generating in full and then restoring
+CTR-004 and policy leaves every pin that transitively covers a restored artefact
+describing the generated version instead. Fixing named pins one at a time walks
+the defect one edge further down the digest graph each round — three rounds so
+far. Recompute the **transitive closure** of pins in dependency order from the
+committed bytes: leaves first, then every pin that covers them, until no pin
+describes anything other than what is committed.
+
+What review 3 confirmed: all 308 readiness digest fields recompute, with the
+corrected CTR-004 pins at `dee6217c…` and `1d38007a…`; the generator composite,
+both scenario pins, the 13 activation cases and `case_results_sha256=d25a47dd…`
+all recompute; CTR-001 and CTR-024 carry the exact canonical RP ID and origin
+with no path, and are byte-exact generator output; **the named regression passes
+unmodified, fails by name when the canonical comparison is changed, fails by name
+when the generated origin is changed, and passes on restore, comparing generated
+values directly with parsed canon**; CTR-004 tree `ea79d363…` and policy tree
+`e014e2af…` are identical to the parent; the known 19-file drift was correctly
+not raised; and the declared command and `make verify` both pass.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
