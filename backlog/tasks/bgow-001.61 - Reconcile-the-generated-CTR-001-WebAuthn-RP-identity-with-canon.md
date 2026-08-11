@@ -1,9 +1,9 @@
 ---
 id: BGOW-001.61
 title: Reconcile the generated CTR-001 WebAuthn RP identity with canon
-status: In Progress
+status: Done
 assignee: []
-updated_date: '2026-08-11 22:36'
+updated_date: '2026-08-11 23:45'
 created_date: '2026-08-11 18:14'
 labels:
   - feature
@@ -44,10 +44,10 @@ component_ids: PKG-CONTRACTS
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The generated CTR-001 wallet-provider contract fixes the WebAuthn RP identity to the value canon states, and every artefact derived from it agrees: model, wire schema, fragment digests, fixtures and examples
-- [ ] #2 The reconciliation is derived from canon rather than asserted: the accepted value is traced to its canonical statements, and CTR-024, which covers the same holder authentication against the same component, continues to state the identical identity
-- [ ] #3 Every other CTR-001 field, digest and consumer artefact is unchanged, shown by a diff limited to the WebAuthn identity and the digests that necessarily follow from it
-- [ ] #4 Changing the accepted value away from canon makes contract verification fail by name, and restoring it makes it pass
+- [x] #1 The generated CTR-001 wallet-provider contract fixes the WebAuthn RP identity to the value canon states, and every artefact derived from it agrees: model, wire schema, fragment digests, fixtures and examples
+- [x] #2 The reconciliation is derived from canon rather than asserted: the accepted value is traced to its canonical statements, and CTR-024, which covers the same holder authentication against the same component, continues to state the identical identity
+- [x] #3 Every other CTR-001 field, digest and consumer artefact is unchanged, shown by a diff limited to the WebAuthn identity and the digests that necessarily follow from it
+- [x] #4 Changing the accepted value away from canon makes contract verification fail by name, and restoring it makes it pass
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -223,7 +223,19 @@ not raised; and the declared command and `make verify` both pass.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 6
+Assigned base: e40ef9f5ac78278d2151a05feeb415879a1d081f
+Candidate commit: 618f224858f2206bb9e7c19d68f55af1d35f4973
+Reviewed candidate: 618f224858f2206bb9e7c19d68f55af1d35f4973
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 618f224858f2206bb9e7c19d68f55af1d35f4973
+<!-- SECTION:SUMMARY:END -->
