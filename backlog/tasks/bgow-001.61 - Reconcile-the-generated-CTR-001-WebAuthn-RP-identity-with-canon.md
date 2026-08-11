@@ -3,7 +3,7 @@ id: BGOW-001.61
 title: Reconcile the generated CTR-001 WebAuthn RP identity with canon
 status: In Progress
 assignee: []
-updated_date: '2026-08-11 22:35'
+updated_date: '2026-08-11 22:36'
 created_date: '2026-08-11 18:14'
 labels:
   - feature
@@ -59,8 +59,8 @@ Trace the WebAuthn RP identity to its canonical statements, then correct the CTR
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 5
-Worker branch: codex/bgow-001-61-attempt-5
+Attempt: 6
+Worker branch: codex/bgow-001-61-attempt-6
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
