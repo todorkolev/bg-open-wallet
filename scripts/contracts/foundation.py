@@ -55,7 +55,11 @@ try:
         PROOF_KIND_EXPECTED_COUNTS,
         PROOF_TEMPLATES,
     )
-    from scripts.contracts.domain_specs import CONTRACT_SPECS
+    from scripts.contracts.domain_specs import (
+        CONTRACT_SPECS,
+        SYNTHETIC_WEBAUTHN_ORIGIN,
+        SYNTHETIC_WEBAUTHN_RP_ID,
+    )
     from scripts.contracts.ownership_specs import COMPONENT_ROOT_OWNERSHIP
 except ModuleNotFoundError:  # Direct ``python scripts/contracts/foundation.py`` execution.
     from control_domain_specs import (  # type: ignore
@@ -79,7 +83,11 @@ except ModuleNotFoundError:  # Direct ``python scripts/contracts/foundation.py``
         PROOF_KIND_EXPECTED_COUNTS,
         PROOF_TEMPLATES,
     )
-    from domain_specs import CONTRACT_SPECS
+    from domain_specs import (  # type: ignore
+        CONTRACT_SPECS,
+        SYNTHETIC_WEBAUTHN_ORIGIN,
+        SYNTHETIC_WEBAUTHN_RP_ID,
+    )
     from ownership_specs import COMPONENT_ROOT_OWNERSHIP  # type: ignore
 
 
@@ -1417,9 +1425,9 @@ def _contract_field_schema(
             "type": "string",
         }
     if key == ("CTR-024", "holder_authentication", "origin"):
-        schema = {"const": "https://selfcare.bg-open-wallet.test/webauthn"}
+        schema = {"const": SYNTHETIC_WEBAUTHN_ORIGIN}
     if key == ("CTR-024", "holder_authentication", "rp_id"):
-        schema = {"const": "selfcare.bg-open-wallet.test"}
+        schema = {"const": SYNTHETIC_WEBAUTHN_RP_ID}
     return schema
 
 
@@ -3765,7 +3773,7 @@ def _bind_ctr001_fixture(message_name: str, payload: dict[str, Any]) -> None:
         return
     if message_name == "activate_unit":
         payload["activation_attempt"] = 1
-        payload["webauthn_origin"] = "https://wallet.bg-open-wallet.test/webauthn"
+        payload["webauthn_origin"] = SYNTHETIC_WEBAUTHN_ORIGIN
         payload["activation_binding_digest"] = _sha256(
             _jcs(
                 {
@@ -4725,8 +4733,8 @@ def _contract_wire_fixture(
         payload["client_id"] = "x509_hash:" + "A" * 43
     if source.contract_id == "CTR-024" and message["name"] == "holder_authentication":
         payload["challenge"] = "A" * 43
-        payload["origin"] = "https://selfcare.bg-open-wallet.test/webauthn"
-        payload["rp_id"] = "selfcare.bg-open-wallet.test"
+        payload["origin"] = SYNTHETIC_WEBAUTHN_ORIGIN
+        payload["rp_id"] = SYNTHETIC_WEBAUTHN_RP_ID
     if source.contract_id == "CTR-026" and message["name"] == "poa_credential_request":
         payload["derivation_reference"] = "A" * 22
     if source.contract_id == "CTR-001" and message["name"] == "activate_unit":
@@ -6759,8 +6767,8 @@ def _validate_contract_specific_rules(
                 raise FoundationError("WUA_ACTIVATION_ATTESTATION_PROHIBITED")
             if (
                 len(payload["user_control_challenge"]) != 43
-                or payload["webauthn_rp_id"] != "wallet.bg-open-wallet.test"
-                or payload["webauthn_origin"] != "https://wallet.bg-open-wallet.test/webauthn"
+                or payload["webauthn_rp_id"] != SYNTHETIC_WEBAUTHN_RP_ID
+                or payload["webauthn_origin"] != SYNTHETIC_WEBAUTHN_ORIGIN
                 or payload["webauthn_user_verification"] != "VERIFIED"
                 or payload["selected_keystore_result"] != "PASS"
                 or payload["user_control_result"] != "PASS"
@@ -7932,8 +7940,8 @@ def _validate_contract_specific_rules(
     elif contract_id == "CTR-024" and message_name == "holder_authentication":
         if (
             len(payload["challenge"]) != 43
-            or payload["origin"] != "https://selfcare.bg-open-wallet.test/webauthn"
-            or payload["rp_id"] != "selfcare.bg-open-wallet.test"
+            or payload["origin"] != SYNTHETIC_WEBAUTHN_ORIGIN
+            or payload["rp_id"] != SYNTHETIC_WEBAUTHN_RP_ID
         ):
             raise FoundationError("SELFCARE_BINDING_FAILED")
         require_duration(

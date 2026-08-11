@@ -96,7 +96,7 @@
               "type": "string"
             },
             "origin": {
-              "const": "https://selfcare.bg-open-wallet.test/webauthn"
+              "const": "https://selfcare.bg-open-wallet.test"
             },
             "rp_id": {
               "const": "selfcare.bg-open-wallet.test"

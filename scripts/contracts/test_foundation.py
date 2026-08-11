@@ -8,6 +8,7 @@ import errno
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -2731,6 +2732,85 @@ class FoundationTests(unittest.TestCase):
         for path, maximum in foundation.CANONICAL_SCHEMA_MAXIMUM_BYTES.items():
             with self.subTest(maximum_path=path):
                 self.assertEqual(maximum, schemas[path]["x-bgow-maximum-bytes"])
+
+
+class Ctr001WebAuthnIdentityTests(unittest.TestCase):
+    def test_ctr001_webauthn_identity_matches_canon_and_ctr024(self) -> None:
+        profile = (REPO / foundation.PROFILE_PATH).read_text(encoding="utf-8")
+        canonical_identities = re.findall(
+            r'^  webauthn:\n'
+            r'    specification: [^\n]+\n'
+            r'    rp_id: ([^\n]+)\n'
+            r'    allowed_origins:\n'
+            r'      - "([^"]+)"',
+            profile,
+            re.MULTILINE,
+        )
+        self.assertEqual(1, len(canonical_identities))
+        canonical_rp_id, canonical_origin = canonical_identities[0]
+        self.assertEqual("selfcare.bg-open-wallet.test", canonical_rp_id)
+        self.assertEqual("https://selfcare.bg-open-wallet.test", canonical_origin)
+        self.assertEqual(canonical_rp_id, foundation.SYNTHETIC_WEBAUTHN_RP_ID)
+        self.assertEqual(canonical_origin, foundation.SYNTHETIC_WEBAUTHN_ORIGIN)
+
+        def load(path: str) -> dict[str, object]:
+            return json.loads((REPO / path).read_bytes())
+
+        ctr001_model = load(
+            "packages/contracts/wallet-provider/v1/contract-model.json"
+        )
+        ctr001_activate = next(
+            message
+            for message in ctr001_model["messages"]
+            if message["name"] == "activate_unit"
+        )
+        ctr001_kinds = {
+            field["name"]: field["kind"]
+            for field in ctr001_activate["payload_fields"]
+        }
+        self.assertEqual(
+            f"enum:{canonical_rp_id}",
+            ctr001_kinds["webauthn_rp_id"],
+        )
+        self.assertEqual(
+            f"enum:{canonical_origin}",
+            ctr001_kinds["webauthn_origin"],
+        )
+
+        ctr001_schema = load(
+            "packages/contracts/wallet-provider/v1/contract.schema.json"
+        )
+        ctr001_activate_schema = next(
+            branch
+            for branch in ctr001_schema["oneOf"]
+            if branch["properties"]["message_type"]["const"] == "activate_unit"
+        )["properties"]["payload"]["properties"]
+        self.assertEqual(
+            [canonical_rp_id],
+            ctr001_activate_schema["webauthn_rp_id"]["enum"],
+        )
+        self.assertEqual(
+            [canonical_origin],
+            ctr001_activate_schema["webauthn_origin"]["enum"],
+        )
+
+        ctr001_fixtures = load(
+            "packages/contracts/wallet-provider/v1/contract-fixtures.json"
+        )
+        ctr001_activate_fixture = json.loads(
+            next(
+                case["fixture_jcs"]
+                for case in ctr001_fixtures["cases"]
+                if case["case_id"] == "ctr-001-message-activate-unit"
+            )
+        )["payload"]
+        ctr024_example = load(
+            "packages/contracts/holder-selfcare/v1/valid-example.json"
+        )["payload"]
+        self.assertEqual(canonical_rp_id, ctr001_activate_fixture["webauthn_rp_id"])
+        self.assertEqual(canonical_origin, ctr001_activate_fixture["webauthn_origin"])
+        self.assertEqual(canonical_rp_id, ctr024_example["rp_id"])
+        self.assertEqual(canonical_origin, ctr024_example["origin"])
 
 
 class ExternallyOwnedPathTests(unittest.TestCase):

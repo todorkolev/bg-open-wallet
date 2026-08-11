@@ -337,12 +337,13 @@
               "type": "string"
             },
             "webauthn_origin": {
-              "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
-              "type": "string"
+              "enum": [
+                "https://selfcare.bg-open-wallet.test"
+              ]
             },
             "webauthn_rp_id": {
               "enum": [
-                "wallet.bg-open-wallet.test"
+                "selfcare.bg-open-wallet.test"
               ]
             },
             "webauthn_user_verification": {
