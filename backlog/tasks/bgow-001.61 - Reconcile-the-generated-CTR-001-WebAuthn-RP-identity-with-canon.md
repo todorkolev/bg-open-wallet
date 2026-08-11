@@ -1,8 +1,9 @@
 ---
 id: BGOW-001.61
 title: Reconcile the generated CTR-001 WebAuthn RP identity with canon
-status: To Do
+status: In Progress
 assignee: []
+updated_date: '2026-08-11 18:35'
 created_date: '2026-08-11 18:14'
 labels:
   - feature
@@ -52,6 +53,14 @@ component_ids: PKG-CONTRACTS
 <!-- SECTION:PLAN:BEGIN -->
 Trace the WebAuthn RP identity to its canonical statements, then correct the CTR-001 wallet-provider contract model and regenerate every artefact derived from it so model, wire schema, fragment digests, fixtures and examples agree. Keep the change confined to that identity and the digests that necessarily follow, and prove the accepted value is load-bearing by changing it away from canon, requiring contract verification to fail by name, and restoring it.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-61-attempt-1
+Verification commands: ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
