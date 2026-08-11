@@ -3,7 +3,7 @@ id: BGOW-001.61
 title: Reconcile the generated CTR-001 WebAuthn RP identity with canon
 status: In Progress
 assignee: []
-updated_date: '2026-08-11 18:36'
+updated_date: '2026-08-11 19:15'
 created_date: '2026-08-11 18:14'
 labels:
   - feature
@@ -23,6 +23,8 @@ references:
 modified_files:
   - packages/contracts/wallet-provider
   - scripts/contracts
+  - packages/contracts/readiness
+  - packages/testkit/onboarding
 parent_task_id: BGOW-001
 type: task
 ordinal: 61000
@@ -89,6 +91,35 @@ Canon confirmed at attempt 1: `DEC-029.md:69` gives RP ID
 `holder_account.webauthn`; `app-selfcare.md:86` repeats them again;
 `docs/components/svc-wp.md` states no WebAuthn RP identity of its own; and
 CTR-024 already fixes this identity in both its schema and its fixture.
+
+## Second scope correction, after attempt 2
+
+Attempt 2 produced a correct candidate and could not pass the declared gate. The
+committed-input integrity check reports `digest-corrupt` for
+`contract-fixtures.json` and `contract-model.json`, because their published pins
+live outside the scope it had:
+`packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json`,
+`packages/testkit/onboarding/manifests/contract-schema-set-v1.json`,
+`packages/testkit/onboarding/reference-traces/contract-readiness-vectors-v1.json`,
+`packages/testkit/onboarding/reference-traces/contract-readiness-candidate-results-v1.json`
+and `packages/contracts/readiness/synthetic-e2e-v1.json`.
+
+A G1 contract cannot change without its G2 published pins changing, so scope is
+widened by `packages/contracts/readiness` and `packages/testkit/onboarding`.
+Update only the pins that correspond to the CTR-001 artefacts this task changes.
+
+**Separate finding, not for this task.** A full regeneration also rewrites
+CTR-004 and policy outputs that are clean at this base, so the committed
+generated artefacts and the current generator already disagree for contracts this
+task does not touch. That drift is pre-existing and must be recorded and owned
+separately rather than absorbed here — accepting it would make this diff
+something other than a CTR-001 correction.
+
+Attempt 2's load-bearing proof is accepted and need not be redone: the named test
+`Ctr001WebAuthnIdentityTests.test_ctr001_webauthn_identity_matches_canon_and_ctr024`
+passed on the candidate, failed by name reporting mutated `wallet…` against
+canonical `selfcare…` when the single authored RP-ID constant was changed and all
+540 outputs regenerated, and passed again on restore.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
