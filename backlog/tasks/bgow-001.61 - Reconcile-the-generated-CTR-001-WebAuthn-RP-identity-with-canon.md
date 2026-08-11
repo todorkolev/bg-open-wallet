@@ -22,6 +22,7 @@ references:
   - docs/governance/decisions/DEC-029.md
 modified_files:
   - packages/contracts/wallet-provider
+  - scripts/contracts
 parent_task_id: BGOW-001
 type: task
 ordinal: 61000
@@ -61,6 +62,33 @@ Attempt: 1
 Worker branch: codex/bgow-001-61-attempt-1
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
+
+## Scope correction after attempt 1
+
+Attempt 1 confirmed the canon reading and then refused, correctly, because the
+fix cannot be made within the scope I first declared. The wrong literal is not
+authored in the generated package at all:
+
+- `scripts/contracts/domain_specs.py:80` is the generator's model source and
+  hard-codes `("webauthn_rp_id", "enum:wallet.bg-open-wallet.test")` on the
+  `activate_unit` message.
+- `scripts/contracts/foundation.py:3768` builds the fixture payload with
+  `webauthn_origin = "https://wallet.bg-open-wallet.test/webauthn"`.
+- `scripts/contracts/foundation.py:6760` semantically requires the old RP ID and
+  origin.
+- `scripts/contracts/foundation.py:29749` rejects a package-only correction as
+  generated output drift, so editing the generated files alone cannot pass.
+
+Scope is therefore widened by `scripts/contracts`. This is the same shape as the
+three earlier widenings — a Done foundational task owning an artefact a later
+task must change — and BGOW-001.02 recorded that remedy in its own plan.
+
+Canon confirmed at attempt 1: `DEC-029.md:69` gives RP ID
+`selfcare.bg-open-wallet.test` with the single origin
+`https://selfcare.bg-open-wallet.test`; the profile repeats both at
+`holder_account.webauthn`; `app-selfcare.md:86` repeats them again;
+`docs/components/svc-wp.md` states no WebAuthn RP identity of its own; and
+CTR-024 already fixes this identity in both its schema and its fixture.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
