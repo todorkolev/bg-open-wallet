@@ -3,7 +3,7 @@ id: BGOW-001.60
 title: Pin the manager runtime closure so a rebuild reproduces it
 status: In Progress
 assignee: []
-updated_date: '2026-08-11 05:11'
+updated_date: '2026-08-11 10:40'
 created_date: '2026-08-11 04:02'
 labels:
   - implementation
@@ -102,6 +102,53 @@ entrypoint and volumes, and skips its own installation because Docker is already
 present; and every pinned Debian and Ubuntu coordinate is currently available
 upstream, with an explicit APT install that fails rather than falling back. A
 fresh rebuild remains unproven because rebuilding was prohibited.
+
+## Fault from review 2, and the manager triage it asked for
+
+**BLOCKING — the install guard is still bypassable by reachability.** Inserting
+an early `exit 0` before the APT block leaves `check-config.py` reporting
+`Dev container contract OK`, so a rebuild's Dockerfile `RUN` would succeed
+without installing the pinned closure. The regression at
+`test-manager-runtime-pin.sh:116` tests replacement and comment removal but not
+reachability. This is the third round on the same guard.
+
+**Triage: stop proving reachability by reading the script.** No textual check
+over a shell script can establish that a block is reached — an early exit, a
+guarded branch or a redefined function defeats substring matching, and each
+round has only taught the guard one more spelling. A control that cannot
+establish its property is worse than no control, which is the standard this
+campaign applies to candidates and must apply to its own tooling.
+
+The property is about the installed result, so check the result. Add a separate
+Dockerfile `RUN` **after** the installer that compares the actually installed
+package versions against the pin and fails the build on mismatch. An early
+`exit 0` inside the installer then leaves the wrong versions in place and that
+layer fails, so the escape closes by observing reality rather than text. Reduce
+`check-config.py` to asserting that this verification layer is present, and state
+in the code that deliberately removing it is the disable step of the proof, not a
+defect it must survive.
+
+`check-manager-runtime.sh` remains the backstop either way: it compares the
+installed closure against the pin and runs twice inside `verify-foundation.sh`,
+so a devcontainer that installs the wrong versions fails every gate.
+
+**This is the last attempt on this point.** If the reachability escape survives a
+build-time result check, record the residual honestly and close the task on the
+four criteria that hold, rather than iterating further on a guard whose value is
+already secondary.
+
+What review 2 confirmed is closed: missing, unparsable, empty, absent, duplicate
+and empty-value pins all refuse in both the checker and the provisioner; all 17
+metadata keys are load-bearing; all seven component mutations produce exactly
+their own named mismatch with expected and observed values; both directions of
+APT/metadata divergence and Feature-engine divergence are refused; no
+`readonly`/`local` command-substitution masking pattern remains; the guard
+rejects `true`, `:`, a wrong package, a missing version and a commented-out
+Dockerfile line; three damaged regression cases each fail for their intended
+reason; Buildx has a running default builder, Compose 5.3.1 works and the
+privileged `docker-init` lifecycle with both named volumes is intact; the
+declared command passes; and `make verify` passes, ending with
+`Reproducibility OK`.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
