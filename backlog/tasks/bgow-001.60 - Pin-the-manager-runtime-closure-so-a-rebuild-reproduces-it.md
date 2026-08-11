@@ -1,8 +1,9 @@
 ---
 id: BGOW-001.60
 title: Pin the manager runtime closure so a rebuild reproduces it
-status: To Do
+status: In Progress
 assignee: []
+updated_date: '2026-08-11 04:00'
 created_date: '2026-08-11 04:02'
 labels:
   - implementation
@@ -48,6 +49,14 @@ component_ids: PKG-BUILD
 <!-- SECTION:PLAN:BEGIN -->
 Record the runtime closure as a repository-tracked pin and install exactly that closure from the devcontainer, so a rebuild reproduces it instead of rolling the unpinned components forward. Canon fixes only the Docker engine version; Buildx, Compose, containerd and runc are project choices and must be recorded as such rather than copied from an installed machine. Then make the runtime check read that pin, refuse each drifted component by its own name with expected and observed values, and prove each check load-bearing by changing exactly one pinned value and requiring exactly its own case to fail. Leave every existing devcontainer capability intact.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-60-attempt-1
+Verification commands: ./scripts/build/verify-foundation.sh && make verify-devcontainer && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
