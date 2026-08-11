@@ -1,9 +1,9 @@
 ---
 id: BGOW-001.60
 title: Pin the manager runtime closure so a rebuild reproduces it
-status: In Progress
+status: Done
 assignee: []
-updated_date: '2026-08-11 16:51'
+updated_date: '2026-08-11 18:00'
 created_date: '2026-08-11 04:02'
 labels:
   - implementation
@@ -37,11 +37,11 @@ component_ids: PKG-BUILD
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Buildx, Compose, containerd and runc are pinned where the devcontainer installs them, so a rebuild reproduces the exact closure the repository requires; the Docker engine version stays exactly as canon states it
-- [ ] #2 check-manager-runtime.sh takes its expectation from a repository-tracked pin rather than literals copied from an installed machine, and records which part of the closure canon fixes and which part the project fixes for itself
-- [ ] #3 A drifted component is refused by its own name, one component at a time, reporting what was expected and what was observed rather than one combined message
-- [ ] #4 Changing exactly one pinned value makes exactly the matching check fail, and restoring it makes it pass
-- [ ] #5 make verify-devcontainer and .devcontainer/scripts/check-config.py still pass, and no existing devcontainer capability is removed or degraded
+- [x] #1 Buildx, Compose, containerd and runc are pinned where the devcontainer installs them, so a rebuild reproduces the exact closure the repository requires; the Docker engine version stays exactly as canon states it
+- [x] #2 check-manager-runtime.sh takes its expectation from a repository-tracked pin rather than literals copied from an installed machine, and records which part of the closure canon fixes and which part the project fixes for itself
+- [x] #3 A drifted component is refused by its own name, one component at a time, reporting what was expected and what was observed rather than one combined message
+- [x] #4 Changing exactly one pinned value makes exactly the matching check fail, and restoring it makes it pass
+- [x] #5 make verify-devcontainer and .devcontainer/scripts/check-config.py still pass, and no existing devcontainer capability is removed or degraded
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -297,7 +297,19 @@ the declared command and `make verify` both pass, ending `Reproducibility OK`.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 7
+Assigned base: e671db604d46bc04f145426792c9ab416f48dd63
+Candidate commit: 6eca78231cd13832c3f37822f4263bce79a0d93c
+Reviewed candidate: 6eca78231cd13832c3f37822f4263bce79a0d93c
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 6eca78231cd13832c3f37822f4263bce79a0d93c
+<!-- SECTION:SUMMARY:END -->
