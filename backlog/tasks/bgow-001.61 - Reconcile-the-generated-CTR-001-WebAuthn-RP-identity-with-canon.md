@@ -3,7 +3,7 @@ id: BGOW-001.61
 title: Reconcile the generated CTR-001 WebAuthn RP identity with canon
 status: In Progress
 assignee: []
-updated_date: '2026-08-11 19:16'
+updated_date: '2026-08-11 20:30'
 created_date: '2026-08-11 18:14'
 labels:
   - feature
@@ -21,9 +21,8 @@ references:
   - docs/components/svc-wp.md
   - docs/governance/decisions/DEC-029.md
 modified_files:
-  - packages/contracts/wallet-provider
+  - packages/contracts
   - scripts/contracts
-  - packages/contracts/readiness
   - packages/testkit/onboarding
 parent_task_id: BGOW-001
 type: task
@@ -120,6 +119,47 @@ Attempt 2's load-bearing proof is accepted and need not be redone: the named tes
 passed on the candidate, failed by name reporting mutated `wallet…` against
 canonical `selfcare…` when the single authored RP-ID constant was changed and all
 540 outputs regenerated, and passed again on restore.
+
+## Faults from review 1, and the final scope
+
+Review confirmed the central reading: canon fixes RP ID
+`selfcare.bg-open-wallet.test` and sole origin
+`https://selfcare.bg-open-wallet.test`, no canonical statement gives activation
+another RP, **the original `wallet…` literal was wrong and the corrected
+`selfcare…` value is right**. Three faults remain.
+
+**1. BLOCKING — the origin contradicts canon, and the test cannot detect it.**
+`domain_specs.py:13` invents a `/webauthn` path, producing
+`https://selfcare.bg-open-wallet.test/webauthn`, and that path appears nowhere in
+`docs/` or `baseline/`. A WebAuthn origin is scheme, host and port; canon names
+exactly `https://selfcare.bg-open-wallet.test`. Worse, `test_foundation.py:2738`
+compares canon to `SYNTHETIC_WEBAUTHN_ORIGIN` but compares the generated output
+to `SYNTHETIC_WEBAUTHN_CEREMONY_URL`, so it never proves the output origin equals
+canon and the wrong committed state passes. **That is the answer-channel defect
+inside the very test meant to prove the fix** — the twenty-third occurrence. The
+test must compare generated output to canon directly. CTR-024 carries the same
+unsupported path, so the shared constant fixes both.
+
+**2. BLOCKING — the generated closure was not fully regenerated.**
+`contract-readiness-vectors-v1.json` retains parent hashes for all 13 changed
+activation cases — `ctr-001-message-activate-unit` still reads `4ebe9d…` while the
+committed fixture bytes hash to `5c9461…` — so
+`contract-readiness-candidate-results-v1.json` records a stale
+`case_results_sha256=5e2d06…` against a regenerated `a68e20…`. Full regeneration
+also rewrites five CTR-001 rows and proofs in
+`packages/contracts/meta/v1/invariant-ledger.json`, which was outside scope.
+
+**3. BLOCKING — the generator digest is false.**
+`foundation-reproducibility-v1.json` pins `generator_sha256=098580…` while the
+committed authored sources compose to `5f41f5…`. The other 27 direct CTR-001 file
+pins recomputed correctly.
+
+**Final scope.** Correcting one G1 literal ripples through the whole generated
+closure, and widening it one directory per attempt has now cost three. Scope is
+`packages/contracts`, `scripts/contracts` and `packages/testkit/onboarding`. The
+diff must still remain a CTR-001 and CTR-024 identity correction in content:
+CTR-004 and the policy outputs stay byte-identical, and the pre-existing
+generator drift there stays unabsorbed and separately owned.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
