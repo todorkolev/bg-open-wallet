@@ -3,7 +3,7 @@ id: BGOW-001.60
 title: Pin the manager runtime closure so a rebuild reproduces it
 status: In Progress
 assignee: []
-updated_date: '2026-08-11 13:30'
+updated_date: '2026-08-11 13:31'
 created_date: '2026-08-11 04:02'
 labels:
   - implementation
@@ -53,8 +53,8 @@ Record the runtime closure as a repository-tracked pin and install exactly that 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 4
-Worker branch: codex/bgow-001-60-attempt-4
+Attempt: 5
+Worker branch: codex/bgow-001-60-attempt-5
 Verification commands: ./scripts/build/verify-foundation.sh && make verify-devcontainer && git diff --check
 <!-- SECTION:NOTES:END -->
 
