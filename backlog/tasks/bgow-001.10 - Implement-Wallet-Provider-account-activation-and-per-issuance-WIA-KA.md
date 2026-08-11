@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.10
 title: Implement Wallet Provider account activation and per-issuance WIA/KA
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-09 22:47'
+updated_date: '2026-08-11 18:05'
 labels:
   - feature
   - implementation
@@ -223,10 +223,7 @@ exercise compiled Kotlin, never a Python re-implementation.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Parked after attempt 3 pending BGOW-001.58. The sealed build runs with no
-network and Gradle offline, and no repository path supplies an external Maven
-artefact, so attempt 3's Ktor and PostgreSQL wiring verified only against a
-machine-local Gradle cache seeded out of band. Resume from attempt 1 once
-BGOW-001.58 provides verified offline dependency provisioning.
-Verification commands: ./scripts/build/run-target.sh verify && git diff --check
+Attempt: 5
+Worker branch: codex/bgow-001-10-attempt-5
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
