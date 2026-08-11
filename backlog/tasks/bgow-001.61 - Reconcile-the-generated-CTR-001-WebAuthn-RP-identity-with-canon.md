@@ -3,7 +3,7 @@ id: BGOW-001.61
 title: Reconcile the generated CTR-001 WebAuthn RP identity with canon
 status: In Progress
 assignee: []
-updated_date: '2026-08-11 20:31'
+updated_date: '2026-08-11 21:45'
 created_date: '2026-08-11 18:14'
 labels:
   - feature
@@ -160,6 +160,37 @@ closure, and widening it one directory per attempt has now cost three. Scope is
 diff must still remain a CTR-001 and CTR-024 identity correction in content:
 CTR-004 and the policy outputs stay byte-identical, and the pre-existing
 generator drift there stays unabsorbed and separately owned.
+
+## Fault from review 2
+
+**BLOCKING — a readiness row mixes two CTR-004 versions.**
+`packages/contracts/readiness/synthetic-e2e-v1.json` records
+`artifact_sha256=ef0fc093…` and `compatibility_evidence_sha256=c698e496…`, which
+are the freshly generated CTR-004 values, while the candidate restored the parent
+CTR-004 tree and set the rest of that row from the restored version. The
+committed `contract-profile.json` hashes to `dee6217c…` and `compatibility.json`
+to `1d38007a…`. Every pin must digest the committed bytes, so those two must take
+the restored values.
+
+**The question this attempt was asked, answered.** Fresh generation does **not**
+reproduce the committed tree globally: it changes 19 files — five CTR-004
+outputs, eight policy outputs and six downstream closure and consumer files. The
+CTR-001 and CTR-024 outputs are generator-exact, but the repository is not a
+clean global generated closure. That is the pre-existing drift already recorded
+as a separate finding, now measured. It is not this task's to absorb, and the
+remedy here is only to make the row consistent with the bytes actually committed.
+
+What review 2 confirmed: both CTR-001 and CTR-024 use RP ID
+`selfcare.bg-open-wallet.test` and the exact origin
+`https://selfcare.bg-open-wallet.test` with no path; **the test now derives its
+expected values directly from the canonical profile**, and mutating the canonical
+origin assertion failed by name, adding `/webauthn` to the generator failed by
+name, and restoration passed; all 13 changed activation case hashes and
+`case_results_sha256` recompute correctly; the generator composite recomputes to
+the pinned value; all 539 direct reproducibility-manifest output pins match the
+committed bytes; CTR-024 changed only its origin and consequential digests;
+CTR-004 and policy tree IDs equal the parent's; and the declared command and
+`make verify` both pass.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
