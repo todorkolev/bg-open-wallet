@@ -3,7 +3,7 @@ id: BGOW-001.60
 title: Pin the manager runtime closure so a rebuild reproduces it
 status: In Progress
 assignee: []
-updated_date: '2026-08-11 04:00'
+updated_date: '2026-08-11 05:10'
 created_date: '2026-08-11 04:02'
 labels:
   - implementation
@@ -57,6 +57,51 @@ Attempt: 1
 Worker branch: codex/bgow-001-60-attempt-1
 Verification commands: ./scripts/build/verify-foundation.sh && make verify-devcontainer && git diff --check
 <!-- SECTION:NOTES:END -->
+
+## Faults from review 1
+
+Five blocking faults, each reproduced independently against the candidate.
+
+**1. A malformed or incomplete pin exits successfully.**
+`check-manager-runtime.sh:45` assigns `pin_value` through `readonly`, which
+masks the command substitution's failure status. Removing
+`BGOW-Containerd-Version` printed an error and then `Manager runtime OK` with
+exit 0; removing `BGOW-Ubuntu-Compose-Package-Version` exited 0; setting an APT
+`Pin-Priority` to `banana` exited 0. `provision-manager-runtime.sh:27` therefore
+treats a malformed pin as already satisfied and provisions nothing. A pin that
+cannot be read must refuse, never pass.
+
+**2. The pinned containerd version is never checked.**
+`check-manager-runtime.sh:63` observes only the commit and line 70 compares only
+the commit, so changing `BGOW-Containerd-Version: 2.2.6` to `2.2.9` exited 0 and
+reported `containerd 2.2.9` as OK against an installed 2.2.6.
+
+**3. Docker client and server have no independent refusals.** Line 55 combines
+both observations and line 67 emits a single `Docker client/server` name, so a
+client-commit mutation and a server-commit mutation fail under the same message.
+Criteria 3 and 4 require each component named on its own.
+
+**4. The pin is not one source.** Debian coordinates are duplicated between the
+metadata at `manager-runtime.pref:28` and the APT stanzas at line 38, and the
+engine version is independently literal in `devcontainer.json:23` and
+`doctor.sh:108`. A Dockerfile rebuild runs the installer without first running
+the consistency parser, so a one-copy edit reaches different consumers.
+
+**5. The installation guard cannot establish its claimed property.**
+`check-config.py:388` compares textual substrings only. Replacing the real
+package installation at `install-manager-runtime.sh:51` with `true`, and
+commenting out the Dockerfile installer `RUN` at `Dockerfile:22`, both still
+returned success.
+
+What review confirmed is right: canon fixes Docker Engine 29.6.2 and contains
+none of the other four literals, so the design's central distinction holds and
+its anchors are accurate; Buildx 0.35.0 from the official package is present with
+a running default builder; Compose 5.3.1 works; the DinD Docker and containerd
+named volumes remain mounted; the Feature keeps its privileged lifecycle,
+entrypoint and volumes, and skips its own installation because Docker is already
+present; and every pinned Debian and Ubuntu coordinate is currently available
+upstream, with an explicit APT install that fails rather than falling back. A
+fresh rebuild remains unproven because rebuilding was prohibited.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
