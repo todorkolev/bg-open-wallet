@@ -3,7 +3,7 @@ id: BGOW-001.60
 title: Pin the manager runtime closure so a rebuild reproduces it
 status: In Progress
 assignee: []
-updated_date: '2026-08-11 12:06'
+updated_date: '2026-08-11 13:30'
 created_date: '2026-08-11 04:02'
 labels:
   - implementation
@@ -193,6 +193,33 @@ closed; Buildx has a running default builder, Compose 5.3.1 works, PID 1 is
 privileged mode, entrypoint and volumes; the coordinates are exact and an
 absent pinned version fails APT rather than falling back; and the declared
 command, `make verify` and `git diff --check` all pass, ending
+`Reproducibility OK`.
+
+## Fault from review 4
+
+**BLOCKING — a foreign-architecture package satisfies the installed-result
+predicate.** `verify-manager-runtime-packages.sh:42` and
+`install-manager-runtime.sh:73` query status and version but not architecture.
+In an isolated dpkg database, a record carrying the pinned version,
+`Status: install ok installed` and `Architecture: arm64`, with the native
+`amd64` record absent, made verification print `Manager runtime packages match
+the repository pin.` Reproduced for all five packages. A foreign package can
+therefore stand in for the native closure a rebuild installs.
+
+This is the third round in which one more under-specified field of the same
+query has been found — first the install status, now the architecture. Close the
+class rather than the instance: state the complete identity a pinned package
+must have — name, architecture, install status and version — and query and
+compare exactly that tuple, in both scripts, for every package.
+
+What review 4 confirmed: every removed, partial, not-installed and absent state
+refuses for each package by name with its observed state; the clean closure
+passes; the new regression is load-bearing and fails exactly at `removed
+installed package passed installed-package verification`; the seven-component,
+six-case malformed-pin, 17-key load-bearing, single-source, injection,
+missing-command, quoting and whole-value matrices all pass; Buildx's default
+builder runs, Compose works and the privileged Feature lifecycle, entrypoint and
+both DinD volumes are intact; the declared command and `make verify` pass, ending
 `Reproducibility OK`.
 
 ## Definition of Done
