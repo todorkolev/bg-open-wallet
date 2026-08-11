@@ -3,7 +3,7 @@ id: BGOW-001.60
 title: Pin the manager runtime closure so a rebuild reproduces it
 status: In Progress
 assignee: []
-updated_date: '2026-08-11 13:31'
+updated_date: '2026-08-11 15:15'
 created_date: '2026-08-11 04:02'
 labels:
   - implementation
@@ -221,6 +221,39 @@ missing-command, quoting and whole-value matrices all pass; Buildx's default
 builder runs, Compose works and the privileged Feature lifecycle, entrypoint and
 both DinD volumes are intact; the declared command and `make verify` pass, ending
 `Reproducibility OK`.
+
+## Fault from review 5
+
+**BLOCKING — the installer derives package identity through PATH.**
+`install-manager-runtime.sh:38` resolves `dpkg` through `PATH` to derive the
+expected architecture, and lines 84-106 resolve `dpkg-query` the same way.
+Prepending a scratch executable named `dpkg` made `dpkg --print-architecture`
+report `arm64` on this native `amd64` machine while `/usr/bin/dpkg` still
+reported `amd64`. That caller-controlled value then selects the APT repository
+architecture at line 56 and becomes the expected package architecture at lines
+83-101. `verify-manager-runtime-packages.sh:23` already uses absolute package
+tools and gets this right, so the two scripts enforcing the same identity
+disagree on how they establish it.
+
+Close it the same way as before, by class rather than by instance: **every
+external command invoked on the privileged installation and verification path
+must resolve absolutely, or through a PATH the script sets itself, and must fail
+closed when the tool is absent** — not only `dpkg` and `dpkg-query`. This is the
+last attempt on this axis.
+
+What review 5 confirmed: the verifier's package-identity class is closed, with
+name, native architecture, status fields and the full version including epoch
+compared exactly; foreign and native records, `Architecture: all`, partial,
+removed and absent states, epoch differences, a virtual provider and dpkg's own
+name normalisation all behave correctly, with a `DOCKER-CE` record returned
+canonically as `docker-ce`; all seven component ownership cases, six malformed-pin
+cases in both entry points, all 17 pin keys, four regression mutations,
+single-source divergence, injection, missing-command, quoting and whole-value
+comparisons pass; Buildx's default builder, Compose, the privileged Feature
+lifecycle and entrypoint and both DinD volumes remain intact, and the Feature's
+configured options prevent Buildx or Compose replacement; an exact-version APT
+install fails rather than falling back if a pinned version disappears upstream;
+and the declared command and `make verify` both pass, ending `Reproducibility OK`.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
