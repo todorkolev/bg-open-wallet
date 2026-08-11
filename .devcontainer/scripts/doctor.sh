@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" \
+  || exit 1
+readonly script_dir
 readonly claude_code_version_expected="2.1.218"
 readonly codex_cli_version_expected="0.145.0"
+readonly manager_runtime_check="$script_dir/../../scripts/build/check-manager-runtime.sh"
 
 require_command() {
   if ! command -v "$1" >/dev/null 2>&1; then
@@ -105,10 +108,7 @@ fi
   printf >&2 'Expected Node.js v22.22.2, got %s.\n' "$node_version"
   exit 1
 }
-[[ "$docker_version" == "29.6.2" ]] || {
-  printf >&2 'Expected Docker Engine 29.6.2, got %s.\n' "$docker_version"
-  exit 1
-}
+bash "$manager_runtime_check"
 [[ "$claude_version" == "$claude_code_version_expected" ]] || {
   printf >&2 'Expected Claude Code %s, got %s.\n' \
     "$claude_code_version_expected" "$claude_version"

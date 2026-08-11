@@ -23,7 +23,7 @@
       "version": "29.6.2",
       "moby": false,
       "dockerDashComposeVersion": "none",
-      "installDockerBuildx": true,
+      "installDockerBuildx": false,
       "installDockerComposeSwitch": false
     }
   },

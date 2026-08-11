@@ -1,7 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" \
+  || exit 1
+readonly script_dir
+repository_root="$(cd -- "$script_dir/../.." && pwd)" || exit 1
+readonly repository_root
+readonly pin_path="$repository_root/.devcontainer/manager-runtime.pref"
+readonly pin_tool="$repository_root/.devcontainer/scripts/manager_runtime_pin.py"
+
+fail() {
+  printf >&2 'manager runtime provisioning error: %s\n' "$1"
+  exit 1
+}
+
+[[ -f "$pin_path" && ! -L "$pin_path" ]] \
+  || fail "missing or non-regular pin: ${pin_path#"$repository_root/"}"
+[[ -f "$pin_tool" && ! -L "$pin_tool" ]] \
+  || fail "missing or non-regular pin parser: ${pin_tool#"$repository_root/"}"
+package_output="$(python3 -B "$pin_tool" package-values "$pin_path" Ubuntu)" \
+  || exit 1
+readonly package_output
+mapfile -t package_versions <<<"$package_output"
+((${#package_versions[@]} == 4)) \
+  || fail "pin parser returned ${#package_versions[@]} package values instead of 4"
+readonly docker_package_version="${package_versions[0]}"
+readonly containerd_package_version="${package_versions[1]}"
+readonly buildx_package_version="${package_versions[2]}"
+readonly compose_package_version="${package_versions[3]}"
 
 if "$script_dir/check-manager-runtime.sh" >/dev/null 2>&1; then
   "$script_dir/check-manager-runtime.sh"
@@ -27,10 +53,10 @@ printf '%s\n' \
   > /etc/apt/sources.list.d/docker.list
 apt-get update
 apt-get install --yes --no-install-recommends \
-  'docker-ce=5:29.6.2-1~ubuntu.24.04~noble' \
-  'docker-ce-cli=5:29.6.2-1~ubuntu.24.04~noble' \
-  'containerd.io=2.2.6-1~ubuntu.24.04~noble' \
-  'docker-buildx-plugin=0.35.0-1~ubuntu.24.04~noble' \
-  'docker-compose-plugin=5.3.1-1~ubuntu.24.04~noble'
+  "docker-ce=${docker_package_version}" \
+  "docker-ce-cli=${docker_package_version}" \
+  "containerd.io=${containerd_package_version}" \
+  "docker-buildx-plugin=${buildx_package_version}" \
+  "docker-compose-plugin=${compose_package_version}"
 systemctl restart docker
 "$script_dir/check-manager-runtime.sh"

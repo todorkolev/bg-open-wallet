@@ -1,0 +1,51 @@
+# Manager runtime closure pin.
+#
+# Canon anchors:
+# - docs/architecture/implementation-technology-stack.md fixes the embedded
+#   Docker Engine at 29.6.2.
+# - baseline/versions.lock records that same engine selection while runtime
+#   qualification remains pending.
+#
+# Canon owns only the Docker Engine version. The project owns the exact Docker
+# client/server builds and the Buildx, Compose, containerd and runc choices
+# below. They are fixed here because selecting them from the newest packages at
+# image-build time makes the foundation gate depend on an accidental machine
+# state rather than a reproducible repository input.
+#
+# The Debian package coordinates drive the bookworm devcontainer build. The
+# Ubuntu coordinates drive scripts/build/provision-manager-runtime.sh on the
+# ubuntu-24.04 GitHub runner. containerd.io contains both containerd and runc,
+# so its package pin fixes both runtime binaries.
+# BGOW-Docker-Engine-Version: 29.6.2
+# BGOW-Docker-Client-Git-Commit: dfc4efb
+# BGOW-Docker-Server-Git-Commit: 3d80467
+# BGOW-Buildx-Version: 0.35.0
+# BGOW-Buildx-Git-Commit: a319e5b15052cf6557ceb666eb8ff6e32380b782
+# BGOW-Compose-Version: 5.3.1
+# BGOW-Containerd-Version: 2.2.6
+# BGOW-Containerd-Git-Commit: 11ce9d5f3c68c941867e82890e93e815c1304f1b
+# BGOW-Runc-Version: v1.3.6-0-g491b69ba
+# BGOW-Debian-Docker-Package-Version: 5:29.6.2-1~debian.12~bookworm
+# BGOW-Debian-Containerd-Package-Version: 2.2.6-1~debian.12~bookworm
+# BGOW-Debian-Buildx-Package-Version: 0.35.0-1~debian.12~bookworm
+# BGOW-Debian-Compose-Package-Version: 5.3.1-1~debian.12~bookworm
+# BGOW-Ubuntu-Docker-Package-Version: 5:29.6.2-1~ubuntu.24.04~noble
+# BGOW-Ubuntu-Containerd-Package-Version: 2.2.6-1~ubuntu.24.04~noble
+# BGOW-Ubuntu-Buildx-Package-Version: 0.35.0-1~ubuntu.24.04~noble
+# BGOW-Ubuntu-Compose-Package-Version: 5.3.1-1~ubuntu.24.04~noble
+
+Package: docker-ce docker-ce-cli
+Pin: version 5:29.6.2-1~debian.12~bookworm
+Pin-Priority: 1001
+
+Package: containerd.io
+Pin: version 2.2.6-1~debian.12~bookworm
+Pin-Priority: 1001
+
+Package: docker-buildx-plugin
+Pin: version 0.35.0-1~debian.12~bookworm
+Pin-Priority: 1001
+
+Package: docker-compose-plugin
+Pin: version 5.3.1-1~debian.12~bookworm
+Pin-Priority: 1001

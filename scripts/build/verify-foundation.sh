@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-readonly repository_root="$(cd -- "$script_dir/../.." && pwd)"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" \
+  || exit 1
+readonly script_dir
+repository_root="$(cd -- "$script_dir/../.." && pwd)" || exit 1
+readonly repository_root
 
 export PYTHONDONTWRITEBYTECODE=1
 
@@ -14,6 +17,9 @@ fail() {
 required_files=(
   "$repository_root/Makefile"
   "$repository_root/.github/workflows/implementation.yml"
+  "$repository_root/.devcontainer/manager-runtime.pref"
+  "$repository_root/.devcontainer/scripts/manager_runtime_pin.py"
+  "$repository_root/.devcontainer/scripts/verify-manager-runtime-packages.sh"
   "$script_dir/Dockerfile"
   "$script_dir/Dockerfile.dockerignore"
   "$script_dir/check-manager-runtime.sh"
@@ -25,6 +31,7 @@ required_files=(
   "$script_dir/provision_dependencies.py"
   "$script_dir/provision-manager-runtime.sh"
   "$script_dir/run-target.sh"
+  "$script_dir/test-manager-runtime-pin.sh"
   "$script_dir/test-reproducibility.sh"
   "$script_dir/toolchains.lock.json"
   "$script_dir/verify-mobile-static-image.py"
@@ -46,6 +53,7 @@ python3 -B "$script_dir/component_compose.py"
 python3 -B -m unittest discover -s "$script_dir" -p 'test_*.py'
 bash "$script_dir/verify-security.sh"
 bash "$script_dir/check-manager-runtime.sh"
+bash "$script_dir/test-manager-runtime-pin.sh"
 bash "$script_dir/verify-mobile-static-image.sh"
 
 printf 'B10 build-foundation structural, registry, compose-profile, lock, security and OCI-closure checks passed.\n'

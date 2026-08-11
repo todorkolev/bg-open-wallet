@@ -10,6 +10,28 @@ RUN rm -f /etc/apt/sources.list.d/yarn.list \
  && apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
+# Canon fixes Docker Engine 29.6.2; the repository-owned pin records the rest
+# of the manager runtime closure. Install all five Debian packages before the
+# Docker-in-Docker Feature runs, then let that Feature retain ownership of the
+# privileged DinD lifecycle and persistent volumes. Its Buildx downloader is
+# disabled in devcontainer.json because it always resolves the newest GitHub
+# release and would overwrite this exact package with an unpinned binary.
+COPY manager-runtime.pref /usr/local/share/bgow-manager-runtime.pref
+COPY devcontainer.json /usr/local/share/bgow-devcontainer.json
+COPY scripts/manager_runtime_pin.py \
+     /usr/local/bin/bgow-manager-runtime-pin
+COPY scripts/install-manager-runtime.sh \
+     /usr/local/bin/install-bgow-manager-runtime
+COPY scripts/verify-manager-runtime-packages.sh \
+     /usr/local/bin/verify-bgow-manager-runtime-packages
+RUN /usr/local/bin/install-bgow-manager-runtime \
+      /usr/local/share/bgow-manager-runtime.pref \
+      /usr/local/bin/bgow-manager-runtime-pin \
+      /usr/local/share/bgow-devcontainer.json
+RUN /usr/local/bin/verify-bgow-manager-runtime-packages \
+      /usr/local/share/bgow-manager-runtime.pref \
+      /usr/local/bin/bgow-manager-runtime-pin
+
 # `devcontainer.json` keeps the agent CLI state on named volumes. Docker creates
 # an empty named volume root-owned unless its mount point already exists in the
 # image, in which case the volume inherits that directory's ownership and mode.
@@ -37,4 +59,3 @@ COPY --chown=vscode:vscode codex-config.default.toml \
 RUN chmod 0600 \
       /home/vscode/.claude/settings.json \
       /home/vscode/.codex/config.toml
-

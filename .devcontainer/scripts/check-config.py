@@ -10,12 +10,20 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from manager_runtime_pin import PinError, parsed_pin
+
 
 ROOT = Path(__file__).resolve().parents[2]
 DEVCONTAINER_DIR = ROOT / ".devcontainer"
 CONFIG_PATH = DEVCONTAINER_DIR / "devcontainer.json"
 LOCK_PATH = DEVCONTAINER_DIR / "devcontainer-lock.json"
 DOCKERFILE_PATH = DEVCONTAINER_DIR / "Dockerfile"
+RUNTIME_PIN_PATH = DEVCONTAINER_DIR / "manager-runtime.pref"
+DOCKERFILE_RUNTIME_VERIFICATION = re.compile(
+    r"(?m)^RUN /usr/local/bin/verify-bgow-manager-runtime-packages \\\n"
+    r"^      /usr/local/share/bgow-manager-runtime\.pref \\\n"
+    r"^      /usr/local/bin/bgow-manager-runtime-pin$"
+)
 
 ALLOWED_CONFIG_PROPERTIES = {
     "name",
@@ -119,6 +127,10 @@ def require_equal(actual: Any, expected: Any, field: str) -> None:
 def main() -> None:
     config = load_json(CONFIG_PATH)
     lock = load_json(LOCK_PATH)
+    try:
+        runtime_pin, _ = parsed_pin(RUNTIME_PIN_PATH, consistent=True)
+    except PinError as error:
+        fail(str(error))
 
     # Dev Container properties can expose additional host paths or execute
     # commands on the host without appearing in `mounts`. ADR-002 permits only
@@ -175,10 +187,10 @@ def main() -> None:
     require_equal(
         features[DIND_FEATURE],
         {
-            "version": "29.6.2",
+            "version": runtime_pin["Docker-Engine-Version"],
             "moby": False,
             "dockerDashComposeVersion": "none",
-            "installDockerBuildx": True,
+            "installDockerBuildx": False,
             "installDockerComposeSwitch": False,
         },
         "Docker-in-Docker feature options",
@@ -256,6 +268,14 @@ def main() -> None:
         if re.match(r"^\s*FROM\s+", line, flags=re.IGNORECASE)
     ]
     require_equal(from_lines, [f"FROM {BASE_IMAGE}"], "Dockerfile base image")
+
+    # This offline check deliberately asserts only that the independent result
+    # verification layer is enabled. Shell text cannot prove installer
+    # reachability. Removing this RUN is the explicit disable step for the
+    # regression proof, not behavior this textual check is expected to survive;
+    # the RUN itself observes the installed result during the build.
+    if DOCKERFILE_RUNTIME_VERIFICATION.search(dockerfile) is None:
+        fail("Dockerfile must run the manager runtime package verification layer")
 
     # A named volume inherits ownership from its mount point in the image, so
     # without these directories the volumes are created root-owned and the

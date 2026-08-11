@@ -37,6 +37,33 @@ provider. Image-ът умишлено не съдържа provider credentials. 
 и authentication остават campaign preflight факт, както изисква
 `baseline/versions.lock`.
 
+## Manager runtime closure
+
+`manager-runtime.pref` е repository-owned pin за manager runtime closure-а.
+Canon-ът фиксира Docker Engine 29.6.2; repository pin-ът фиксира
+точните client/server builds и Buildx, Compose, containerd и runc версиите,
+защото те не са избрани в `docs/` или `baseline/` и не трябва да се извеждат от
+случайно инсталирана машина.
+
+Dockerfile-ът инсталира exact Debian 12 package coordinates преди official
+`docker-in-docker` Feature-а. Feature-ът продължава да притежава privileged DinD
+lifecycle-а и persistent volume-ите. Неговият latest-release Buildx downloader
+е изключен, но Buildx capability-то се запазва чрез exact-pinned official
+`docker-buildx-plugin` package; така downloader-ът не може да overwrite-не
+пина. `containerd.io` съдържа и exact runc binary.
+
+APT preference stanzas остават native source за Debian coordinates, а
+metadata полетата са machine-checked срещу тях. Същият parser извежда Ubuntu
+coordinates, проверява `devcontainer.json` и се изпълнява от самия Dockerfile
+installer преди първото `apt-get`. Така APT pin-ът остава директно consumable,
+но divergence между неговите представяния не може да премине rebuild.
+`doctor.sh` делегира на същия runtime check и не пази втори engine literal.
+
+`scripts/build/provision-manager-runtime.sh` е отделният ubuntu-24.04 runner
+installer, но чете същия pin и неговите distro-specific Ubuntu package
+coordinates. Така двата installer-а не споделят package coordinate между
+различни distributions, а споделят една и съща изисквана runtime closure.
+
 ## Git достъп до `origin`
 
 `origin` е SSH remote, а `.devcontainer/devcontainer.json` mount-ва host

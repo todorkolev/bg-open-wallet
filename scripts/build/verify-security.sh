@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-readonly repository_root="$(cd -- "$script_dir/../.." && pwd)"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" \
+  || exit 1
+readonly script_dir
+repository_root="$(cd -- "$script_dir/../.." && pwd)" || exit 1
+readonly repository_root
 readonly workflow="$repository_root/.github/workflows/implementation.yml"
 readonly runner="$script_dir/run-target.sh"
 
@@ -187,13 +190,40 @@ if grep -F -- 'ENV GOTMPDIR' "$script_dir/Dockerfile" >/dev/null \
   fail "GOTMPDIR must not be global to non-Go workloads"
 fi
 
-grep -F -- '29.6.2/dfc4efb 29.6.2/3d80467' "$script_dir/check-manager-runtime.sh" >/dev/null \
-  || fail "Docker manager-runtime build pin is missing"
-grep -F -- 'github.com/docker/buildx v0.35.0 a319e5b15052cf6557ceb666eb8ff6e32380b782' "$script_dir/check-manager-runtime.sh" >/dev/null \
-  || fail "Buildx manager-runtime pin is missing"
-grep -F -- 'docker-ce=5:29.6.2-1~ubuntu.24.04~noble' "$script_dir/provision-manager-runtime.sh" >/dev/null \
-  || fail "Docker provisioning package pin is missing"
-grep -F -- 'containerd.io=2.2.6-1~ubuntu.24.04~noble' "$script_dir/provision-manager-runtime.sh" >/dev/null \
-  || fail "containerd provisioning package pin is missing"
+runtime_pin="$repository_root/.devcontainer/manager-runtime.pref"
+[[ -f "$runtime_pin" && ! -L "$runtime_pin" ]] \
+  || fail "manager runtime pin is missing or non-regular"
+for required in \
+  'docs/architecture/implementation-technology-stack.md' \
+  'baseline/versions.lock' \
+  '# BGOW-Docker-Engine-Version:' \
+  '# BGOW-Buildx-Version:' \
+  '# BGOW-Compose-Version:' \
+  '# BGOW-Containerd-Version:' \
+  '# BGOW-Runc-Version:'; do
+  grep -F -- "$required" "$runtime_pin" >/dev/null \
+    || fail "manager runtime pin is missing ownership or component field: $required"
+done
+grep -F -- '.devcontainer/manager-runtime.pref' \
+  "$script_dir/check-manager-runtime.sh" >/dev/null \
+  || fail "manager runtime check does not read the repository pin"
+grep -F -- '.devcontainer/manager-runtime.pref' \
+  "$script_dir/provision-manager-runtime.sh" >/dev/null \
+  || fail "manager runtime provisioning does not read the repository pin"
+for component in \
+  'Docker client' \
+  'Docker server' \
+  'Docker Buildx' \
+  'Docker Compose' \
+  'containerd version' \
+  'containerd commit' \
+  'runc'; do
+  grep -F -- "check_component \"$component\"" \
+    "$script_dir/check-manager-runtime.sh" >/dev/null \
+    || fail "manager runtime component check is missing: $component"
+done
+grep -F -- 'package-values "$pin_path" Ubuntu' \
+  "$script_dir/provision-manager-runtime.sh" >/dev/null \
+  || fail "runner provisioning does not consume validated Ubuntu package pins"
 
 printf 'Build security OK: CI is pinned and workloads have no network, privilege or Docker socket.\n'
