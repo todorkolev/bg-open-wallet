@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.59
 title: Restore the component Compose gate over real component profiles
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-10 11:39'
 labels:
@@ -41,11 +41,11 @@ component_ids: PKG-BUILD
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A component profile may declare either a build binding or an image reference, and may carry the environment, tmpfs and secrets a real component needs; a field the checker does not know still refuses by name
-- [ ] #2 Every property that keeps a component profile non-egressing and unprivileged still refuses by name: ports, any network_mode other than none, privileged, a host bind mount, cap_add, a pull_policy other than never, a missing read_only, a missing cap_drop ALL, a missing no-new-privileges, or a root user
-- [ ] #3 An image reference is pinned by digest, or is declared unresolved with its reason inside a scaffold profile; an untagged or floating reference outside a scaffold profile refuses by name
-- [ ] #4 ./scripts/build/verify-foundation.sh passes over all 29 registered components and make verify reaches its end, with the three profiles that currently fail accepted on their merits rather than by weakening the check
-- [ ] #5 For each refusal class, disabling only that one check admits the profile it should have refused, and restoring the check refuses it again
+- [x] #1 A component profile may declare either a build binding or an image reference, and may carry the environment, tmpfs and secrets a real component needs; a field the checker does not know still refuses by name
+- [x] #2 Every property that keeps a component profile non-egressing and unprivileged still refuses by name: ports, any network_mode other than none, privileged, a host bind mount, cap_add, a pull_policy other than never, a missing read_only, a missing cap_drop ALL, a missing no-new-privileges, or a root user
+- [x] #3 An image reference is pinned by digest, or is declared unresolved with its reason inside a scaffold profile; an untagged or floating reference outside a scaffold profile refuses by name
+- [x] #4 ./scripts/build/verify-foundation.sh passes over all 29 registered components and make verify reaches its end, with the three profiles that currently fail accepted on their merits rather than by weakening the check
+- [x] #5 For each refusal class, disabling only that one check admits the profile it should have refused, and restoring the check refuses it again
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -172,7 +172,19 @@ marker.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 4
+Assigned base: dc35b2824f0180e39096ac0af9c0550229280fd2
+Candidate commit: 9fb893f0686a92238b0fa30b5cffc4300157e1b0
+Reviewed candidate: 9fb893f0686a92238b0fa30b5cffc4300157e1b0
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 9fb893f0686a92238b0fa30b5cffc4300157e1b0
+<!-- SECTION:SUMMARY:END -->
