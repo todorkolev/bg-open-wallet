@@ -4,7 +4,7 @@ title: Implement Wallet Provider account activation and per-issuance WIA/KA
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-12 08:32'
+updated_date: '2026-08-12 08:33'
 labels:
   - feature
   - implementation
@@ -390,7 +390,7 @@ exercise compiled Kotlin, never a Python re-implementation.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 9
-Worker branch: codex/bgow-001-10-attempt-9
+Attempt: 10
+Worker branch: codex/bgow-001-10-attempt-10
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
