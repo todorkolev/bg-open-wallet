@@ -1,8 +1,9 @@
 ---
 id: BGOW-001.62
 title: Reconcile the committed contract artefacts with their generator
-status: To Do
+status: In Progress
 assignee: []
+updated_date: '2026-08-12 12:25'
 created_date: '2026-08-12 00:59'
 labels:
   - implementation
@@ -51,6 +52,14 @@ component_ids: PKG-CONTRACTS
 <!-- SECTION:PLAN:BEGIN -->
 Establish, for each committed generated artefact that a fresh generation rewrites, whether the artefact was hand-edited away from its source or the source changed without regeneration, and record the answer per file because the remedy differs. Correct the authored source wherever canon requires a value the generator does not produce, so the value survives regeneration rather than being reapplied by hand. Then regenerate, recompute every covering pin in dependency order to a fixed point, and add a drift check that fails by name whenever a committed artefact differs from what the generator produces.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-62-attempt-1
+Verification commands: ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
