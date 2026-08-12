@@ -3,7 +3,7 @@ id: BGOW-001.62
 title: Reconcile the committed contract artefacts with their generator
 status: In Progress
 assignee: []
-updated_date: '2026-08-12 15:12'
+updated_date: '2026-08-12 15:13'
 created_date: '2026-08-12 00:59'
 labels:
   - implementation
@@ -57,8 +57,8 @@ Establish, for each committed generated artefact that a fresh generation rewrite
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-62-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-62-attempt-2
 Verification commands: ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
