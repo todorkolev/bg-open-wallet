@@ -4,7 +4,7 @@ title: Implement Wallet Provider account activation and per-issuance WIA/KA
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-12 08:33'
+updated_date: '2026-08-12 10:30'
 labels:
   - feature
   - implementation
@@ -234,6 +234,44 @@ reviewer's own accumulated probe construction, not the instruction wording, so
 security-relevant candidates are reviewed from here as **several narrow
 single-question workers**. This finding came from one such worker in twelve
 minutes.
+
+## Faults from the attempt-10 checks
+
+The gates, ledger, scope, anchor and replay-key checks all passed with no
+findings — 61 rows as 19 observed and 42 deferred with unique membership and all
+19 literals reproduced from the baseline; Ktor 3.5.1 and the honestly-declared
+non-canonical JDBC pin; provisioning with no frozen count resolving 61 artefacts
+with no network; 22 paths in scope at mode 100644; eight citations, none under
+`backlog/`; and full `make verify` ending `Reproducibility OK`.
+
+**The media type is string-matched, not parsed.** Both remaining declaration
+faults are that one cause, and it is the principle this campaign settled long
+ago: a real parser is not a string check.
+
+- `application/json;` with a trailing semicolon reaches business logic on all
+  five routes, contrary to the candidate's reported rejection of that form.
+- `application/json; profile="a,b"` is refused by a blanket comma check, even
+  though a comma inside a quoted parameter is legal and other unknown, quoted and
+  multiple parameters are accepted.
+
+The duplicate-header bypass is genuinely fixed and every public 415 carries the
+stable `WUA_UNSUPPORTED_MEDIA_TYPE` body, but the accepted set is incoherent
+because it is decided by substring tests. Parse the header per RFC 9110 and let
+the accepted set follow from the grammar, so no future shape needs its own rule.
+
+**Readiness cannot be starved by a bounded pool any more, but it can still grow
+without bound.** The deadline holds — healthy 261 ms, stopped database 63 ms,
+schema absent 264 ms, a silent key endpoint 2,026 ms, everything unresponsive
+2,074 ms, all inside the 2.5-second budget — and 128 hostile evaluations across
+four cycles left platform threads, file descriptors and sockets flat with healthy
+readiness answering in under a millisecond.
+
+But one live probe accumulated per evaluation and nothing reclaimed it until the
+dependency voluntarily returned. A permanently non-returning dependency therefore
+grows the in-flight set without limit. A thread cannot be killed in Java, so the
+remedy is to stop creating unreclaimable work: bound the in-flight probes per
+dependency, and give every dependency call a transport-level timeout so it
+returns on its own rather than relying on interruption.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
