@@ -1,9 +1,9 @@
 ---
 id: BGOW-001.62
 title: Reconcile the committed contract artefacts with their generator
-status: In Progress
+status: Done
 assignee: []
-updated_date: '2026-08-12 15:13'
+updated_date: '2026-08-12 17:58'
 created_date: '2026-08-12 00:59'
 labels:
   - implementation
@@ -41,11 +41,11 @@ component_ids: PKG-CONTRACTS
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A fresh run of the contract generator over the committed authored sources reproduces every committed generated artefact byte-for-byte, with no file left differing
-- [ ] #2 For each of the nineteen files that currently differ, the cause is established and stated: whether the committed artefact was hand-edited away from its source, or the authored source changed without regeneration, because the remedy differs
-- [ ] #3 Where a committed artefact carries a value canon requires and the generator does not produce, the authored source is corrected rather than the artefact, so the value survives the next regeneration
-- [ ] #4 Every pin covering a changed artefact is recomputed in dependency order to a fixed point, and a second full recomputation proposes no further change
-- [ ] #5 A drift check fails by name when any committed generated artefact differs from what the generator produces, and passes when they agree
+- [x] #1 A fresh run of the contract generator over the committed authored sources reproduces every committed generated artefact byte-for-byte, with no file left differing
+- [x] #2 For each of the nineteen files that currently differ, the cause is established and stated: whether the committed artefact was hand-edited away from its source, or the authored source changed without regeneration, because the remedy differs
+- [x] #3 Where a committed artefact carries a value canon requires and the generator does not produce, the authored source is corrected rather than the artefact, so the value survives the next regeneration
+- [x] #4 Every pin covering a changed artefact is recomputed in dependency order to a fixed point, and a second full recomputation proposes no further change
+- [x] #5 A drift check fails by name when any committed generated artefact differs from what the generator produces, and passes when they agree
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -97,7 +97,19 @@ restoration passing; and the declared command passing.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 2
+Assigned base: 6ceda612c0179713ac57faf7a46905876dfc9aa2
+Candidate commit: f05592ec8c52310732e250782d08e429551e6d95
+Reviewed candidate: f05592ec8c52310732e250782d08e429551e6d95
+Review verdict: PASS
+Verification result: PASS
+Integration commit: f05592ec8c52310732e250782d08e429551e6d95
+<!-- SECTION:SUMMARY:END -->
