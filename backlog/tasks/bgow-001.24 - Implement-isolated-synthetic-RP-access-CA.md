@@ -153,6 +153,35 @@ all passed: no HTTP client, network dependency, egress constructor or
 verification-path lookup exists, and a supplied URI returns
 `REAL_CA_ROUTE_ABSENT`.
 
+## Faults from review 2
+
+Review 2 of candidate `bc0b69bf` cleared all four faults above and passed both
+gates. Independent corruption of the implementation's EKU OID, access-profile ID,
+channel binding and 30-day bound each broke the baseline-backed suite; RP
+relabelling one field at a time was refused, including with the RP ID held
+constant and with a critical extension disagreeing with the subject DN;
+cross-run, overlong, metadata-less and non-critical-metadata roots were refused;
+exactly 30 days was accepted and 30 days plus one second refused without
+truncation; Bouncy Castle 1.84 and all 67 provisioned artefacts matched their
+verification metadata. One new fault blocks integration.
+
+**1. BLOCKING — untrusted extensions are decoded before trust is established.**
+`RpAccessCa.kt:588` calls `rootBinding(presentedRoot)` and `:589` calls
+`leafBinding(leaf)` before the root pin at `:591` and before PKIX path validation
+at `:595`. Two consequences were demonstrated against the genuine `run-000…`
+root. A foreign self-signed `run-999…` root with no metadata returns
+`WRONG_ROOT_PROFILE` from `:588`, so the caller is told its profile is wrong when
+the real defect is that the root is not the pinned one. A foreign root that does
+carry the private OID reaches attacker-controlled ASN.1 decoding at `:725`–`:735`
+while it is still untrusted input.
+
+Validation must establish trust before it interprets anything the presenter
+supplied: pin the root, verify the chain, and only then decode and check the
+binding extensions. `WRONG_ROOT` must be the finding for a root that is not the
+pinned root, whatever its extensions contain or fail to contain. Negative tests
+whose expected finding changes under the corrected order must be updated to the
+order the code now enforces rather than the order it happened to have.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
