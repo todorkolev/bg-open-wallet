@@ -95,8 +95,8 @@ rather than invents:
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-24-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-24-attempt-3
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
