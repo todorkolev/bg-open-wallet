@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.24
 title: Implement isolated synthetic RP access CA
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-12 18:05'
+updated_date: '2026-08-12 18:07'
 labels:
   - feature
   - implementation
@@ -91,6 +91,14 @@ rather than invents:
 - X.509 and CRL v2 structure is fixed by RFC 5280, not by this task. Field
   presence, encoding and validation follow that grammar; a string check over a
   certificate is not a parser.
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-24-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
