@@ -4,7 +4,7 @@ title: Implement isolated synthetic RP access CA
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-12 18:07'
+updated_date: '2026-08-12 19:45'
 labels:
   - feature
   - implementation
@@ -99,6 +99,59 @@ Attempt: 1
 Worker branch: codex/bgow-001-24-attempt-1
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
+
+## Faults from review 1
+
+**1. BLOCKING — the conformance oracle is self-referential.** `RpAccessCaTest.kt:359`
+uses the implementation's own `READER_AUTH_EKU_OID` as the expected value, and the
+four-step helper at `:169` trusts the implementation's `ValidationFinding`. Review
+changed the implementation OID from canonical `1.0.18013.5.1.6` to invalid
+`1.2.3.4.5` **and the complete sealed `run-target.sh verify` still passed**,
+including every RP-access-CA test.
+
+This is the answer-channel defect, twenty-fourth occurrence, and it happened in a
+dispatch that named RFC 5280 and warned about exactly this. Naming the authority
+is necessary and not sufficient. The rule that follows: **the oracle must not
+import from the implementation.** Every canonical literal a test asserts must be
+read at test time from `docs/`, `baseline/` or the RFC-defined structure, and
+refusal must be observed as parser behaviour rather than as an enum value the
+implementation defines.
+
+**2. BLOCKING — RP projection, purpose and channel are not certificate-bound.**
+`RpAccessCa.kt:582` trusts unsigned `AccessCertificateReference` fields and
+caller-supplied expectations at `:592`, and `leafKeyId` is never checked. Review
+issued an online leaf, relabelled its reference to another service, instance,
+use, policy and attribute set and to `PROXIMITY_READER_AUTH`, gave it a
+device-local-looking key ID and supplied the online SPKI as expected — PKIX
+accepted the chain and the validator returned valid. That defeats both exact RP
+binding and the distinct online/ReaderAuth binding. These values must live in the
+certificate — subject DN or a critical extension — so the check reads parsed DER.
+
+**3. BLOCKING — cross-run roots are accepted.** `RpAccessCa.kt:635` validates
+cryptographic shape but not the root's profile, run or lifetime identity. A root
+for `run-999…` signed a leaf claiming `run-000…`, and installing that root as the
+expected root produced a valid result. Criterion 3 requires the synthetic root to
+be rejected outside the exact profile and run.
+
+**4. BLOCKING — overlong issuance is truncated, not refused.**
+`RpAccessCa.kt:280` silently caps a request for `notBefore + 30 days + 1 second`
+and returns a parser-valid certificate. The boundary requires refusal.
+
+**5. BLOCKING, but not this task's to fix — the key broker authorises on
+self-asserted identity.** `infra/key-management` `Broker.kt:106` accepts any
+SPIFFE ID under the test prefix when the run and owner strings match, so
+`spiffe://bg-open-wallet.test/untrusted-caller` with a self-declared owner of
+`ADP-RP-ACCESS-CA` wielded the CA key to create and self-verify a root. Raw
+private-key bytes were not exportable, but unauthorised signing was not refused.
+That path belongs to BGOW-001.22 and affects every component using the broker, so
+it is owned separately by BGOW-001.63.
+
+**Also noted.** Canon names Bouncy Castle but fixes no version; the candidate
+pins **1.84** while its report stated 1.83. The provisioned JARs match their
+`verification-metadata.xml` digests. Gates, scope, modes and the real-CA absence
+all passed: no HTTP client, network dependency, egress constructor or
+verification-path lookup exists, and a supplied URI returns
+`REAL_CA_ROUTE_ABSENT`.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
