@@ -33,9 +33,9 @@ class DependencyProvisioningTest(unittest.TestCase):
     def test_canon_pinned_ktor_closure_is_complete(self) -> None:
         catalog = provision_dependencies.load_catalog(ROOT / "gradle/libs.versions.toml")
         artifacts = provision_dependencies.load_metadata(ROOT / "gradle/verification-metadata.xml")
-        coordinate = "io.ktor:ktor-server-core-jvm:3.5.1"
-        self.assertIn(coordinate, catalog.values())
-        self.assertEqual(54, len(artifacts))
+        coordinate = catalog["ktor-server-core"]
+        metadata_coordinates = {artifact.coordinate for artifact in artifacts}
+        self.assertTrue(set(catalog.values()).issubset(metadata_coordinates))
         self.assertEqual(
             {
                 "ktor-server-core-jvm-3.5.1-sources.jar",

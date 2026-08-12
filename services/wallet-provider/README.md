@@ -1,0 +1,149 @@
+# Wallet Provider
+
+This module is the active `SVC-WP` control plane for the synthetic profile. It
+implements direct `CTR-001` account/unit activation and per-issuance WIA/KA.
+`CTR-025` remains an immediate no-route; this module does not create a Wallet
+Unit Service process, database, credential, queue, journal, or state.
+
+## Ownership and interfaces
+
+The Wallet Provider owns the opaque account/unit association, activation state,
+trusted issuer-nonce receipts, one-process WIA state, per-KA key use, and status
+references. The public Ktor routes are bootstrap, activation, issuance, liveness,
+and readiness. The internal issuer-nonce callback requires an HMAC made with a
+deployment secret; callers cannot set receipt identifiers or nonce times.
+Issuance requires the service-minted, 15-minute unit session and accepts only
+handles for keys previously authenticated by signed `CTR-043` device evidence.
+
+## Closed caller-controlled surface
+
+Every route rejects query/path parameters and application headers outside its
+exact allowlist. JSON objects reject duplicate, missing, incorrectly typed and
+unknown members, including caller assertions such as `nonce`, `client_id`,
+`target_jwk`, `issued_at` and `expires_at` outside their declared source.
+Every POST route requires the `application/json` media type (parameters are
+allowed); an absent, malformed or different type returns a stable HTTP 415
+response before business logic. The declaration parser implements the RFC 9110
+`media-type = type "/" subtype parameters` shape with ASCII `token` type,
+subtype and parameter names, and token or `quoted-string` parameter values.
+Quoted content accepts `qdtext` and valid backslash `quoted-pair` escapes, so a
+comma inside a quoted parameter is data; separators, trailing semicolons,
+missing names/values, unterminated quotes and stray commas do not match the
+grammar. Type and subtype comparison is case-insensitive, and unknown, quoted,
+empty-quoted and multiple well-formed parameters are accepted. Health routes
+deliberately accept no body, and any non-empty body returns the stable
+`WUA_HEALTH_REQUEST_REJECTED` HTTP 400 response rather than entering
+liveness/readiness evaluation.
+
+| Route | Caller-carried values | Establishment |
+|---|---|---|
+| `GET /livez`, `GET /readyz` | no body or application parameter | all asserted application values reject; the response is server-produced |
+| `POST /v1/bootstrap` | empty initial object; a retry may echo `attempt_id,binding_secret` | the server mints both; retry verifies the secret against its stored hash |
+| `POST /v1/bootstrap/activate` | exact `attempt_id,binding_secret,client_data_json,attestation_object,device_evidence,device_evidence_signature` | attempt/secret match server state; WebAuthn values match the server challenge and fixed RP/origin/policy; device values verify under the configured adapter public key and match the stored unit/challenge |
+| `POST /internal/v1/issuer-nonces` | timestamp/signature headers and exact account/unit/session/kind/issuer/nonce/maximum-validity body | exact bytes and timestamp verify under the deployment HMAC; account matches the stored unit; session is server-minted and live; kind maps to one configured issuer; receipt/times are server-minted |
+| `POST /v1/issuance` | bearer plus exact `kind,nonce_receipt_id,target_key_handles` and optional prior `process_id` | bearer hash resolves one live server session; receipt resolves one bound nonce; the first process ID is server-minted and only its exact stored value is accepted for PID format two; key handles resolve only signed device-evidence keys |
+| `POST /v1/wus` | any value | rejected before call or state |
+
+Transport framing is consumed only by Ktor's bounded HTTP parser and never
+becomes application state or an attestation claim. Unmatched methods and paths
+have no handler.
+
+Every minted bootstrap binds attempt, binding-secret hash, account, unit, both
+challenges, issue/expiry and disposition. Every session binds account, unit,
+session handle, bearer hash, WebAuthn credential, signed device-key set, state,
+issue time and expiry. Every nonce receipt binds receipt ID, account, unit,
+session, issuance kind, configured expected issuer, exact nonce, issue/expiry,
+maximum credential validity and one-use disposition. Every issuance process
+binds its server-minted ID to account, unit, session, issuer, permitted kind
+sequence, WIA, used keys and completed kinds. WIA/KA records additionally bind
+wire bytes, issue/expiry, status class/index/horizon; KA binds the exact nonce
+and ordered target public keys.
+
+The exact WebAuthn RP is `selfcare.bg-open-wallet.test` with sole origin
+`https://selfcare.bg-open-wallet.test`, as fixed by
+`docs/governance/decisions/DEC-029.md:69-79`. Activation validates a WebAuthn
+Level 2 `none` attestation, RP hash, user-presence/user-verification flags,
+ES256 COSE key, and a separately signed keystore/user-control challenge. The
+WebAuthn key must differ from every device key. Activation calls no signing
+operation and returns zero credential-flow WIA and KA values.
+
+## WIA, KA, keys, and trust
+
+WIA and KA are signed only through the typed external `OPS-KEYS` boundary; this
+process holds no signing private key. The exact TS3 profile comes from
+`docs/governance/decisions/DEC-007.md:54-123` and
+`baseline/test-profiles/onboarding-synthetic-v1.yaml:3737-3898`:
+
+- WIA uses ES256, `oauth-client-attestation+jwt`, exact `x5c`, no `kid` or
+  `iss`, the server-configured OAuth client ID, a 15-minute expiry, no nonce,
+  and one issuance-process lifetime.
+- KA uses ES256, exact `key-attestation+jwt`, exact issuer-authenticated nonce,
+  a 15-minute expiry, exact four-member P-256 public JWKs, one-use key binding,
+  and synthetic-only `iso_18045_high` wire values with assurance `NONE`.
+- Ordinary PID enforces mdoc then SD-JWT VC under one still-valid WIA and fresh
+  nonce/KA/key for each format. Proof of Age requires 30 unique ordered keys.
+- Status indices are allocated against persisted and in-flight selections.
+  Status expiry is teardown +31 days and issuance fails on root-cap, 31-day
+  maintenance, or maximum credential-validity horizon conflicts.
+
+## State and deployment boundary
+
+Durable state is PostgreSQL. The service process performs no DDL; the schema is
+provided as `src/main/resources/db/migration/V1__wallet_provider.sql` for the
+separate Flyway migration job and credential required by canon. The JDBC driver
+is `org.postgresql:postgresql:42.7.8`.
+Canon selects PostgreSQL 18 and Flyway 12 but does not pin a JDBC driver version
+(`docs/architecture/implementation-technology-stack.md:71` and
+`baseline/versions.lock:402`); the driver coordinate is therefore a scoped,
+digest-verified implementation pin rather than a canonical product-version
+claim. Ktor `3.5.1` is canonically pinned at
+`docs/architecture/implementation-technology-stack.md:70`.
+
+`/readyz` is ready only when both PostgreSQL and `OPS-KEYS` answer their probes.
+PostgreSQL availability means a bounded connection completes, configured
+credentials authenticate, all five `wp_*` tables resolve in the active schema,
+and bounded validation/schema queries respond. `OPS-KEYS` availability means a
+bounded authenticated request to its `/readyz` endpoint returns HTTP 200. Both
+probes run concurrently under one 2.5-second total readiness-evaluation
+deadline. Each service admits at most one in-flight probe for each dependency;
+an overlapping evaluation fails closed without starting another call. The
+PostgreSQL probe has 2-second connect, socket/read, network and query timeouts,
+and the `OPS-KEYS` probe has a 2-second connect timeout and a 2-second request/
+read timeout. Deadline interruption is therefore not the reclamation mechanism:
+each real transport returns on its own, while even an interruption-hostile test
+double remains bounded to one outstanding call per dependency.
+Static configuration and the trusted adapter public key are startup
+prerequisites; malformed or missing values stop startup. SVC-WUS is absent and
+is not a runtime dependency.
+Liveness does not imply readiness. The component intentionally has no embedded
+database, signing-key fallback, synthetic signing fallback, or unconditional
+readiness path. The existing repository Compose file remains the bounded build
+scaffold because the current component-profile gate admits no unresolved image;
+the deployable image/digest and full runtime topology settle in the release
+runtime task.
+
+## Data, threats, and verification
+
+Stored data is D2–D3 opaque state: account/unit handles, WebAuthn public keys,
+attested device public keys, token hashes, nonce receipts, status indices, and
+issued compact public attestations. PID attributes, civil identifiers, private
+keys, credential payloads, and presentation history are rejected by
+construction. Stable public errors provide anti-enumeration at the HTTP edge.
+
+Primary threats covered by compiled regressions are bootstrap conflict/replay,
+cancel/abandon activation, wrong RP/origin/UV, WebAuthn/device-key overlap,
+forged or replayed issuer callbacks, unauthenticated issuance, caller-added
+client/time fields, nonce/key/status reuse, PID order errors, 30-key PoA
+binding, constant-allocator collision, 100-run concurrent nonce replay,
+dependency loss, and WUS invocation. The 61-row observation ledger records 19
+schema-fixed observations and 42 explicitly owned runtime deferrals. Every
+observed comparison runs the four-step control/mutation/disabled-enforcement/
+restored-enforcement proof without an expected-answer store.
+
+Verification:
+
+```text
+make provision-jvm-dependencies
+./scripts/build/run-target.sh verify
+git diff --check
+```

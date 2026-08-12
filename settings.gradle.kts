@@ -44,3 +44,6 @@ project(":ops-keys").projectDir = file("infra/key-management")
 
 include(":ops-observability")
 project(":ops-observability").projectDir = file("infra/observability")
+
+include(":svc-wp")
+project(":svc-wp").projectDir = file("services/wallet-provider")

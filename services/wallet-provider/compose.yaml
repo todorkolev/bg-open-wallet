@@ -1,8 +1,7 @@
 # Repository-owned BGOW scaffold Compose profile for SVC-WP.
-# Bounded skeleton over the empty component skeleton: it declares the future
-# inner image build binding only. It is not DOD-011 deployable runtime
-# evidence, it does not require the component Dockerfile or inner image to
-# exist yet, and it implements no transport, network or admission plane.
+# Bounded build scaffold for the compiled component source. It is not DOD-011
+# deployable runtime evidence and implements no transport, network or admission
+# plane; the release runtime task owns the executable OCI assembly.
 name: bgow-svc-wp
 services:
   svc-wp:
