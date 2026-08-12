@@ -4,7 +4,7 @@ title: Implement Wallet Provider account activation and per-issuance WIA/KA
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-12 00:05'
+updated_date: '2026-08-12 02:40'
 labels:
   - feature
   - implementation
@@ -35,6 +35,7 @@ references:
   - docs/requirements/wallet.md
 modified_files:
   - services/wallet-provider
+  - scripts/build/test_dependency_provisioning.py
   - settings.gradle.kts
   - gradle/libs.versions.toml
   - gradle/verification-metadata.xml
@@ -68,6 +69,57 @@ risk_ids: R-14–R-17; R-22; R-29
 - [ ] #3 After exact target-issuer c_nonce, SVC-WP issues one 15-minute process WIA and fresh nonce/key-bound one-use KA values with exact algorithm/status/horizon checks and replay rejection
 - [ ] #4 A second operational unit, WUS route, real assurance input or non-synthetic admission rejects before call or state and no WUS module/process/image/database is created
 <!-- AC:END -->
+
+## Faults from review 6
+
+**Two recorded faults did not recur.** All 19 observation expected values come
+from `baseline/test-profiles/onboarding-synthetic-v1.yaml`, none is
+candidate-produced, and the four-step proof ran and was independently re-derived
+for all 19. All 42 deferrals name a settling artefact and an existing non-self
+owner, with only the two permitted checks. Ledger arithmetic is exactly
+19 + 42 = 61 with unique membership. CTR-001 RP ID and origin match canon. Ktor
+is 3.5.1 from canon, no candidate-owned `2.3.20` claim survives, and the
+PostgreSQL JDBC pin is honestly described as non-canonical. No unparameterised
+SQL, timing-unsafe comparison, secret logging or exit-zero error path was found.
+
+**The caller-controlled surface was never enumerated.** Three findings are one
+gap:
+
+1. `Api.kt:85` extracts known members and never rejects additional ones.
+   Submitting `nonce`, `client_id`, `target_jwk`, `issued_at` and `expires_at`
+   each returned HTTP 200.
+2. `Model.kt:55` binds a nonce receipt to no account, unit, session, issuance
+   kind or expected issuer. A nonce from one unit's session was accepted by a
+   second session; PID issuance accepted an `attest.bg-open-wallet.test` nonce;
+   Proof-of-Age accepted a `pid.bg-open-wallet.test` nonce. Random and replayed
+   receipt IDs were correctly refused, so the store works — the binding is
+   missing.
+3. `UnitRecord` stores only a bearer hash and activation time, and `issue()`
+   checks only the hash, so the session bearer never expires.
+
+**Ordinary correctness faults.**
+
+4. Activation is not atomic. `WalletProviderService.kt:114` saves an OPERATIONAL
+   unit before separately committing the bootstrap; an injected failure left
+   `UNIT_STATE=OPERATIONAL` with `BOOTSTRAP_DISPOSITION=OPEN`, and retry failed.
+5. `JdbcWalletRepository.ping()` runs only `SELECT 1`, so PostgreSQL 18 with all
+   five `wp_*` tables absent returned `/readyz` 200, and a TCP endpoint that
+   accepts the connection and never answers hangs readiness.
+6. Exact challenge expiry is accepted: `WalletProviderService.kt:85` and
+   `Crypto.kt:45` reject only strictly after `expiresAt`, leaving a boundary
+   replay window.
+8. `compose.yaml:11` names a `Dockerfile` that does not exist, so
+   `docker compose build svc-wp` fails and the declared component build is not
+   executable.
+
+**7. Out of scope, and a defect of BGOW-001.58.**
+`scripts/build/test_dependency_provisioning.py:38` requires exactly 54
+artefacts while this candidate's metadata correctly contains 61, so `make verify`
+fails with `AssertionError: 54 != 61`. A literal count encodes the state of the
+day it was written and will break every future task that adds a dependency.
+Scope is widened by that one file. **The fix is not to change 54 to 61** — derive
+the expected set from the catalogue and verification metadata so no count is
+written down at all.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
