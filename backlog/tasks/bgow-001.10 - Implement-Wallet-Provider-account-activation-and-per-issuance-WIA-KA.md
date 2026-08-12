@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.10
 title: Implement Wallet Provider account activation and per-issuance WIA/KA
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-11 18:25'
+updated_date: '2026-08-12 00:05'
 labels:
   - feature
   - implementation
@@ -224,13 +224,7 @@ exercise compiled Kotlin, never a Python re-implementation.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Parked again at attempt 5 pending BGOW-001.61. The generated CTR-001 model fixes
-webauthn_rp_id to wallet.bg-open-wallet.test, while canon states exactly one
-WebAuthn RP ID, selfcare.bg-open-wallet.test, at DEC-029 clause 8, the profile's
-holder_account.webauthn.rp_id and app-selfcare.md:87. The same generator
-hardcodes the correct value for CTR-024, which covers the same holder
-authentication against the same component, so the two contracts disagree. A
-schema-fixed value must be observed against a canonical literal, so this task
-cannot proceed honestly until the contract is reconciled.
+Attempt: 6
+Worker branch: codex/bgow-001-10-attempt-6
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
