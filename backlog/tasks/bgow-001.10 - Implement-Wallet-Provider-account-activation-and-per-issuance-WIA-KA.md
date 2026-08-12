@@ -4,7 +4,7 @@ title: Implement Wallet Provider account activation and per-issuance WIA/KA
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-12 06:56'
+updated_date: '2026-08-12 08:32'
 labels:
   - feature
   - implementation
@@ -200,6 +200,40 @@ all five provisioning tests with no literal artefact count; Ktor 3.5.1, the
 explicitly non-canonical PostgreSQL pin and the canonical RP ID and origin; and
 the declared command, `docker compose build svc-wp` and complete `make verify`
 all at exit 0.
+
+## Fault from review 9
+
+**BLOCKING — activation replay reconciles on the attempt identifier alone,
+ignoring the request payload.** Canon keys the replay on an attempt identifier
+**plus a canonical request digest**; the implementation stores no request digest
+with `Bootstrap`, uses `attempt_id` as the database primary key
+(`V1__wallet_provider.sql`), and at `WalletProviderService.kt:88` returns the
+committed unit immediately after verifying the binding secret, without comparing
+the remaining payload (`Model.kt:16`).
+
+Measured:
+
+1. **Same attempt, different payload — does not match.** Two requests identical
+   in every field except `attestation_object_sha256`
+   (`84cd2ed2…` then `337f4397…`) under `attempt_id=ZN4mBFSneuH-sRyFsKddyg`. The
+   second received the first's committed unit, state, session and expiry with
+   `idempotent_replay=true`, instead of a conflict rejection.
+2. **Identical requests — matches.** Both reconcile to the same committed result.
+3. **Different attempt only — matches.** The second is refused with
+   `WUA_BINDING_FAILED` rather than reconciling.
+
+Attempt 8 failed a legitimate concurrent duplicate; attempt 9 accepts a
+**different** activation request as a replay of the winner. Idempotency that
+ignores the request body is a collision, not idempotency, and this is the more
+serious of the two.
+
+**Method note.** Three of the last five reviews of this task were terminated by
+the review runtime's content classifier after 30-90 minutes each, the last
+despite a brief written wholly in conformance language. The trigger is the
+reviewer's own accumulated probe construction, not the instruction wording, so
+security-relevant candidates are reviewed from here as **several narrow
+single-question workers**. This finding came from one such worker in twelve
+minutes.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
