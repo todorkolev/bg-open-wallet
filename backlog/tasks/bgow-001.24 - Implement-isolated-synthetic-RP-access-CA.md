@@ -4,7 +4,7 @@ title: Implement isolated synthetic RP access CA
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-12 19:45'
+updated_date: '2026-08-12 19:47'
 labels:
   - feature
   - implementation
@@ -95,8 +95,8 @@ rather than invents:
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-24-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-24-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
