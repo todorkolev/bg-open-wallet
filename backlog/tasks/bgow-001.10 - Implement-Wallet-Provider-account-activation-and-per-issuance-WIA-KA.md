@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.10
 title: Implement Wallet Provider account activation and per-issuance WIA/KA
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-12 10:31'
+updated_date: '2026-08-12 12:20'
 labels:
   - feature
   - implementation
@@ -64,10 +64,10 @@ risk_ids: R-14–R-17; R-22; R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Opaque 128-bit account and independent phishing-resistant WebAuthn credential are idempotently enrolled before OPERATIONAL with RP/origin/UV/rate-limit/anti-enumeration controls
-- [ ] #2 Activation verifies a separate keystore/user-control challenge and authorizes future attestation capability but emits no credential-flow WIA or KA
-- [ ] #3 After exact target-issuer c_nonce, SVC-WP issues one 15-minute process WIA and fresh nonce/key-bound one-use KA values with exact algorithm/status/horizon checks and replay rejection
-- [ ] #4 A second operational unit, WUS route, real assurance input or non-synthetic admission rejects before call or state and no WUS module/process/image/database is created
+- [x] #1 Opaque 128-bit account and independent phishing-resistant WebAuthn credential are idempotently enrolled before OPERATIONAL with RP/origin/UV/rate-limit/anti-enumeration controls
+- [x] #2 Activation verifies a separate keystore/user-control challenge and authorizes future attestation capability but emits no credential-flow WIA or KA
+- [x] #3 After exact target-issuer c_nonce, SVC-WP issues one 15-minute process WIA and fresh nonce/key-bound one-use KA values with exact algorithm/status/horizon checks and replay rejection
+- [x] #4 A second operational unit, WUS route, real assurance input or non-synthetic admission rejects before call or state and no WUS module/process/image/database is created
 <!-- AC:END -->
 
 ## Faults from review 6
@@ -275,9 +275,9 @@ returns on its own rather than relying on interruption.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -432,3 +432,15 @@ Attempt: 11
 Worker branch: codex/bgow-001-10-attempt-11
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 11
+Assigned base: 4ead2cdaa0d6479ef0925cd1d3dbfdda1609a987
+Candidate commit: e14ff0e689910cde4da0d01c1d8647ba8cf145db
+Reviewed candidate: e14ff0e689910cde4da0d01c1d8647ba8cf145db
+Review verdict: PASS
+Verification result: PASS
+Integration commit: e14ff0e689910cde4da0d01c1d8647ba8cf145db
+<!-- SECTION:SUMMARY:END -->
