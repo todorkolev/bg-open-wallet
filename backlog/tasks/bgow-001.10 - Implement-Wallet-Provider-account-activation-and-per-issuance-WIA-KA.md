@@ -4,7 +4,7 @@ title: Implement Wallet Provider account activation and per-issuance WIA/KA
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-12 02:41'
+updated_date: '2026-08-12 05:25'
 labels:
   - feature
   - implementation
@@ -120,6 +120,42 @@ day it was written and will break every future task that adds a dependency.
 Scope is widened by that one file. **The fix is not to change 54 to 61** — derive
 the expected set from the catalogue and verification metadata so no count is
 written down at all.
+
+## Faults from review 7
+
+**1. Readiness composes dependency timeouts sequentially.** `WalletProviderService.kt:244`,
+`Repository.kt:343` and `Main.kt:38`: a valid database response after 1.5 seconds
+followed by an unresponsive key endpoint took **3,528 ms** against the claimed
+3.5-second overall bound. The per-dependency bounds were enumerated; their
+composition was not. Bound the whole readiness evaluation, not each dependency.
+
+**2. No declared JSON content type is enforced.** `Api.kt:90` and `Api.kt:138`:
+otherwise-valid JSON sent as `Content-Type: text/plain` returned HTTP 200 from
+`/v1/bootstrap`, `/v1/bootstrap/activate`, `/internal/v1/issuer-nonces` and
+`/v1/issuance`. **The every-route regression at `WalletProviderTest.kt:311`
+invokes only `parseRequestObject` and never crosses Ktor's HTTP surface**, so it
+cannot detect this. The replacement must exercise the running routes.
+
+**3. Invalid health requests escape the stable-error wrappers.** `Api.kt:17`,
+`:21` and `:165`: `GET /livez` or `/readyz` carrying a body returns HTTP 500
+through an uncaught `WalletProviderException`, for nested extras, duplicate keys,
+case and whitespace variants, arrays and `text/plain` alike.
+
+**Everything else conformed**, measured rather than reported: every nonce
+cross-binding refused — different session, account, issuer, kind, unit, process,
+stale process, and individually valid but incompatible fields — with the 100-run
+race admitting exactly one of two concurrent uses; bearers refused exactly at
+expiry, after expiry and after unit revocation; failpoints at **both** activation
+writes left no partial state with retry completing after each; the independent
+comparison sweep found consistent boundaries throughout, including issuer
+callback skew accepting exactly 60 seconds; dependency provisioning carries no
+literal artefact count and stays green when a hypothetical coordinate is added to
+both catalogue and metadata; `docker compose build svc-wp` produced
+`bgow-svc-wp-svc-wp:latest`; five re-derived mutations were killed; the 19
+observed values derive from the baseline and pass their four-step proofs, the 42
+deferrals have existing non-self owners under only the two permitted checks, and
+membership is uniquely 19 + 42 = 61; and both the declared command and full
+`make verify` completed.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
