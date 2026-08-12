@@ -136,6 +136,14 @@ POLICY_COMPATIBILITY_RUNTIME_PATH = (
 CONTROL_EVALUATOR_PATH = "scripts/contracts/control_evaluator.py"
 CONTROL_DOMAIN_SPECS_PATH = "scripts/contracts/control_domain_specs.py"
 CONTROL_SELFTEST_PATH = "scripts/contracts/control_selftest.py"
+GENERATOR_INPUT_PATHS = (
+    "scripts/contracts/foundation.py",
+    "scripts/contracts/domain_specs.py",
+    "scripts/contracts/control_specs.py",
+    CONTROL_DOMAIN_SPECS_PATH,
+    CONTROL_EVALUATOR_PATH,
+    CONTROL_SELFTEST_PATH,
+)
 PROFILE_PATH = "baseline/test-profiles/onboarding-synthetic-v1.yaml"
 VERSIONS_PATH = "baseline/versions.lock"
 TRACEABILITY_PATH = "docs/evidence/traceability.csv"
@@ -22623,6 +22631,18 @@ def _reproducibility_schema(profile_sha: str, output_count: int) -> dict[str, An
     }
     properties = {
         "generator": {"const": "scripts/contracts/foundation.py"},
+        "generator_inputs": {
+            "items": {
+                "additionalProperties": False,
+                "properties": output_properties,
+                "required": sorted(output_properties),
+                "type": "object",
+            },
+            "maxItems": len(GENERATOR_INPUT_PATHS),
+            "minItems": len(GENERATOR_INPUT_PATHS),
+            "type": "array",
+            "uniqueItems": True,
+        },
         "generator_sha256": {"pattern": "^[0-9a-f]{64}$", "type": "string"},
         "outputs": {
             "items": {
@@ -28687,6 +28707,13 @@ def build_outputs(repo: Path) -> dict[str, bytes]:
     outputs["packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json"] = _jcs(
         {
             "generator": "scripts/contracts/foundation.py",
+            "generator_inputs": [
+                {
+                    "path": path,
+                    "sha256": _sha256((repo / path).read_bytes()),
+                }
+                for path in GENERATOR_INPUT_PATHS
+            ],
             "generator_sha256": _generator_sha256(),
             "outputs": [
                 {"path": path, "sha256": _sha256(data)}

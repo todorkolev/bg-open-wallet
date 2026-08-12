@@ -10,6 +10,7 @@
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 import { canonicalDigest } from '../evaluator/jcs.mjs';
@@ -56,9 +57,55 @@ const ROOT = process.argv[2] ?? process.cwd();
 const SCHEMA_PATH = 'packages/testkit/onboarding/oracle/result/semantic-lab-result-v1.schema.json';
 const REPRODUCIBILITY_PATH =
   'packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json';
+const REPRODUCIBILITY_SHA256 =
+  '410036b63f7448ec04297c827f37facf5eaf3c49ce781debbe997a62f4543d72';
 const SOURCE_LOCK_PATH = 'packages/testkit/onboarding/manifests/foundation-source-lock-v1.json';
 const VECTORS_PATH =
   'packages/testkit/onboarding/reference-traces/contract-readiness-vectors-v1.json';
+
+// The B10 verification container deliberately receives no Git metadata, so it
+// cannot repeat the host generator's source-base object walk. Its read-only
+// enforcement projection verifies the exact locks emitted by that walk: every
+// output-producing generator source and every generated output. The manifest
+// itself is pinned here because it cannot contain its own digest. The canonical
+// input lock names source-base blobs, not necessarily the
+// later worktree versions of docs, so only the Git-aware host check may compare
+// those. Each refusal here names the first path, so no stale artefact can hide
+// behind a generic semantic-lab failure.
+const rawSha256 = (relative) =>
+  createHash('sha256').update(readFileSync(path.join(ROOT, relative))).digest('hex');
+const refuseDrift = (kind, relative) => {
+  console.error(`foundation drift check failed: ${kind}: ${relative}`);
+  process.exit(1);
+};
+let lockedGeneratedClosure;
+try {
+  if (rawSha256(REPRODUCIBILITY_PATH) !== REPRODUCIBILITY_SHA256) {
+    refuseDrift('generated output drift', REPRODUCIBILITY_PATH);
+  }
+  lockedGeneratedClosure = JSON.parse(
+    readFileSync(path.join(ROOT, REPRODUCIBILITY_PATH), 'utf-8'),
+  );
+} catch {
+  refuseDrift('missing generated output', REPRODUCIBILITY_PATH);
+}
+for (const row of lockedGeneratedClosure.generator_inputs) {
+  try {
+    if (rawSha256(row.path) !== row.sha256) refuseDrift('authored source drift', row.path);
+  } catch {
+    refuseDrift('missing authored source', row.path);
+  }
+}
+for (const row of lockedGeneratedClosure.outputs) {
+  try {
+    if (rawSha256(row.path) !== row.sha256) refuseDrift('generated output drift', row.path);
+  } catch {
+    refuseDrift('missing generated output', row.path);
+  }
+}
+console.log(
+  `foundation drift check: ${lockedGeneratedClosure.outputs.length + 1} generated outputs match`,
+);
 
 const failures = [];
 function need(condition, message) {

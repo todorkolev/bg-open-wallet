@@ -6,6 +6,30 @@
     "generator": {
       "const": "scripts/contracts/foundation.py"
     },
+    "generator_inputs": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "pattern": "^(packages|scripts)/",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "maxItems": 6,
+      "minItems": 6,
+      "type": "array",
+      "uniqueItems": true
+    },
     "generator_sha256": {
       "pattern": "^[0-9a-f]{64}$",
       "type": "string"
@@ -49,6 +73,7 @@
   },
   "required": [
     "generator",
+    "generator_inputs",
     "generator_sha256",
     "outputs",
     "profile_id",

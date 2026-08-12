@@ -136,6 +136,25 @@ class FoundationTests(unittest.TestCase):
     def test_exact_regeneration_and_validation(self) -> None:
         foundation.validate(REPO, self.outputs)
 
+    def test_committed_generated_artifact_drift_fails_by_name(self) -> None:
+        target = "packages/contracts/identity-proofing-result/v1/contract.schema.json"
+        anchored_read = foundation._anchored_read
+
+        def read_with_target_drift(repo_fd: int, relative: str) -> bytes:
+            committed = anchored_read(repo_fd, relative)
+            return committed + b"\n" if relative == target else committed
+
+        with (
+            patch.object(
+                foundation, "_anchored_read", side_effect=read_with_target_drift
+            ),
+            self.assertRaises(foundation.FoundationError) as raised,
+        ):
+            foundation._validate_foundation_outputs_against_canonical(
+                REPO, self.outputs
+            )
+        self.assertEqual(f"generated output drift: {target}", str(raised.exception))
+
     def test_command_test_uses_one_frozen_canonical_build(self) -> None:
         frozen = {"sentinel": b"canonical"}
         with (
@@ -2423,6 +2442,16 @@ class FoundationTests(unittest.TestCase):
         manifest = json.loads(self.outputs[path])
         self.assertEqual(foundation._generator_sha256(), manifest["generator_sha256"])
         self.assertEqual(
+            list(foundation.GENERATOR_INPUT_PATHS),
+            [row["path"] for row in manifest["generator_inputs"]],
+        )
+        for row in manifest["generator_inputs"]:
+            with self.subTest(generator_input=row["path"]):
+                self.assertEqual(
+                    foundation._sha256((REPO / row["path"]).read_bytes()),
+                    row["sha256"],
+                )
+        self.assertEqual(
             sorted(set(self.outputs) - {path}),
             [row["path"] for row in manifest["outputs"]],
         )
@@ -3910,6 +3939,7 @@ PLAN_OBLIGATIONS = {
     ),
     "O4": (
         "test_exact_regeneration_and_validation",
+        "test_committed_generated_artifact_drift_fails_by_name",
         "test_recursive_complement_deletion_in_every_root",
         "test_unlisted_file_inside_a_generated_root_is_drift",
         "test_unlisted_symlink_inside_a_root_is_reported_as_drift",

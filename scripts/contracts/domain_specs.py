@@ -157,7 +157,7 @@ CONTRACT_SPECS: dict[str, dict[str, object]] = {
         "identity_proofing_outcome", "synthetic-proofing-v1",
         (
             msg("proofing_request", "REQUEST_IDENTITY_PROOFING", ("proofing_transaction_id", "id128"), ("purpose", "enum:PID_ISSUANCE"), ("audience", "enum:SVC-PID"), ("oauth_state", "challenge256"), ("issuer_transaction_id", "id128"), ("opaque_subject_reference", "id128"), ("profile_id", "enum:synthetic-proofing-v1"), ("assurance_claim", "enum:SYNTHETIC_ONLY"), ("expires_at", "timestamp")),
-            msg("proofing_outcome", "RETURN_IDENTITY_PROOFING_OUTCOME", ("proofing_transaction_id", "id128"), ("outcome", "enum:VERIFIED,CANCELLED,FAILED,AMBIGUOUS,DOWNGRADED,EXPIRED"), ("evidence_digest", "digest"), ("binding_digest", "digest"), ("reason_code", "opaque")),
+            msg("proofing_outcome", "RETURN_IDENTITY_PROOFING_OUTCOME", ("proofing_transaction_id", "id128"), ("outcome", "enum:VERIFIED,CANCELLED,FAILED,AMBIGUOUS,DOWNGRADED,EXPIRED"), ("evidence_digest", "digest"), ("binding_digest", "digest"), ("reason_code", "opaque"), ("assurance_claim", "enum:SYNTHETIC_ONLY")),
         ),
         (sm("proofing_transaction", ("REQUESTED", "VERIFIED", "CANCELLED", "FAILED", "AMBIGUOUS", "DOWNGRADED", "EXPIRED"), ("REQUESTED", "VERIFIED"), ("REQUESTED", "CANCELLED"), ("REQUESTED", "FAILED"), ("REQUESTED", "AMBIGUOUS"), ("REQUESTED", "DOWNGRADED"), ("REQUESTED", "EXPIRED")),),
         ("PROOFING_REPLAY", "PROOFING_BINDING_FAILED", "PROOFING_AMBIGUOUS", "PROOFING_DOWNGRADED", "PROOFING_EXPIRED"),

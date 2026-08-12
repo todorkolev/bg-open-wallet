@@ -31,7 +31,7 @@
     "policy": {
       "version": "1.0.0",
       "path": "packages/policy-model/onboarding/v1/policy.json",
-      "sha256": "63a67b3d78c19ed24cf6423b461ab663609d4fa71606288b0fa5d96d7d148a7e"
+      "sha256": "4e30b7bb61e4fa953932c5e1091e5b14e1a8a9de050046ac9cf025cfb9d03028"
     },
     "profile": {
       "profile_id": "onboarding-synthetic-v1",

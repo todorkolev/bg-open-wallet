@@ -66,13 +66,13 @@
       "const": "1.0.0"
     },
     "source_manifest_sha256": {
-      "const": "bc5abde2d75430f6202c304ad7c593f6d67d1ad3f6712356431f5d927dfd8125"
+      "const": "811d21c349f2d1c7cf53919d3b22a3842ccc8d405f72dda9f1b9abab97af43a1"
     },
     "source_version": {
       "const": "1.0.0"
     },
     "target_manifest_sha256": {
-      "const": "bc5abde2d75430f6202c304ad7c593f6d67d1ad3f6712356431f5d927dfd8125"
+      "const": "811d21c349f2d1c7cf53919d3b22a3842ccc8d405f72dda9f1b9abab97af43a1"
     },
     "target_version": {
       "const": "1.0.0"
