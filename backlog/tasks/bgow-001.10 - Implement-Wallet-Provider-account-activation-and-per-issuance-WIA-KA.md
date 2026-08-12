@@ -4,7 +4,7 @@ title: Implement Wallet Provider account activation and per-issuance WIA/KA
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-12 05:26'
+updated_date: '2026-08-12 06:55'
 labels:
   - feature
   - implementation
@@ -156,6 +156,50 @@ observed values derive from the baseline and pass their four-step proofs, the 42
 deferrals have existing non-self owners under only the two permitted checks, and
 membership is uniquely 19 + 42 = 61; and both the declared command and full
 `make verify` completed.
+
+## Faults from review 8
+
+**1. Duplicate `Content-Type` fields bypass media-type enforcement.**
+`Api.kt:177` validates only header *names* while `Api.kt:189` relies on Ktor's
+single parsed `contentType()`. Sending both `Content-Type: application/json` and
+`Content-Type: text/plain` with valid JSON reached business logic — bootstrap,
+activation, nonce and issuance returned 200, and WUS returned its disabled-route
+400 rather than 415. Identically duplicated JSON headers were also accepted.
+Direct `text/plain` is genuinely fixed; an **ambiguous** declaration is not.
+
+Review confirmed the regression at `WalletProviderTest.kt:533` does cross the
+running Ktor routes for all five endpoints — it is not a helper-level test. The
+defect escaped because its refused matrix covers missing, plain text, XML and
+`problem+json` but no duplicate headers. **The test is now the right kind; its
+enumeration is incomplete.**
+
+**2. Concurrent identical activation is not idempotently reconciled across
+service instances.** `WalletProviderService.kt:87` serialises within one service
+object only. With two instances sharing the repository and a barrier forcing both
+to observe the same bootstrap as `OPEN`, one identical activation committed and
+the other failed at `Repository.kt:156` with `WUA_ACTIVATION_COMMIT_FAILED` —
+measured `successes=1, failures=1, disposition=COMMITTED`. The loser must return
+the already-committed result, per the idempotent enrolment and CTR-001 replay
+reconciliation at `docs/components/svc-wp.md:61`.
+
+**3. Abandoned readiness probes can permanently exhaust the global executor.**
+`WalletProviderService.kt:247` cancels futures at the deadline, but the static
+four-thread pool at `:397` cannot reclaim a probe that ignores interruption. Four
+sequential such evaluations occupied all four workers; a subsequent service with
+fully healthy dependencies then reported not-ready after another 2.5 seconds
+because its probes could not start. Repeated calls also leave cancelled queued
+work behind. The deadline holds; the resource does not.
+
+**Everything else held**, re-derived rather than reported: all four enforcement
+mutations failed exactly their named regression; nonce cross-bindings and the
+100-run one-winner race; exact bearer expiry and revocation; both activation-write
+failpoints with retry; the exact 60-second issuer skew boundary; no internal-state
+disclosure in error responses; the unique 19 + 42 = 61 ledger with all observation
+proofs and permitted ownership checks; a hypothetical dependency addition passing
+all five provisioning tests with no literal artefact count; Ktor 3.5.1, the
+explicitly non-canonical PostgreSQL pin and the canonical RP ID and origin; and
+the declared command, `docker compose build svc-wp` and complete `make verify`
+all at exit 0.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
