@@ -182,6 +182,49 @@ pinned root, whatever its extensions contain or fail to contain. Negative tests
 whose expected finding changes under the corrected order must be updated to the
 order the code now enforces rather than the order it happened to have.
 
+## Faults from review 3
+
+Review 3 of candidate `3396cc79` confirmed the trust-order fix by independent
+enumeration: every value the validator reads from presenter-supplied leaf, root
+and CRL bytes was traced against the pin and the signature that make those bytes
+trustworthy, and none is interpreted early. A signature-broken leaf with a still
+decodable binding returned `WRONG_CHAIN`; a foreign-signed CRL carrying the target
+serial returned `WRONG_CRL_SIGNATURE`; a pinned-root-signed CRL naming a foreign
+issuer returned `WRONG_CRL_PROFILE`, never `REVOKED`. Every property review 2
+cleared was re-derived and still holds, and both gates pass. Two faults block.
+
+**1. BLOCKING — a CA certificate is accepted as an access leaf.**
+`RpAccessCa.kt:609` enforces the leaf's signature algorithm, curve, validity, key
+usage, EKU, AKI, SKI, distribution point and CN, but never its Basic Constraints.
+A root-signed leaf correct in every other respect, with only the critical Basic
+Constraints extension set to `CA=true`, parsed as `basicConstraints=2147483647`
+and validated as valid; a variant with the extension absent was also accepted.
+PKIX path validation does not reject an end-entity asserting `CA=true`, so
+nothing else catches it.
+
+Canon states the field. `baseline/test-profiles/onboarding-synthetic-v1.yaml:4416`
+gives `leaf_basic_constraints: CA_FALSE` inside
+`trust_projection_payload.direct_p256_certificate_profile`, whose trust domains
+include `RP_ACCESS` at `:4387` and `:4499`. `CA_FALSE` requires the extension
+present and asserting false, so an absent extension is refused as well as
+`CA=true`. Canon does not state its criticality, so do not invent one.
+
+This is the second consecutive review to end on a single unchecked field of a
+profile canon states in full, so fix the class rather than the instance.
+Enumerate every key under `direct_p256_certificate_profile` and under
+`rp_access_certificate` at `:4633`, and record for each where it is enforced or
+why it does not apply to this component. Close every gap the enumeration finds.
+`certificate_serial: POSITIVE_128_BIT_OS_CSPRNG_X509_INTEGER` is one to look at:
+issuance produces it correctly, but validation only compares the serial to the
+reference and never checks its width.
+
+**2. BLOCKING — five control-matrix rows cite anchors that substantiate nothing.**
+`control-matrix.tsv` rows 2, 3 and 11 cite
+`docs/requirements/acceptance-criteria.md:22`, which is the Markdown table
+separator `| --- | --- | --- |`; rows 9 and 15 cite
+`docs/components/adp-rp-access-ca.md:31`, which is blank. An anchor must name the
+line that states the control. Re-check every row rather than only these five.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
