@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.11
 title: Implement Wallet Provider terminal lifecycle and replacement gate
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
 updated_date: '2026-07-27 17:33'
@@ -113,6 +113,84 @@ test time from `docs/` or `baseline/`, never from a constant the implementation
 defines, and refusal is observed as real behaviour rather than as an enum the
 implementation chose. Prove it by corrupting one canonical literal and requiring
 the suite to fail.
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-11-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
+
+## Faults from review 1
+
+Review 1 of candidate `b8a6aea1` confirmed that the enumerations match canon —
+the three terminal transitions, the five CTR-024 classes, the WIA/KA source kinds
+and downstream PoA kind, and the user-versus-risk hold basis, with no omission or
+invention — that both hold representations leave the unit state unchanged and
+share no field, that the merge mutation fails the provenance test, that the
+omitted-row path stays pending and blocks replacement, that named crash cuts are
+idempotent, that a certificate timeout stays pending without reversing `REVOKED`,
+and that byte-array isolation holds. Five faults block, and together they share a
+cause: the lifecycle was built as a self-contained simulation rather than as
+behaviour of the running service, so its proofs were real but what they proved
+was not the system.
+
+**1. BLOCKING — the terminal state and outbox are neither durable nor wired in.**
+`Lifecycle.kt:286` keeps everything in a process-local `@Volatile
+LifecycleSnapshot`. No repository is injected, `Api.kt:15` exposes no lifecycle
+endpoints, `Main.kt:76` never constructs the service, and
+`V1__wallet_provider.sql` has no lifecycle or outbox tables. After reaching
+`TERMINAL_COMMITTED`, a new service instance reported
+`restart_terminal_state=missing`. The cut-point tests establish atomic
+replacement of one in-memory object, not crash durability and not a durable
+outbox. Criterion 2 requires a durable commit; give the lifecycle real persistence
+and reachable service surface, and prove durability across process restart.
+
+**2. BLOCKING — authentication is caller-asserted, and idempotent replay skips it.**
+`HolderAssertion` at `Lifecycle.kt:114` carries caller-controlled `assertionValid`
+and `factorAvailable` booleans, factors are self-registered through `:306`, and
+`authenticate` at `:628` performs no RP-ID, origin, user-verification, signature
+or expiry check. A self-registered factor with `assertionValid=true` was accepted
+as an authenticated user hold. Worse, `applyUserRequestedHold` at `:363` and
+`terminalize` at `:435` return their stored result **before** authenticating, so a
+replay carrying an unknown unit, wrong account, null credential, invalid assertion
+and a different challenge still returned the accepted outcome.
+
+This is the defect BGOW-001.63 removed from the key broker, reappearing here: a
+security decision taken on a boolean the caller supplies. `SRV-029-C02` at
+`docs/requirements/services.md:50` fixes what authentication must be — account-bound
+phishing-resistant WebAuthn Level 2 with RP-ID and origin binding, user
+verification, a single-use short-lived challenge, anti-enumeration and an
+independent rate limit. Authenticate first, then apply idempotency to the
+authenticated request.
+
+**3. BLOCKING — completion can be fabricated by the caller.**
+`PoaStatusAssociation` at `Lifecycle.kt:36` accepts any non-empty PoA list rather
+than the canonical association, and `registerPoaAssociation` at `:322` admits the
+same WIA/KA/PoA association again under a different association ID. `acknowledgeStatus`
+at `:519` then treats caller-supplied collections as proof that `SVC-STATUS` and
+certificate work completed: feeding the terminal result's own expected source,
+PoA and certificate sets straight back produced `COMPLETE` with no authenticated
+or durable downstream receipt. CTR-010 requires the cascade to be observed, not
+asserted.
+
+**4. BLOCKING — the replacement gate omits the project hold and real bootstrap.**
+`admitSuccessor` at `Lifecycle.kt:549` never checks for a project hold and takes
+no WIA, KA or issuer-driven PID-reissuance input or result; "account approval" is
+an arbitrary string inserted through a public method at `:346`. `SRV-029-C04`
+requires independent authentication, project hold, terminal predecessor
+revocation, new keys, WIA and KA, and issuer-driven PID reissuance without
+private-key restore.
+
+**5. BLOCKING — the notification sink is not isolated.**
+`deliverNotification` at `Lifecycle.kt:601` invokes any supplied object
+synchronously once it reports the expected boundary string and an HTTPS hostname
+ending in `.test`. A sink at `https://attacker-controlled.test/collect` was
+invoked and reported `DELIVERED`. Delivery state is correctly separate from
+revocation state, but CTR-015 requires the bounded run-scoped `.test` mailbox:
+bind the exact destination, and give it a durable queue with a retry schedule and
+deletion rather than a synchronous call to whatever the caller passes.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
