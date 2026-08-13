@@ -63,6 +63,67 @@ risk_ids: R-04–R-05; R-17; R-19; R-21–R-26
 - [ ] #6 Both PID configuration identifiers, scopes, docType and vct, claim names, types and clear-policy and status bindings round-trip from one canonical record
 <!-- AC:END -->
 
+## Authorities and scope, settled before dispatch
+
+**Scope is `services/pid-provider` only.** If the attempt believes it needs a
+path outside it, stop and say so rather than widen the diff.
+
+**Enumerate before implementing.** This task has six criteria across two
+protocols, a compensation model, an atomic activation and a byte-level credential
+contract. Before writing code, enumerate and put in the report: every endpoint
+in the authorisation and issuance flow; every rejection case criterion 2 names;
+every state the pair can be in and which transitions are permitted; and every
+field of the mdoc issuerAuth contract in criterion 5 with the canonical source
+for each. Attempts on this campaign that skipped enumeration spent their rounds
+discovering one missed field at a time.
+
+**Criterion 5 is where the mdoc contract is established, and nothing else
+establishes it.** The Implementation Notes record that the G2 semantic lab leaves
+five CTR-002 identities undecided — `CTR002.MDOC_MSO_SIGNED_VALID_FROM_EQUAL`,
+`CTR002.MDOC_MSO_VALID_UNTIL_EXACT_MINIMUM`,
+`CTR002.MDOC_MSO_EXPECTED_UPDATE_ABSENT`, `CTR002.MDOC_MSO_ACTIVATION_NOT_UTC_DAY`
+and `CTR002.MDOC_MSO_ACTIVATION_NOT_ISSUANCE_TIME` — because their subject sits
+inside a CBOR credential and the lab carries no decoder. The property must be
+verified at the producer that creates the bytes. Prove each by decoding the
+issued credential with a real CBOR/COSE decoder, never by asserting the value the
+encoder was handed.
+
+**The authorities that determine the answers:**
+
+- `docs/components/svc-pid.md:64` (CTR-002) — one authorisation and token
+  transaction with two ordered exact Nonce → nonce-bound fresh single-key KA →
+  Credential subflows under the same valid one-process WIA. One authenticated
+  `invalid_nonce` restarts **only** the affected subflow with the same
+  still-unissued key and a new nonce, KA and proof, and never repeats PAR, Token
+  or the other format. A second `invalid_nonce`, an expired WIA or access token,
+  insufficient time, a mixed or reused key, KA or proof, or any other or
+  ambiguous failure rejects and compensates any partial pair. Wrong pair order,
+  digest, thumbprint or challenge, partial activation, replay, timeout, pending
+  or idempotency conflict rejects success or leaves the whole pair pending.
+- `docs/components/svc-pid.md:46` (CAP-SVC-PID-003) — the ordinary successor stays
+  pending while the predecessor remains unchanged; activation then **atomically**
+  commits successor active, the predecessor both-format invalid status outbox, and
+  the opaque lineage and receipt. Lost-unit replacement invalidates the
+  predecessor before new issuance and permits no overlap.
+- `docs/components/svc-pid.md:53` (ELM-SVC-PID-001) — the single permitted
+  authenticated `invalid_nonce` restart is scoped only to the affected subflow.
+- `docs/components/svc-pid.md:57` (ELM-SVC-PID-005) — the lifecycle worker commits
+  one atomic both-format status outbox and does **not** publish a list or
+  snapshot head itself.
+- `docs/governance/decisions/DEC-005.md`, `DEC-006.md` and `DEC-007.md` are cited
+  by this task; read them and state in the report what each fixes for this
+  implementation.
+
+**The rules this campaign has paid for, restated as requirements.** No security
+decision may rest on a value the caller asserts. The oracle must not import from
+the implementation and must never supply the answer it is checking — a helper
+that takes an expected value as a parameter and reports it as proof is banned.
+Every canonical literal a test asserts is read at test time from `docs/` or
+`baseline/`. No byte array crosses an API boundary without a defensive copy in
+both directions. No state-mutating method commits state until every fallible step
+has succeeded, and a guard must cover every path that can reach the state, not
+only the paths under discussion.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
