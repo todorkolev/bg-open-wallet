@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.11
 title: Implement Wallet Provider terminal lifecycle and replacement gate
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:01'
 updated_date: '2026-07-27 17:33'
@@ -47,11 +47,11 @@ risk_ids: R-19; R-22; R-24–R-26; R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Independent authentication distinguishes reversible project hold from terminal unit revocation and rejects unauthenticated, replayed or conflicting action
-- [ ] #2 Terminal commit atomically records unit state and an outbox for every unexpired WIA, KA and associated PoA status; any omitted or failed row remains retryable and blocks successor admission
-- [ ] #3 Same-binding retry is idempotent, partial/duplicate/conflicting association fails closed and successor uses all-fresh account-approved keys/attestations only after complete predecessor terminalization
-- [ ] #4 No private key, credential, history, subject mapping or application-domain backup is restored and lifecycle notifications terminate only at the isolated synthetic sink
-- [ ] #5 The lifecycle distinguishes an independently authenticated user-requested hold or revocation from an evidence-based security or risk hold, preserves their separate provenance through every transition, and never reports the latter as an accepted user request; a merged provenance, or a risk hold surfaced as user-requested, fails
+- [x] #1 Independent authentication distinguishes reversible project hold from terminal unit revocation and rejects unauthenticated, replayed or conflicting action
+- [x] #2 Terminal commit atomically records unit state and an outbox for every unexpired WIA, KA and associated PoA status; any omitted or failed row remains retryable and blocks successor admission
+- [x] #3 Same-binding retry is idempotent, partial/duplicate/conflicting association fails closed and successor uses all-fresh account-approved keys/attestations only after complete predecessor terminalization
+- [x] #4 No private key, credential, history, subject mapping or application-domain backup is restored and lifecycle notifications terminate only at the isolated synthetic sink
+- [x] #5 The lifecycle distinguishes an independently authenticated user-requested hold or revocation from an evidence-based security or risk hold, preserves their separate provenance through every transition, and never reports the latter as an accepted user request; a merged provenance, or a risk hold surfaced as user-requested, fails
 <!-- AC:END -->
 
 ## Authorities and scope, settled before dispatch
@@ -333,9 +333,9 @@ recipient identity rather than to whatever configuration supplies.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -343,3 +343,15 @@ recipient identity rather than to whatever configuration supplies.
 <!-- SECTION:PLAN:BEGIN -->
 Extend the SVC-WP durable lifecycle with hold/revoke/replacement states, complete association/outbox accounting and idempotent cleanup commands. Exercise crash cut points, one omitted historical row, status acknowledgement delay, replay/conflict and clean-replacement tests.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 5
+Assigned base: 7f0d9744e8b4c1970e964b25c836e501e228edea
+Candidate commit: 4ad8f1e7ab4c8391272aa1b8ee528ff3b270faac
+Reviewed candidate: 4ad8f1e7ab4c8391272aa1b8ee528ff3b270faac
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 4ad8f1e7ab4c8391272aa1b8ee528ff3b270faac
+<!-- SECTION:SUMMARY:END -->
