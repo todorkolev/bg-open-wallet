@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.24
 title: Implement isolated synthetic RP access CA
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-08-12 19:47'
@@ -53,10 +53,10 @@ risk_ids: R-04; R-08; R-14; R-17
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Issue only exact P-256/SHA-256 run- and RP-bound leaves of at most 30 days with required digitalSignature, EKU, AKI, SKI, CN and distinct online/ReaderAuth key bindings
-- [ ] #2 Publish signed CRL v2 changes within 15 minutes with nextUpdate at most 24 hours; wrong chain, key, RP, purpose, status or expiry fails closed without per-presentation calls
-- [ ] #3 The CA private key remains behind the typed key broker, is never delivered to verifier/mobile code and the synthetic root is rejected outside the exact profile/run
-- [ ] #4 Docker contract tests cover issuance, idempotency, revocation, stale CRL, replay, cross-profile/run and absence of any real CA route or fallback
+- [x] #1 Issue only exact P-256/SHA-256 run- and RP-bound leaves of at most 30 days with required digitalSignature, EKU, AKI, SKI, CN and distinct online/ReaderAuth key bindings
+- [x] #2 Publish signed CRL v2 changes within 15 minutes with nextUpdate at most 24 hours; wrong chain, key, RP, purpose, status or expiry fails closed without per-presentation calls
+- [x] #3 The CA private key remains behind the typed key broker, is never delivered to verifier/mobile code and the synthetic root is rejected outside the exact profile/run
+- [x] #4 Docker contract tests cover issuance, idempotency, revocation, stale CRL, replay, cross-profile/run and absence of any real CA route or fallback
 <!-- AC:END -->
 
 ## Authorities and scope, settled before dispatch
@@ -442,9 +442,9 @@ post-construction or post-return substitution that must now have no effect.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -452,3 +452,15 @@ post-construction or post-return substitution that must now have no effect.
 <!-- SECTION:PLAN:BEGIN -->
 Implement the run-scoped CA API, typed-key operations, leaf/CRL profiles and immutable publication state. Add deterministic fixtures and positive, revocation, wrong-binding, stale, replay, no-phone-home and production-rejection tests under the isolated Docker profile.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 8
+Assigned base: 7b73b5ec3a80a579f6c5b1fae8bbaf99e28d8ed3
+Candidate commit: 7b635b4f01f6a7bda5d0fa59a83978349c04c7ed
+Reviewed candidate: 7b635b4f01f6a7bda5d0fa59a83978349c04c7ed
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 7b635b4f01f6a7bda5d0fa59a83978349c04c7ed
+<!-- SECTION:SUMMARY:END -->
