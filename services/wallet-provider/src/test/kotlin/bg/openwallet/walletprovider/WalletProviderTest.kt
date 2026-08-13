@@ -52,12 +52,14 @@ private data class Activated(
     val bootstrap: StartBootstrapResult,
     val activation: ActivationResult,
     val targetKeys: List<DeviceKey>,
+    val recoveryKey: KeyPair,
 )
 
 private class TestContext(
     statusCandidate: (() -> Int)? = null,
     statusRootOffsetDays: Long = 61,
     teardownOffsetDays: Long = 1,
+    withLifecycle: Boolean = false,
 ) {
     val clock = MutableClock(Instant.parse("2026-07-22T12:00:00Z"))
     val repository = InMemoryWalletRepository()
@@ -66,6 +68,12 @@ private class TestContext(
     private val callbackSecret = ByteArray(32) { (it + 1).toByte() }
     private val candidates = AtomicInteger(17)
     private val statusAllocator = statusCandidate ?: { candidates.getAndIncrement() % 12_288 }
+    val lifecycle: WalletLifecycleService? = if (withLifecycle) {
+        WalletLifecycleService(clock, ByteArray(32) { (it + 41).toByte() })
+    } else {
+        null
+    }
+    private val activationRecoveryKeys = mutableMapOf<String, KeyPair>()
     val config = WalletProviderConfig(
         clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",
         runId = "AAAAAAAAAAAAAAAAAAAAAA",
@@ -96,6 +104,7 @@ private class TestContext(
         clock,
         SecureValues(),
         statusAllocator,
+        lifecycle,
     )
 
     private var mostRecentActivation: Activated? = null
@@ -104,7 +113,8 @@ private class TestContext(
         val start = service.startBootstrap(StartBootstrapCommand())
         val (command, targetKeys) = activationCommand(start.attemptId, start, keyCount)
         val result = service.activate(command)
-        return Activated(this, start, result, targetKeys).also { mostRecentActivation = it }
+        return Activated(this, start, result, targetKeys, activationRecoveryKeys.getValue(start.attemptId))
+            .also { mostRecentActivation = it }
     }
 
     fun activationCommand(
@@ -113,6 +123,7 @@ private class TestContext(
         keyCount: Int = 31,
     ): Pair<ActivateCommand, List<DeviceKey>> {
         val webAuthnKey = ecKeyPair()
+        activationRecoveryKeys[attemptId] = webAuthnKey
         val clientData = Json.objectOf(
             "challenge" to Json.quote(start.webauthnChallenge),
             "crossOrigin" to "false",
@@ -206,9 +217,9 @@ private class TestContext(
 
 private data class RouteResponse(val status: Int, val body: String, val contentType: String?)
 
-private class RunningRoutes(service: WalletProviderService) : AutoCloseable {
+private class RunningRoutes(service: WalletProviderService, lifecycle: WalletLifecycleService? = null) : AutoCloseable {
     private val port = ServerSocket(0).use { it.localPort }
-    private val server = embeddedServer(CIO, port = port, host = "127.0.0.1") { walletProviderApi(service) }
+    private val server = embeddedServer(CIO, port = port, host = "127.0.0.1") { walletProviderApi(service, lifecycle) }
     private val client = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(2))
         .version(HttpClient.Version.HTTP_1_1)
@@ -1390,6 +1401,131 @@ private fun testWusRouteHasNoStatefulFallback() {
     check(context.repository.findProcess(SecureValues().id128()) == null)
 }
 
+private fun testEveryByteArrayBoundaryDefensivelyCopies() {
+    val source = List(4) { index -> ByteArray(8) { (index * 10 + it).toByte() } }
+    val command = ActivateCommand("attempt", "binding", source[0], source[1], source[2], source[3])
+    val expected = source.map(ByteArray::copyOf)
+    source.forEach { it.fill(0) }
+    val firstRead = listOf(
+        command.clientDataJson,
+        command.attestationObject,
+        command.deviceEvidence,
+        command.deviceEvidenceSignature,
+    )
+    firstRead.zip(expected).forEach { (actual, pinned) -> check(actual.contentEquals(pinned)) }
+    firstRead.forEach { it.fill(1) }
+    val secondRead = listOf(
+        command.clientDataJson,
+        command.attestationObject,
+        command.deviceEvidence,
+        command.deviceEvidenceSignature,
+    )
+    secondRead.zip(expected).forEach { (actual, pinned) -> check(actual.contentEquals(pinned)) }
+
+    val secret = ByteArray(32) { it.toByte() }
+    val config = TestContext().config
+    val isolated = WalletProviderConfig(
+        config.clientId,
+        config.runId,
+        config.plannedTeardown,
+        config.statusRootNotAfter,
+        config.wiaStatusUri,
+        config.kaStatusUri,
+        config.certificationUri,
+        config.walletCertificationUri,
+        config.walletVersion,
+        config.walletLink,
+        config.x5c,
+        config.expectedIssuers,
+        secret,
+    )
+    val expectedSecret = secret.copyOf()
+    secret.fill(0)
+    check(isolated.issuerCallbackSecret.contentEquals(expectedSecret))
+    isolated.issuerCallbackSecret.fill(1)
+    check(isolated.issuerCallbackSecret.contentEquals(expectedSecret))
+
+    val cborInput = byteArrayOf(1, 2, 3)
+    val cbor = CborValue.Bytes(cborInput)
+    cborInput.fill(0)
+    check(cbor.value.contentEquals(byteArrayOf(1, 2, 3)))
+    cbor.value.fill(0)
+    check(cbor.value.contentEquals(byteArrayOf(1, 2, 3)))
+    println("PROOF byte-array-boundaries constructor_input=isolated getter_output=isolated signer_boundary=isolated")
+}
+
+private fun testTerminalLifecycleRefusesIssuanceBeforeAnyIssuanceMutation() {
+    val terminalContext = TestContext(withLifecycle = true)
+    val activated = terminalContext.activate()
+    val nonce = terminalContext.nonce(activation = activated)
+    val lifecycle = terminalContext.lifecycle ?: error("lifecycle missing")
+    val source = "127.0.0.1"
+    val challenge = lifecycle.issueChallenge(
+        activated.activation.accountHandle,
+        activated.activation.unitHandle,
+        source,
+    )
+    val clientData = Json.objectOf(
+        "challenge" to Json.quote(challenge.challenge),
+        "crossOrigin" to "false",
+        "origin" to Json.quote("https://selfcare.bg-open-wallet.test"),
+        "type" to Json.quote("webauthn.get"),
+    ).toByteArray(StandardCharsets.UTF_8)
+    val authenticatorData = Encoding.sha256("selfcare.bg-open-wallet.test".toByteArray(StandardCharsets.UTF_8)) +
+        byteArrayOf(0x05) + ByteBuffer.allocate(4).putInt(1).array()
+    val unit = terminalContext.repository.findUnit(activated.activation.unitHandle) ?: error("wallet unit missing")
+    val assertion = HolderAssertion(
+        "post-terminal-issuance-request",
+        activated.activation.unitHandle,
+        activated.activation.accountHandle,
+        unit.webAuthn.credentialId,
+        challenge.challengeId,
+        source,
+        clientData,
+        authenticatorData,
+        sign(activated.recoveryKey.private, authenticatorData + Encoding.sha256(clientData)),
+    )
+    val terminalResult = lifecycle.terminalize(
+        TerminalCommand("post-terminal-issuance-terminal", assertion, "post-terminal-issuance-binding"),
+    )
+    check(terminalResult.progress == TerminalProgress.COMPLETE)
+    val signingCallsBefore = terminalContext.keyOperations.signingInputs.size
+    RunningRoutes(terminalContext.service, lifecycle).use { routes ->
+        val issuanceResponse = routes.post(
+            "/v1/issuance",
+            issuanceBody(nonce, "target-0"),
+            headers = mapOf("Authorization" to "Bearer ${activated.activation.sessionToken}"),
+        )
+        check(issuanceResponse.status == 409)
+        check((Json.parse(issuanceResponse.body) as JsonValue.Object).string("code") == "WUA_LIFECYCLE_UNIT_TERMINAL")
+        check(terminalContext.keyOperations.signingInputs.size == signingCallsBefore)
+        check(terminalContext.repository.findNonce(nonce.receiptId)?.consumed == false)
+        val unchanged = lifecycle.terminalStatus("post-terminal-issuance-terminal")
+        check(unchanged.progress == TerminalProgress.COMPLETE && unchanged.pendingReasons.isEmpty())
+        check(lifecycle.unit(activated.activation.unitHandle)?.state == UnitState.REVOKED)
+        println(
+            "POST_TERMINAL_ISSUANCE nonce_registered=true terminal=${terminalResult.state}/${terminalResult.progress} " +
+                "issuance=${issuanceResponse.status} ${issuanceResponse.body} signing_calls_added=0 nonce_consumed=false " +
+                "terminal_progress=${unchanged.progress} pending=${unchanged.pendingReasons.size}",
+        )
+    }
+
+    val normalContext = TestContext(withLifecycle = true)
+    val normalActivation = normalContext.activate()
+    val normalNonce = normalContext.nonce(activation = normalActivation)
+    RunningRoutes(normalContext.service, normalContext.lifecycle).use { routes ->
+        val response = routes.post(
+            "/v1/issuance",
+            issuanceBody(normalNonce, "target-0"),
+            headers = mapOf("Authorization" to "Bearer ${normalActivation.activation.sessionToken}"),
+        )
+        check(response.status == 200)
+        val result = Json.parse(response.body) as JsonValue.Object
+        check(result.string("wia").isNotBlank() && result.string("ka").isNotBlank())
+        println("PRE_TERMINAL_ISSUANCE response=${response.status} wia=true ka=true process=${result.string("process_id")}")
+    }
+}
+
 fun main(args: Array<String>) {
     val tests = linkedMapOf<String, () -> Unit>(
         "activation-idempotency" to ::testActivationAndIdempotency,
@@ -1416,11 +1552,13 @@ fun main(args: Array<String>) {
         "readiness-abandoned-probe-isolation" to ::testAbandonedReadinessProbesDoNotExhaustLaterEvaluations,
         "readiness-in-flight-bound-128-evaluations" to ::testReadinessInFlightProbeCountIsBoundedAcross128Evaluations,
         "wus-no-route" to ::testWusRouteHasNoStatefulFallback,
+        "api-defensive-copies" to ::testEveryByteArrayBoundaryDefensivelyCopies,
+        "post-terminal-issuance-gate" to ::testTerminalLifecycleRefusesIssuanceBeforeAnyIssuanceMutation,
         "condition-ledger-four-step" to {
             val counts = ConditionVerification.run(PathHolder.componentRoot())
             check(counts == LedgerCounts(19, 42))
         },
-    )
+    ).apply { putAll(lifecycleTests()) }
     val selected = if (args.isEmpty()) tests else mapOf(args.single() to (tests[args.single()] ?: error("unknown test")))
     selected.forEach { (name, test) ->
         try {

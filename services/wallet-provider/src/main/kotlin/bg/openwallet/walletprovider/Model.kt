@@ -1,5 +1,6 @@
 package bg.openwallet.walletprovider
 
+import java.io.Serializable
 import java.time.Instant
 
 enum class UnitState { INSTALLED, OPERATIONAL, VALID, REVOKED }
@@ -8,7 +9,7 @@ enum class BootstrapDisposition { OPEN, CANCELLED, ABANDONED, COMMITTED }
 
 enum class IssuanceKind { PID_MDOC, PID_SD_JWT_VC, PROOF_OF_AGE }
 
-data class P256PublicJwk(val x: String, val y: String) {
+data class P256PublicJwk(val x: String, val y: String) : Serializable {
     fun canonicalJson(): String =
         "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":${Json.quote(x)},\"y\":${Json.quote(y)}}"
 }
@@ -30,7 +31,7 @@ data class WebAuthnCredential(
     val credentialId: String,
     val publicKey: P256PublicJwk,
     val signCount: Long,
-)
+) : Serializable
 
 data class DeviceKey(val handle: String, val publicKey: P256PublicJwk)
 
@@ -117,14 +118,40 @@ data class StartBootstrapResult(
     val expiresAt: Instant,
 )
 
-data class ActivateCommand(
+class ActivateCommand(
     val attemptId: String,
     val bindingSecret: String,
-    val clientDataJson: ByteArray,
-    val attestationObject: ByteArray,
-    val deviceEvidence: ByteArray,
-    val deviceEvidenceSignature: ByteArray,
-)
+    clientDataJson: ByteArray,
+    attestationObject: ByteArray,
+    deviceEvidence: ByteArray,
+    deviceEvidenceSignature: ByteArray,
+) {
+    private val clientDataJsonBytes = clientDataJson.copyOf()
+    private val attestationObjectBytes = attestationObject.copyOf()
+    private val deviceEvidenceBytes = deviceEvidence.copyOf()
+    private val deviceEvidenceSignatureBytes = deviceEvidenceSignature.copyOf()
+
+    val clientDataJson: ByteArray get() = clientDataJsonBytes.copyOf()
+    val attestationObject: ByteArray get() = attestationObjectBytes.copyOf()
+    val deviceEvidence: ByteArray get() = deviceEvidenceBytes.copyOf()
+    val deviceEvidenceSignature: ByteArray get() = deviceEvidenceSignatureBytes.copyOf()
+
+    fun copy(
+        attemptId: String = this.attemptId,
+        bindingSecret: String = this.bindingSecret,
+        clientDataJson: ByteArray = this.clientDataJson,
+        attestationObject: ByteArray = this.attestationObject,
+        deviceEvidence: ByteArray = this.deviceEvidence,
+        deviceEvidenceSignature: ByteArray = this.deviceEvidenceSignature,
+    ): ActivateCommand = ActivateCommand(
+        attemptId,
+        bindingSecret,
+        clientDataJson,
+        attestationObject,
+        deviceEvidence,
+        deviceEvidenceSignature,
+    )
+}
 
 data class ActivationResult(
     val accountHandle: String,

@@ -5,13 +5,56 @@ implements direct `CTR-001` account/unit activation and per-issuance WIA/KA.
 `CTR-025` remains an immediate no-route; this module does not create a Wallet
 Unit Service process, database, credential, queue, journal, or state.
 
+It also implements the PostgreSQL-backed terminal lifecycle aggregate. `PROJECT_LOCAL_HOLD` is
+kept outside `UnitState`: authenticated user holds and evidence-based risk
+holds are different command types, records, and provenance fields. Terminal
+revocation atomically commits the unit state, every unexpired WIA/KA invalidation, the
+complete associated unexpired PoA cascade expectation, and the synthetic
+notification outbox in `wp_lifecycle_state` and materialized
+`wp_lifecycle_outbox` rows. An incomplete staged outbox
+does not publish the unit transition; an incomplete downstream cascade stays
+pending and retryable after the terminal commit.
+
+Completion accepts only MAC-authenticated, durably recorded downstream
+receipts; a caller cannot acknowledge the expected collections itself.
+Successor admission requires an active project hold, independent authentication,
+complete predecessor terminalization, a new unit and device, a fresh recovery
+credential, and an authenticated bootstrap receipt for fresh WIA/KA,
+account-approved keys/attestations and issuer-driven PID reissuance. The replacement command has no
+private-key, wallet credential, history, subject-mapping, or application-backup
+input, removing the restoration hazard from the API rather than filtering it
+after receipt. Notification delivery is bound to the exact
+`https://mailbox.bg-open-wallet.test` authority and a run-scoped opaque
+destination; its durable retry queue is deleted after delivery and remains
+independent from revocation.
+
 ## Ownership and interfaces
 
 The Wallet Provider owns the opaque account/unit association, activation state,
 trusted issuer-nonce receipts, one-process WIA state, per-KA key use, and status
-references. The public Ktor routes are bootstrap, activation, issuance, liveness,
-and readiness. The internal issuer-nonce callback requires an HMAC made with a
-deployment secret; callers cannot set receipt identifiers or nonce times.
+references. The public Ktor routes include bootstrap, activation, issuance and
+lifecycle challenge/hold/revocation/status operations, plus liveness and
+readiness. Internal issuer-nonce and lifecycle-receipt callbacks require an HMAC made with a
+deployment secret. Lifecycle-obligation calls instead require detached ES256 proof by a configured
+workload credential whose server-side authorization fixes the workload ID, audience, capability,
+account and unit. A credential for one account/unit therefore cannot address a second account/unit,
+and caller-supplied identity or role values do not grant authority. The obligation surface durably
+acquires canonical PoA associations, opaque certificate handles and evidence-based risk holds from
+their later producers; it does not implement those producers. PoA associations and certificate
+handles are refused with the typed `UNIT_TERMINAL` result after terminal commitment; the service
+never accepts a late obligation that the committed terminal operation would not track. Issuance
+uses the same lifecycle-owned gate before nonce consumption or signing, and WIA/KA status-source
+registration is one atomic append protected by that gate. JDBC lifecycle commits also update the
+matching `wp_unit` state in the same transaction, so repository reads cannot retain `OPERATIONAL`
+after terminal commitment. The only obligation append points are WIA/KA status-source registration,
+PoA association registration and opaque certificate-handle registration; each uses the shared
+lifecycle terminal guard. Callers
+cannot select the notification destination, set
+receipt identifiers or set nonce times. The `Main` application installs the durable notification
+worker and its fixed synthetic-mailbox HTTP sink.
+The workload-proof audience is anchored to the Wallet Provider recipient
+`https://wallet-provider.bg-open-wallet.test`, as well as being bound into the signature; a
+credential configured with any other audience is rejected rather than redefining the recipient.
 Issuance requires the service-minted, 15-minute unit session and accepts only
 handles for keys previously authenticated by signed `CTR-043` device evidence.
 
@@ -42,6 +85,10 @@ liveness/readiness evaluation.
 | `POST /v1/bootstrap/activate` | exact `attempt_id,binding_secret,client_data_json,attestation_object,device_evidence,device_evidence_signature` | attempt/secret match server state; WebAuthn values match the server challenge and fixed RP/origin/policy; device values verify under the configured adapter public key and match the stored unit/challenge |
 | `POST /internal/v1/issuer-nonces` | timestamp/signature headers and exact account/unit/session/kind/issuer/nonce/maximum-validity body | exact bytes and timestamp verify under the deployment HMAC; account matches the stored unit; session is server-minted and live; kind maps to one configured issuer; receipt/times are server-minted |
 | `POST /v1/issuance` | bearer plus exact `kind,nonce_receipt_id,target_key_handles` and optional prior `process_id` | bearer hash resolves one live server session; receipt resolves one bound nonce; the first process ID is server-minted and only its exact stored value is accepted for PID format two; key handles resolve only signed device-evidence keys |
+| `POST /internal/v1/lifecycle-poa-associations` | exact unit, WIA, KA and canonical ordered PoA status references signed by the configured PoA-producer workload credential | workload proof and server-side capability/account/unit binding precede mutation; the WIA/KA sources must already belong to the unit; partial, duplicate-binding, conflicting or post-terminal associations reject before state |
+| `POST /internal/v1/lifecycle-certificate-handles` | unit and opaque certificate handle signed by the configured certificate-producer workload credential | workload proof and server-side capability/account/unit binding precede mutation; the unit must be non-terminal and only the opaque handle enters the terminal revocation set |
+| `POST /internal/v1/lifecycle-risk-holds` | unit, evidence reference and assessing authority signed by the configured risk workload credential | workload proof and server-side capability/account/unit binding precede mutation; creates only the separate evidence-based hold record, reports no accepted user request and leaves ARF unit state unchanged |
+| `POST /internal/v1/lifecycle-notifications/status` | revocation command ID signed by the configured notification-status workload credential | the command resolves its account/unit server-side before exact workload capability binding; observes delivery independently of the immutable revocation result and cannot trigger delivery or select a destination |
 | `POST /v1/wus` | any value | rejected before call or state |
 
 Transport framing is consumed only by Ktor's bounded HTTP parser and never
@@ -66,6 +113,15 @@ Level 2 `none` attestation, RP hash, user-presence/user-verification flags,
 ES256 COSE key, and a separately signed keystore/user-control challenge. The
 WebAuthn key must differ from every device key. Activation calls no signing
 operation and returns zero credential-flow WIA and KA values.
+
+Lifecycle requests use a separate WebAuthn Level 2 assertion (`webauthn.get`)
+over a server-minted 256-bit challenge. The verifier checks the stored
+account-bound credential, exact RP-ID hash and origin, UP/UV flags, ES256
+signature, monotonic sign counter, five-minute expiry and single-use state
+before command idempotency. HTTP derives the rate-limit source from the
+observed connection rather than request JSON. Durable independent limits are
+20 source attempts per 15 minutes and a 30-minute account lockout after five
+failed assertions in 15 minutes; responses remain anti-enumerating.
 
 ## WIA, KA, keys, and trust
 
@@ -101,7 +157,7 @@ claim. Ktor `3.5.1` is canonically pinned at
 
 `/readyz` is ready only when both PostgreSQL and `OPS-KEYS` answer their probes.
 PostgreSQL availability means a bounded connection completes, configured
-credentials authenticate, all five `wp_*` tables resolve in the active schema,
+credentials authenticate, all seven `wp_*` tables resolve in the active schema,
 and bounded validation/schema queries respond. `OPS-KEYS` availability means a
 bounded authenticated request to its `/readyz` endpoint returns HTTP 200. Both
 probes run concurrently under one 2.5-second total readiness-evaluation
@@ -115,6 +171,12 @@ double remains bounded to one outstanding call per dependency.
 Static configuration and the trusted adapter public key are startup
 prerequisites; malformed or missing values stop startup. SVC-WUS is absent and
 is not a runtime dependency.
+`BGOW_WP_LIFECYCLE_WORKLOAD_AUTHORIZATIONS` is a required semicolon-separated
+startup allowlist. Each record is
+`credential-id|workload-id|audience|account-handle|unit-handle|capability[,capability]|p256-x|p256-y`.
+The private key remains with the workload. Requests bind the exact body to the credential,
+workload ID, audience, capability and a 30-second timestamp using ES256; Main accepts no
+deployment-wide fallback credential for this surface.
 Liveness does not imply readiness. The component intentionally has no embedded
 database, signing-key fallback, synthetic signing fallback, or unconditional
 readiness path. The existing repository Compose file remains the bounded build

@@ -81,6 +81,15 @@ val walletProviderDatabaseReadinessHttpProbe by tasks.registering(JavaExec::clas
     providers.gradleProperty("walletProviderDatabaseReadinessArgs").orNull?.let { args(it.split('|')) }
 }
 
+val walletProviderLifecycleProcessProbe by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Runs one phase of the cross-process PostgreSQL lifecycle durability proof"
+    dependsOn(compileTestKotlin)
+    mainClass.set("bg.openwallet.walletprovider.LifecycleProcessProbeKt")
+    classpath = files(testClasses, mainClasses, componentRuntime)
+    providers.gradleProperty("walletProviderLifecycleProcessArgs").orNull?.let { args(it.split('|')) }
+}
+
 val walletProviderCheck = tasks.named("check") {
     dependsOn(walletProviderTest)
 }

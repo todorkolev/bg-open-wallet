@@ -1,5 +1,7 @@
 package bg.openwallet.walletprovider
 
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationStopping
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import java.net.URI
@@ -11,6 +13,10 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class HttpKeyOperations(
     private val baseUri: URI,
@@ -43,15 +49,98 @@ class HttpKeyOperations(
     }
 }
 
+class HttpSyntheticNotificationSink(
+    private val client: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
+) : SyntheticNotificationSink {
+    override val endpoint: URI = WalletLifecycleService.SYNTHETIC_MAILBOX_ENDPOINT
+    override val boundary: String = WalletLifecycleService.SYNTHETIC_NOTIFICATION_BOUNDARY
+
+    override fun deliver(destination: String, template: String, oneTimeReference: String): Boolean {
+        val body = Json.objectOf(
+            "destination" to Json.quote(destination),
+            "one_time_reference" to Json.quote(oneTimeReference),
+            "template" to Json.quote(template),
+        )
+        val request = HttpRequest.newBuilder(endpoint.resolve("/v1/messages"))
+            .timeout(Duration.ofSeconds(3))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+            .build()
+        val status = client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()
+        return status == 200 || status == 202
+    }
+}
+
+class LifecycleNotificationWorker internal constructor(
+    private val lifecycle: WalletLifecycleService,
+    private val sink: SyntheticNotificationSink,
+    private val pollInterval: Duration = Duration.ofSeconds(1),
+) : AutoCloseable {
+    private val started = AtomicBoolean()
+    private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { operation ->
+        Thread(operation, "wallet-provider-notification-worker").apply { isDaemon = true }
+    }
+
+    fun install(application: Application) {
+        check(started.compareAndSet(false, true))
+        executor.scheduleWithFixedDelay(
+            {
+                runCatching {
+                    lifecycle.queuedNotificationCommandIds().forEach { lifecycle.deliverNotification(it, sink) }
+                }
+            },
+            0,
+            pollInterval.toMillis(),
+            TimeUnit.MILLISECONDS,
+        )
+        application.monitor.subscribe(ApplicationStopping) { close() }
+    }
+
+    override fun close() {
+        executor.shutdownNow()
+        executor.awaitTermination(2, TimeUnit.SECONDS)
+    }
+}
+
+internal fun Application.walletProviderMainApplication(
+    service: WalletProviderService,
+    lifecycle: WalletLifecycleService,
+    notificationSink: SyntheticNotificationSink,
+    notificationPollInterval: Duration = Duration.ofSeconds(1),
+) {
+    walletProviderApi(
+        service,
+        lifecycle,
+        LifecycleNotificationWorker(lifecycle, notificationSink, notificationPollInterval),
+    )
+}
+
+internal fun parseLifecycleWorkloadAuthorizations(value: String): Set<LifecycleWorkloadAuthorization> =
+    value.split(';').filter(String::isNotBlank).mapTo(linkedSetOf()) { encoded ->
+        val fields = encoded.split('|')
+        require(fields.size == 8) { "invalid lifecycle workload authorization" }
+        LifecycleWorkloadAuthorization(
+            credentialId = fields[0],
+            workloadId = fields[1],
+            audience = fields[2],
+            accountHandle = fields[3],
+            unitHandle = fields[4],
+            capabilities = fields[5].split(',').filter(String::isNotBlank)
+                .mapTo(linkedSetOf(), LifecycleWorkloadCapability::valueOf),
+            publicKey = P256PublicJwk(fields[6], fields[7]),
+        )
+    }.also { require(it.isNotEmpty()) { "lifecycle workload authorizations are empty" } }
+
 fun main() {
     val environment = System.getenv()
     fun required(name: String): String = environment[name]?.takeIf(String::isNotBlank)
         ?: error("required environment variable is missing: $name")
 
     val clock = Clock.systemUTC()
-    val repository = JdbcWalletRepository(
-        required("BGOW_WP_JDBC_URL"), required("BGOW_WP_DATABASE_USER"), required("BGOW_WP_DATABASE_PASSWORD"),
-    )
+    val jdbcUrl = required("BGOW_WP_JDBC_URL")
+    val databaseUser = required("BGOW_WP_DATABASE_USER")
+    val databasePassword = required("BGOW_WP_DATABASE_PASSWORD")
+    val repository = JdbcWalletRepository(jdbcUrl, databaseUser, databasePassword)
     val keyOperations = HttpKeyOperations(URI(required("BGOW_WP_OPS_KEYS_URL")), required("BGOW_WP_OPS_KEYS_TOKEN"))
     val adapterKey = publicKeyFromX509(Base64.getDecoder().decode(required("BGOW_WP_SYNTHETIC_ADAPTER_PUBLIC_KEY_X509")))
     val config = WalletProviderConfig(
@@ -73,6 +162,11 @@ fun main() {
         ),
         issuerCallbackSecret = Encoding.decodeBase64Url(required("BGOW_WP_ISSUER_CALLBACK_SECRET")),
     )
+    val lifecycle = jdbcLifecycleService(
+        jdbcUrl, databaseUser, databasePassword, clock,
+        Encoding.decodeBase64Url(required("BGOW_WP_LIFECYCLE_RECEIPT_SECRET")),
+        parseLifecycleWorkloadAuthorizations(required("BGOW_WP_LIFECYCLE_WORKLOAD_AUTHORIZATIONS")),
+    )
     val service = WalletProviderService(
         repository,
         WebAuthnVerifier(clock),
@@ -80,7 +174,10 @@ fun main() {
         keyOperations,
         config,
         clock,
+        lifecycle = lifecycle,
     )
     val port = environment["BGOW_WP_PORT"]?.toIntOrNull() ?: 8080
-    embeddedServer(CIO, port = port, host = "0.0.0.0") { walletProviderApi(service) }.start(wait = true)
+    embeddedServer(CIO, port = port, host = "0.0.0.0") {
+        walletProviderMainApplication(service, lifecycle, HttpSyntheticNotificationSink())
+    }.start(wait = true)
 }

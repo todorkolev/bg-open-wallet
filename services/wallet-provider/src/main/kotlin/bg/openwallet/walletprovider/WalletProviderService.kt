@@ -16,7 +16,7 @@ interface KeyOperations {
     fun ready(): Boolean
 }
 
-data class WalletProviderConfig(
+class WalletProviderConfig(
     val clientId: String,
     val runId: String,
     val plannedTeardown: Instant,
@@ -27,10 +27,15 @@ data class WalletProviderConfig(
     val walletCertificationUri: String,
     val walletVersion: String,
     val walletLink: String,
-    val x5c: List<String>,
-    val expectedIssuers: Map<IssuanceKind, String>,
-    val issuerCallbackSecret: ByteArray,
-)
+    x5c: List<String>,
+    expectedIssuers: Map<IssuanceKind, String>,
+    issuerCallbackSecret: ByteArray,
+) {
+    val x5c: List<String> = x5c.toList()
+    val expectedIssuers: Map<IssuanceKind, String> = expectedIssuers.toMap()
+    private val issuerCallbackSecretBytes = issuerCallbackSecret.copyOf()
+    val issuerCallbackSecret: ByteArray get() = issuerCallbackSecretBytes.copyOf()
+}
 
 class WalletProviderService(
     private val repository: WalletRepository,
@@ -41,6 +46,7 @@ class WalletProviderService(
     private val clock: Clock,
     private val secureValues: SecureValues = SecureValues(),
     private val statusCandidate: () -> Int = { java.security.SecureRandom().nextInt(12_288) },
+    private val lifecycle: WalletLifecycleService? = null,
 ) {
     private val repositoryReadinessInFlight = AtomicBoolean()
     private val keyReadinessInFlight = AtomicBoolean()
@@ -137,6 +143,7 @@ class WalletProviderService(
         )
         val commit = repository.commitActivation(command.attemptId, requestDigest, unit)
         val committed = commit.unit
+        lifecycle?.registerActivatedUnit(committed)
         return ActivationResult(
             committed.accountHandle,
             committed.unitHandle,
@@ -149,18 +156,20 @@ class WalletProviderService(
     }
 
     fun registerIssuerNonce(payload: ByteArray, timestamp: String, signature: ByteArray): IssuerNonce {
+        val payloadBytes = payload.copyOf()
+        val signatureBytes = signature.copyOf()
         val signedAt = timestamp.toLongOrNull()?.let(Instant::ofEpochSecond)
             ?: throw WalletProviderException("WUA_ISSUER_AUTHENTICATION_FAILED")
         if (Duration.between(signedAt, clock.instant()).abs() > Duration.ofMinutes(1)) {
             throw WalletProviderException("WUA_ISSUER_AUTHENTICATION_FAILED")
         }
-        val authenticated = timestamp.toByteArray(StandardCharsets.US_ASCII) + byteArrayOf('.'.code.toByte()) + payload
+        val authenticated = timestamp.toByteArray(StandardCharsets.US_ASCII) + byteArrayOf('.'.code.toByte()) + payloadBytes
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(config.issuerCallbackSecret, "HmacSHA256"))
-        if (!Encoding.constantTimeEqual(mac.doFinal(authenticated), signature)) {
+        if (!Encoding.constantTimeEqual(mac.doFinal(authenticated), signatureBytes)) {
             throw WalletProviderException("WUA_ISSUER_AUTHENTICATION_FAILED")
         }
-        val json = Json.parse(payload.toString(StandardCharsets.UTF_8)) as? JsonValue.Object
+        val json = Json.parse(payloadBytes.toString(StandardCharsets.UTF_8)) as? JsonValue.Object
             ?: throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
         if (json.fields.keys != setOf(
                 "account_handle", "issuance_kind", "issuer", "maximum_credential_valid_until", "nonce",
@@ -208,6 +217,7 @@ class WalletProviderService(
         if (unit.state != UnitState.OPERATIONAL && unit.state != UnitState.VALID) {
             throw WalletProviderException("WUA_UNIT_NOT_OPERATIONAL")
         }
+        lifecycle?.requireIssuanceAllowed(unit.unitHandle)
         val nonce = repository.findNonce(command.nonceReceiptId) ?: throw WalletProviderException("WUA_NONCE_UNKNOWN")
         if (nonce.consumed) throw WalletProviderException("WUA_NONCE_REPLAY")
         if (!now.isBefore(nonce.expiresAt)) throw WalletProviderException("WUA_NONCE_EXPIRED")
@@ -251,6 +261,7 @@ class WalletProviderService(
             alreadyUsed + targetKeys.map { it.handle }, completed,
         )
         repository.saveProcess(process)
+        lifecycle?.registerIssuedStatus(unit.unitHandle, wia, ka)
         return IssuanceResult(processId, wia, ka)
     }
 
@@ -376,7 +387,8 @@ class WalletProviderService(
         val encodedHeader = Encoding.base64Url(header.toByteArray(StandardCharsets.UTF_8))
         val encodedPayload = Encoding.base64Url(payload.toByteArray(StandardCharsets.UTF_8))
         val input = "$encodedHeader.$encodedPayload"
-        val signature = keys.signEs256(logicalKeyId, input.toByteArray(StandardCharsets.US_ASCII))
+        val signingInput = input.toByteArray(StandardCharsets.US_ASCII)
+        val signature = keys.signEs256(logicalKeyId, signingInput.copyOf()).copyOf()
         if (signature.size != 64) throw WalletProviderException("WUA_SIGNING_FAILED")
         return "$input.${Encoding.base64Url(signature)}"
     }

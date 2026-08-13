@@ -64,3 +64,21 @@ CREATE TABLE wp_issuance_process (
     used_key_handles text NOT NULL,
     completed_kinds text NOT NULL
 );
+
+CREATE TABLE wp_lifecycle_state (
+    singleton_id smallint PRIMARY KEY CHECK (singleton_id = 1),
+    payload bytea
+);
+
+INSERT INTO wp_lifecycle_state(singleton_id, payload) VALUES (1, NULL);
+
+CREATE TABLE wp_lifecycle_outbox (
+    command_id text NOT NULL,
+    row_kind text NOT NULL,
+    subject text NOT NULL,
+    status text NOT NULL,
+    committed_at text NOT NULL,
+    next_attempt_at text NOT NULL,
+    attempt_count integer NOT NULL CHECK (attempt_count >= 0),
+    PRIMARY KEY (command_id, row_kind, subject)
+);

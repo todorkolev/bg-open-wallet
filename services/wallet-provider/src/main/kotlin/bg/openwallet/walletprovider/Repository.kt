@@ -405,6 +405,7 @@ class JdbcWalletRepository(
         val DIRECT_EXECUTOR = Executor { command -> command.run() }
         val requiredTables = setOf(
             "wp_bootstrap", "wp_unit", "wp_issuer_nonce", "wp_status_index", "wp_issuance_process",
+            "wp_lifecycle_state", "wp_lifecycle_outbox",
         )
     }
 }

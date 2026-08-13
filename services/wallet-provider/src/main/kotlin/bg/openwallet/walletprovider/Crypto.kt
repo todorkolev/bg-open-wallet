@@ -68,8 +68,10 @@ class WebAuthnVerifier(
     private val origin: String = "https://selfcare.bg-open-wallet.test",
 ) {
     fun verify(bootstrap: Bootstrap, clientDataJson: ByteArray, attestationObject: ByteArray): WebAuthnCredential {
+        val clientDataBytes = clientDataJson.copyOf()
+        val attestationBytes = attestationObject.copyOf()
         if (!clock.instant().isBefore(bootstrap.expiresAt)) throw WalletProviderException("WUA_CHALLENGE_EXPIRED")
-        val client = Json.parse(clientDataJson.toString(StandardCharsets.UTF_8)) as? JsonValue.Object
+        val client = Json.parse(clientDataBytes.toString(StandardCharsets.UTF_8)) as? JsonValue.Object
             ?: throw WalletProviderException("WUA_WEBAUTHN_INVALID")
         if (client.fields.keys != setOf("type", "challenge", "origin", "crossOrigin")) {
             throw WalletProviderException("WUA_WEBAUTHN_INVALID")
@@ -82,7 +84,7 @@ class WebAuthnVerifier(
             throw WalletProviderException("WUA_WEBAUTHN_BINDING_FAILED")
         }
 
-        val attestation = CborReader(attestationObject).read() as? CborValue.MapValue
+        val attestation = CborReader(attestationBytes).read() as? CborValue.MapValue
             ?: throw WalletProviderException("WUA_WEBAUTHN_INVALID")
         if (attestation.entries.keys != setOf(CborValue.Text("fmt"), CborValue.Text("attStmt"), CborValue.Text("authData"))) {
             throw WalletProviderException("WUA_WEBAUTHN_INVALID")
@@ -125,16 +127,18 @@ class WebAuthnVerifier(
 
 class DeviceEvidenceVerifier(private val trustedAdapterKey: PublicKey) {
     fun verify(payload: ByteArray, signature: ByteArray): VerifiedDeviceEvidence {
+        val payloadBytes = payload.copyOf()
+        val signatureBytes = signature.copyOf()
         val signatureValid = try {
             val verifier = Signature.getInstance("SHA256withECDSA")
             verifier.initVerify(trustedAdapterKey)
-            verifier.update(payload)
-            verifier.verify(signature)
+            verifier.update(payloadBytes)
+            verifier.verify(signatureBytes)
         } catch (_: Exception) {
             false
         }
         if (!signatureValid) throw WalletProviderException("WUA_DEVICE_EVIDENCE_SIGNATURE_INVALID")
-        val root = Json.parse(payload.toString(StandardCharsets.UTF_8)) as? JsonValue.Object
+        val root = Json.parse(payloadBytes.toString(StandardCharsets.UTF_8)) as? JsonValue.Object
             ?: throw WalletProviderException("WUA_DEVICE_EVIDENCE_INVALID")
         if (root.fields.keys != setOf("assurance_claim", "challenge", "keys", "lane", "unit_handle", "user_control")) {
             throw WalletProviderException("WUA_DEVICE_EVIDENCE_INVALID")
@@ -199,13 +203,15 @@ fun P256PublicJwk.toPublicKey(): PublicKey {
 }
 
 fun publicKeyFromX509(encoded: ByteArray): PublicKey =
-    KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(encoded))
+    KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(encoded.copyOf()))
 
 sealed interface CborValue {
     data class IntegerValue(val value: Long) : CborValue
-    data class Bytes(val value: ByteArray) : CborValue {
-        override fun equals(other: Any?): Boolean = other is Bytes && value.contentEquals(other.value)
-        override fun hashCode(): Int = value.contentHashCode()
+    class Bytes(value: ByteArray) : CborValue {
+        private val bytes = value.copyOf()
+        val value: ByteArray get() = bytes.copyOf()
+        override fun equals(other: Any?): Boolean = other is Bytes && bytes.contentEquals(other.bytes)
+        override fun hashCode(): Int = bytes.contentHashCode()
     }
     data class Text(val value: String) : CborValue
     data class MapValue(val entries: Map<CborValue, CborValue>) : CborValue {
@@ -217,7 +223,8 @@ sealed interface CborValue {
     }
 }
 
-class CborReader(private val bytes: ByteArray) {
+class CborReader(bytes: ByteArray) {
+    private val bytes = bytes.copyOf()
     private var offset = 0
 
     fun read(): CborValue {
