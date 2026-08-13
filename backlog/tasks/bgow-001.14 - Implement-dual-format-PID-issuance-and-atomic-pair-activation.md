@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.14
 title: Implement dual-format PID issuance and atomic pair activation
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
 updated_date: '2026-07-30 20:33'
@@ -140,6 +140,10 @@ Implement the Spring WebFlux/R2DBC PID provider with PAR/token/nonce/credential 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-14-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
+
 Link recorded from the G2 semantic lab. The lab leaves exactly five semantic rule identities undecided, all on CTR-002 and all about mdoc MSO validity: CTR002.MDOC_MSO_SIGNED_VALID_FROM_EQUAL, CTR002.MDOC_MSO_VALID_UNTIL_EXACT_MINIMUM, CTR002.MDOC_MSO_EXPECTED_UPDATE_ABSENT, CTR002.MDOC_MSO_ACTIVATION_NOT_UTC_DAY and CTR002.MDOC_MSO_ACTIVATION_NOT_ISSUANCE_TIME. Their subject sits inside a CBOR credential and the lab carries no decoder, so each is emitted typed with its identifier and rationale and never as a pass, with the exact set pinned by a gate so a row entering or leaving it fails loudly.
 
 The substance those five encode is this task's acceptance criterion on mdoc issuerAuth, and this is where it is proven: the property is verified at the producer that creates the bytes rather than at an oracle that would have to reparse them. None of the seven classes the G2 criterion names is semantic-layer, so the lab's coverage is not reduced by leaving them undecided - but the contract must hold, and nothing else in the profile establishes it.
