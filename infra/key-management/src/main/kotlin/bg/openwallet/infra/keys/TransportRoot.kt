@@ -216,7 +216,7 @@ private object X509Builder {
         else Der.sequence(Der.oid(oid), Der.octet(value))
 }
 
-private object Der {
+internal object Der {
     fun sequence(vararg values: ByteArray): ByteArray = tag(0x30, join(values))
     fun set(vararg values: ByteArray): ByteArray = tag(0x31, join(values))
     fun integer(unsigned: ByteArray): ByteArray {

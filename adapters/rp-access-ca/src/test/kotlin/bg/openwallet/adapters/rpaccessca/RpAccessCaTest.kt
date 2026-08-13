@@ -2,7 +2,8 @@ package bg.openwallet.adapters.rpaccessca
 
 import bg.openwallet.infra.keys.KeyCatalogue
 import bg.openwallet.infra.keys.TypedKeyBroker
-import bg.openwallet.infra.keys.WorkloadIdentity
+import bg.openwallet.infra.keys.WorkloadSvid
+import bg.openwallet.infra.keys.WorkloadSvidIssuer
 import java.math.BigInteger
 import java.net.URI
 import java.nio.file.Files
@@ -246,19 +247,32 @@ private fun typedBrokerHarness(): Harness {
     val clock = MutableClock()
     val catalogue = KeyCatalogue.load(Path.of("../../infra/key-management/catalogue.json"))
     val broker = TypedKeyBroker(RUN_ID, catalogue)
-    broker.provisionStaticCatalogue()
+    val issuer = broker.provisionStaticCatalogue()
     val caBinding = OpsKeysCaKeyBroker(
         broker,
-        WorkloadIdentity("spiffe://bg-open-wallet.test/adp-rp-access-ca", RUN_ID, "ADP-RP-ACCESS-CA"),
+        workloadSvid(issuer, catalogue, CA_KEY_ID),
     )
     val online = OpsKeysOnlineLeafKey(
         broker,
-        WorkloadIdentity("spiffe://bg-open-wallet.test/svc-verifier", RUN_ID, "SVC-VERIFIER"),
+        workloadSvid(issuer, catalogue, ONLINE_KEY_ID),
     ).binding()
     val readerPair = p256()
     val reader = ReaderAuthLeafKeyBinding("reader-device-local:age-check-01", readerPair.public.encoded)
     val ca = SyntheticRpAccessCa(horizon(), caBinding, clock)
     return Harness(clock, ca, RpAccessValidator(ca.rootCertificate.der()), online, reader, null)
+}
+
+private fun workloadSvid(issuer: WorkloadSvidIssuer, catalogue: KeyCatalogue, keyId: String): WorkloadSvid {
+    val definition = requireNotNull(catalogue.static(keyId))
+    val repositoryRoot = Path.of(requireNotNull(System.getProperty("bgow.repository.root")))
+    val canonicalLines = Files.readAllLines(repositoryRoot.resolve("baseline/test-profiles/onboarding-synthetic-v1.yaml"))
+    val transparencyStart = canonicalLines.indexOfFirst { it.trim() == "transparency_log_authorization_boundary:" }
+    requireThat(transparencyStart >= 0)
+    val canonicalIdentity = canonicalLines.drop(transparencyStart + 1)
+        .first { it.trim().startsWith("workload_identity:") }
+        .substringAfter(':').trim().removeSurrounding("\"")
+    val trustPrefix = canonicalIdentity.substringBefore("transparency/log")
+    return issuer.issue("$trustPrefix${definition.serviceOwner.lowercase()}")
 }
 
 private fun maximumLeafHorizonHarness(): Harness {
@@ -749,10 +763,11 @@ private fun testTypedBrokerIssuanceUsesRfc5280StructuresAndDistinctBindings() {
 
 private fun proveApiByteArraysAreDefensivelyCopied() {
     val catalogue = KeyCatalogue.load(Path.of("../../infra/key-management/catalogue.json"))
-    val typedBroker = TypedKeyBroker(RUN_ID, catalogue).also { it.provisionStaticCatalogue() }
+    val typedBroker = TypedKeyBroker(RUN_ID, catalogue)
+    val issuer = typedBroker.provisionStaticCatalogue()
     val caBroker = OpsKeysCaKeyBroker(
         typedBroker,
-        WorkloadIdentity("spiffe://bg-open-wallet.test/adp-rp-access-ca", RUN_ID, "ADP-RP-ACCESS-CA"),
+        workloadSvid(issuer, catalogue, CA_KEY_ID),
     )
     val caSpki = caBroker.publicKeySpki()
     val caSpkiSnapshot = caSpki.clone()

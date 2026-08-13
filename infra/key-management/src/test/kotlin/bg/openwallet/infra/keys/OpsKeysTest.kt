@@ -3,6 +3,7 @@ package bg.openwallet.infra.keys
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.net.URI
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.Signature
@@ -30,6 +31,78 @@ private fun expectFailure(label: String, operation: () -> Unit) {
         // expected
     } catch (_: IllegalStateException) {
         // expected
+    }
+}
+
+private fun assertBrokerRefusal(expected: KeyBrokerRefusalReason, operation: () -> Unit) {
+    val refusal = try {
+        operation()
+        throw AssertionError("broker accepted a request expected to produce $expected")
+    } catch (failure: KeyBrokerRefusalException) {
+        failure
+    }
+    checkThat(refusal.reason == expected, "broker produced ${refusal.reason}, expected $expected")
+    println("PROOF broker refusal reason: ${refusal.reason}")
+}
+
+private data class CanonicalWorkloadPolicy(
+    val trustPrefix: String,
+    val exactKeyIdentities: Map<String, String>,
+    val protectedReleaseIdentities: Set<String>,
+) {
+    fun expectedIdentity(definition: StaticKeyDefinition): String =
+        exactKeyIdentities[definition.keyId] ?: "$trustPrefix${definition.serviceOwner.lowercase()}"
+
+    companion object {
+        fun load(): CanonicalWorkloadPolicy {
+            val lines = Files.readAllLines(repositoryRoot.resolve("baseline/test-profiles/onboarding-synthetic-v1.yaml"))
+            fun scalarAfter(section: String, key: String): String {
+                val start = lines.indexOfFirst { it.trim() == "$section:" }
+                checkThat(start >= 0, "canonical section exists: $section")
+                val sectionIndent = lines[start].indexOfFirst { !it.isWhitespace() }
+                return lines.drop(start + 1).takeWhile { line ->
+                    line.isBlank() || line.indexOfFirst { !it.isWhitespace() } > sectionIndent
+                }.first { it.trim().startsWith("$key:") }.substringAfter(':').trim().removeSurrounding("\"")
+            }
+
+            val exact = linkedMapOf<String, String>()
+            val transparencyIdentity = scalarAfter("transparency_log_authorization_boundary", "workload_identity")
+            exact[scalarAfter("transparency_log_authorization_boundary", "project_key_id")] = transparencyIdentity
+            exact[scalarAfter("transparency_log_authorization_boundary", "external_c2sp_key_id")] = transparencyIdentity
+
+            val witnessStart = lines.indexOfFirst { it.trim() == "witness_authorization_boundaries:" }
+            checkThat(witnessStart >= 0, "canonical witness authorization section exists")
+            val witnessLines = lines.drop(witnessStart).takeWhile { line ->
+                line.isBlank() || line.indexOfFirst { !it.isWhitespace() } >= 2
+            }
+            val entries = witnessLines.indices.filter { witnessLines[it].trim().startsWith("- witness_domain:") }
+            checkThat(entries.size == 3, "canonical witness identity count")
+            entries.forEach { index ->
+                val rowIndent = witnessLines[index].indexOfFirst { !it.isWhitespace() }
+                val row = witnessLines.drop(index).takeWhile { line ->
+                    line.isBlank() || line.indexOfFirst { !it.isWhitespace() } >= rowIndent
+                }
+                fun field(name: String): String = row.first { it.trim().startsWith("$name:") }
+                    .substringAfter(':').trim().removeSurrounding("\"")
+                val identity = field("workload_identity")
+                exact[field("project_key_id")] = identity
+                exact[field("external_c2sp_key_id")] = identity
+            }
+
+            val releaseStart = lines.indexOfFirst { it.trim() == "allowed_workload_identities_ordered_exact:" }
+            checkThat(releaseStart >= 0, "canonical protected release identities exist")
+            val releaseIndent = lines[releaseStart].indexOfFirst { !it.isWhitespace() }
+            val releaseIdentities = lines.drop(releaseStart + 1).takeWhile { line ->
+                line.isBlank() || line.indexOfFirst { !it.isWhitespace() } > releaseIndent
+            }.mapNotNull { line ->
+                line.trim().takeIf { it.startsWith("- ") }?.removePrefix("- ")?.removeSurrounding("\"")
+            }.toSet()
+            checkThat(releaseIdentities.size == 2, "canonical protected release identity count")
+
+            val trustPrefix = transparencyIdentity.substringBefore("transparency/log")
+            checkThat(URI(transparencyIdentity).scheme == "spiffe", "canonical workload identity is a SPIFFE URI")
+            return CanonicalWorkloadPolicy(trustPrefix, exact, releaseIdentities)
+        }
     }
 }
 
@@ -424,33 +497,276 @@ private fun testCatalogueAndTypedBroker() {
     checkThat(catalogue.pattern("syn-unknown-value") == null, "unknown pattern refused")
 
     val broker = TypedKeyBroker("run-1", catalogue)
-    broker.provisionStaticCatalogue()
+    val issuer = broker.provisionStaticCatalogue()
     checkThat(broker.status("transport-tls-root-ca") == null, "generic broker does not duplicate transport root")
     checkThat(broker.status("transport-tls-edge-signer") == null, "generic broker does not duplicate certified edge key")
     val definition = catalogue.static("supply-chain-tool-signer") ?: error("missing signer")
-    val identity = WorkloadIdentity("spiffe://bg-open-wallet.test/ops-platform", "run-1", "OPS-PLATFORM")
+    val policy = CanonicalWorkloadPolicy.load()
+    val svid = issuer.issue(policy.expectedIdentity(definition))
     val payload = "release-supply-chain-tool-image".toByteArray()
-    val signed = broker.sign(identity, definition.keyId, definition.purpose, payload)
+    val signed = broker.sign(svid, definition.keyId, definition.purpose, definition.domain, payload)
     val publicKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(signed.publicKeySpki))
     val verifier = Signature.getInstance("SHA256withECDSA")
     verifier.initVerify(publicKey)
     verifier.update(payload)
     checkThat(verifier.verify(signed.signature), "typed P-256 sign/verify")
-    expectFailure("wrong purpose") { broker.sign(identity, definition.keyId, "WRONG", payload) }
-    expectFailure("cross run") {
-        broker.sign(identity.copy(runId = "run-2"), definition.keyId, definition.purpose, payload)
-    }
-    expectFailure("wrong owner") {
-        broker.sign(identity.copy(serviceOwner = "SVC-PID"), definition.keyId, definition.purpose, payload)
-    }
+    expectFailure("wrong purpose") { broker.sign(svid, definition.keyId, "WRONG", definition.domain, payload) }
+    expectFailure("wrong domain") { broker.sign(svid, definition.keyId, definition.purpose, "wrong-domain", payload) }
 
     val approvals = setOf(Approval("MAKER", "maker-1"), Approval("CHECKER", "checker-1"))
-    checkThat(broker.revoke(identity, definition.keyId, approvals), "distinct approval revokes")
-    expectFailure("revoked key") { broker.sign(identity, definition.keyId, definition.purpose, payload) }
+    checkThat(broker.revoke(svid, definition.keyId, definition.domain, approvals), "distinct approval revokes")
+    expectFailure("revoked key") { broker.sign(svid, definition.keyId, definition.purpose, definition.domain, payload) }
 
     val publicReturnTypes = TypedKeyBroker::class.java.methods.map { it.returnType.name }
     checkThat(publicReturnTypes.none { it.contains("PrivateKey") || it.contains("SecretKey") }, "no private return type")
     checkThat(TypedKeyBroker::class.java.methods.none { it.name.contains("export", ignoreCase = true) }, "no export operation")
+}
+
+private fun testVerifiedWorkloadIdentityFourStepAuthorisation() {
+    val catalogue = KeyCatalogue.load(moduleRoot.resolve("catalogue.json"))
+    val policy = CanonicalWorkloadPolicy.load()
+    val broker = TypedKeyBroker("verified-identity-run", catalogue)
+    val issuer = broker.provisionStaticCatalogue()
+    val definition = requireNotNull(catalogue.static("supply-chain-tool-signer"))
+    val payload = "verified-workload-request".toByteArray()
+    val authorised = issuer.issue(policy.expectedIdentity(definition))
+    broker.sign(authorised, definition.keyId, definition.purpose, definition.domain, payload)
+    println("PROOF authorised valid X.509 SVID signed on the real broker request path")
+
+    val unrecognisedName = "${policy.trustPrefix}untrusted-caller"
+    val unrecognised = issuer.issue(unrecognisedName)
+    assertBrokerRefusal(KeyBrokerRefusalReason.WRONG_IDENTITY) {
+        broker.sign(unrecognised, definition.keyId, definition.purpose, definition.domain, payload)
+    }
+
+    broker.signWithEnforcement(
+        unrecognised,
+        definition.keyId,
+        definition.purpose,
+        definition.domain,
+        payload,
+        KeyBrokerEnforcement(workloadAuthorisation = false),
+    )
+    println("PROOF identical unauthorised request signed with only workload authorisation disabled")
+
+    assertBrokerRefusal(KeyBrokerRefusalReason.WRONG_IDENTITY) {
+        broker.sign(unrecognised, definition.keyId, definition.purpose, definition.domain, payload)
+    }
+    println("PROOF restored workload authorisation refused the identical request")
+}
+
+private fun testNamedBrokerRefusalReasons() {
+    val catalogue = KeyCatalogue.load(moduleRoot.resolve("catalogue.json"))
+    val policy = CanonicalWorkloadPolicy.load()
+    val now = Instant.parse("2026-08-13T12:00:00Z")
+    val broker = TypedKeyBroker("refusal-reason-run", catalogue, clock = { now })
+    val issuer = broker.provisionStaticCatalogue()
+    val definition = requireNotNull(catalogue.static("supply-chain-tool-signer"))
+    val identity = policy.expectedIdentity(definition)
+    val valid = issuer.issue(identity)
+    val payload = "named-broker-refusal".toByteArray()
+    val foreignBroker = TypedKeyBroker("foreign-run", catalogue, clock = { now })
+    val foreignIssuer = foreignBroker.provisionStaticCatalogue()
+
+    fun unchecked(
+        uriSans: List<String>? = listOf(identity),
+        notBefore: Instant = now.minus(Duration.ofMinutes(1)),
+        notAfter: Instant = now.plus(Duration.ofHours(1)),
+        ca: Boolean = false,
+        digitalSignature: Boolean = true,
+    ): WorkloadSvid = issuer.issueUnchecked(
+        WorkloadSvidLeafProfile(uriSans, notBefore, notAfter, ca, digitalSignature),
+    )
+
+    val expired = unchecked(
+        notBefore = now.minus(Duration.ofHours(23)),
+        notAfter = now.minus(Duration.ofMinutes(1)),
+    )
+    val notYetValid = unchecked(
+        notBefore = now.plus(Duration.ofMinutes(1)),
+        notAfter = now.plus(Duration.ofHours(1)),
+    )
+    val missingUriSan = unchecked(uriSans = null)
+    val multipleUriSans = unchecked(uriSans = listOf(identity, "${policy.trustPrefix}second-uri"))
+    val caLeaf = unchecked(ca = true)
+    val excessiveLifetime = unchecked(
+        notBefore = now.minus(Duration.ofMinutes(1)),
+        notAfter = now.plus(Duration.ofHours(24)),
+    )
+    val missingDigitalSignature = unchecked(digitalSignature = false)
+    val validLeafDer = valid.certificateChainDer().single()
+    val reversedChain = WorkloadSvid(listOf(issuer.trustRootDer(), validLeafDer))
+    val selfSigned = WorkloadSvid(listOf(issuer.trustRootDer()))
+
+    fun parsed(svid: WorkloadSvid): X509Certificate = CertificateFactory.getInstance("X.509")
+        .generateCertificate(svid.certificateChainDer().first().inputStream()) as X509Certificate
+
+    checkThat(parsed(expired).notAfter.toInstant().isBefore(now), "real parser observes expired credential")
+    checkThat(parsed(notYetValid).notBefore.toInstant().isAfter(now), "real parser observes not-yet-valid credential")
+    checkThat(parsed(missingUriSan).subjectAlternativeNames.orEmpty().none { it[0] == 6 }, "real parser observes missing URI SAN")
+    checkThat(parsed(multipleUriSans).subjectAlternativeNames.count { it[0] == 6 } == 2, "real parser observes two URI SANs")
+    checkThat(parsed(caLeaf).basicConstraints >= 0, "real parser observes CA leaf")
+    checkThat(
+        Duration.between(parsed(excessiveLifetime).notBefore.toInstant(), parsed(excessiveLifetime).notAfter.toInstant()) >
+            Duration.ofHours(24),
+        "real parser observes excessive credential lifetime",
+    )
+    checkThat(parsed(missingDigitalSignature).keyUsage?.getOrNull(0) != true, "real parser observes missing digital-signature usage")
+    checkThat(parsed(reversedChain).basicConstraints >= 0, "real parser observes root-first chain")
+    checkThat(parsed(selfSigned).subjectX500Principal == parsed(selfSigned).issuerX500Principal, "real parser observes self-signed credential")
+    checkThat(
+        !foreignIssuer.trustRootDer().contentEquals(issuer.trustRootDer()),
+        "foreign trust root differs at parsed DER boundary",
+    )
+
+    val hmac = requireNotNull(catalogue.static("pid-provider-abca-mac"))
+    val hmacSvid = issuer.issue(policy.expectedIdentity(hmac))
+    data class RefusalCase(
+        val cause: String,
+        val expected: KeyBrokerRefusalReason,
+        val operation: () -> Unit,
+    )
+    val cases = listOf(
+        RefusalCase("unknown key", KeyBrokerRefusalReason.UNKNOWN_KEY) {
+            broker.sign(valid, "unknown-key", definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("empty certificate chain", KeyBrokerRefusalReason.EMPTY_CERTIFICATE_CHAIN) {
+            broker.sign(WorkloadSvid(emptyList()), definition.keyId, definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("malformed certificate", KeyBrokerRefusalReason.MALFORMED_CERTIFICATE) {
+            broker.sign(WorkloadSvid(listOf(byteArrayOf(0x30, 0x00))), definition.keyId, definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("reversed certificate chain", KeyBrokerRefusalReason.REVERSED_CERTIFICATE_CHAIN) {
+            broker.sign(reversedChain, definition.keyId, definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("self-signed certificate", KeyBrokerRefusalReason.SELF_SIGNED_CERTIFICATE) {
+            broker.sign(selfSigned, definition.keyId, definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("expired credential", KeyBrokerRefusalReason.EXPIRED_CREDENTIAL) {
+            broker.sign(expired, definition.keyId, definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("not-yet-valid credential", KeyBrokerRefusalReason.NOT_YET_VALID_CREDENTIAL) {
+            broker.sign(notYetValid, definition.keyId, definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("CA leaf credential", KeyBrokerRefusalReason.CA_LEAF_CREDENTIAL) {
+            broker.sign(caLeaf, definition.keyId, definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("excessive credential lifetime", KeyBrokerRefusalReason.EXCESSIVE_CREDENTIAL_LIFETIME) {
+            broker.sign(excessiveLifetime, definition.keyId, definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("missing digital-signature usage", KeyBrokerRefusalReason.MISSING_DIGITAL_SIGNATURE_USAGE) {
+            broker.sign(missingDigitalSignature, definition.keyId, definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("missing URI SAN", KeyBrokerRefusalReason.MISSING_URI_SAN) {
+            broker.sign(missingUriSan, definition.keyId, definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("multiple URI SANs", KeyBrokerRefusalReason.MULTIPLE_URI_SANS) {
+            broker.sign(multipleUriSans, definition.keyId, definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("non-SPIFFE URI SAN", KeyBrokerRefusalReason.INVALID_SPIFFE_ID) {
+            broker.sign(unchecked(uriSans = listOf("https://bg-open-wallet.test/not-spiffe")), definition.keyId, definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("foreign trust root", KeyBrokerRefusalReason.UNVERIFIABLE_CREDENTIAL) {
+            broker.sign(foreignIssuer.issue(identity), definition.keyId, definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("wrong workload identity", KeyBrokerRefusalReason.WRONG_IDENTITY) {
+            broker.sign(issuer.issue("${identity}-near-miss"), definition.keyId, definition.purpose, definition.domain, payload)
+        },
+        RefusalCase("wrong domain", KeyBrokerRefusalReason.WRONG_DOMAIN) {
+            broker.sign(valid, definition.keyId, definition.purpose, "wrong-domain", payload)
+        },
+        RefusalCase("wrong purpose", KeyBrokerRefusalReason.WRONG_PURPOSE) {
+            broker.sign(valid, definition.keyId, "WRONG_PURPOSE", definition.domain, payload)
+        },
+        RefusalCase("wrong operation", KeyBrokerRefusalReason.WRONG_OPERATION) {
+            broker.sign(hmacSvid, hmac.keyId, hmac.purpose, hmac.domain, payload)
+        },
+    )
+    checkThat(cases.map { it.cause }.toSet().size == cases.size, "refusal causes are unique")
+    checkThat(cases.map { it.expected }.toSet().size == cases.size, "two refusal causes never share a typed reason")
+    cases.forEach { refusal -> assertBrokerRefusal(refusal.expected, refusal.operation) }
+
+    val witnessOperator = requireNotNull(catalogue.static("witness-release-operator"))
+    val witnessAudit = requireNotNull(catalogue.static("witness-audit"))
+    val recognisedWitness = issuer.issue(policy.expectedIdentity(witnessOperator))
+    assertBrokerRefusal(KeyBrokerRefusalReason.WRONG_IDENTITY) {
+        broker.sign(
+            recognisedWitness,
+            witnessAudit.keyId,
+            witnessAudit.purpose,
+            witnessAudit.domain,
+            payload,
+        )
+    }
+    assertBrokerRefusal(KeyBrokerRefusalReason.WRONG_DOMAIN) {
+        broker.sign(
+            recognisedWitness,
+            witnessOperator.keyId,
+            witnessOperator.purpose,
+            witnessAudit.domain,
+            payload,
+        )
+    }
+
+    val revocableBroker = TypedKeyBroker("non-current-run", catalogue, clock = { now })
+    val revocableIssuer = revocableBroker.provisionStaticCatalogue()
+    val revocableSvid = revocableIssuer.issue(policy.expectedIdentity(definition))
+    val approvals = setOf(Approval("MAKER", "maker-1"), Approval("CHECKER", "checker-1"))
+    checkThat(revocableBroker.revoke(revocableSvid, definition.keyId, definition.domain, approvals), "key becomes non-current")
+    assertBrokerRefusal(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) {
+        revocableBroker.sign(revocableSvid, definition.keyId, definition.purpose, definition.domain, payload)
+    }
+    checkThat(
+        cases.map { it.expected }.toSet() + KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS == KeyBrokerRefusalReason.entries.toSet(),
+        "every broker refusal reason has an exact assertion",
+    )
+    println("PROOF every broker refusal cause produced its own typed reason")
+}
+
+private fun testCanonicalWorkloadIdentityPolicyAndAllConsumers() {
+    val catalogue = KeyCatalogue.load(moduleRoot.resolve("catalogue.json"))
+    val policy = CanonicalWorkloadPolicy.load()
+    checkThat(policy.protectedReleaseIdentities.none { it in policy.exactKeyIdentities.values }, "release retrieval identity is not silently assigned a key")
+    val broker = TypedKeyBroker("catalogue-policy-run", catalogue)
+    val issuer = broker.provisionStaticCatalogue()
+    val payload = "catalogue-workload-policy".toByteArray()
+    catalogue.staticKeys.forEach { definition ->
+        if (broker.status(definition.keyId) == null) return@forEach
+        val svid = issuer.issue(policy.expectedIdentity(definition))
+        when (definition.keyClass) {
+            KeyClass.HMAC_SHA256 -> broker.mac(svid, definition.keyId, definition.purpose, definition.domain, payload)
+            KeyClass.SYNTHETIC_CA_P256, KeyClass.ONLINE_SIGNER_P256, KeyClass.ONLINE_C2SP_COSIGNER_ED25519 ->
+                broker.sign(svid, definition.keyId, definition.purpose, definition.domain, payload)
+            else -> Unit
+        }
+    }
+    println("PROOF every existing static broker consumer class signed or MACed with its independently derived SVID")
+}
+
+private fun testWorkloadBoundaryDefensiveCopies() {
+    val catalogue = KeyCatalogue.load(moduleRoot.resolve("catalogue.json"))
+    val policy = CanonicalWorkloadPolicy.load()
+    val broker = TypedKeyBroker("copy-boundary-run", catalogue)
+    val issuer = broker.provisionStaticCatalogue()
+    val definition = requireNotNull(catalogue.static("supply-chain-tool-signer"))
+    val issued = issuer.issue(policy.expectedIdentity(definition))
+    val sourceLeaf = issued.certificateChainDer().single()
+    val svid = WorkloadSvid(listOf(sourceLeaf))
+    sourceLeaf.fill(0)
+    val escapedChain = svid.certificateChainDer()
+    escapedChain.single().fill(0)
+    val root = issuer.trustRootDer().clone()
+    issuer.trustRootDer().fill(0)
+    checkThat(issuer.trustRootDer().contentEquals(root), "trust-root output is copied")
+
+    val payload = "defensive-copy".toByteArray()
+    val signature = broker.sign(svid, definition.keyId, definition.purpose, definition.domain, payload)
+    val signatureSnapshot = signature.signature.clone()
+    val spkiSnapshot = signature.publicKeySpki.clone()
+    signature.signature.fill(0)
+    signature.publicKeySpki.fill(0)
+    checkThat(signature.signature.contentEquals(signatureSnapshot), "signature output is copied")
+    checkThat(signature.publicKeySpki.contentEquals(spkiSnapshot), "SPKI output is copied")
 }
 
 private fun testTransportRootAndDigests() {
@@ -564,6 +880,10 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "provider-lock-fixture-placeholder" to ::testProviderSchemaFixtureRejectsPlaceholders,
     "provider-lock-missing" to ::testProviderLockMissingFailsClosed,
     "catalogue-broker" to ::testCatalogueAndTypedBroker,
+    "verified-workload-identity-four-step" to ::testVerifiedWorkloadIdentityFourStepAuthorisation,
+    "named-broker-refusal-reasons" to ::testNamedBrokerRefusalReasons,
+    "canonical-workload-policy-consumers" to ::testCanonicalWorkloadIdentityPolicyAndAllConsumers,
+    "workload-boundary-defensive-copies" to ::testWorkloadBoundaryDefensiveCopies,
     "transport-root" to ::testTransportRootAndDigests,
     "transport-root-concurrency-100" to ::testTransportRootConcurrencyOneHundredRuns,
     "bootstrap-concurrency-100" to ::testBootstrapConcurrencyOneHundredRuns,

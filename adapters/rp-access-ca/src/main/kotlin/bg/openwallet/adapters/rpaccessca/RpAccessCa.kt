@@ -1,7 +1,7 @@
 package bg.openwallet.adapters.rpaccessca
 
 import bg.openwallet.infra.keys.TypedKeyBroker
-import bg.openwallet.infra.keys.WorkloadIdentity
+import bg.openwallet.infra.keys.WorkloadSvid
 import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.net.URI
@@ -52,8 +52,10 @@ const val PROFILE_ID: String = "onboarding-synthetic-v1"
 const val ACCESS_PROFILE: String = "SYNTHETIC_WRP_ACCESS_P256"
 const val CA_KEY_ID: String = "rp-access-ca"
 const val CA_PURPOSE: String = "RP_READER_ACCESS_CERTIFICATE_ISSUANCE"
+const val CA_DOMAIN: String = "rp-access"
 const val ONLINE_KEY_ID: String = "verifier-request-signer"
 const val ONLINE_KEY_PURPOSE: String = "REMOTE_JAR_REQUEST_SIGNING"
+const val ONLINE_KEY_DOMAIN: String = "verifier-request"
 const val READER_AUTH_EKU_OID: String = "1.0.18013.5.1.6"
 const val ROOT_ARTEFACT_ID: String = "ROOT_RP_ACCESS_CA_CERTIFICATE"
 const val CRL_ARTEFACT_ID: String = "STATUS_RP_ACCESS_CRL"
@@ -79,10 +81,10 @@ interface CaKeyBroker {
 /** Adapter over the canonical OPS-KEYS typed broker and exact rp-access catalogue row. */
 class OpsKeysCaKeyBroker(
     private val broker: TypedKeyBroker,
-    private val identity: WorkloadIdentity,
+    private val svid: WorkloadSvid,
 ) : CaKeyBroker {
     private val publicProjection by lazy {
-        broker.sign(identity, CA_KEY_ID, CA_PURPOSE, "BGOW_RP_ACCESS_CA_PUBLIC_KEY_V1".toByteArray(Charsets.US_ASCII))
+        broker.sign(svid, CA_KEY_ID, CA_PURPOSE, CA_DOMAIN, "BGOW_RP_ACCESS_CA_PUBLIC_KEY_V1".toByteArray(Charsets.US_ASCII))
     }
 
     override val keyVersionId: String
@@ -91,7 +93,7 @@ class OpsKeysCaKeyBroker(
     override fun publicKeySpki(): ByteArray = publicProjection.publicKeySpki.clone()
 
     override fun signCertificateOrCrl(tbsDer: ByteArray): ByteArray =
-        broker.sign(identity, CA_KEY_ID, CA_PURPOSE, tbsDer.clone()).also {
+        broker.sign(svid, CA_KEY_ID, CA_PURPOSE, CA_DOMAIN, tbsDer.clone()).also {
             check(it.keyVersionId == keyVersionId) { "CA key version changed inside a run" }
             check(it.publicKeySpki.contentEquals(publicProjection.publicKeySpki)) { "CA public key changed inside a run" }
         }.signature.clone()
@@ -100,10 +102,16 @@ class OpsKeysCaKeyBroker(
 /** Online leaf key projection; the private key remains in its separate typed broker domain. */
 class OpsKeysOnlineLeafKey(
     private val broker: TypedKeyBroker,
-    private val identity: WorkloadIdentity,
+    private val svid: WorkloadSvid,
 ) {
     private val projection by lazy {
-        broker.sign(identity, ONLINE_KEY_ID, ONLINE_KEY_PURPOSE, "BGOW_ONLINE_LEAF_PUBLIC_KEY_V1".toByteArray(Charsets.US_ASCII))
+        broker.sign(
+            svid,
+            ONLINE_KEY_ID,
+            ONLINE_KEY_PURPOSE,
+            ONLINE_KEY_DOMAIN,
+            "BGOW_ONLINE_LEAF_PUBLIC_KEY_V1".toByteArray(Charsets.US_ASCII),
+        )
     }
 
     fun binding(): OnlineLeafKeyBinding = OnlineLeafKeyBinding(
