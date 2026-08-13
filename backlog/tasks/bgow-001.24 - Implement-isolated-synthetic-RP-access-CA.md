@@ -284,6 +284,58 @@ For every canonical key, the suite must read its **value** from
 that the implementation observes that value. A key-name inventory is not an
 enforcement audit.
 
+## Faults from review 5
+
+Review 5 of candidate `f9138de7` confirmed both canon fixes with certificates it
+generated outside the committed fixtures, confirmed that serial positivity, the
+issuer cap and the 30-day bound are now genuinely owned — each mutation turns its
+named test red at the four-step assertion — confirmed that `jose_x5c_order` and
+`chain_order` are the only non-applicable rows, and confirmed every regression
+from reviews 2 to 4 plus both gates. Three faults block. The third was found by
+the reviewer mid-run, omitted from its own final report, and is carried here on
+independent verification of the source.
+
+**1. BLOCKING — the canonical-value audit is still laundered.**
+`RpAccessCaTest.kt:1028` copies `validity_days` and `validity_semantics` straight
+from the canon object into the observed map, and `:994` checks serial shape only
+on an already-conforming issued leaf. With three simultaneous divergences —
+`MAX_LEAF_VALIDITY` 30→31, issuer capping reduced to teardown alone, and serial
+validation made unconditional — `auditEveryCanonicalProfileValue` still passed
+and printed all three as `enforced`. An audit that cannot fail is not an audit,
+and this is the second review to find the same laundering in a new shape.
+
+The requirement is behavioural, not cosmetic. For every canonical key the audit
+claims to cover, its observed side must come from a probe that distinguishes
+conformance from divergence — a parsed artefact or an accept/refuse outcome —
+never from the canon object. Where a value genuinely cannot be probed through
+this component's API, the audit must name the test that owns it and that test
+must be shown to fail under its own mutation. Prove the audit by running it alone
+under those same three simultaneous divergences and requiring it to exit
+non-zero.
+
+**2. BLOCKING — a negative CRL number escapes as an exception.**
+`RpAccessCa.kt:677` decodes the CRL number through `:851` without catching
+semantic decoding failures. A fresh root-signed CRL v2 with correct issuer, AKI,
+signature and time bounds but `cRLNumber = ASN1Integer(-1)` verified its
+signature and then threw `java.lang.IllegalArgumentException: Invalid CRL number
+: not in (0..MAX)` instead of returning an invalid `ValidationResult`. Canon
+requires `crl_number_extension: REQUIRED_NONNEGATIVE_INTEGER` at
+`baseline/test-profiles/onboarding-synthetic-v1.yaml:4199`. Every presenter-
+supplied field must fail as a typed refusal; an escaping exception is not a
+refusal. Check the other decoders on the same path for the same shape rather
+than only this one.
+
+**3. BLOCKING — a rejected issuance poisons a later legitimate one.**
+`RpAccessCa.kt:281` reserves the SPKI-to-channel binding with
+`channelBySpki.putIfAbsent(...)` before the horizon check at `:288` that throws
+`OUTSIDE_RUN_HORIZON`. An overlong online request is therefore refused while
+still reserving its key for the online channel, and a later, otherwise valid
+ReaderAuth issuance using that never-issued key is refused as
+`CROSS_CHANNEL_KEY_REUSE`. No state may be committed until every validation that
+can refuse the request has passed. Audit the whole issuance path for other state
+written before the last refusal point, including the replay map and the serial
+allocation, and prove that a refused request leaves no observable trace.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
