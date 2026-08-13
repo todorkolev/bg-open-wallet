@@ -336,6 +336,59 @@ can refuse the request has passed. Audit the whole issuance path for other state
 written before the last refusal point, including the replay map and the serial
 allocation, and prove that a refused request leaves no observable trace.
 
+## Faults from review 6
+
+Review 6 of candidate `35e82cfc` confirmed that the typed decode boundary yields
+distinct findings rather than collapsing them and is not the normal path; that
+every issuance refusal path leaves `issuedByRequest`, `issuedBySerial` and
+`channelBySpki` unchanged; that concurrent identical requests produce exactly one
+certificate and concurrent conflicting ones exactly one `REPLAY_CONFLICT`; that
+the audit does fail under the three simultaneous divergences from review 5 and
+detects a CRL validity change; and the whole regression surface of reviews 1 to 5
+plus both gates. Two faults block.
+
+**1. BLOCKING — manager triage: the audit design is unsound, not merely wrong.**
+`RpAccessCaTest.kt:970` passes a conforming `forgedLeaf` into the audit as the
+observed artefact. Changing production issuance at `RpAccessCa.kt:403` from
+`CA=false` to `CA=true`, and separately changing the issued key usage at `:404`
+from `digitalSignature` to `keyEncipherment`, each left
+`canonical-value-behavioural-audit` green and still reporting both rows as
+enforced.
+
+This is the third consecutive review to find the same laundering in a new shape:
+key names only, then canon copied into the observed map, now a fixture standing in
+for the production artefact. The common cause is structural. A test that builds
+its own observed sample can always be made to pass, which is the answer-channel
+defect inside the mechanism built to detect it. Do not attempt a fourth honest
+audit.
+
+The acceptance criterion is now mechanical and design-free. **For every canonical
+key under `trust_projection_payload.direct_p256_certificate_profile` and under
+`rp_access_certificate`, there must be exactly one named test that owns it, and
+mutating the production behaviour for that key must make that named test fail.**
+Any structure satisfying that is acceptable: an audit whose observed side is the
+DER returned by `issue()` and parsed by a real X.509 parser, or a coverage map
+that names each key's owning test, or a mixture. What is not acceptable is any
+row whose observation the test itself constructs. Prove it by mutating the
+production behaviour for **each** key, one at a time, and reporting the exit code
+per key. A key whose mutation leaves its named test green is an unowned key.
+
+**2. BLOCKING — revocation commits state before publication succeeds.**
+`RpAccessCa.kt:331` inserts the serial into `revoked` before CRL construction and
+signing at `:332`. With an injected one-shot signer failure the first `revoke()`
+threw; the retry returned the existing CRL number `0`, which does not contain the
+certificate, and no further retry can ever publish it because `putIfAbsent`
+reports it already revoked. The `check` on the fifteen-minute publication bound
+sits after the same mutation and gives a second route to the same wedged state.
+
+Attempt 6 fixed exactly this defect in `issue()` because the previous dispatch
+named the issuance path; that scoping was too narrow and this is its consequence.
+The rule is general: **no state-mutating method may commit any state until every
+fallible step it depends on has succeeded.** Enumerate every method on this
+component that writes state, list them in the report, and prove for each that an
+injected failure of its fallible work leaves no residue and that a retry then
+succeeds.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
