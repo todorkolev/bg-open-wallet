@@ -98,6 +98,55 @@ observed as a real validation outcome rather than an enum the implementation
 defines. Prove it by corrupting a canonical SPIFFE ID in the implementation and
 requiring the suite to fail.
 
+## Faults from review 1
+
+Review 1 of candidate `db6a564c` confirmed the substance of the fix. Every
+malformed certificate shape is refused; the canonical transparency-log, three
+witness and two release identities match canon's literals; derived lowercase-owner
+rows neither collide with nor contradict them; neither release identity has
+catalogue-key access; cross-witness and mismatched-domain requests fail on `sign`,
+`mac`, `revoke` and `destroy` alike; every array boundary retains its defensive
+copy; mutating the implementation's transparency-log identity fails the suite and
+restoring it passes; both consumer suites and both gates are green, with the RP
+access CA still enforcing exact key-version binding and root pinning. Two faults
+block.
+
+**1. BLOCKING — refusals are unnamed, and the test supplies the name.**
+`Broker.kt:150` catches every validation exception and collapses it to `false`,
+and `Broker.kt:141` then throws only `IllegalStateException("operation refused")`.
+An independent harness observed that single generic message for self-signed,
+foreign-root, expired, not-yet-valid, missing URI SAN, two URI SANs, near-miss
+identity, CA leaf, over-24-hour lifetime, missing digital-signature usage and
+reversed-chain inputs. Only the empty chain kept a specific pre-broker message.
+
+Criterion 2 requires refusal **by name**. What conceals the gap is the test:
+`OpsKeysTest.kt:37` defines `expectNamedRefusal(label, …)`, accepts any
+`IllegalArgumentException` or `IllegalStateException`, and prints
+`PROOF refused by name: $label` using the **caller's own label**. Every
+"refused by name" line in the attempt's report was the test naming the refusal,
+never the broker. That is the answer-channel defect once more, here manufacturing
+the exact evidence the criterion asks for.
+
+The broker must return a distinct, typed reason per cause, the tests must assert
+the broker's own reason rather than a label they pass in, and a helper that
+prints a caller-supplied string as proof must not exist.
+
+**2. BLOCKING — the four-step authorisation proof is absent.**
+`OpsKeysTest.kt:525` shows one authorised request and several refusals, but
+nothing performs the disable step, and no equivalent exists elsewhere. Criterion 3
+requires all four: authorised success, unauthorised refusal, the identical
+unauthorised request succeeding when **only** the authorisation check is
+disabled, and refusal again on restore. A mutation run in scratch does not
+satisfy it — the proof must be committed and repeatable, which is why BGOW-001.24
+carries independently disableable enforcement flags. Add the equivalent here and
+prove all four steps in a committed test.
+
+**Preserve, do not "fix".** Review 1 examined issuer-capability confinement and
+found that the fixture's provisioning API returns a reusable `WorkloadSvidIssuer`
+able to mint any identity. That is the intended trusted-setup capability for a
+synthetic run and is not a fault, but it must stay on the setup side and must
+never become reachable from an application-caller path.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
