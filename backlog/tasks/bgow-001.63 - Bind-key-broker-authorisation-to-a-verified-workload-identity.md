@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.63
 title: Bind key-broker authorisation to a verified workload identity
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-12 19:41'
 labels:
@@ -97,6 +97,14 @@ must be read at test time from `docs/` or `baseline/`, and refusal must be
 observed as a real validation outcome rather than an enum the implementation
 defines. Prove it by corrupting a canonical SPIFFE ID in the implementation and
 requiring the suite to fail.
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-63-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
