@@ -234,6 +234,58 @@ means the running service can acquire and execute the obligation; it does not
 require the eventual upstream producers, which belong to later tasks and must not
 be built here.
 
+## Faults from review 3
+
+Review 3 of candidate `83435439` confirmed that all four new routes are reachable
+against a running Ktor service and return correct results, that the reachability
+test now starts a real server and drives HTTP rather than searching source text,
+that removing a route fails `lifecycle-api-reachability`, and that removing
+`LifecycleNotificationWorker` from the `Main` wiring fails the same test at its
+delivery wait. Two faults block.
+
+**1. BLOCKING — the new routes authenticate but do not authorise.**
+All four routes use one helper at `Api.kt:422`, which verifies only a timestamp
+and a body HMAC through `Lifecycle.kt:392`, against a single deployment-wide
+`BGOW_WP_LIFECYCLE_RECEIPT_SECRET` supplied at `Main.kt:149`. A live probe
+created a second account and unit and signed requests targeting them with the
+same global secret: all four returned HTTP 200.
+
+```
+REVIEW_AUTH missing-hmac=401-all shared-hmac-cross-account=200-all
+```
+
+A missing HMAC is refused, but possession of the shared secret authorises
+mutation or read against **every** account. None of the four checks the calling
+workload, account, unit, role, audience or producer. Attempt 3 added four
+mutating endpoints to the service to cure unreachability, and in doing so created
+a wider hole than the one it closed.
+
+The property required is that the authorisation decision depend on something
+bound both to the calling workload and to the specific account and unit it
+targets, not solely on possession of a deployment-wide secret. Determine the
+mechanism available within `services/wallet-provider`; if the only sound
+mechanism needs a path outside the declared scope, stop and say so in the report
+rather than widening the diff.
+
+**2. BLOCKING — obligations acquired after terminal commitment are accepted and
+then ignored.** `Lifecycle.kt:462` and `:482` require only that the unit exist;
+neither rejects a `REVOKED` unit nor amends its terminal operation, and
+terminalisation snapshots the PoA and certificate obligations once at `:567`. A
+probe terminalised a unit and then posted a valid PoA association and certificate
+handle through the live surface:
+
+```
+REVIEW_LATE_OBLIGATION post-terminal-poa=200 post-terminal-certificate=200
+completion=COMPLETE tracked-poa=0 tracked-certificate=0
+```
+
+After acknowledging only the originally captured rows the operation became
+`COMPLETE`, while the late obligations never became pending and never blocked
+completion or successor eligibility. Either refuse obligation acquisition after
+terminal commitment, or incorporate it durably and return the operation to a
+pending and retryable state. Accepting an obligation and discarding it is the one
+outcome canon's completeness rule forbids.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
