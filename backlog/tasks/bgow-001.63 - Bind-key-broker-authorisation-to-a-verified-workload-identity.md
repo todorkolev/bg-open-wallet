@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.63
 title: Bind key-broker authorisation to a verified workload identity
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-12 19:41'
 labels:
@@ -37,10 +37,10 @@ component_ids: OPS-KEYS
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The broker authorises a signing request only against a workload identity it has independently verified, and refuses a caller that merely asserts an identity, an owner or a run
-- [ ] #2 A caller presenting an unrecognised SPIFFE ID under any prefix is refused by name, and so is a recognised identity requesting a key or domain it does not own
-- [ ] #3 The refusal is proved by the four-step method against a real request path: an authorised caller signs, an unauthorised caller is refused, the same request succeeds when only that authorisation check is disabled, and is refused again on restore
-- [ ] #4 Every existing broker consumer continues to sign successfully, shown by running their suites rather than by inspection
+- [x] #1 The broker authorises a signing request only against a workload identity it has independently verified, and refuses a caller that merely asserts an identity, an owner or a run
+- [x] #2 A caller presenting an unrecognised SPIFFE ID under any prefix is refused by name, and so is a recognised identity requesting a key or domain it does not own
+- [x] #3 The refusal is proved by the four-step method against a real request path: an authorised caller signs, an unauthorised caller is refused, the same request succeeds when only that authorisation check is disabled, and is refused again on restore
+- [x] #4 Every existing broker consumer continues to sign successfully, shown by running their suites rather than by inspection
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -157,7 +157,19 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 2
+Assigned base: e31570d02b1c73386a330d928aba2e2682aed2c9
+Candidate commit: c95f5ba984465b55da0b8a7647c9323e14707b51
+Reviewed candidate: c95f5ba984465b55da0b8a7647c9323e14707b51
+Review verdict: PASS
+Verification result: PASS
+Integration commit: c95f5ba984465b55da0b8a7647c9323e14707b51
+<!-- SECTION:SUMMARY:END -->
