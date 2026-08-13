@@ -286,6 +286,51 @@ terminal commitment, or incorporate it durably and return the operation to a
 pending and retryable state. Accepting an obligation and discarding it is the one
 outcome canon's completeness rule forbids.
 
+## Faults from review 4
+
+Review 4 of candidate `598912d4` confirmed the workload-proof design holds under
+independent probing: legitimate callers succeed on all four routes; cross-account
+use against another real unit is refused with distinct route-specific reasons;
+correct-account-wrong-unit and wrong-capability are refused; cross-route replay,
+altered body, stale timestamp, invalid signature and proof-versus-config audience
+mismatch are all refused. Post-terminal PoA associations and certificate handles
+return `409 UNIT_TERMINAL`, exact pre-commitment retries stay idempotent, and the
+same-identifier-different-content case returns `400
+WUA_LIFECYCLE_CONFLICTING_ACTION` rather than bypassing the guard. Durability,
+authentication-before-idempotency, the five CTR-024 reasons, expected-set and MAC
+protection, canonical PoA cardinality, replacement gating, hold provenance,
+byte-array isolation and route reachability all held, and every named mutation
+turned its test red. Two faults block.
+
+**1. BLOCKING — issuance can add obligations after terminal commitment.**
+`WalletProviderService.kt:211` gates issuance on the wallet repository's unit
+state, which is still `OPERATIONAL`, rather than on the lifecycle's terminal
+state. Issuance then calls `registerIssuedStatus`, reaching `Lifecycle.kt:512`,
+which has no terminal guard and appends status sources after the terminal
+operation's expected set was fixed at `:618`. A live probe registered an issuer
+nonce, terminalised the unit to `REVOKED`/`COMPLETE`, then reused the still-valid
+session and pre-terminal nonce against `POST /v1/issuance`: the route returned
+`200` and minted WIA and KA, terminal status still reported `COMPLETE` with no
+pending reasons, and the wallet repository unit remained `OPERATIONAL`.
+
+The root cause is two sources of truth for unit state. Attempt 3's guard was
+placed on the obligation routes only, so the one caller that already existed
+walks around it. Make the lifecycle terminal state authoritative for issuance and
+guard every path that can append an obligation, not only the four routes added
+for reachability.
+
+**2. BLOCKING — the configured audience is not anchored to this recipient.**
+`Main.kt:125` accepts any configured audience string and `Lifecycle.kt:455` only
+compares the proof's audience with that arbitrary value. A credential otherwise
+valid for the correct workload, capability, account and unit but configured with
+audience `https://wrong-audience.invalid`, signing a request with that same
+audience, was accepted: `POST /internal/v1/lifecycle-risk-holds` returned `200`
+and created `wrong-audience-hold`. A proof whose audience differs from the
+configured value is correctly refused, so the gap is that the configuration
+itself is unchecked. An audience exists to stop a proof minted for one recipient
+being replayed at another; anchor it to the Wallet Provider's own expected
+recipient identity rather than to whatever configuration supplies.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
