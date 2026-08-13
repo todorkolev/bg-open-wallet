@@ -225,6 +225,65 @@ separator `| --- | --- | --- |`; rows 9 and 15 cite
 `docs/components/adp-rp-access-ca.md:31`, which is blank. An anchor must name the
 line that states the control. Re-check every row rather than only these five.
 
+## Faults from review 4
+
+Review 4 of candidate `c5d6e37e` confirmed the Basic Constraints fix, both
+interpretive readings, the key-set closure tests, all 17 corrected anchors, the
+trust order, the CRL ordering and every prior mutation control, and both gates.
+Six faults block. The first two are canon conflicts; the next three are proofs
+that do not own what they claim; the last names the common cause.
+
+**1. BLOCKING — the canonical profile name is rejected.** `RpAccessCa.kt:53`
+defines `ACCESS_PROFILE = "synthetic-rp-access-ca-v1"` and `:642` requires the
+leaf's signed binding to carry it. Canon names this profile
+`SYNTHETIC_WRP_ACCESS_P256` at
+`baseline/test-profiles/onboarding-synthetic-v1.yaml:4634`, and uses that same
+identifier at `:2156`, `:4073` and `:4113`. A correctly root-signed leaf
+differing only by carrying the canonical name returned `WRONG_RP`. An invented
+literal where canon states one is the defect BGOW-001.61 was created to fix in
+CTR-001; do not repeat it here.
+
+**2. BLOCKING — the exact key-history row is not enforced.** Canon requires
+`logical_key_version_purpose_binding: EXACT_TRUST_DOMAIN_AND_KEY_HISTORY_ROW` at
+`baseline/test-profiles/onboarding-synthetic-v1.yaml:4426`. `RpAccessCa.kt:837`
+accepts any `leafKeyId` beginning `verifier-request-signer.`, so a validly signed
+leaf and matching reference using `verifier-request-signer.fabricated-history-row`
+validated as `valid=true`. The binding must be to the exact key version the typed
+broker returned for that signature, not to a prefix. This is observable through
+the validator's own `leafKeyId` input and cannot be marked non-applicable.
+
+**3. BLOCKING — serial positivity is not owned.** The enforcement exists at
+`RpAccessCa.kt:794`, but `RpAccessCaTest.kt:710` covers only an over-128-bit
+positive serial. Removing only the `signum() > 0` clause left the entire suite
+green. Zero and negative serials are in fact refused, so the behaviour is right
+and the proof is missing.
+
+**4. BLOCKING — issuer `notAfter` capping is not owned.** The enforcement exists
+at `RpAccessCa.kt:616`, but `RpAccessCaTest.kt:717` exercises only environment
+teardown. Replacing `minOf(signedRoot.teardown, presentedRoot.notAfter)` with
+`signedRoot.teardown` left the focused test passing.
+
+**5. BLOCKING — the 30-day control regressed into a masked test.** Changing the
+bound at `RpAccessCa.kt:68` from 30 to 31 days left the entire suite green,
+because the short teardown horizon in the cited fixtures makes the overlong cases
+fail for teardown instead of the 30-day rule. Reviews 2 and 3 both confirmed this
+control; attempt 4's own new cap masked it. Every clause needs a fixture in which
+it is the only thing that can refuse.
+
+**6. BLOCKING — the enumeration asserts key names, not canonical values.**
+`RpAccessCaTest.kt:638` asserts that the canonical key sets match and nothing
+more, which is why faults 1 and 2 survived an enumeration that claimed to cover
+them. `status_publish_max_interval_minutes` is likewise misclassified as
+non-applicable while `RpAccessCa.kt:323` and `RpAccessCaTest.kt:891` already
+exercise publication through `CrlArtifact.publishedAt`. Only `jose_x5c_order` and
+`chain_order` are genuinely non-applicable, because the API receives separate
+leaf and root values rather than an ordered chain.
+
+For every canonical key, the suite must read its **value** from
+`baseline/test-profiles/onboarding-synthetic-v1.yaml` at test time and assert
+that the implementation observes that value. A key-name inventory is not an
+enforcement audit.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
