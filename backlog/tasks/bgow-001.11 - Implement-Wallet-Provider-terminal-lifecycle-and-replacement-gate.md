@@ -192,6 +192,48 @@ revocation state, but CTR-015 requires the bounded run-scoped `.test` mailbox:
 bind the exact destination, and give it a durable queue with a retry schedule and
 deletion rather than a synchronous call to whatever the caller passes.
 
+## Faults from review 2
+
+Review 2 of candidate `2b9a67a7` confirmed nearly everything attempt 2 set out to
+fix. PostgreSQL durability holds across two JVM processes — a fresh process
+observed `REVOKED`, `TERMINAL_COMMITTED`, all 34 outbox rows, 33 pending and
+completion still blocked — with the tables declared in the migration.
+Authentication precedes idempotency, and changing the account, unit or assertion
+does not retrieve the stored result. All five CTR-024 classes keep distinct
+implementation-produced reasons. Caller-supplied expected sets do not complete the
+operation, invalid receipt MACs are refused, and only authenticated durable
+receipts complete it. The canonical PoA cardinality is loaded from
+`docs/requirements/services.md`, and changing it from 30 to 31 in a disposable
+copy failed `lifecycle-canonical-association` at its comparison. The replacement
+gate requires the project hold, complete predecessor terminalisation, fresh
+WIA/KA and issuer-driven PID reissuance, with no restoration surface. Every prior
+regression held, and an open sweep into JDBC concurrency and deserialisation
+found row locking, revision checks and a bounded allowlisted object-input filter.
+One fault blocks.
+
+**1. BLOCKING — the running service cannot acquire or execute four obligations.**
+Normal issuance registers only WIA and KA status sources at
+`WalletProviderService.kt:263`. PoA associations, certificate handles,
+evidence-based risk holds and notification delivery exist as callable methods at
+`Lifecycle.kt:452`, `:472`, `:501` and `:693`, but **no production code calls
+any of them**. The lifecycle route block ends at `Api.kt:293` with no route or
+other service boundary for them, and `Main.kt:77` installs no notification worker
+or sink. A runtime probe of the candidate API returned 404 for every one.
+
+The suite conceals this by supplying the missing PoA and certificate state
+through internal calls at `LifecycleTest.kt:118`, constructing its own in-process
+sink at `:405`, and testing reachability by creating a challenge and then
+searching source text at `:442`.
+
+The consequence is that CTR-010's completeness rule is vacuous outside the tests:
+a running service can never hold a PoA association, so terminalisation has
+nothing to be incomplete about. Expose these four capabilities through the
+service's own surface and install the notification delivery path in `Main`, then
+drive the tests through that surface instead of through internals. Reachability
+means the running service can acquire and execute the obligation; it does not
+require the eventual upstream producers, which belong to later tasks and must not
+be built here.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
