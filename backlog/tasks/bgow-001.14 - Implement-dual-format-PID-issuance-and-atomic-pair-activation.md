@@ -226,6 +226,107 @@ while the activation domain is hardcoded separately at `:412`. Changing
 canonical value the implementation depends on must be read from the authority at
 test time; prove it by changing any one of them and requiring the suite to fail.
 
+## Faults from manager triage of attempt 3
+
+Candidate `3319aa22` was triaged by the manager against the source rather than
+sent to an independent reviewer, because three blocking faults were established
+directly from the committed code. Attempt 3 genuinely fixed four of review 1's
+six faults, and those fixes must survive attempt 4 unchanged — see "Preserve"
+below. Three faults block.
+
+**1. BLOCKING — the state semantics are implemented twice, and the gate verifies
+only the copy the deployed service never uses.** `StateStore.kt` defines the
+contract `PidStateStore` and two independent implementations of it.
+`Main.kt:33` wires `R2dbcPidStateStore` — that is the only store the service
+runs. Every committed test uses the other one: `PidProviderTest.kt:155`
+defaults `Fixture` to `MemoryPidStateStore()`, `HttpContractHarness.kt`
+excludes `R2dbcAutoConfiguration` from the running context, and `main()`
+selects only `TESTS` when invoked without arguments while the two durable
+tests live in a separate `SPECIAL_TESTS` map. The gate task passes no
+argument, so `make verify` executes sixteen memory-backed tests and nothing
+that touches `R2dbcPidStateStore`. The durability evidence in the attempt
+report was produced by ad-hoc scratch invocations against a container that no
+longer exists. That is not committed, repeatable evidence, and it is the same
+objection recorded against BGOW-001.63 review 1 fault 2.
+
+The two implementations already disagree observably, which is what makes this
+structural rather than cosmetic. Under `MemoryPidStateStore.commitCredential`
+an already-used nonce raises `INVALID_NONCE`; under
+`R2dbcPidStateStore.commitCredential` the identical condition is caught by a
+blanket handler and raised as `KEY_REUSE`. Review 1's fault 3 was precisely
+this misclassification, and the fix reached only the store the tests exercise.
+On the deployed path the defect is still present, inverted.
+
+Do not resolve this by running PostgreSQL inside the gate. The gate is
+hermetic and no component in this repository proves a real database there;
+requiring one would change the build image, which this task may not touch.
+Resolve it by removing the second implementation of the semantics. Every
+decision — which condition is `KEY_REUSE`, which is `INVALID_NONCE`, which is
+`CONFLICT`, which is `WIA_REUSE`, and what is committed atomically with what —
+must exist once, above the storage layer, so the suite that runs in the gate
+exercises the same decision code the deployed service runs. The storage layer
+beneath it performs mechanical persistence and reports structured outcomes
+identifying which constraint was violated; it must not decide domain meaning.
+What then remains un-gateable is only that PostgreSQL enforces the declared
+constraints, which is reviewable in the migration DDL.
+
+**2. BLOCKING — the durable store manufactures domain refusals from arbitrary
+exceptions.** This is a class, not a list. `R2dbcPidStateStore` maps every
+throwable from a database call onto a protocol reason: `create` and
+`activateAtomically` to `CONFLICT`, `reserveWia` to `WIA_REUSE`,
+`commitCredential` to `KEY_REUSE`, and `createWithWia` to `CONFLICT` on any
+failure it cannot attribute. A lost connection, a serialization failure, a
+driver error or a constraint violation on an unrelated column is therefore
+reported to the caller as a definite statement about the request. For
+`activateAtomically` the consequence is material: an infrastructure failure
+during activation returns `CONFLICT`, which a caller is entitled to read as
+"this pair is already activated".
+
+Find every site where a caught throwable becomes a domain reason, including any
+not named here, and make each refusal follow from an identified condition. A
+failure that cannot be attributed must surface as a failure, not as a refusal.
+
+**3. BLOCKING — review 1 fault 6 stands. The canonical constants are hand-typed
+in three places and canon feeds none of them.** `BaselineOracle` is genuinely
+improved and now parses a wide set of fields from the profile, but the values it
+parses are never compared with the producer. The activation domain is written by
+hand three times: the producer requires the literal
+`"BGOW_PID_PAIR_ACTIVATION_V1"` at `PidIssuanceService.kt:498` and emits the
+receipt literal at `:355`; the test's proof builder writes the same literal at
+`PidProviderTest.kt:284`, with the proof type at `:290` and the profile id at
+`:286`; and the oracle assertion at `:757` compares the parsed baseline value
+with a fourth copy of the same literal rather than with anything the producer
+uses.
+
+The mutation reported in the attempt does not discriminate. Changing the value
+in `baseline/` fails the oracle assertion at `:757` because that line compares
+canon with a test literal — it demonstrates that the file is opened, not that
+the producer is bound to it. The failure a developer would then repair is the
+test literal, after which the service still emits the superseded domain and the
+suite is green. The producer and the oracle can still agree while both disagree
+with canon.
+
+Exactly one hand-typed copy of each canonical value may exist in the repository,
+and it must be the one in `docs/` or `baseline/`. The producer and the tests
+must both derive their value from the authority. The discriminating proof is a
+mutation of the **canonical file** that fails a test asserting **issued output**,
+not a test asserting a constant.
+
+**Preserve, do not "fix".** Attempt 3 fixed four of review 1's six faults and
+each fix was confirmed in the source. The component is now a runnable Spring
+WebFlux service with a working `bootRun` and the canonical CTR-002 HTTP surface,
+and the tests drive it over real HTTP with credential bytes taken from the
+response. The WIA payload profile is enforced and a WIA presented to a second
+issuance process is refused as `WIA_REUSE`. Key and artifact reuse is now tested
+before the nonce is loaded at `PidIssuanceService.kt:284`, so exact reuse
+compensates as `KEY_REUSE` instead of consuming the single permitted restart.
+Activation idempotency is bound to the transaction: every proof is fully
+verified before the prior receipt is consulted, and the stored receipt is
+returned only when both the issuance transaction and the request binding match.
+All five undecided CTR-002 identities remain decoded from issued bytes with each
+producer mutation failing only its named test, and the eleven distinct rejection
+reasons remain covered.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
