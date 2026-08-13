@@ -3,6 +3,10 @@ go = "1.26.4"
 gradle = "9.5.0"
 jdk = "25.0.3+9"
 kotlin = "2.4.0"
+# Canon selects Bouncy Castle at
+# docs/architecture/implementation-technology-stack.md:1733 but does not pin
+# its version. Bouncy Castle 1.84 is this implementation's version choice.
+bouncyCastle = "1.84"
 # Canonical anchor: docs/architecture/implementation-technology-stack.md:70
 ktor = "3.5.1"
 node = "24.18.0"
@@ -13,6 +17,7 @@ npm = "11.16.0"
 postgresqlJdbc = "42.7.8"
 
 [libraries]
+bouncycastle-pkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncyCastle" }
 ktor-server-core = { module = "io.ktor:ktor-server-core-jvm", version.ref = "ktor" }
 ktor-server-cio = { module = "io.ktor:ktor-server-cio-jvm", version.ref = "ktor" }
 postgresql-jdbc = { module = "org.postgresql:postgresql", version.ref = "postgresqlJdbc" }
