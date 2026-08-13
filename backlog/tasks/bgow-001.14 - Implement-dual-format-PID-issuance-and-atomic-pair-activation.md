@@ -165,6 +165,67 @@ coordinate, so the attempt must name the one it selects, justify it, and pin it
 with verification metadata. State it in the report rather than leaving it to be
 discovered in review.
 
+## Faults from review 1
+
+Review 1 of candidate `f4d5e56e` confirmed the hardest part. Real CBOR and COSE
+decoding established all five undecided CTR-002 identities and the remaining MSO
+properties, and independently breaking each made its exact named test fail. All
+eleven rejection inputs returned distinct reasons. The ordinary invalid-nonce
+first retry, reversed activation proof order, cross-run proof, expired receipt
+retry, pending gate and second-lift rejection all held, and the thirteen
+committed regressions were shown load-bearing. Both decisions canon leaves open
+were judged sound: the activation route is used consistently and is absent from
+issuer metadata, and the `cose-java:1.1.0`, `cbor:4.0.1` and `numbers:1.4.3`
+closure is checksum-pinned and resolves in the sealed offline build. Six faults
+block, and the first five share one cause — the component is a library with an
+invented surface rather than the service canon specifies.
+
+**1. BLOCKING — it is not a runnable service and its HTTP contract is invented.**
+`build.gradle.kts:1` applies only `base`; there is no application entry point, and
+`:svc-pid:bootRun` reports `task 'bootRun' not found`. Only direct Kotlin calls
+can be exercised. `Api.kt:16`, `:82` and `:105` accept invented JSON DTOs —
+including JSON PAR and token bodies, a `configurations` list and a single `proof`
+— instead of the canonical form fields, WIA headers, authorization redirect
+parameters, `credential_configuration_id` and `proofs.jwt[]` that CTR-002 fixes.
+Canon sets the technology at
+`docs/architecture/implementation-technology-stack.md:1713`: Spring WebFlux,
+R2DBC and PostgreSQL.
+
+**2. BLOCKING — WIA and KA verification are reduced, and the one-process WIA rule
+is absent.** `PidIssuanceService.kt:265` accepts a WIA carrying only header
+`{alg,typ}` and payload `{cnf,exp,run_id,sub}`; a minimal hand-made WIA was
+accepted, and the same exact WIA was then reused across two issuance processes.
+The canonical `x5c`, issuer, audience, time, status and profile claims and
+one-process admission are all missing. KA verification is reduced the same way at
+`:291`.
+
+**3. BLOCKING — exact KA and proof reuse is misclassified and leaves a partial
+pair.** Issuing MDOC and then reusing its exact KA and proof for SD-JWT with a
+fresh DPoP returned `INVALID_NONCE` and left state `READY_TO_ISSUE` with a
+partial `[MDOC]` pair. The used-nonce check at `:154` runs before the key-reuse
+check at `:157`. It must return the distinct reuse rejection and then compensate
+completely, since criterion 3 permits the restart only for a genuine
+`invalid_nonce`.
+
+**4. BLOCKING — activation idempotency is not bound to the issuance transaction.**
+`:193` returns a prior result after comparing only a proof-list digest, before
+validating the transaction, payload or issuance binding. Submitting transaction
+A's exact proofs and key against a different pending transaction B returned A's
+successful receipt.
+
+**5. BLOCKING — issuance and activation state are neither durable nor connected to
+the schema.** Transactions, status, receipts, nonces and used keys are in-memory
+maps at `:74`. After activating a pair, a fresh service instance with the same run
+and signer material could not find it. `V1__pid_provider.sql:8` already defines
+saga, status-outbox and receipt tables that no path uses.
+
+**6. BLOCKING — the oracle can agree with the producer while both disagree with
+canon.** `BaselineOracle` at `PidProviderTest.kt:66` reads only selected fields,
+while the activation domain is hardcoded separately at `:412`. Changing
+`pid.activation_payload_domain` in the baseline left the full suite passing. Every
+canonical value the implementation depends on must be read from the authority at
+test time; prove it by changing any one of them and requiring the suite to fail.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
