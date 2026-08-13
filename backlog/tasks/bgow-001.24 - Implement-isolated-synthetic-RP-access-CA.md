@@ -389,6 +389,57 @@ component that writes state, list them in the report, and prove for each that an
 injected failure of its fallible work leaves no residue and that a retry then
 succeeds.
 
+## Faults from review 7
+
+Review 7 of candidate `157d7db8` confirmed the ownership design works. Mutations
+of leaf Basic Constraints, key usage, EKU, CN, AKI, SKI, profile, path, the
+30-day bound, serial positivity, the issuer cap, the exact key version, CRL
+format, publication and validity, and stale CRLs each failed on a
+property-specific assertion. Adding a canonical key to either baseline block and
+deleting an ownership row each failed `canonical-key-ownership-map`. The
+self-constructed audit is gone. All three state writers survived failure
+injection with no residue and succeeded on retry, and no fourth defective writer
+exists. Forty-eight concurrent identical requests produced one DER. Both gates
+and all 22 anchors pass. Three faults block.
+
+**1. BLOCKING — `root_maximum_validity_days` cannot be owned as written.**
+Changing `MAX_ROOT_VALIDITY` at `RpAccessCa.kt:68` from 61 to 62 days leaves the
+named owner `root-run-lifetime` green, so the per-key table's claim of exit 1 for
+that key is false.
+
+The cause is stronger than a badly chosen fixture. `RpAccessCa.kt:183` and `:743`
+compute `minOf(teardown + 31d, runStart + MAX_ROOT_VALIDITY)`, while
+`validRootProfile` independently requires `runDuration <= 30 days`. Therefore
+`teardown + 31d <= runStart + 61d` always holds and the second term can never
+bind. No fixture can make that constant load-bearing, so do not go looking for
+one. Either point the ownership row at the `30d + 31d` composition that actually
+produces canon's 61 days and mutate a term of that composition, or delete the
+unreachable branch. Whichever you choose, the mutation that proves the row must
+change observed behaviour.
+
+**2. BLOCKING — byte arrays cross the API boundary without defensive copies.**
+Two instances of one defect class, both demonstrated:
+
+`OnlineLeafKeyBinding` at `RpAccessCa.kt:115` clones its input but exposes the
+same internal array through `publicKeySpki` at `:125`. A caller took a binding
+from the typed broker, kept its original `verifier-request-signer.<version>` ID,
+copied an independently generated P-256 SPKI into the returned array, and issued:
+the certificate carried the substituted public key while its reference and signed
+metadata kept the original broker key-version ID, and validation accepted it
+against the substituted key. That defeats the exact key-history binding.
+
+`RpAccessValidator` at `RpAccessCa.kt:559` stores the caller's `expectedRootDer`
+directly, and the pin at `:608` reads that mutable reference. Replacing the
+array's contents after construction with a different same-length root made a leaf
+and CRL from that foreign root validate. The pinned trust root is replaceable
+after pinning.
+
+Kotlin's `val` prevents reassignment, not mutation. Every byte array crossing this
+component's API — constructor parameters, properties, method arguments and return
+values, in both directions — must be defensively copied. Fix the class, not the
+two sites: enumerate every such array in the report and prove each with a
+post-construction or post-return substitution that must now have no effect.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
