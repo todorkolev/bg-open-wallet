@@ -31,6 +31,9 @@ references:
   - docs/requirements/wallet.md
 modified_files:
   - services/pid-provider
+  - settings.gradle.kts
+  - gradle/libs.versions.toml
+  - gradle/verification-metadata.xml
 parent_task_id: BGOW-001
 type: task
 ordinal: 15000
@@ -123,6 +126,44 @@ Every canonical literal a test asserts is read at test time from `docs/` or
 both directions. No state-mutating method commits state until every fallible step
 has succeeded, and a guard must cover every path that can reach the state, not
 only the paths under discussion.
+
+## Blockers resolved after attempt 1
+
+Attempt 1 produced no candidate and reported two blockers rather than widening
+scope or inventing a security-sensitive route. Both were correct to raise, and
+both are settled here.
+
+**Scope widened by three paths.** `SVC-PID` is not registered in
+`settings.gradle.kts`, and the verification runner builds only registered
+projects, so the module cannot build without it. Canon names no CBOR or COSE
+library for this component — `docs/architecture/implementation-technology-stack.md:439`
+names the EUDI trust manager for SVC-VAL's mdoc *validation*, not for issuance —
+so the mdoc encoder needs a dependency that must be pinned through
+`gradle/libs.versions.toml` and `gradle/verification-metadata.xml`, as
+BGOW-001.58 made legitimate. All three are declared now.
+
+**The activation route is a stated decision, not a canon literal.**
+`baseline/test-profiles/onboarding-synthetic-v1.yaml:1255-1266` closes
+`endpoint_templates` over metadata, JWKS, PAR, authorization, token and the two
+nonce and credential pairs, with no activation route, while
+`docs/architecture/implementation-technology-stack.md:1713` states that SVC-PID
+"owns `CTR-002` request-/credential-/wallet-key-bound activation". So activation
+belongs to the wallet-facing `CTR-002` exchange and its payload, binding and
+behaviour are fixed, but its URI is not.
+
+The attempt must therefore choose one URI consistent with the established
+`/openid4vci/{run_id}/…` shape, use it consistently, and record the choice
+explicitly in its report as a decision canon does not fix — exactly as
+BGOW-001.10 had to justify the PostgreSQL driver coordinate. The neighbouring
+`alternate_HOST_PATH_QUERY_FRAGMENT_PORT_OR_REDIRECT: PROHIBITED` governs how the
+enumerated templates are instantiated by a caller; it does not forbid the
+component from serving the activation route canon requires it to own. Do not
+advertise the route in issuer metadata, whose advertised set canon does fix.
+
+**The CBOR and COSE library choice is likewise a stated decision.** Canon pins no
+coordinate, so the attempt must name the one it selects, justify it, and pin it
+with verification metadata. State it in the report rather than leaving it to be
+discovered in review.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
