@@ -17,6 +17,7 @@ references:
   - docs/architecture/security-and-privacy.md
 modified_files:
   - infra/key-management
+  - adapters/rp-access-ca
 parent_task_id: BGOW-001
 type: task
 ordinal: 63000
@@ -47,6 +48,55 @@ component_ids: OPS-KEYS
 <!-- SECTION:PLAN:BEGIN -->
 Establish how a workload identity can be verified rather than asserted on the paths the broker actually serves, then make authorisation depend on that verification and on the caller's own ownership of the requested key and domain. Refuse an unrecognised identity and a recognised identity requesting a key it does not own, each by name, and prove both by the four-step method against a real request path. Confirm every existing consumer still signs by running their suites.
 <!-- SECTION:PLAN:END -->
+
+## Authorities and scope, settled before dispatch
+
+**Scope widened by one path.** BGOW-001.24 is Done, and its accepted adapter
+constructs `WorkloadIdentity("spiffe://bg-open-wallet.test/adp-rp-access-ca",
+RUN_ID, "ADP-RP-ACCESS-CA")` itself and hands it to `broker.sign`. Replacing an
+asserted record with a verified identity necessarily edits that call site, so
+`adapters/rp-access-ca` is declared now rather than discovered mid-attempt.
+
+**The defect.** `infra/key-management/src/main/kotlin/bg/openwallet/infra/keys/Broker.kt`
+`identityMatches` accepts any caller whose `spiffeId` merely starts with
+`spiffe://bg-open-wallet.test/` and whose `runId` and `serviceOwner` strings match
+the key definition. Every field of `WorkloadIdentity` is supplied by the caller,
+so possession of a key is granted on the strength of strings the caller writes.
+Review 1 of BGOW-001.24 demonstrated it: `spiffe://bg-open-wallet.test/untrusted-caller`
+with a self-declared owner of `ADP-RP-ACCESS-CA` wielded the CA key to create and
+self-verify a root.
+
+**The authorities that determine the answers**, so the implementation conforms
+rather than invents:
+
+- `docs/architecture/implementation-technology-stack.md:1443` — workload identity
+  is SPIRE with `java-spiffe`, issuing **short-lived X.509 SVIDs**. The verifiable
+  artefact is a certificate, not a string.
+- `infra/key-management/catalogue.json` already provisions `spire-upstream-ca`
+  with purpose `WORKLOAD_X509_SVID_ISSUANCE`, class `synthetic_ca_p256`, owner
+  `OPS-IAM`, domain `workload-identity`, and `docs/components/ops-keys.md:218`
+  describes it as the run's workload SVID issuer whose leaves are capped by
+  teardown, issuer `notAfter` and their own 24-hour validity. So the broker
+  already holds the root against which an SVID chain can be validated.
+- `docs/components/ops-keys.md:314` names `ROOT_SPIFFE_WORKLOAD_CA_CERTIFICATE`.
+- `docs/components/ops-keys.md:332-346` — the three witness domains share the
+  service owner `SVC-WIT` but have **three distinct SPIFFE IDs**, and canon states
+  that no key, role, policy, SPIFFE ID, broker namespace or token may be shared
+  across them. Authorisation therefore cannot key on `serviceOwner` alone; the
+  witness rows are separated only by identity and domain.
+- `baseline/test-profiles/onboarding-synthetic-v1.yaml:8899-8925` and `:6428-6429`
+  give the exact SPIFFE IDs canon fixes for the transparency log, the three
+  witnesses and the two release identities. Canon does not enumerate an ID for
+  every owner; where it does not, the attempt must state the derivation rule it
+  uses rather than inventing IDs silently.
+- SPIFFE requires exactly one URI SAN on an SVID leaf. The identity is read from
+  parsed DER, never from a caller-supplied field.
+
+**The oracle rule applies here as it did to BGOW-001.24.** Expected SPIFFE IDs
+must be read at test time from `docs/` or `baseline/`, and refusal must be
+observed as a real validation outcome rather than an enum the implementation
+defines. Prove it by corrupting a canonical SPIFFE ID in the implementation and
+requiring the suite to fail.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
