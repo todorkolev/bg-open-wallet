@@ -327,6 +327,90 @@ All five undecided CTR-002 identities remain decoded from issued bytes with each
 producer mutation failing only its named test, and the eleven distinct rejection
 reasons remain covered.
 
+## Faults from review 2
+
+Review 2 of candidate `e49dcb6f` confirmed the substance of attempt 4. The
+single-classifier refactor holds, the throwable audit found no remaining
+arbitrary infrastructure failure converted into a protocol refusal, the staged
+canonical resource is a `Sync` task whose input is the baseline file so a stale
+copy cannot survive a rebuild, and an independently reproduced mutation of
+`mdoc_issuer_auth.mso_version` failed at an assertion over decoded issued mdoc
+bytes after the credentials were obtained over HTTP. The runnable entry point,
+canonical HTTP surface, WIA profile and reuse refusal, key-before-nonce
+ordering, five decoded MSO identities and eleven typed rejections all remain.
+The declared verification passed with exit 0. Three faults block. A fourth
+finding is rejected; see below.
+
+**1. BLOCKING — activation is not atomic against a second caller, because the
+state is committed without guarding the condition it was checked under.**
+`PidIssuanceService.kt:357` decides on `transaction.state`, read from the
+snapshot loaded at `:329`. The commit at `StateStore.kt:280` then issues
+`UPDATE pid_issuance_saga SET state=... WHERE issuance_id=:id` with no predicate
+on the current state, and `V1__pid_provider.sql:47` makes only
+`idempotency_key` unique. Two service instances can load the same pair in
+`ISSUED_PENDING_ACTIVATION`, both pass the check, and both commit an activation
+with different idempotency keys, producing two distinct receipts for one pair.
+The `@Synchronized` on `activate` serialises one JVM only, which is why the
+memory-backed suite cannot see it.
+
+This is a class, not one line. Every place where a decision is taken on a loaded
+snapshot and then committed must make the commit conditional on the condition
+still holding — a compare-and-set whose affected-row count is checked — or must
+hold a lock that spans both. Find every such site in the component, not only the
+activation path, and state how each one is now guarded.
+
+**2. BLOCKING — the canonical digest behaviour is hand-typed, and the oracle
+computes its expected values with the producer's own helper.** `Crypto.kt:26`
+fixes `MessageDigest.getInstance("SHA-256")` for the digests that actually go
+into the mdoc issuer-signed items and the SD-JWT disclosures. Only the
+*advertised* labels — the MSO `digestAlgorithm` and `_sd_alg` — are derived from
+baseline. A change to the canonical digest algorithm would therefore leave the
+service advertising the new label while still computing the old digest.
+
+The suite cannot catch it, because `PidProviderTest.kt:787` verifies the issued
+digests by calling the production `sha256` helper. Producer and oracle share one
+implementation, so they agree by construction whatever canon says. That is the
+answer-channel defect: the thing being judged supplying the standard it is
+judged by.
+
+Derive the digest *function* from the authority, not only its label, so that the
+bytes the service computes follow from canon. The test must obtain its expected
+digests independently of the production helper. The discriminating proof is a
+change to the canonical digest algorithm that fails an assertion over decoded
+issued bytes after a normal rebuild.
+
+**3. BLOCKING — the two persistence adapters do not return the same mechanical
+outcomes, so the tested configuration and the deployed one still differ.** This
+was the whole purpose of the attempt-4 refactor and it is not yet achieved.
+
+Two confirmed divergences. With a missing saga and fresh artifacts, the memory
+adapter reaches its named `ISSUANCE_MISSING` at `StateStore.kt:150`, while the
+R2DBC adapter inserts artifact rows first at `:239` and the foreign key at
+`V1__pid_provider.sql:32` raises before the named check at `:245`, so it
+propagates a database exception instead of a named outcome. Separately, when an
+ordinary activation's receipt and status-outbox row both exist, the memory
+adapter reports `RECEIPT_EXISTS` (`:168`, tested first) and the R2DBC adapter
+reports `STATUS_OUTBOX_EXISTS` (`:269`, tested last). Both currently map to
+`CONFLICT`, so no caller sees a difference today, but the equivalence the design
+depends on is false and the next reason mapping would expose it.
+
+Establish the equivalence rather than asserting it: for every
+`PersistenceOutcome`, both adapters must return it under the same conditions and
+in the same precedence order. Commit a test that drives both adapters through
+the same condition table and requires identical outcomes, so a future divergence
+fails rather than hides.
+
+**Finding rejected.** Review 2 also reported as blocking that the prior receipt
+is consulted before the activation proofs are verified, citing the load at
+`PidIssuanceService.kt:332`. This is not a defect. The value is read into a
+local at `:331` but nothing branches on it until `:353`, by which point every
+proof has been decoded, header-checked, key-matched, signature-verified and
+payload-verified, and the two payloads compared byte for byte. The review itself
+records that the cross-transaction bypass remains fixed. Reading a value before
+the checks is not the same as acting on it before the checks, and the property
+that matters — a stored receipt is never returned to a caller whose proofs have
+not been fully verified — holds. No change is required.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
