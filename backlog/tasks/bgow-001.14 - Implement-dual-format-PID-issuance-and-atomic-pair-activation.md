@@ -767,6 +767,69 @@ output is correct and implementation mutations are detected, so no wire mismatch
 exists today — but this is the parsed-but-not-binding class that has already
 produced two blocking faults on this task, so close it while the code is open.
 
+## Faults from review 7
+
+Review 7 confirmed acceptance criteria #4, #5 and #6 met. Status indices are now
+CSPRNG-selected in range, persisted, collision-retried, never reused within the
+run's list and encoded into both credentials, with the deterministic collision
+test passing; the three canonical rule tokens are load-bearing, proved by an
+`issuer_x5c` mutation failing issuance. The four named HTTP compensation cases —
+mixed configuration array, missing proofs, malformed proof array and wrong
+content type — all compensate correctly over the transport. The full PoA proof
+profile is enforced apart from the digest binding below. Gate exit 0; commit
+boundary exact.
+
+Two faults block, both proved by execution, and one minor.
+
+**1. BLOCKING — the credential route checks an endpoint it computes itself
+instead of the one the client actually called.** `Api.kt:137` ignores the request
+URI and builds `service.credentialEndpoint(runId)` at `:147`; the fallback at
+`:182` covers only a single alternate path segment. Two consequences, both
+demonstrated over sealed HTTP:
+
+- `/credential?unexpected=1` returned HTTP 200 and issued the SD-JWT rather than
+  `WRONG_ENDPOINT`. Canon prohibits alternate host, path, query, fragment, port
+  or redirect (`endpoint_and_metadata_contract`), so a query-bearing endpoint
+  must be refused. AC #2 is not met.
+- After a successful mdoc issuance, `/credential/extra` returned a framework 404
+  before any compensation ran, leaving the transaction `READY_TO_ISSUE` with its
+  partial credential. AC #3 is not met.
+
+This is the answer-channel defect living in production code rather than in a
+test: the service asks *itself* which endpoint was called, so every
+`WRONG_ENDPOINT` check has been comparing a value against its own source. Derive
+the effective endpoint from the actual request — scheme, authority, path, and the
+absence of query and fragment — and compare that against canon. Then make sure
+every alternate-shape rejection is reachable for an authenticated transaction and
+compensates, including shapes the framework would otherwise refuse first, as was
+already done for content type.
+
+**2. BLOCKING — the accepted PAR-proof digest is recorded but never bound.**
+`PidIssuanceService.kt:210` stores the SHA-256 digest, but authorization checks
+only `isEmpty()` at `:228` and the token exchange repeats that presence check at
+`:249`. No immutable authorization-code commitment is compared against it. Proved
+by mutation: replacing the stored digest with a different non-empty value after
+authorization still yielded HTTP 200 at the token endpoint. CTR-002
+(`docs/architecture/interfaces.md:151`) requires consent, PAR and the
+authorization code to bind both JKTs **and the accepted PAR-proof digest**.
+AC #1 is not met.
+
+A value that is recorded and only ever tested for presence is not a binding. Bind
+the digest into the authorization code commitment and compare it at token
+exchange, and prove it with a mutation that alters the stored digest and requires
+refusal.
+
+**3. MINOR — part of the round-trip evidence still observes internals rather than
+the wire.** Metadata is obtained by invoking the controller directly
+(`PidProviderTest.kt:1628`), and `HttpContractHarness.kt:102` reconstructs the
+returned `IssuedCredential` from `storeView`, so the status-URI assertions at
+`PidProviderTest.kt:1696` are internal-state assertions while only the indices are
+decoded from credential bytes. Source inspection confirms both formats serialise
+the URI correctly today, so this is an evidence weakness rather than a present
+conformance failure — but it is precisely the shape that concealed review 6's and
+review 7's blocking faults, so close it: assert the status URI from the decoded
+credential bytes and obtain metadata over HTTP.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
