@@ -830,6 +830,72 @@ conformance failure — but it is precisely the shape that concealed review 6's 
 review 7's blocking faults, so close it: assert the status URI from the decoded
 credential bytes and obtain metadata over HTTP.
 
+## Faults from review 8
+
+Review 8 confirmed acceptance criteria #1, #2, #4 and #5 met. The effective-URI
+fix is load-bearing: query, one and multiple extra path segments, alternate
+scheme, authority and port, wrong terminal component, trailing slash and
+fragment-bearing DPoP `htu` are all refused and compensate, and the reviewer's
+own additional probes — case-varied path, percent-encoded separator, duplicated
+query delimiter and matrix parameter — were refused too. The strengthened query
+control genuinely isolates endpoint validation. The PAR-proof digest is bound by
+exact equality inside an authorization-code commitment covering the code, both
+JKTs, the digest and the request URI, and the token request cannot supply the
+committed value. Credential bytes and status references now come from the HTTP
+response, proved by a wire-only divergence failing the round trip. The
+independent audits found no further self-referential comparison, presence-only
+binding, premature commit, unbound parsed value, missing defensive copy or
+invented standard element.
+
+Two faults block and one is minor.
+
+**1. BLOCKING — a required request body lets the framework refuse before
+compensation.** `Api.kt:143` requires a non-empty `@RequestBody` before the
+credential handler runs. After a successful mdoc issuance, an empty JSON body
+with valid Authorization and DPoP headers produced a framework HTTP 400 before
+either `rejectCredentialRequest` or `credential` executed, leaving the partial
+mdoc with the transaction in `READY_TO_ISSUE`. AC #3 is not met.
+
+This is the third instance of one class: the framework rejecting an
+authenticated, transaction-identifiable request before the compensation-aware
+code runs. Attempt 9 removed the `consumes` constraint for content type; attempt
+10 removed catchall body binding for 415. Stop fixing instances. Take the
+credential route's request as raw and optional, perform every shape check inside
+the compensation-aware path, and enumerate exhaustively what the framework can
+still reject before your code for an authenticated request — headers, method,
+body presence, body size, encoding, malformed JSON — and prove each compensates.
+
+**2. BLOCKING — issuer metadata is not RFC 8785 JCS.** `Api.kt:58` emits metadata
+from insertion-ordered maps: `proof_signing_alg_values_supported` precedes
+`key_attestations_required`, and configuration-specific `doctype`/`vct` are
+inserted after later-sorting fields.
+`baseline/test-profiles/onboarding-synthetic-v1.yaml:1313` fixes
+`response_serialization: RFC8785_JCS_UTF8_NO_BOM` for these endpoints, and
+`artifact_binding_by_endpoint` binds
+`OAUTH_AUTHORIZATION_SERVER_METADATA`, `OPENID4VCI_PID_CREDENTIAL_ISSUER_METADATA`
+and `OPENID4VCI_PROOF_OF_AGE_CREDENTIAL_ISSUER_METADATA` to exact response bytes.
+Proved by instrumenting the HTTP-received bytes with the production
+`Jcs.requireExact`. AC #6 is not met.
+
+**This corrects the boundary I gave in attempt 8.** I said JCS governs artefacts
+we define and never standards-defined formats. That heuristic is wrong at the
+edges: issuer metadata is a standard OpenID4VCI document whose *response bytes*
+canon nonetheless places under JCS. The rule is not a heuristic — it is canon's
+explicit per-endpoint declaration. Re-derive the JCS set from canon's own
+`response_serialization` and wire-profile statements rather than from any
+general principle, and report the resulting set with the canon line for each
+entry. `HttpContractHarness.kt:143` parses metadata fields without checking
+received-byte canonicality; assert the exact bytes.
+
+**3. MINOR — the test harness attributes failures it has not identified.**
+`HttpContractHarness.kt:182` maps every HTTP 404 to `WRONG_ENDPOINT` and defaults
+unrecognised 4xx responses to `WRONG_BODY`, so an unrelated framework failure is
+reported as a definite protocol refusal. State assertions kept this from masking
+the credential-route work, but it is the unattributed-failure class living in the
+oracle, and it would make a future framework-level rejection look like a
+conformant refusal — exactly the shape of fault 1 above. Attribute only what the
+response actually identifies and fail loudly otherwise.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
