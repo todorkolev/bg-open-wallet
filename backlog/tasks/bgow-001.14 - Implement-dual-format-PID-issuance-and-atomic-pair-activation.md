@@ -508,6 +508,89 @@ computing a signature. Only the `orderedPairDigest` item from that list is a rea
 instance, and it is carried above as fault 3. Do not reimplement JOSE, base64 or
 key handling in the test suite.
 
+## Faults from review 4
+
+Review 4 confirmed every review-3 fault fixed. The atomicity repairs hold for
+PAR, authorize, token, ordinary credential issuance, compensation and
+activation; all 58 canonical leaf values trace to credential bytes, metadata,
+endpoints or accept/reject behaviour with no parsed-but-unused value remaining;
+the equivalence table's 19 rows cover every outcome, a precedence reversal fails
+it on execution, and the null-outbox divergence is gone with the `!!` removed.
+Defensive copies now cover nested canonical-record arrays and `CompactJws`. The
+declared verification passed at exit 0 over the pinned 319-artifact closure, and
+the commit boundary is exact.
+
+Three faults block. A fourth finding is rejected; see below.
+
+**1. BLOCKING — the mdoc signing key is not bound to the certificate it
+embeds.** `Main.kt:45` loads the signer key pair independently of the DS
+certificate. `MdocIssuer.kt:124` validates the chain and the CRL but never
+compares `material.keyPair.public` with the DS certificate's public key, then
+embeds the certificate at `:113` and signs with the unrelated key at `:115`. A
+valid DS certificate combined with any other P-256 private key is therefore
+accepted, and the component emits an `issuerAuth` signature that cannot validate
+under its own embedded leaf. The review established this by execution: a check
+requiring the mismatch to be refused failed, exit 1.
+
+Bind the key to the certificate before any signing occurs, and fail closed when
+they differ. Apply it as a class — every place the component signs with a key
+while presenting a certificate, chain or key identifier must verify that the
+presented material belongs to the signing key.
+
+**2. BLOCKING — signed and hashed JSON is not RFC 8785 JCS, and the oracle
+repeats the producer's ordering.** `docs/architecture/interfaces.md:15-20` fixes
+the machine profile `bgow-project-wire-v1` as RFC 8785 JCS, UTF-8 without BOM,
+compact embedded JWS with a JCS protected header, and states that ordered hashes
+are domain-separated JCS aggregates. The component does not do this.
+
+`PidIssuanceService.kt:567` builds the ordered-pair object as `domain` then
+`credentials` and hashes default Jackson bytes at `:574`-`:575`; JCS orders those
+root members `credentials` before `domain`. `Crypto.kt:97` signs default Jackson
+serialization. Activation accepts a parsed and reserialized payload at
+`PidIssuanceService.kt:353` without checking its exact JCS bytes, and the receipt
+built at `:378` is signed in insertion order at `:389`.
+
+The test does not catch it because it repeats the same mistake: the ordered-pair
+recomputation at `PidProviderTest.kt:326` uses independent HTTP bytes, its own
+`ObjectMapper` and its own `MessageDigest` — but reproduces the producer's
+insertion order at `:336`-`:337`. The review changed only the oracle's root order
+to the canonical one and `atomic-activation` failed with `WRONG_BODY`, exit 1.
+The recomputation is cryptographically independent and still not independently
+conformant.
+
+Serialize every signed or hashed JSON artefact as RFC 8785 JCS. Because producer
+and test will share the ordering rule, pin that rule to the specification rather
+than to either implementation: commit a conformance test that runs the RFC 8785
+test vectors and asserts exact output bytes. Then the shared rule is canon's, not
+the producer's.
+
+**3. BLOCKING — the R2DBC invalid-nonce paths commit on negative premises that
+are not held.** Both invalid-nonce routes mutate the saga and commit replay
+admission through `PidIssuanceService.kt:578`. The R2DBC guard at
+`StateStore.kt:505` establishes artifact absence with `SELECT EXISTS` and checks
+the nonce at `:513`-`:519`; neither absence is locked or reserved, and the
+transaction then commits at `:329`-`:331`. Under the configured default
+isolation another transaction can insert that artifact, or create the previously
+absent nonce, between the check and the commit, and the restart or rejection
+commits anyway. The memory adapter is atomic under its lock, so the two adapters
+differ under this interleaving.
+
+This is the Class A pattern applied to a *negative* premise, which the earlier
+audit did not cover: proving something is absent and then acting on that absence
+requires a reservation, not a read. Establish absence by attempting the insert
+and handling the conflict, or by locking, so the commit fails when the absence
+ends. Audit every other negative premise in the component the same way and report
+each.
+
+**Finding rejected.** Review 4 reported as MINOR that the five CTR-002 producer
+mutations do not fail *only* their named test, because `mdoc-contract` reasserts
+`expectedUpdate`, signed/`validFrom` and `validUntil` at
+`PidProviderTest.kt:1118`-`:1120`. This is not a defect. The ownership criterion
+is that every canonical key has a named owning test which fails when the
+production behaviour for that key changes; that holds. Additional coverage
+failing alongside it is redundancy, not a fault, and removing it would weaken the
+suite. The review also notes it did not rerun the five mutations. No change.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
