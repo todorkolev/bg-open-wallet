@@ -50,3 +50,6 @@ project(":ops-observability").projectDir = file("infra/observability")
 
 include(":svc-wp")
 project(":svc-wp").projectDir = file("services/wallet-provider")
+
+include(":svc-pid")
+project(":svc-pid").projectDir = file("services/pid-provider")

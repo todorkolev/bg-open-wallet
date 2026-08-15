@@ -1,0 +1,296 @@
+package bg.openwallet.pidprovider
+
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
+import tools.jackson.core.JacksonException
+import java.math.BigInteger
+import java.nio.charset.StandardCharsets
+import java.security.AlgorithmParameters
+import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.MessageDigest
+import java.security.PublicKey
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
+import java.security.interfaces.ECPublicKey
+import java.time.Instant
+import java.util.Base64
+
+internal val JSON: ObjectMapper = ObjectMapper()
+internal val B64: Base64.Encoder = Base64.getUrlEncoder().withoutPadding()
+internal val B64D: Base64.Decoder = Base64.getUrlDecoder()
+
+internal fun decodeBase64UrlNoPadding(value: String): ByteArray {
+    require(value.isNotEmpty() && value.none { it == '=' } && value.all {
+        it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_'
+    } && value.length % 4 != 1) { "non-canonical base64url" }
+    val decoded = B64D.decode(value)
+    require(B64.encodeToString(decoded) == value) { "non-canonical base64url" }
+    return decoded
+}
+
+internal fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes.copyOf())
+internal fun sha256Hex(bytes: ByteArray): String = sha256(bytes).joinToString("") { "%02x".format(it) }
+internal fun sha256B64(value: String): String = B64.encodeToString(sha256(value.toByteArray(StandardCharsets.US_ASCII)))
+internal fun canonicalDigest(algorithm: String, bytes: ByteArray): ByteArray =
+    MessageDigest.getInstance(algorithm).digest(bytes.copyOf())
+internal fun canonicalDigestB64(algorithm: String, value: String): String =
+    B64.encodeToString(canonicalDigest(algorithm, value.toByteArray(StandardCharsets.US_ASCII)))
+internal fun deriveKeyVersionId(logicalKeyId: String, publicKey: PublicKey): String {
+    require(logicalKeyId.isNotEmpty() && logicalKeyId.all { it.code in 0x00..0x7f }) { "logical key ID must be ASCII" }
+    return when (CanonicalPidProfile.keyVersionIdFormula) {
+        "ASCII_LOGICAL_KEY_ID_DOT_BASE64URL_NO_PADDING_SHA256_EXACT_SPKI_DER" ->
+            "$logicalKeyId.${B64.encodeToString(sha256(publicKey.encoded.copyOf()))}"
+        else -> error("unsupported canonical key-version ID formula: ${CanonicalPidProfile.keyVersionIdFormula}")
+    }
+}
+
+data class PublicJwk(val crv: String, val kty: String, val x: String, val y: String) {
+    private val curveBits: Int
+        get() = crv.substringAfter("P-", missingDelimiterValue = "").toIntOrNull()
+            ?: throw IllegalArgumentException("unsupported EC curve")
+    init {
+        require(kty == "EC")
+        val coordinateBytes = (curveBits + 7) / 8
+        require(decodeBase64UrlNoPadding(x).size == coordinateBytes && decodeBase64UrlNoPadding(y).size == coordinateBytes)
+    }
+
+    fun canonicalNode(): ObjectNode = JSON.createObjectNode().put("crv", crv).put("kty", kty).put("x", x).put("y", y)
+    fun thumbprint(): String = B64.encodeToString(sha256(Jcs.encode(canonicalNode())))
+    fun publicKey(): PublicKey {
+        val parameters = AlgorithmParameters.getInstance("EC")
+        parameters.init(ECGenParameterSpec("secp${curveBits}r1"))
+        val spec = parameters.getParameterSpec(java.security.spec.ECParameterSpec::class.java)
+        val point = ECPoint(BigInteger(1, decodeBase64UrlNoPadding(x)), BigInteger(1, decodeBase64UrlNoPadding(y)))
+        return KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(point, spec))
+    }
+
+    companion object {
+        fun fromKey(value: PublicKey): PublicJwk {
+            val key = value as? ECPublicKey ?: throw IllegalArgumentException("EC public key required")
+            val curveBits = key.params.curve.field.fieldSize
+            val coordinateBytes = (curveBits + 7) / 8
+            fun fixed(coordinate: BigInteger): ByteArray {
+                val raw = coordinate.toByteArray()
+                return when {
+                    raw.size == coordinateBytes -> raw
+                    raw.size == coordinateBytes + 1 && raw[0] == 0.toByte() -> raw.copyOfRange(1, raw.size)
+                    raw.size < coordinateBytes -> ByteArray(coordinateBytes - raw.size) + raw
+                    else -> throw IllegalArgumentException("EC coordinate does not match its curve")
+                }
+            }
+            return PublicJwk("P-$curveBits", "EC", B64.encodeToString(fixed(key.w.affineX)), B64.encodeToString(fixed(key.w.affineY)))
+        }
+        fun from(node: JsonNode): PublicJwk {
+            require(node.isObject && node.size() == 4)
+            require(node.propertyNames().toSet() == setOf("crv", "kty", "x", "y"))
+            return PublicJwk(node["crv"].asString(), node["kty"].asString(), node["x"].asString(), node["y"].asString())
+        }
+    }
+}
+
+internal class CompactJws(
+    val compact: String,
+    val header: ObjectNode,
+    val payload: ObjectNode,
+    signingInput: ByteArray,
+    signature: ByteArray,
+    payloadBytes: ByteArray,
+) {
+    private val signingInputValue = signingInput.copyOf()
+    private val signatureValue = signature.copyOf()
+    private val payloadBytesValue = payloadBytes.copyOf()
+    fun signingInput(): ByteArray = signingInputValue.copyOf()
+    fun signature(): ByteArray = signatureValue.copyOf()
+    fun payloadBytes(): ByteArray = payloadBytesValue.copyOf()
+}
+data class ReplayReservation(
+    val keyThumbprint: String,
+    val jti: String,
+    val validUntil: Instant,
+    val retainUntil: Instant,
+)
+
+internal object Jose {
+    private data class EcAlgorithm(val signatureName: String, val signatureSize: Int, val order: BigInteger)
+    private val algorithms = mapOf(
+        "ES256" to EcAlgorithm("SHA256withECDSAinP1363Format", 64,
+            BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)),
+        "ES384" to EcAlgorithm("SHA384withECDSAinP1363Format", 96,
+            BigInteger("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973", 16)),
+        "ES512" to EcAlgorithm("SHA512withECDSAinP1363Format", 132,
+            BigInteger("01FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFA51868783BF2F966B7FCC0148F709A5D03BB5C9B8899C47AEBB6FB71E91386409", 16)),
+    )
+
+    fun sign(header: ObjectNode, payload: ObjectNode, keyPair: KeyPair, namedLogicalKeyId: String? = null): String {
+        verifyPresentedSigningMaterial(header, keyPair, namedLogicalKeyId)
+        val encodedHeader = B64.encodeToString(Jcs.encode(header))
+        val encodedPayload = B64.encodeToString(Jcs.encode(payload))
+        val input = "$encodedHeader.$encodedPayload".toByteArray(StandardCharsets.US_ASCII)
+        val algorithm = algorithms[header["alg"]?.asString()]
+            ?: throw IllegalArgumentException("unsupported signing algorithm")
+        val signer = Signature.getInstance(algorithm.signatureName)
+        signer.initSign(keyPair.private)
+        signer.update(input.copyOf())
+        return "$encodedHeader.$encodedPayload.${B64.encodeToString(toLowS(signer.sign(), algorithm))}"
+    }
+
+    fun decode(compact: String): CompactJws {
+        return decode(compact, false)
+    }
+
+    fun decodeProjectWire(compact: String): CompactJws {
+        return decode(compact, true)
+    }
+
+    private fun decode(compact: String, requireExactJcs: Boolean): CompactJws {
+        val parts = compact.split('.')
+        if (parts.size != 3 || parts.any { it.isEmpty() }) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val headerBytes = decodeSegment(parts[0])
+        val payloadBytes = decodeSegment(parts[1])
+        val header = parseObject(headerBytes)
+        val payload = parseObject(payloadBytes)
+        val signature = try { decodeBase64UrlNoPadding(parts[2]) } catch (_: IllegalArgumentException) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        if (requireExactJcs) {
+            Jcs.requireExact(headerBytes, header)
+            Jcs.requireExact(payloadBytes, payload)
+        }
+        return CompactJws(compact, header, payload, "${parts[0]}.${parts[1]}".toByteArray(StandardCharsets.US_ASCII),
+            signature, payloadBytes)
+    }
+
+    fun verify(jws: CompactJws, publicKey: PublicKey, reason: FailureReason = FailureReason.WRONG_KEY) {
+        val algorithm = algorithms[jws.header["alg"]?.asString()] ?: throw ProtocolFailure(reason)
+        val signature = jws.signature()
+        if (signature.size != algorithm.signatureSize || isHighS(signature, algorithm)) throw ProtocolFailure(reason)
+        val verifier = Signature.getInstance(algorithm.signatureName)
+        verifier.initVerify(publicKey)
+        verifier.update(jws.signingInput())
+        if (!verifier.verify(signature)) throw ProtocolFailure(reason)
+    }
+
+    fun exact(node: ObjectNode, names: Set<String>, reason: FailureReason) {
+        if (node.propertyNames().toSet() != names) throw ProtocolFailure(reason)
+    }
+
+    fun verifyDpop(
+        compact: String,
+        method: String,
+        endpoint: String,
+        now: Instant,
+        expectedJkt: String,
+        accessToken: String?,
+        replaySeen: (ReplayReservation) -> Boolean,
+    ): ReplayReservation {
+        val jws = decode(compact)
+        exact(jws.header, setOf("alg", "jwk", "typ"), FailureReason.WRONG_HEADER)
+        if (jws.header["alg"].asString() != CanonicalPidProfile.dpopAlgorithm || jws.header["typ"].asString() != CanonicalPidProfile.dpopType) {
+            throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        }
+        val jwk = try { PublicJwk.from(jws.header["jwk"]) } catch (_: IllegalArgumentException) {
+            throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        }
+        if (jwk.thumbprint() != expectedJkt) throw ProtocolFailure(FailureReason.WRONG_JKT)
+        verify(jws, jwk.publicKey())
+        val expected = if (accessToken == null) setOf("htm", "htu", "iat", "jti") else setOf("ath", "htm", "htu", "iat", "jti")
+        exact(jws.payload, expected, FailureReason.WRONG_BODY)
+        if (jws.payload["htm"].asString() != method || jws.payload["htu"].asString() != endpoint) {
+            throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
+        }
+        val issuedAt = Instant.ofEpochSecond(jws.payload["iat"].longValue())
+        if (issuedAt.isBefore(now.minusSeconds(60)) || issuedAt.isAfter(now.plusSeconds(5))) {
+            throw ProtocolFailure(FailureReason.WRONG_TIME)
+        }
+        if (accessToken != null && jws.payload["ath"].asString() != sha256B64(accessToken)) {
+            throw ProtocolFailure(FailureReason.WRONG_ATH)
+        }
+        val jti = jws.payload["jti"].asString()
+        val reservation = ReplayReservation(jwk.thumbprint(), jti, issuedAt.plusSeconds(60), issuedAt.plusSeconds(65))
+        if (replaySeen(reservation)) throw ProtocolFailure(FailureReason.REPLAY)
+        return reservation
+    }
+
+    private fun decodeSegment(value: String): ByteArray = try {
+        decodeBase64UrlNoPadding(value)
+    } catch (_: IllegalArgumentException) {
+        throw ProtocolFailure(FailureReason.WRONG_BODY)
+    }
+
+    private fun parseObject(bytes: ByteArray): ObjectNode = try {
+        val node = JSON.readTree(bytes.copyOf())
+        if (!node.isObject) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        node as ObjectNode
+    } catch (failure: ProtocolFailure) {
+        throw failure
+    } catch (_: JacksonException) {
+        throw ProtocolFailure(FailureReason.WRONG_BODY)
+    }
+
+    private fun verifyPresentedSigningMaterial(header: ObjectNode, keyPair: KeyPair, namedLogicalKeyId: String?) {
+        requireBoundSigningKey(keyPair, keyPair.public, FailureReason.WRONG_KEY)
+        header["jwk"]?.let { presented ->
+            val publicKey = try { PublicJwk.from(presented).publicKey() } catch (_: IllegalArgumentException) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            }
+            requireBoundSigningKey(keyPair, publicKey, FailureReason.WRONG_KEY)
+        }
+        header["x5c"]?.let { chain ->
+            if (!chain.isArray || chain.size() == 0) throw ProtocolFailure(FailureReason.WRONG_KEY)
+            val certificateFactory = java.security.cert.CertificateFactory.getInstance("X.509")
+            val leaf = try {
+                val der = java.util.Base64.getDecoder().decode(chain[0].asString())
+                certificateFactory.generateCertificate(der.inputStream()) as java.security.cert.X509Certificate
+            } catch (_: IllegalArgumentException) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            } catch (_: java.security.cert.CertificateException) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            }
+            requireBoundSigningKey(keyPair, leaf.publicKey, FailureReason.WRONG_KEY)
+        }
+        header["kid"]?.asString()?.let { presented ->
+            val expected = namedLogicalKeyId?.let { deriveKeyVersionId(it, keyPair.public) }
+                ?: PublicJwk.fromKey(keyPair.public).thumbprint()
+            if (presented != expected) throw ProtocolFailure(FailureReason.WRONG_KEY)
+        }
+        if (namedLogicalKeyId != null && header["kid"]?.asString() != deriveKeyVersionId(namedLogicalKeyId, keyPair.public)) {
+            throw ProtocolFailure(FailureReason.WRONG_KEY)
+        }
+    }
+
+    private fun isHighS(signature: ByteArray, algorithm: EcAlgorithm): Boolean {
+        val s = BigInteger(1, signature.copyOfRange(signature.size / 2, signature.size))
+        return s > algorithm.order.shiftRight(1)
+    }
+
+    private fun toLowS(signature: ByteArray, algorithm: EcAlgorithm): ByteArray {
+        require(signature.size == algorithm.signatureSize) { "unexpected P1363 signature size" }
+        if (!isHighS(signature, algorithm)) return signature.copyOf()
+        val half = signature.size / 2
+        val lowS = algorithm.order.subtract(BigInteger(1, signature.copyOfRange(half, signature.size)))
+        val encoded = lowS.toByteArray()
+        val fixed = when {
+            encoded.size == half -> encoded
+            encoded.size == half + 1 && encoded[0] == 0.toByte() -> encoded.copyOfRange(1, encoded.size)
+            encoded.size < half -> ByteArray(half - encoded.size) + encoded
+            else -> throw IllegalStateException("low-S value exceeds its P1363 field")
+        }
+        return signature.copyOfRange(0, half) + fixed
+    }
+}
+
+internal fun requireBoundSigningKey(keyPair: KeyPair, presented: PublicKey, reason: FailureReason) {
+    if (!keyPair.public.encoded.contentEquals(presented.encoded)) throw ProtocolFailure(reason)
+    val probe = "BGOW_SIGNING_KEY_BINDING_V1".toByteArray(StandardCharsets.US_ASCII)
+    val signer = Signature.getInstance("SHA256withECDSAinP1363Format")
+    signer.initSign(keyPair.private)
+    signer.update(probe)
+    val verifier = Signature.getInstance("SHA256withECDSAinP1363Format")
+    verifier.initVerify(presented)
+    verifier.update(probe)
+    if (!verifier.verify(signer.sign())) throw ProtocolFailure(reason)
+}

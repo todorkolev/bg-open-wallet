@@ -15,9 +15,29 @@ npm = "11.16.0"
 # docs/architecture/implementation-technology-stack.md:71 select the database
 # and migration tool, not the org.postgresql JDBC artefact.
 postgresqlJdbc = "42.7.8"
+# Canon selects Spring Boot 4.1/WebFlux/R2DBC at
+# docs/architecture/implementation-technology-stack.md:69 and SVC-PID at :1713.
+springBoot = "4.1.0"
+r2dbcPostgresql = "1.1.2.RELEASE"
+flyway = "12.11.0"
+# Canon does not select an mdoc CBOR/COSE implementation. COSE-JAVA is selected
+# because it decodes and verifies tagged COSE_Sign1 while exposing its real
+# Upokecenter CBOR tree; the producer tests decode issued bytes through it.
+coseJava = "1.1.0"
+# Canon fixes RFC 8785 JCS but does not select an implementation. This is the
+# Java reference implementation linked by the RFC author's project.
+jsonCanonicalization = "1.1"
 
 [libraries]
 bouncycastle-pkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncyCastle" }
+kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "kotlin" }
 ktor-server-core = { module = "io.ktor:ktor-server-core-jvm", version.ref = "ktor" }
 ktor-server-cio = { module = "io.ktor:ktor-server-cio-jvm", version.ref = "ktor" }
 postgresql-jdbc = { module = "org.postgresql:postgresql", version.ref = "postgresqlJdbc" }
+spring-boot-starter-webflux = { module = "org.springframework.boot:spring-boot-starter-webflux", version.ref = "springBoot" }
+spring-boot-starter-data-r2dbc = { module = "org.springframework.boot:spring-boot-starter-data-r2dbc", version.ref = "springBoot" }
+r2dbc-postgresql = { module = "org.postgresql:r2dbc-postgresql", version.ref = "r2dbcPostgresql" }
+flyway-core = { module = "org.flywaydb:flyway-core", version.ref = "flyway" }
+flyway-postgresql = { module = "org.flywaydb:flyway-database-postgresql", version.ref = "flyway" }
+cose-java = { module = "com.augustcellars.cose:cose-java", version.ref = "coseJava" }
+json-canonicalization = { module = "io.github.erdtman:java-json-canonicalization", version.ref = "jsonCanonicalization" }

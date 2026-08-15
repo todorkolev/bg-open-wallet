@@ -1,0 +1,338 @@
+package bg.openwallet.pidprovider
+
+import org.springframework.boot.WebApplicationType
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration
+import org.springframework.boot.builder.SpringApplicationBuilder
+import org.springframework.boot.web.server.reactive.context.ReactiveWebServerApplicationContext
+import org.springframework.context.ApplicationContextInitializer
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.support.GenericApplicationContext
+import org.springframework.core.io.buffer.DataBuffer
+import org.springframework.http.ResponseEntity
+import org.springframework.http.server.reactive.ServerHttpRequestDecorator
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.server.WebFilter
+import org.springframework.web.reactive.config.EnableWebFlux
+import reactor.core.publisher.Flux
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.net.Socket
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.charset.StandardCharsets
+import java.time.Duration
+import java.time.Instant
+
+@Configuration(proxyBeanMethods = false)
+@EnableAutoConfiguration
+@EnableWebFlux
+private class ContractHttpConfiguration
+
+@RestController
+private class HarnessFailureController {
+    @GetMapping("/harness/unattributed-404")
+    fun notFound(): ResponseEntity<Map<String, String>> = ResponseEntity.status(404).body(mapOf("message" to "test-only unrelated failure"))
+
+    @GetMapping("/harness/unattributed-418")
+    fun unrecognisedClientFailure(): ResponseEntity<Map<String, String>> = ResponseEntity.status(418).body(mapOf("message" to "test-only unrelated failure"))
+}
+
+private class BodyPublisherFailureFilter : WebFilter {
+    override fun filter(exchange: org.springframework.web.server.ServerWebExchange, chain: org.springframework.web.server.WebFilterChain) =
+        if (exchange.request.headers.getFirst("X-BGOW-Test-Body-Publisher-Failure") == "true") {
+            chain.filter(exchange.mutate().request(object : ServerHttpRequestDecorator(exchange.request) {
+                override fun getBody(): Flux<DataBuffer> = Flux.error(IllegalStateException("synthetic body publisher failure"))
+            }).build())
+        } else {
+            chain.filter(exchange)
+        }
+}
+
+internal class HttpContractHarness(private val service: PidIssuanceService) : AutoCloseable {
+    companion object {
+        private val running = mutableListOf<HttpContractHarness>()
+        fun closeAll() { running.toList().forEach { it.close() }; running.clear() }
+    }
+    private val context = SpringApplicationBuilder(ContractHttpConfiguration::class.java)
+        .web(WebApplicationType.REACTIVE)
+        .properties(mapOf("server.port" to "0", "spring.main.banner-mode" to "off", "logging.level.root" to "ERROR",
+            "server.forward-headers-strategy" to "framework",
+            "spring.autoconfigure.exclude" to "org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration"))
+        .initializers(ApplicationContextInitializer<GenericApplicationContext> { application ->
+            application.beanFactory.registerSingleton("pidController", PidController(service, emptyMap()))
+            application.beanFactory.registerSingleton("pidFailureAdvice", PidFailureAdvice())
+            application.beanFactory.registerSingleton("harnessFailureController", HarnessFailureController())
+            application.beanFactory.registerSingleton("bodyPublisherFailureFilter", BodyPublisherFailureFilter())
+        }).run()
+    private val base = URI("http://127.0.0.1:${(context as ReactiveWebServerApplicationContext).webServer!!.port}")
+    private val client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3))
+        .followRedirects(HttpClient.Redirect.NEVER).build()
+    init { running += this }
+
+    fun par(command: ParCommand): ParResult {
+        val body = form(linkedMapOf(
+            "client_id" to command.clientId, "code_challenge" to command.codeChallenge,
+            "code_challenge_method" to command.codeChallengeMethod, "dpop_jkt" to command.dpopJkt,
+            "proof_of_age_replenishment_dpop_jkt" to command.poaDpopJkt,
+            "proof_of_age_replenishment_dpop_proof" to command.poaDpopProof, "redirect_uri" to command.redirectUri,
+            "response_type" to command.responseType, "scope" to command.scopes.joinToString(" "), "state" to command.stateValue,
+        ))
+        val response = exchange("POST", requestTarget(URI(command.endpoint)), body,
+            mapOf("Content-Type" to "application/x-www-form-urlencoded", "OAuth-Client-Attestation" to command.wia,
+                "OAuth-Client-Attestation-PoP" to command.wiaPop), command.endpoint)
+        val requestUri = JSON.readTree(response.body())["request_uri"].asString()
+        return ParResult(service.issuanceIdForRequestUri(requestUri), requestUri)
+    }
+
+    fun authorize(runId: String, requestUri: String, clientId: String): Transaction {
+        val path = "/oauth/$runId/authorize?client_id=${encode(clientId)}&request_uri=${encode(requestUri)}"
+        val response = exchange("GET", path, null, effectiveEndpoint = service.oauthEndpoint(runId, "authorize"))
+        if (response.statusCode() != 302) failure(response)
+        val location = response.headers().firstValue("Location").orElseThrow()
+        val query = URI(location).rawQuery.split('&').associate { URLDecoder.decode(it.substringBefore('='), StandardCharsets.UTF_8) to URLDecoder.decode(it.substringAfter('='), StandardCharsets.UTF_8) }
+        return service.storeView(service.issuanceIdForRequestUri(requestUri)).also {
+            check(it.authorizationCode == query.getValue("code") && it.stateValue == query.getValue("state"))
+        }
+    }
+
+    fun token(command: TokenCommand): TokenResult {
+        val response = exchange("POST", requestTarget(URI(command.endpoint)), form(linkedMapOf(
+            "client_id" to command.clientId, "code" to command.code, "code_verifier" to command.codeVerifier,
+            "grant_type" to command.grantType, "proof_of_age_replenishment_dpop_proof" to command.poaDpopProof,
+            "redirect_uri" to command.redirectUri,
+        )), mapOf("Content-Type" to "application/x-www-form-urlencoded", "OAuth-Client-Attestation" to command.wia,
+            "OAuth-Client-Attestation-PoP" to command.wiaPop, "DPoP" to command.dpop), command.endpoint)
+        val body = JSON.readTree(response.body())
+        check(body.propertyNames().toSet() == setOf("access_token", "expires_in", "refresh_token", "token_type"))
+        return TokenResult(body["access_token"].asString(), service.storeView(service.issuanceIdForToken(body["access_token"].asString())).accessTokenExpiresAt!!)
+    }
+
+    fun nonce(runId: String): NonceResult {
+        val endpoint = service.nonceEndpoint(runId)
+        val response = exchange("POST", requestTarget(URI(endpoint)), ByteArray(0), emptyMap(), endpoint)
+        val value = JSON.readTree(response.body())["c_nonce"].asString()
+        return NonceResult(value, Instant.now().plusSeconds(300))
+    }
+
+    fun credential(command: CredentialCommand): IssuedCredential {
+        val response = credentialExchange(command, JSON.writeValueAsBytes(credentialBody(command)))
+        val configuration = PidConfiguration.entries.single { it.wireId == command.configurations.single() }
+        val wireCredential = JSON.readTree(response.body())["credentials"][0]["credential"].asString()
+        val encoded = when (configuration) {
+            PidConfiguration.MDOC -> decodeBase64UrlNoPadding(wireCredential).also {
+                check('~' !in wireCredential && '.' !in wireCredential) { "mdoc response is not base64url CBOR" }
+            }
+            PidConfiguration.SD_JWT -> wireCredential.toByteArray(StandardCharsets.US_ASCII).also {
+                check(wireCredential.count { character -> character == '~' } >= 2 &&
+                    wireCredential.substringBefore('~').count { character -> character == '.' } == 2) {
+                    "SD-JWT VC response is not the compact standard string"
+                }
+            }
+        }
+        val status = when (configuration) {
+            PidConfiguration.MDOC -> decodeMdoc(encoded).mso["status"]["status_list"].let {
+                StatusReference(it["idx"].AsInt32(), it["uri"].AsString())
+            }
+            PidConfiguration.SD_JWT -> JSON
+                .readTree(B64D.decode(wireCredential.substringBefore('~').split('.')[1]))["status"]["status_list"]
+                .let { StatusReference(it["idx"].asInt(), it["uri"].asString()) }
+        }
+        val targetJkt = PublicJwk.from(Jose.decode(command.proof).header["jwk"]).thumbprint()
+        return IssuedCredential(configuration, targetJkt, status, CredentialBytes(encoded.copyOf()))
+    }
+
+    fun credentialRaw(
+        command: CredentialCommand,
+        body: ByteArray?,
+        path: String = requestTarget(URI(command.endpoint)),
+        contentType: String? = "application/json",
+        method: String = "POST",
+        chunked: Boolean = false,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): HttpResponse<ByteArray> =
+        credentialExchange(command, body?.copyOf(), path, contentType, method, chunked, extraHeaders)
+
+    fun credentialBodyPublisherFailure(command: CredentialCommand, body: ByteArray) {
+        credentialRaw(command, body, extraHeaders = mapOf("X-BGOW-Test-Body-Publisher-Failure" to "true"))
+    }
+
+    fun activationChallenge(runId: String, issuanceId: String): ActivationChallenge {
+        val endpoint = "${service.activationEndpoint(runId)}/$issuanceId"
+        val response = exchange("GET", requestTarget(URI(endpoint)), null, effectiveEndpoint = endpoint)
+        val body = JSON.readTree(response.body())
+        return ActivationChallenge(body["activation_request_id"].asString(), body["activation_challenge"].asString(),
+            body["ordered_pair_digest"].asString(), Instant.parse(body["expires_at"].asString()))
+    }
+
+    fun activate(command: ActivationCommand): ActivationResult {
+        val body = JSON.createObjectNode().put("issuance_transaction_id", command.issuanceId).put("idempotency_key", command.idempotencyKey)
+            .set("proofs", JSON.valueToTree(command.proofs.toList()))
+        val response = exchange("POST", requestTarget(URI(command.endpoint)), JSON.writeValueAsBytes(body),
+            mapOf("Content-Type" to "application/json"), command.endpoint)
+        val result = JSON.readTree(response.body())
+        return ActivationResult(result["receipt"].asString(), Instant.parse(result["activatedAt"].asString()),
+            Instant.parse(result["expiresAt"].asString()), result["idempotent"].asBoolean())
+    }
+
+    fun issuerMetadata(): tools.jackson.databind.node.ObjectNode {
+        val endpoint = "https://pid.bg-open-wallet.test/.well-known/openid-credential-issuer"
+        return exactJcsMetadata(endpoint)
+    }
+
+    fun authorizationMetadata(): tools.jackson.databind.node.ObjectNode {
+        val endpoint = "https://pid.bg-open-wallet.test/.well-known/oauth-authorization-server"
+        return exactJcsMetadata(endpoint)
+    }
+
+    fun unrelatedNotFoundFailure() { exchange("GET", "/harness/unattributed-404", null, mapOf("Accept" to "application/json")) }
+
+    fun unrelatedClientFailure() { exchange("GET", "/harness/unattributed-418", null, mapOf("Accept" to "application/json")) }
+
+    fun credentialWithoutContentLength(command: CredentialCommand) {
+        val target = requestTarget(URI(command.endpoint))
+        val request = buildString {
+            append("POST ").append(target).append(" HTTP/1.1\r\n")
+            append("Host: ").append(base.rawAuthority).append("\r\n")
+            append("Forwarded: proto=https;host=\"pid.bg-open-wallet.test\"\r\n")
+            append("Accept: application/json\r\n")
+            append("Content-Type: application/json\r\n")
+            append("Authorization: DPoP ").append(command.accessToken).append("\r\n")
+            append("DPoP: ").append(command.dpop).append("\r\n")
+            append("Connection: close\r\n\r\n")
+        }.toByteArray(StandardCharsets.US_ASCII)
+        val raw = Socket(base.host, base.port).use { socket ->
+            socket.soTimeout = 10_000
+            socket.getOutputStream().apply { write(request); flush() }
+            socket.getInputStream().readBytes()
+        }
+        val marker = "\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
+        val headerEnd = raw.indexOfSlice(marker)
+        check(headerEnd >= 0) { "HTTP response omitted header terminator" }
+        val headers = String(raw, 0, headerEnd, StandardCharsets.ISO_8859_1)
+        val status = headers.lineSequence().first().split(' ')[1].toInt()
+        val body = raw.copyOfRange(headerEnd + marker.size, raw.size).let {
+            if (headers.lineSequence().any { line -> line.equals("Transfer-Encoding: chunked", ignoreCase = true) }) decodeChunked(it) else it
+        }
+        println("HTTP POST ${URI(target).rawPath} headers=[Accept, Authorization, Content-Type, DPoP, Forwarded] request=empty-no-content-length -> $status")
+        if (status >= 400) failure(status, body)
+    }
+
+    private fun exactJcsMetadata(endpoint: String): tools.jackson.databind.node.ObjectNode {
+        val bytes = exchange("GET", requestTarget(URI(endpoint)), null,
+            mapOf("Accept" to "application/json"), endpoint).body()
+        val node = JSON.readTree(bytes) as tools.jackson.databind.node.ObjectNode
+        Jcs.requireExact(bytes, node)
+        return node
+    }
+
+    private fun exchange(
+        method: String,
+        path: String,
+        body: ByteArray?,
+        headers: Map<String, String> = emptyMap(),
+        effectiveEndpoint: String? = null,
+        chunked: Boolean = false,
+    ): HttpResponse<ByteArray> {
+        val builder = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(10))
+        val effectiveHeaders = linkedMapOf<String, String>()
+        effectiveEndpoint?.let { endpoint ->
+            val uri = URI(endpoint)
+            effectiveHeaders["Forwarded"] = "proto=${uri.scheme};host=\"${uri.rawAuthority}\""
+        }
+        effectiveHeaders.putAll(headers)
+        effectiveHeaders.forEach(builder::header)
+        val publisher = when {
+            body == null -> HttpRequest.BodyPublishers.noBody()
+            chunked -> HttpRequest.BodyPublishers.fromPublisher(HttpRequest.BodyPublishers.ofByteArray(body.copyOf()))
+            else -> HttpRequest.BodyPublishers.ofByteArray(body.copyOf())
+        }
+        val response = client.send(builder.method(method, publisher).build(), HttpResponse.BodyHandlers.ofByteArray())
+        val requestShape = when {
+            body == null -> "empty"
+            headers["Content-Type"] == "application/x-www-form-urlencoded" -> String(body, StandardCharsets.US_ASCII)
+                .split('&').filter(String::isNotBlank).map { URLDecoder.decode(it.substringBefore('='), StandardCharsets.UTF_8) }.sorted().joinToString(",", "form[", "]")
+            headers["Content-Type"] == "application/json" -> runCatching { JSON.readTree(body).propertyNames().toList().sorted().joinToString(",", "json[", "]") }.getOrDefault("json")
+            else -> "bytes[${body.size}]"
+        }
+        val responseShape = when {
+            response.statusCode() == 302 -> "redirect[code,state]"
+            response.body().isEmpty() -> "empty"
+            else -> runCatching { JSON.readTree(response.body()).propertyNames().toList().sorted().joinToString(",", "json[", "]") }.getOrDefault("bytes[${response.body().size}]")
+        }
+        println("HTTP $method ${URI(path).rawPath} headers=${effectiveHeaders.keys.sorted()} request=$requestShape -> ${response.statusCode()} response=$responseShape")
+        if (response.statusCode() >= 400) failure(response)
+        return response
+    }
+    private fun failure(response: HttpResponse<ByteArray>): Nothing {
+        failure(response.statusCode(), response.body())
+    }
+    private fun failure(status: Int, body: ByteArray): Nothing {
+        if (status >= 500) throw IllegalStateException("HTTP $status PID provider infrastructure failure")
+        val error = runCatching { JSON.readTree(body) }.getOrElse {
+            throw IllegalStateException("HTTP $status PID provider unattributed non-JSON failure", it)
+        }
+        if (status != 400 || !error.isObject || error.propertyNames().toSet() != setOf("error") ||
+            error["error"] == null || !error["error"].isString) {
+            throw IllegalStateException("HTTP $status PID provider unattributed failure: ${String(body, StandardCharsets.UTF_8)}")
+        }
+        val reason = runCatching { FailureReason.valueOf(error["error"].asString()) }.getOrElse {
+            throw IllegalStateException("HTTP 400 PID provider unknown protocol reason: ${error["error"].asString()}", it)
+        }
+        throw ProtocolFailure(reason)
+    }
+    private fun ByteArray.indexOfSlice(needle: ByteArray): Int = indices.firstOrNull { start ->
+        start + needle.size <= size && needle.indices.all { this[start + it] == needle[it] }
+    } ?: -1
+    private fun decodeChunked(raw: ByteArray): ByteArray {
+        var offset = 0
+        val decoded = java.io.ByteArrayOutputStream()
+        while (true) {
+            val lineEnd = raw.indexOfSliceFrom("\r\n".toByteArray(StandardCharsets.US_ASCII), offset)
+            check(lineEnd >= 0) { "invalid chunked HTTP response" }
+            val size = String(raw, offset, lineEnd - offset, StandardCharsets.US_ASCII).substringBefore(';').toInt(16)
+            offset = lineEnd + 2
+            if (size == 0) return decoded.toByteArray()
+            check(offset + size + 2 <= raw.size)
+            decoded.write(raw, offset, size)
+            offset += size + 2
+        }
+    }
+    private fun ByteArray.indexOfSliceFrom(needle: ByteArray, from: Int): Int = (from until size).firstOrNull { start ->
+        start + needle.size <= size && needle.indices.all { this[start + it] == needle[it] }
+    } ?: -1
+    private fun credentialBody(command: CredentialCommand) = JSON.createObjectNode().also { body ->
+        if (command.configurations.size == 1) body.put("credential_configuration_id", command.configurations.single())
+        else body.set("credential_configuration_id", JSON.valueToTree(command.configurations))
+        body.set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(command.proof)))
+    }
+    private fun credentialExchange(
+        command: CredentialCommand,
+        body: ByteArray?,
+        path: String = requestTarget(URI(command.endpoint)),
+        contentType: String? = "application/json",
+        method: String = "POST",
+        chunked: Boolean = false,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ) =
+        exchange(method, path, body?.copyOf(), buildMap {
+            contentType?.let { put("Content-Type", it) }
+            put("Accept", "application/json")
+            put("Authorization", "DPoP ${command.accessToken}")
+            put("DPoP", command.dpop)
+            putAll(extraHeaders)
+        }, command.endpoint, chunked)
+    private fun requestTarget(uri: URI): String = buildString {
+        append(uri.rawPath)
+        uri.rawQuery?.let { append('?').append(it) }
+    }
+    private fun form(values: Map<String, String>): ByteArray = values.entries.joinToString("&") { "${encode(it.key)}=${encode(it.value)}" }.toByteArray(StandardCharsets.US_ASCII)
+    private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8)
+    override fun close() {
+        client.close()
+        context.close()
+        running.remove(this)
+    }
+}

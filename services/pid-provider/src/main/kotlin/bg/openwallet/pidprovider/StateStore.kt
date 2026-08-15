@@ -1,0 +1,604 @@
+package bg.openwallet.pidprovider
+
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.transaction.reactive.TransactionalOperator
+import reactor.core.publisher.Mono
+import java.time.Instant
+
+data class StoredReceipt(
+    val issuanceId: String,
+    val requestDigest: String,
+    val result: ActivationResult,
+)
+
+internal data class StatusIndexAllocation(
+    val runId: String,
+    val issuanceId: String,
+    val configuration: PidConfiguration,
+    val index: Int,
+)
+
+internal enum class PersistenceOutcome {
+    APPLIED,
+    ISSUANCE_EXISTS,
+    ISSUANCE_MISSING,
+    WIA_EXISTS,
+    NONCE_EXISTS,
+    NONCE_MISSING,
+    NONCE_USED,
+    NONCE_EXPIRED,
+    ARTIFACT_EXISTS,
+    REPLAY_EXISTS,
+    PREMISE_EXPIRED,
+    CHALLENGE_EXPIRED,
+    PREMISE_CHANGED,
+    RECEIPT_EXISTS,
+    STATUS_OUTBOX_EXISTS,
+    STATUS_OUTBOX_MISSING,
+    PREDECESSOR_MISSING,
+    SNAPSHOT_CHANGED,
+    STATUS_INDEX_EXISTS,
+}
+
+internal data class CommitPremises(
+    val evaluatedAt: Instant,
+    val validUntil: Instant? = null,
+    val expiryOutcome: PersistenceOutcome = PersistenceOutcome.PREMISE_EXPIRED,
+    val replayReservations: List<ReplayReservation> = emptyList(),
+)
+
+internal data class InvalidNoncePremise(
+    val nonce: String,
+    val artifactDigests: Set<String>,
+)
+
+internal data class NegativePremiseReservation(val namespace: String, val value: String) {
+    val lockIdentity: String get() = "bgow-pid:$namespace:$value"
+}
+
+/** Shared lock identities make absence a held premise across every route that can end it. */
+internal object NegativePremiseReservations {
+    private fun artifact(value: String) = NegativePremiseReservation("issuance-artifact", value)
+    private fun nonceReservation(value: String) = NegativePremiseReservation("issuer-nonce", value)
+
+    fun credential(nonce: String, artifactDigests: Set<String>): List<NegativePremiseReservation> =
+        artifactDigests.sorted().map(::artifact) + nonceReservation(nonce)
+
+    fun invalidNonce(premise: InvalidNoncePremise): List<NegativePremiseReservation> =
+        credential(premise.nonce, premise.artifactDigests)
+
+    fun nonceCreation(value: String): List<NegativePremiseReservation> = listOf(nonceReservation(value))
+}
+
+internal interface PidPersistence {
+    fun create(transaction: Transaction): PersistenceOutcome
+    fun createWithWia(transaction: Transaction, premises: CommitPremises): PersistenceOutcome
+    fun load(issuanceId: String): Transaction?
+    fun findByRequestUri(requestUri: String): Transaction?
+    fun findByCode(code: String): Transaction?
+    fun findByAccessToken(accessToken: String): Transaction?
+    fun save(
+        transaction: Transaction,
+        guards: List<Transaction> = emptyList(),
+        premises: CommitPremises? = null,
+        invalidNoncePremise: InvalidNoncePremise? = null,
+    ): PersistenceOutcome
+    fun createNonce(nonce: NonceState): PersistenceOutcome
+    fun loadNonce(value: String): NonceState?
+    fun artifactUsed(digest: String): Boolean
+    fun replaySeen(reservation: ReplayReservation): Boolean
+    fun commitCredential(
+        transaction: Transaction,
+        nonce: String,
+        artifactDigests: Set<String>,
+        premises: CommitPremises,
+        statusIndex: StatusIndexAllocation? = null,
+    ): PersistenceOutcome
+    fun receipt(idempotencyKey: String): StoredReceipt?
+    fun activateAtomically(
+        transaction: Transaction,
+        predecessor: Transaction?,
+        idempotencyKey: String,
+        requestDigest: String,
+        result: ActivationResult,
+        premises: CommitPremises,
+    ): PersistenceOutcome
+}
+
+/**
+ * The only component that assigns protocol meaning to state conditions. Persistence adapters report
+ * named mechanical outcomes and never manufacture a caller-facing refusal from a database failure.
+ */
+class PidStateStore internal constructor(private val persistence: PidPersistence) {
+    fun create(transaction: Transaction) = requireApplied(persistence.create(transaction))
+    internal fun createWithWia(transaction: Transaction, premises: CommitPremises) =
+        requireApplied(persistence.createWithWia(transaction, premises))
+    fun load(issuanceId: String): Transaction? = persistence.load(issuanceId)
+    fun findByRequestUri(requestUri: String): Transaction? = persistence.findByRequestUri(requestUri)
+    fun findByCode(code: String): Transaction? = persistence.findByCode(code)
+    fun findByAccessToken(accessToken: String): Transaction? = persistence.findByAccessToken(accessToken)
+    internal fun save(
+        transaction: Transaction,
+        guards: List<Transaction> = emptyList(),
+        premises: CommitPremises? = null,
+        invalidNoncePremise: InvalidNoncePremise? = null,
+    ) = requireApplied(persistence.save(transaction, guards, premises, invalidNoncePremise))
+    fun createNonce(nonce: NonceState) = requireApplied(persistence.createNonce(nonce))
+    fun loadNonce(value: String): NonceState? = persistence.loadNonce(value)
+    fun receipt(idempotencyKey: String): StoredReceipt? = persistence.receipt(idempotencyKey)
+    fun replaySeen(reservation: ReplayReservation): Boolean = persistence.replaySeen(reservation)
+
+    /** Key/artifact reuse is deliberately classified before nonce availability. */
+    fun requireCredentialReady(nonce: String, artifactDigests: Set<String>): NonceState {
+        if (artifactDigests.any(persistence::artifactUsed)) refuse(PersistenceOutcome.ARTIFACT_EXISTS)
+        val state = persistence.loadNonce(nonce) ?: refuse(PersistenceOutcome.NONCE_MISSING)
+        if (state.used) refuse(PersistenceOutcome.NONCE_USED)
+        return state.copy()
+    }
+
+    internal fun commitCredential(
+        transaction: Transaction,
+        nonce: String,
+        artifactDigests: Set<String>,
+        premises: CommitPremises,
+        statusIndex: StatusIndexAllocation? = null,
+    ): Boolean {
+        val outcome = persistence.commitCredential(transaction, nonce, artifactDigests, premises, statusIndex)
+        if (outcome == PersistenceOutcome.STATUS_INDEX_EXISTS) return false
+        requireApplied(outcome)
+        return true
+    }
+
+    internal fun activateAtomically(
+        transaction: Transaction,
+        predecessor: Transaction?,
+        idempotencyKey: String,
+        requestDigest: String,
+        result: ActivationResult,
+        premises: CommitPremises,
+    ) = requireApplied(persistence.activateAtomically(transaction, predecessor, idempotencyKey, requestDigest, result, premises))
+
+    private fun requireApplied(outcome: PersistenceOutcome) {
+        if (outcome != PersistenceOutcome.APPLIED) refuse(outcome)
+    }
+
+    private fun refuse(outcome: PersistenceOutcome): Nothing = throw ProtocolFailure(when (outcome) {
+        PersistenceOutcome.WIA_EXISTS -> FailureReason.WIA_REUSE
+        PersistenceOutcome.NONCE_MISSING, PersistenceOutcome.NONCE_USED,
+        PersistenceOutcome.NONCE_EXPIRED -> FailureReason.INVALID_NONCE
+        PersistenceOutcome.ARTIFACT_EXISTS -> FailureReason.KEY_REUSE
+        PersistenceOutcome.REPLAY_EXISTS -> FailureReason.REPLAY
+        PersistenceOutcome.PREMISE_EXPIRED -> FailureReason.WRONG_TIME
+        PersistenceOutcome.CHALLENGE_EXPIRED -> FailureReason.EXPIRED
+        PersistenceOutcome.PREMISE_CHANGED -> FailureReason.CONFLICT
+        PersistenceOutcome.ISSUANCE_EXISTS, PersistenceOutcome.ISSUANCE_MISSING,
+        PersistenceOutcome.NONCE_EXISTS, PersistenceOutcome.RECEIPT_EXISTS,
+        PersistenceOutcome.STATUS_OUTBOX_EXISTS, PersistenceOutcome.STATUS_OUTBOX_MISSING,
+        PersistenceOutcome.PREDECESSOR_MISSING,
+        PersistenceOutcome.SNAPSHOT_CHANGED -> FailureReason.CONFLICT
+        PersistenceOutcome.STATUS_INDEX_EXISTS -> error("status-index collision must be retried internally")
+        PersistenceOutcome.APPLIED -> error("an applied persistence outcome is not a refusal")
+    })
+}
+
+internal class MemoryPidPersistence : PidPersistence {
+    private val transactions = linkedMapOf<String, Transaction>()
+    private val wias = linkedMapOf<String, String>()
+    private val nonces = linkedMapOf<String, NonceState>()
+    private val artifacts = linkedSetOf<String>()
+    private val replayAdmissions = linkedSetOf<String>()
+    private val receipts = linkedMapOf<String, StoredReceipt>()
+    private val statusOutbox = linkedSetOf<String>()
+    private val statusIndices = linkedSetOf<Pair<String, Int>>()
+
+    @Synchronized override fun create(transaction: Transaction): PersistenceOutcome {
+        if (transactions.containsKey(transaction.issuanceId)) return PersistenceOutcome.ISSUANCE_EXISTS
+        transactions[transaction.issuanceId] = transaction.deepCopy()
+        return PersistenceOutcome.APPLIED
+    }
+
+    @Synchronized override fun createWithWia(transaction: Transaction, premises: CommitPremises): PersistenceOutcome {
+        if (transactions.containsKey(transaction.issuanceId)) return PersistenceOutcome.ISSUANCE_EXISTS
+        if (wias.containsKey(transaction.wiaDigest)) return PersistenceOutcome.WIA_EXISTS
+        checkPremises(premises)?.let { return it }
+        transactions[transaction.issuanceId] = transaction.deepCopy()
+        wias[transaction.wiaDigest] = transaction.issuanceId
+        commitReplays(premises.replayReservations)
+        return PersistenceOutcome.APPLIED
+    }
+
+    @Synchronized override fun load(issuanceId: String): Transaction? = transactions[issuanceId]?.deepCopy()
+    @Synchronized override fun findByRequestUri(requestUri: String): Transaction? = transactions.values.singleOrNull { it.requestUri == requestUri }?.deepCopy()
+    @Synchronized override fun findByCode(code: String): Transaction? = transactions.values.singleOrNull { it.authorizationCode == code }?.deepCopy()
+    @Synchronized override fun findByAccessToken(accessToken: String): Transaction? = transactions.values.singleOrNull { it.accessToken == accessToken }?.deepCopy()
+
+    @Synchronized override fun save(
+        transaction: Transaction,
+        guards: List<Transaction>,
+        premises: CommitPremises?,
+        invalidNoncePremise: InvalidNoncePremise?,
+    ): PersistenceOutcome {
+        val current = transactions[transaction.issuanceId] ?: return PersistenceOutcome.ISSUANCE_MISSING
+        if (current.revision != transaction.revision) return PersistenceOutcome.SNAPSHOT_CHANGED
+        guards.forEach { guard ->
+            val guarded = transactions[guard.issuanceId] ?: return PersistenceOutcome.PREDECESSOR_MISSING
+            if (guarded.revision != guard.revision) return PersistenceOutcome.SNAPSHOT_CHANGED
+        }
+        invalidNoncePremise?.let { invalid ->
+            if (invalid.artifactDigests.any(artifacts::contains)) return PersistenceOutcome.ARTIFACT_EXISTS
+            val nonce = nonces[invalid.nonce]
+            if (nonce != null && !nonce.used && premises != null && premises.evaluatedAt.isBefore(nonce.expiresAt)) {
+                return PersistenceOutcome.PREMISE_CHANGED
+            }
+        }
+        premises?.let { checkPremises(it)?.let { outcome -> return outcome } }
+        persistNext(transaction)
+        premises?.let { commitReplays(it.replayReservations) }
+        return PersistenceOutcome.APPLIED
+    }
+
+    @Synchronized override fun createNonce(nonce: NonceState): PersistenceOutcome {
+        if (nonces.containsKey(nonce.value)) return PersistenceOutcome.NONCE_EXISTS
+        nonces[nonce.value] = nonce.copy()
+        return PersistenceOutcome.APPLIED
+    }
+
+    @Synchronized override fun loadNonce(value: String): NonceState? = nonces[value]?.copy()
+    @Synchronized override fun artifactUsed(digest: String): Boolean = digest in artifacts
+    @Synchronized override fun replaySeen(reservation: ReplayReservation): Boolean = replayKey(reservation) in replayAdmissions
+
+    @Synchronized override fun commitCredential(
+        transaction: Transaction,
+        nonce: String,
+        artifactDigests: Set<String>,
+        premises: CommitPremises,
+        statusIndex: StatusIndexAllocation?,
+    ): PersistenceOutcome {
+        if (statusIndex != null && statusIndex.runId to statusIndex.index in statusIndices) return PersistenceOutcome.STATUS_INDEX_EXISTS
+        if (artifactDigests.any(artifacts::contains)) return PersistenceOutcome.ARTIFACT_EXISTS
+        val nonceState = nonces[nonce] ?: return PersistenceOutcome.NONCE_MISSING
+        if (nonceState.used) return PersistenceOutcome.NONCE_USED
+        if (!premises.evaluatedAt.isBefore(nonceState.expiresAt)) return PersistenceOutcome.NONCE_EXPIRED
+        val current = transactions[transaction.issuanceId] ?: return PersistenceOutcome.ISSUANCE_MISSING
+        if (current.revision != transaction.revision) return PersistenceOutcome.SNAPSHOT_CHANGED
+        checkPremises(premises)?.let { return it }
+        artifacts.addAll(artifactDigests)
+        statusIndex?.let { statusIndices.add(it.runId to it.index) }
+        nonces[nonce] = nonceState.copy(used = true)
+        persistNext(transaction)
+        commitReplays(premises.replayReservations)
+        return PersistenceOutcome.APPLIED
+    }
+
+    @Synchronized override fun receipt(idempotencyKey: String): StoredReceipt? = receipts[idempotencyKey]?.let {
+        it.copy(result = it.result.copy())
+    }
+
+    @Synchronized override fun activateAtomically(
+        transaction: Transaction,
+        predecessor: Transaction?,
+        idempotencyKey: String,
+        requestDigest: String,
+        result: ActivationResult,
+        premises: CommitPremises,
+    ): PersistenceOutcome {
+        if (receipts.containsKey(idempotencyKey)) return PersistenceOutcome.RECEIPT_EXISTS
+        val current = transactions[transaction.issuanceId] ?: return PersistenceOutcome.ISSUANCE_MISSING
+        if (current.revision != transaction.revision) return PersistenceOutcome.SNAPSHOT_CHANGED
+        if (transaction.predecessor != null && (predecessor == null || predecessor.issuanceId != transaction.predecessor)) {
+            return PersistenceOutcome.PREDECESSOR_MISSING
+        }
+        val currentPredecessor = predecessor?.let { transactions[it.issuanceId] }
+        if (predecessor != null && currentPredecessor == null) return PersistenceOutcome.PREDECESSOR_MISSING
+        if (predecessor != null && currentPredecessor!!.revision != predecessor.revision) return PersistenceOutcome.SNAPSHOT_CHANGED
+        val statusCommit = transaction.statusOutboxCommit?.takeUnless { transaction.predecessor == null }
+        if (transaction.predecessor != null && statusCommit == null) return PersistenceOutcome.STATUS_OUTBOX_MISSING
+        if (statusCommit != null && statusCommit in statusOutbox) return PersistenceOutcome.STATUS_OUTBOX_EXISTS
+        checkPremises(premises)?.let { return it }
+        persistNext(transaction)
+        predecessor?.let(::persistNext)
+        statusCommit?.let(statusOutbox::add)
+        receipts[idempotencyKey] = StoredReceipt(transaction.issuanceId, requestDigest, result.copy())
+        return PersistenceOutcome.APPLIED
+    }
+
+    private fun persistNext(transaction: Transaction) {
+        val nextRevision = transaction.revision + 1
+        transactions[transaction.issuanceId] = transaction.deepCopy().also { it.revision = nextRevision }
+        transaction.revision = nextRevision
+    }
+
+    private fun checkPremises(premises: CommitPremises): PersistenceOutcome? {
+        if (premises.validUntil != null && !premises.evaluatedAt.isBefore(premises.validUntil)) return premises.expiryOutcome
+        val keys = premises.replayReservations.map(::replayKey)
+        if (keys.distinct().size != keys.size || keys.any(replayAdmissions::contains)) return PersistenceOutcome.REPLAY_EXISTS
+        if (premises.replayReservations.any { !premises.evaluatedAt.isBefore(it.validUntil) }) return PersistenceOutcome.PREMISE_EXPIRED
+        return null
+    }
+
+    private fun commitReplays(reservations: List<ReplayReservation>) {
+        replayAdmissions.addAll(reservations.map(::replayKey))
+    }
+
+    private fun replayKey(reservation: ReplayReservation): String = "${reservation.keyThumbprint}:${reservation.jti}"
+}
+
+internal class R2dbcPidPersistence(
+    private val database: DatabaseClient,
+    private val transactions: TransactionalOperator,
+) : PidPersistence {
+    private class IdentifiedConstraint(val outcome: PersistenceOutcome) : RuntimeException(outcome.name)
+
+    override fun create(transaction: Transaction): PersistenceOutcome = identifiedTransaction {
+        insertSaga(transaction).requireOne(PersistenceOutcome.ISSUANCE_EXISTS)
+    }
+
+    override fun createWithWia(transaction: Transaction, premises: CommitPremises): PersistenceOutcome = identifiedTransaction {
+        insertSaga(transaction).requireOne(PersistenceOutcome.ISSUANCE_EXISTS).then(
+            database.sql("INSERT INTO pid_wia_admission(wia_digest,issuance_id,admitted_at) VALUES(:digest,:id,:at) ON CONFLICT (wia_digest) DO NOTHING")
+                .bind("digest", transaction.wiaDigest).bind("id", transaction.issuanceId).bind("at", Instant.now())
+                .fetch().rowsUpdated().requireOne(PersistenceOutcome.WIA_EXISTS),
+        ).then(guardPremises(premises)).then(insertReplays(premises.replayReservations)).then(guardPremises(premises))
+    }
+
+    override fun load(issuanceId: String): Transaction? = database.sql("SELECT revision,encrypted_saga FROM pid_issuance_saga WHERE issuance_id=:id")
+        .bind("id", issuanceId).map { row, _ -> SagaCodec.decode(row.get("encrypted_saga", ByteArray::class.java)!!.copyOf()).also {
+            it.revision = (row.get("revision") as Number).toLong()
+        } }.one().block()
+
+    override fun findByRequestUri(requestUri: String): Transaction? = findAll().singleOrNull { it.requestUri == requestUri }
+    override fun findByCode(code: String): Transaction? = findAll().singleOrNull { it.authorizationCode == code }
+    override fun findByAccessToken(accessToken: String): Transaction? = findAll().singleOrNull { it.accessToken == accessToken }
+
+    private fun findAll(): List<Transaction> = database.sql("SELECT revision,encrypted_saga FROM pid_issuance_saga")
+        .map { row, _ -> SagaCodec.decode(row.get("encrypted_saga", ByteArray::class.java)!!.copyOf()).also {
+            it.revision = (row.get("revision") as Number).toLong()
+        } }.all().collectList().block() ?: emptyList()
+
+    override fun save(
+        transaction: Transaction,
+        guards: List<Transaction>,
+        premises: CommitPremises?,
+        invalidNoncePremise: InvalidNoncePremise?,
+    ): PersistenceOutcome {
+        val outcome = identifiedTransaction {
+            var chain = lockSnapshot(transaction, PersistenceOutcome.ISSUANCE_MISSING)
+            guards.forEach { guard -> chain = chain.then(lockSnapshot(guard, PersistenceOutcome.PREDECESSOR_MISSING)) }
+            invalidNoncePremise?.let { invalid -> chain = chain.then(assertInvalidNonce(invalid, premises)) }
+            premises?.let { commit -> chain = chain.then(guardPremises(commit)).then(insertReplays(commit.replayReservations)) }
+            chain.then(updateSaga(transaction, premises).requireOne(premises?.expiryOutcome ?: PersistenceOutcome.SNAPSHOT_CHANGED))
+        }
+        if (outcome == PersistenceOutcome.APPLIED) transaction.revision += 1
+        return outcome
+    }
+
+    override fun createNonce(nonce: NonceState): PersistenceOutcome {
+        return identifiedTransaction {
+            reserve(NegativePremiseReservations.nonceCreation(nonce.value)).then(
+                database.sql("INSERT INTO pid_issuer_nonce(nonce,expires_at,used) VALUES(:nonce,:expiry,false) ON CONFLICT (nonce) DO NOTHING")
+                    .bind("nonce", nonce.value).bind("expiry", nonce.expiresAt).fetch().rowsUpdated()
+                    .requireOne(PersistenceOutcome.NONCE_EXISTS),
+            )
+        }
+    }
+
+    override fun loadNonce(value: String): NonceState? = database.sql("SELECT expires_at,used FROM pid_issuer_nonce WHERE nonce=:nonce")
+        .bind("nonce", value).map { row, _ -> NonceState(value, row.get("expires_at", Instant::class.java)!!, row.get("used") as Boolean) }.one().block()
+
+    override fun artifactUsed(digest: String): Boolean = database.sql("SELECT EXISTS(SELECT 1 FROM pid_used_issuance_artifact WHERE artifact_digest=:digest)")
+        .bind("digest", digest).map { row, _ -> row.get(0) as? Boolean ?: false }.one().block() == true
+
+    override fun replaySeen(reservation: ReplayReservation): Boolean = database.sql(
+        "SELECT EXISTS(SELECT 1 FROM pid_dpop_replay WHERE key_thumbprint=:jkt AND jti=:jti)",
+    ).bind("jkt", reservation.keyThumbprint).bind("jti", reservation.jti)
+        .map { row, _ -> row.get(0) as? Boolean ?: false }.one().block() == true
+
+    override fun commitCredential(
+        transaction: Transaction,
+        nonce: String,
+        artifactDigests: Set<String>,
+        premises: CommitPremises,
+        statusIndex: StatusIndexAllocation?,
+    ): PersistenceOutcome {
+        val outcome = identifiedTransaction {
+        val artifactsAbsent = artifactDigests.sorted().fold(Mono.empty<Void>()) { chain, digest ->
+            chain.then(database.sql("SELECT EXISTS(SELECT 1 FROM pid_used_issuance_artifact WHERE artifact_digest=:digest)")
+                .bind("digest", digest).map { row, _ -> row.get(0) as? Boolean ?: false }.one()
+                .flatMap { exists -> if (exists) Mono.error(IdentifiedConstraint(PersistenceOutcome.ARTIFACT_EXISTS)) else Mono.empty() })
+        }
+        val lockNonce = database.sql("SELECT used,expires_at FROM pid_issuer_nonce WHERE nonce=:nonce FOR UPDATE")
+            .bind("nonce", nonce).map { row, _ ->
+                (row.get("used") as Boolean) to row.get("expires_at", Instant::class.java)!!
+            }.one()
+            .switchIfEmpty(Mono.error(IdentifiedConstraint(PersistenceOutcome.NONCE_MISSING)))
+            .flatMap { (used, expiresAt) -> when {
+                used -> Mono.error(IdentifiedConstraint(PersistenceOutcome.NONCE_USED))
+                !premises.evaluatedAt.isBefore(expiresAt) -> Mono.error(IdentifiedConstraint(PersistenceOutcome.NONCE_EXPIRED))
+                else -> Mono.empty()
+            } }
+        val inserts = artifactDigests.sorted().fold(Mono.empty<Void>()) { chain, digest ->
+            chain.then(database.sql("INSERT INTO pid_used_issuance_artifact(artifact_digest,issuance_id,committed_at) VALUES(:digest,:id,:at) ON CONFLICT (artifact_digest) DO NOTHING")
+                .bind("digest", digest).bind("id", transaction.issuanceId).bind("at", Instant.now())
+                .fetch().rowsUpdated().requireOne(PersistenceOutcome.ARTIFACT_EXISTS))
+        }
+        lockSnapshot(transaction, PersistenceOutcome.ISSUANCE_MISSING)
+            .then(reserve(NegativePremiseReservations.credential(nonce, artifactDigests)))
+            .then(artifactsAbsent).then(lockNonce)
+            .then(guardPremises(premises))
+            .let { chain -> if (statusIndex == null) chain else chain.then(database.sql("INSERT INTO pid_status_index_allocation(run_id,status_index,issuance_id,configuration,assigned_at) VALUES(:run,:index,:id,:configuration,:at) ON CONFLICT (run_id,status_index) DO NOTHING")
+                .bind("run", statusIndex.runId).bind("index", statusIndex.index).bind("id", statusIndex.issuanceId)
+                .bind("configuration", statusIndex.configuration.name).bind("at", Instant.now()).fetch().rowsUpdated()
+                .requireOne(PersistenceOutcome.STATUS_INDEX_EXISTS)) }
+            .then(insertReplays(premises.replayReservations)).then(inserts)
+            .then(database.sql("UPDATE pid_issuer_nonce SET used=true WHERE nonce=:nonce AND used=false AND expires_at > clock_timestamp()")
+            .bind("nonce", nonce).fetch().rowsUpdated().requireOne(PersistenceOutcome.NONCE_EXPIRED))
+            .then(updateSaga(transaction, premises).requireOne(premises.expiryOutcome))
+        }
+        if (outcome == PersistenceOutcome.APPLIED) transaction.revision += 1
+        return outcome
+    }
+
+    override fun receipt(idempotencyKey: String): StoredReceipt? = database.sql("SELECT issuance_id,canonical_request_digest,exact_compact_jws,activated_at,expires_at FROM pid_activation_receipt WHERE idempotency_key=:key")
+        .bind("key", idempotencyKey).map { row, _ -> StoredReceipt(
+            row.get("issuance_id", String::class.java)!!,
+            row.get("canonical_request_digest", String::class.java)!!,
+            ActivationResult(row.get("exact_compact_jws", String::class.java)!!, row.get("activated_at", Instant::class.java)!!, row.get("expires_at", Instant::class.java)!!, false),
+        ) }.one().block()
+
+    override fun activateAtomically(
+        transaction: Transaction,
+        predecessor: Transaction?,
+        idempotencyKey: String,
+        requestDigest: String,
+        result: ActivationResult,
+        premises: CommitPremises,
+    ): PersistenceOutcome {
+        val outcome = identifiedTransaction {
+        val lockedCurrent = database.sql("SELECT revision FROM pid_issuance_saga WHERE issuance_id=:id FOR UPDATE")
+            .bind("id", transaction.issuanceId).map { row, _ -> (row.get("revision") as Number).toLong() }.one()
+            .switchIfEmpty(Mono.error(IdentifiedConstraint(PersistenceOutcome.ISSUANCE_MISSING)))
+        receiptExists(idempotencyKey).then(lockedCurrent).flatMap { currentRevision ->
+            if (currentRevision != transaction.revision) Mono.error(IdentifiedConstraint(PersistenceOutcome.SNAPSHOT_CHANGED)) else Mono.empty()
+        }.then(if (transaction.predecessor == null) Mono.empty() else {
+            val expected = predecessor?.takeIf { it.issuanceId == transaction.predecessor }
+                ?: return@identifiedTransaction Mono.error(IdentifiedConstraint(PersistenceOutcome.PREDECESSOR_MISSING))
+            lockSnapshot(expected, PersistenceOutcome.PREDECESSOR_MISSING)
+        }).then(if (transaction.predecessor == null) Mono.empty() else {
+            val reference = transaction.statusOutboxCommit
+                ?: return@identifiedTransaction Mono.error(IdentifiedConstraint(PersistenceOutcome.STATUS_OUTBOX_MISSING))
+            statusOutboxAbsent(reference)
+        }).then(guardPremises(premises))
+            .then(updateSaga(transaction, premises).requireOne(premises.expiryOutcome)).let { initial ->
+                if (predecessor == null) initial else initial.then(updateSaga(predecessor, premises).requireOne(premises.expiryOutcome))
+            }.let { initial ->
+                if (transaction.predecessor == null) initial else initial.then(database.sql("INSERT INTO pid_pair_status_outbox(commit_reference,issuance_id,predecessor_reference,mdoc_target_status,sd_jwt_target_status,committed_at) VALUES(:commit,:id,:predecessor,1,1,:at) ON CONFLICT (commit_reference) DO NOTHING")
+                .bind("commit", checkNotNull(transaction.statusOutboxCommit)).bind("id", transaction.issuanceId).bind("predecessor", checkNotNull(transaction.predecessor))
+                .bind("at", result.activatedAt).fetch().rowsUpdated().requireOne(PersistenceOutcome.STATUS_OUTBOX_EXISTS))
+            }.then(guardPremises(premises)).then(database.sql("INSERT INTO pid_activation_receipt(idempotency_key,canonical_request_digest,issuance_id,exact_compact_jws,activated_at,expires_at) VALUES(:key,:digest,:id,:jws,:at,:expiry) ON CONFLICT (idempotency_key) DO NOTHING")
+            .bind("key", idempotencyKey).bind("digest", requestDigest).bind("id", transaction.issuanceId).bind("jws", result.receipt)
+            .bind("at", result.activatedAt).bind("expiry", result.expiresAt).fetch().rowsUpdated().requireOne(PersistenceOutcome.RECEIPT_EXISTS))
+        }
+        if (outcome == PersistenceOutcome.APPLIED) {
+            transaction.revision += 1
+            predecessor?.let { it.revision += 1 }
+        }
+        return outcome
+    }
+
+    private fun insertSaga(transaction: Transaction) = database.sql(
+        "INSERT INTO pid_issuance_saga(issuance_id,profile_id,run_id,state,revision,canonical_request_digest,encrypted_saga,updated_at) VALUES(:id,:profile,:run,:state,:revision,:digest,:saga,:updated) ON CONFLICT (issuance_id) DO NOTHING",
+    ).bind("id", transaction.issuanceId).bind("profile", CanonicalPidProfile.profileId).bind("run", transaction.runId)
+        .bind("state", transaction.state.name).bind("revision", transaction.revision).bind("digest", transaction.wiaDigest).bind("saga", SagaCodec.encode(transaction))
+        .bind("updated", Instant.now()).fetch().rowsUpdated()
+
+    private fun updateSaga(transaction: Transaction, premises: CommitPremises? = null): Mono<Long> {
+        val expiryPredicate = if (premises?.validUntil == null) "" else " AND clock_timestamp() < :validUntil"
+        var statement = database.sql(
+            "UPDATE pid_issuance_saga SET state=:state,revision=:next,encrypted_saga=:saga,updated_at=:updated WHERE issuance_id=:id AND revision=:expected$expiryPredicate",
+        ).bind("state", transaction.state.name).bind("next", transaction.revision + 1)
+            .bind("saga", SagaCodec.encode(transaction.deepCopy().also { it.revision = transaction.revision + 1 })).bind("updated", Instant.now())
+            .bind("id", transaction.issuanceId).bind("expected", transaction.revision)
+        if (premises?.validUntil != null) statement = statement.bind("validUntil", premises.validUntil)
+        return statement.fetch().rowsUpdated()
+    }
+
+    private fun lockSnapshot(transaction: Transaction, missing: PersistenceOutcome): Mono<Void> =
+        database.sql("SELECT revision FROM pid_issuance_saga WHERE issuance_id=:id FOR UPDATE")
+            .bind("id", transaction.issuanceId).map { row, _ -> (row.get("revision") as Number).toLong() }.one()
+            .switchIfEmpty(Mono.error(IdentifiedConstraint(missing))).flatMap { revision ->
+                if (revision == transaction.revision) Mono.empty() else Mono.error(IdentifiedConstraint(PersistenceOutcome.SNAPSHOT_CHANGED))
+            }
+
+    private fun receiptExists(idempotencyKey: String): Mono<Void> = database.sql(
+        "SELECT EXISTS(SELECT 1 FROM pid_activation_receipt WHERE idempotency_key=:key)",
+    ).bind("key", idempotencyKey).map { row, _ -> row.get(0) as? Boolean ?: false }.one().flatMap { exists ->
+        if (exists) Mono.error(IdentifiedConstraint(PersistenceOutcome.RECEIPT_EXISTS)) else Mono.empty()
+    }
+
+    private fun statusOutboxAbsent(reference: String): Mono<Void> = database.sql(
+        "SELECT EXISTS(SELECT 1 FROM pid_pair_status_outbox WHERE commit_reference=:reference)",
+    ).bind("reference", reference).map { row, _ -> row.get(0) as? Boolean ?: false }.one().flatMap { exists ->
+        if (exists) Mono.error(IdentifiedConstraint(PersistenceOutcome.STATUS_OUTBOX_EXISTS)) else Mono.empty()
+    }
+
+    private fun guardPremises(premises: CommitPremises): Mono<Void> {
+        val expiries = listOfNotNull(premises.validUntil) + premises.replayReservations.map { it.validUntil }
+        var chain = expiries.fold(Mono.empty<Void>()) { current, expiry ->
+            current.then(database.sql("SELECT clock_timestamp() < :expiry AS current")
+                .bind("expiry", expiry).map { row, _ -> row.get("current") as Boolean }.one()
+                .flatMap { currentAtCommit ->
+                    if (currentAtCommit) Mono.empty() else Mono.error(IdentifiedConstraint(premises.expiryOutcome))
+                })
+        }
+        premises.replayReservations.forEach { reservation ->
+            chain = chain.then(database.sql(
+                "SELECT EXISTS(SELECT 1 FROM pid_dpop_replay WHERE key_thumbprint=:jkt AND jti=:jti) AS present",
+            ).bind("jkt", reservation.keyThumbprint).bind("jti", reservation.jti)
+                .map { row, _ -> row.get("present") as Boolean }.one().flatMap { present ->
+                    if (present) Mono.error(IdentifiedConstraint(PersistenceOutcome.REPLAY_EXISTS)) else Mono.empty()
+                })
+        }
+        return chain
+    }
+
+    private fun insertReplays(reservations: List<ReplayReservation>): Mono<Void> {
+        val identities = reservations.map { it.keyThumbprint to it.jti }
+        if (identities.distinct().size != identities.size) return Mono.error(IdentifiedConstraint(PersistenceOutcome.REPLAY_EXISTS))
+        return reservations.fold(Mono.empty()) { chain, reservation ->
+            chain.then(database.sql(
+                "INSERT INTO pid_dpop_replay(key_thumbprint,jti,retain_until) VALUES(:jkt,:jti,:until) ON CONFLICT (key_thumbprint,jti) DO NOTHING",
+            ).bind("jkt", reservation.keyThumbprint).bind("jti", reservation.jti).bind("until", reservation.retainUntil)
+                .fetch().rowsUpdated().requireOne(PersistenceOutcome.REPLAY_EXISTS))
+        }
+    }
+
+    private fun assertInvalidNonce(invalid: InvalidNoncePremise, premises: CommitPremises?): Mono<Void> {
+        var chain = reserve(NegativePremiseReservations.invalidNonce(invalid))
+        chain = invalid.artifactDigests.sorted().fold(chain) { current, digest ->
+            current.then(database.sql("SELECT EXISTS(SELECT 1 FROM pid_used_issuance_artifact WHERE artifact_digest=:digest) AS present")
+                .bind("digest", digest).map { row, _ -> row.get("present") as Boolean }.one().flatMap { present ->
+                    if (present) Mono.error(IdentifiedConstraint(PersistenceOutcome.ARTIFACT_EXISTS)) else Mono.empty()
+                })
+        }
+        val evaluatedAt = premises?.evaluatedAt ?: Instant.now()
+        chain = chain.then(database.sql("SELECT used,expires_at FROM pid_issuer_nonce WHERE nonce=:nonce FOR UPDATE")
+            .bind("nonce", invalid.nonce).map { row, _ ->
+                (row.get("used") as Boolean) to row.get("expires_at", Instant::class.java)!!
+            }.one().flatMap { (used, expiresAt) ->
+                if (used || !evaluatedAt.isBefore(expiresAt)) Mono.empty<Void>()
+                else Mono.error<Void>(IdentifiedConstraint(PersistenceOutcome.PREMISE_CHANGED))
+            }.switchIfEmpty(Mono.empty<Void>()))
+        return chain
+    }
+
+    private fun reserve(reservations: List<NegativePremiseReservation>): Mono<Void> =
+        reservations.fold(Mono.empty<Void>()) { chain, reservation ->
+            chain.then(database.sql(
+                "SELECT pg_advisory_xact_lock(hashtextextended(:reservation, 0))",
+            ).bind("reservation", reservation.lockIdentity).fetch().all().then())
+        }
+
+    private fun Mono<Long>.requireOne(outcome: PersistenceOutcome): Mono<Void> = flatMap { changed ->
+        if (changed == 1L) Mono.empty() else Mono.error(IdentifiedConstraint(outcome))
+    }
+
+    private fun identifiedTransaction(operation: () -> Mono<Void>): PersistenceOutcome {
+        return try {
+            transactions.execute { operation() }.then().block()
+            PersistenceOutcome.APPLIED
+        } catch (failure: RuntimeException) {
+            var cursor: Throwable? = failure
+            var identified: IdentifiedConstraint? = null
+            while (cursor != null && identified == null) {
+                identified = cursor as? IdentifiedConstraint
+                cursor = cursor.cause
+            }
+            identified?.outcome ?: throw failure
+        }
+    }
+}
+
+private object SagaCodec {
+    fun encode(value: Transaction): ByteArray = JSON.writeValueAsBytes(value.toNode()).copyOf()
+    fun decode(bytes: ByteArray): Transaction = Transaction.fromNode(JSON.readTree(bytes.copyOf()))
+}

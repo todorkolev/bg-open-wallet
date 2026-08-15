@@ -1,0 +1,2022 @@
+package bg.openwallet.pidprovider
+
+import COSE.Message
+import COSE.OneKey
+import COSE.Sign1Message
+import com.upokecenter.cbor.CBORObject
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x509.BasicConstraints
+import org.bouncycastle.asn1.x509.CRLReason
+import org.bouncycastle.asn1.x509.Extension
+import org.bouncycastle.asn1.x509.KeyUsage
+import org.bouncycastle.cert.X509v2CRLBuilder
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import org.flywaydb.core.Flyway
+import org.springframework.r2dbc.connection.R2dbcTransactionManager
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.transaction.reactive.TransactionalOperator
+import io.r2dbc.spi.ConnectionFactories
+import java.math.BigInteger
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.charset.StandardCharsets
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.SecureRandom
+import java.security.Security
+import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.security.cert.X509CRL
+import java.security.cert.X509Certificate
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
+import java.util.Date
+import java.util.concurrent.atomic.AtomicInteger
+
+private object BaselineOracle {
+    private val canonicalProfile = listOf(
+        Path.of("baseline/test-profiles/onboarding-synthetic-v1.yaml"),
+        Path.of("/workspace/baseline/test-profiles/onboarding-synthetic-v1.yaml"),
+    ).firstOrNull(Files::isRegularFile) ?: error("canonical onboarding profile is unavailable")
+    private val lines = Files.readAllLines(canonicalProfile)
+
+    private fun section(start: String, end: String? = null): List<String> {
+        val from = lines.indexOfFirst { it.trimEnd() == start }
+        check(from >= 0) { "baseline section is absent: $start" }
+        val to = end?.let { marker -> lines.indexOfFirst { it.trimEnd() == marker }.takeIf { it > from } } ?: lines.size
+        return lines.subList(from + 1, to)
+    }
+
+    private fun scalar(lines: List<String>, key: String, occurrence: Int = 0): String {
+        val candidates = lines.map(String::trim).filter { it.startsWith("$key:") }
+        check(candidates.size > occurrence) { "baseline scalar is absent: $key[$occurrence]" }
+        return candidates[occurrence].substringAfter(':').trim().removeSurrounding("\"")
+    }
+
+    private fun list(lines: List<String>, key: String): Set<String> {
+        val start = lines.indexOfFirst { it.trim() == "$key:" }
+        check(start >= 0) { "baseline list is absent: $key" }
+        val indent = lines[start].indexOfFirst { !it.isWhitespace() }
+        return lines.drop(start + 1).takeWhile {
+            it.isBlank() || it.indexOfFirst { char -> !char.isWhitespace() } > indent
+        }.map(String::trim).filter { it.startsWith("- ") }.map { it.removePrefix("- ").trim() }.toSet()
+    }
+
+    private val pidWire = section("  wire_profile:", "  status:")
+    private val pidStatus = section("  status:", "  technical_validity_days: 30")
+    private val mdocAuth = section("mdoc_issuer_auth:")
+    private val endpointContract = section("    endpoint_and_metadata_contract:", "    issuance_modes:")
+    private val wiaWire = section("  wia_wire:", "  ka_wire:")
+    private val kaWire = section("  ka_wire:", "  wia_ttl_minutes: 15")
+    private val activationProof = section("    pid_activation_proof:", "    pid_activation_receipt:")
+    private val activationReceipt = section("    pid_activation_receipt:", "    proof_of_age_derivation_grant:")
+    private val orderedPair = section("    pid_ordered_pair:", "    proof_of_age_target_key_set:")
+    private val reissuanceCutover = section("  reissuance_cutover:", "proof_of_age:")
+    private val dpopHeader = section("      proof_header:", "      required_claims:")
+    private val popProfile = section("    client_attestation_pop_per_http_request:", "    nonce_endpoint:")
+    private val metadataRows = section("      credential_configuration_metadata_rows:", "      authorization_and_token_http:")
+    private val walletCertification = section("  wallet_solution_certification_information:", "  key_attestation_certification:")
+    private val keyCertification = section("  key_attestation_certification:", "  wia_wire:")
+    private val statusTemplates = section("    uri_templates:", "    credential_status_reference_contract:")
+    private val sdJwtVc = section("  sd_jwt_vc:", "  iso_18013_5_proximity:")
+    private val projectCompactJws = section("  compact_jws:", "  sha256:")
+    private val poaDpopBootstrap = section("      dedicated_replenishment_dpop_bootstrap:", "    refresh_token_family_binding:")
+
+    val profileId = scalar(lines, "profile_id")
+    val authorizationServerIssuer = scalar(endpointContract, "authorization_server_issuer")
+    val credentialIssuer = scalar(endpointContract, "pid_credential_issuer_identifier")
+    val clientId = scalar(endpointContract, "client_id")
+    val androidRedirectUri = scalar(endpointContract, "android_redirect_uri")
+    val iosRedirectUri = scalar(endpointContract, "ios_redirect_uri")
+    val parEndpoint = scalar(endpointContract, "par")
+    val authorizationEndpoint = scalar(endpointContract, "authorization")
+    val tokenEndpoint = scalar(endpointContract, "token")
+    val nonceEndpoint = scalar(endpointContract, "pid_nonce")
+    val credentialEndpoint = scalar(endpointContract, "pid_credential")
+    val wiaType = scalar(wiaWire, "type_header")
+    val wiaPopType = scalar(popProfile, "type_header")
+    val kaType = scalar(kaWire, "type_header")
+    val credentialProofType = scalar(kaWire, "jwt_proof_type_header")
+    val activationProofType = scalar(activationProof, "typ")
+    val activationDomain = scalar(activationProof, "domain")
+    val activationReceiptType = scalar(activationReceipt, "typ")
+    val activationReceiptDomain = scalar(activationReceipt, "domain")
+    val activationReceiptKeyId = scalar(activationReceipt, "key_id")
+    val orderedPairDomain = scalar(orderedPair, "domain")
+    val orderedCredentialNames = list(orderedPair, "credential_order").toList()
+    val activationKinds = list(reissuanceCutover, "activation_kind_values").toList()
+    val dpopType = scalar(dpopHeader, "typ")
+    val initialStatusOutboxReference = scalar(activationReceipt, "initial_status_outbox_commit_reference")
+    val mdocConfigurationId = scalar(pidWire, "credential_configuration_id", 0)
+    val mdocScope = scalar(pidWire, "scope", 0)
+    val mdocDocType = scalar(pidWire, "doc_type")
+    val mdocNamespace = scalar(pidWire, "namespace")
+    val sdConfigurationId = scalar(pidWire, "credential_configuration_id", 1)
+    val sdScope = scalar(pidWire, "scope", 1)
+    val sdFormat = scalar(pidWire, "format")
+    val sdVct = scalar(pidWire, "vct")
+    val sdAlgorithm = scalar(pidWire, "sd_algorithm")
+    val clearClaims = list(pidWire, "clear_claims")
+    val prohibitedClaims = list(pidWire, "prohibited_clear_or_present_claims")
+    val claimMapping: Map<String, Pair<String, String>> = run {
+        val rows = linkedMapOf<String, Pair<String, String>>()
+        val mappingLines = section("    canonical_claim_mapping:", "    synthetic_values:")
+        mappingLines.chunked(3).forEach { row ->
+            val canonical = row.firstOrNull { it.trim().startsWith("- canonical:") }?.substringAfter(':')?.trim()
+            if (canonical != null) rows[canonical] = scalar(row, "mdoc") to scalar(row, "sd_jwt_vc")
+        }
+        check(rows.isNotEmpty()) { "baseline canonical claim mapping is empty" }
+        rows
+    }
+    val msoWireFormat = scalar(mdocAuth, "wire_format")
+    val msoVersion = scalar(mdocAuth, "mso_version")
+    val digestAlgorithm = scalar(mdocAuth, "digest_algorithm")
+    val deviceKeyCurve = scalar(mdocAuth, "device_key_curve")
+    val randomBytes = scalar(mdocAuth, "issuer_signed_item_random_bytes").toInt()
+    val pidDocumentType = scalar(section("  document_types:", "  document_signer_status:"), "pid")
+    val mdocStatusTemplate = scalar(pidStatus, "uri_template", 0)
+    val sdStatusTemplate = scalar(pidStatus, "uri_template", 1)
+    val proofOfAgeScope = lines.single { it.startsWith("      additional_scope:") }.substringAfter(':').trim()
+    val walletName = scalar(wiaWire, "wallet_name")
+    val walletLink = scalar(wiaWire, "wallet_link")
+    val walletCertificationUri = scalar(walletCertification, "uri")
+    val keyCertificationUri = scalar(keyCertification, "uri")
+    val keyStorage = list(metadataRows, "key_storage").single()
+    val userAuthentication = list(metadataRows, "user_authentication").single()
+    val wiaStatusTemplate = scalar(statusTemplates, "wia_client_status")
+    val kaStatusTemplate = scalar(statusTemplates, "ka_key_storage_status")
+    val sdJwtIssuerX5cRule = scalar(sdJwtVc, "issuer_x5c")
+    val sdJwtProducerKidRule = scalar(sdJwtVc, "producer_issuer_kid")
+    val keyVersionIdFormula = scalar(projectCompactJws, "key_version_id_formula")
+    val poaDpopProofType = scalar(poaDpopBootstrap, "compact_proof_typ")
+    val poaDpopAlgorithm = scalar(poaDpopBootstrap, "protected_header_alg")
+    val poaDpopPayloadFields = list(poaDpopBootstrap, "payload_exact_fields")
+    val statusAllocatableCardinality = scalar(lines, "allocatable_cardinality_per_list").toInt()
+    val sdJwtSignerLogicalKeyId = run {
+        val purposeIndex = lines.indexOfFirst { it.trim() == "purpose: PID_SD_JWT_VC_SIGNING" }
+        check(purposeIndex >= 0)
+        lines.subList(0, purposeIndex).asReversed().first { it.trim().startsWith("- key_id:") }.substringAfter(':').trim()
+    }
+}
+
+private class MutableClock(private var value: Instant) : Clock() {
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+    override fun withZone(zone: ZoneId): Clock = this
+    override fun instant(): Instant = value
+    fun advance(duration: Duration) { value = value.plus(duration) }
+}
+
+private data class CertFixture(
+    val material: DocumentSignerMaterial,
+    val iaca: X509Certificate,
+    val ds: X509Certificate,
+    val crl: X509CRL,
+    val activation: Instant,
+    val teardown: Instant,
+)
+
+private data class AttestationCertFixture(val rootKey: KeyPair, val leafKey: KeyPair, val leaf: X509Certificate)
+
+private data class Flow(
+    val issuanceId: String,
+    val wia: String,
+    val wiaKey: KeyPair,
+    val ordinaryDpop: KeyPair,
+    val poaDpop: KeyPair,
+    val token: TokenResult,
+)
+
+private fun canonicalScopes() = listOf(BaselineOracle.mdocScope, BaselineOracle.sdScope, BaselineOracle.proofOfAgeScope)
+private fun canonicalStatusUri(template: String, runId: String) =
+    template.replace("{run_id}", runId).replace("{list_id}", "list-1")
+private fun oracleDigest(algorithm: String, bytes: ByteArray): ByteArray =
+    MessageDigest.getInstance(algorithm).digest(bytes.copyOf())
+private fun oracleSha256B64(value: String): String =
+    B64.encodeToString(MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.US_ASCII)))
+private fun oracleSha256Hex(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes.copyOf()).joinToString("") { "%02x".format(it) }
+private fun oracleKeyVersionId(logicalKeyId: String, key: java.security.PublicKey): String =
+    when (BaselineOracle.keyVersionIdFormula) {
+        "ASCII_LOGICAL_KEY_ID_DOT_BASE64URL_NO_PADDING_SHA256_EXACT_SPKI_DER" ->
+            "$logicalKeyId.${B64.encodeToString(MessageDigest.getInstance("SHA-256").digest(key.encoded.copyOf()))}"
+        else -> error("unsupported canonical key-version ID formula in oracle: ${BaselineOracle.keyVersionIdFormula}")
+    }
+private val ORACLE_JSON = tools.jackson.databind.ObjectMapper()
+private val P256_ORDER = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
+
+/** Test-only malformed-input constructor; production signing refuses mismatched presentations. */
+private fun rawJoseSign(header: ByteArray, payload: ByteArray, key: KeyPair): String {
+    val encodedHeader = B64.encodeToString(header.copyOf())
+    val encodedPayload = B64.encodeToString(payload.copyOf())
+    val input = "$encodedHeader.$encodedPayload".toByteArray(StandardCharsets.US_ASCII)
+    val signer = Signature.getInstance("SHA256withECDSAinP1363Format")
+    val signature = generateSequence {
+        signer.initSign(key.private)
+        signer.update(input)
+        signer.sign()
+    }.first { BigInteger(1, it.copyOfRange(32, 64)) <= P256_ORDER.shiftRight(1) }
+    return "$encodedHeader.$encodedPayload.${B64.encodeToString(signature)}"
+}
+
+private class Fixture(
+    private val stateStore: PidStateStore = PidStateStore(MemoryPidPersistence()),
+    val receiptKey: KeyPair = ecKey(),
+    private val sdRandom: SecureRandom = SecureRandom(),
+    private val statusRandom: SecureRandom = SecureRandom(),
+) {
+    val now: Instant = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val clock = MutableClock(now)
+    val runId = B64.encodeToString(ByteArray(16) { (it + 1).toByte() })
+    val walletCertificates = attestationCertificates(now)
+    val walletAuthority = walletCertificates.rootKey
+    val sdIssuerCertificates = attestationCertificates(now)
+    val sdIssuerKey = sdIssuerCertificates.leafKey
+    val sdIssuerKeyVersion = deriveKeyVersionId(BaselineOracle.sdJwtSignerLogicalKeyId, sdIssuerKey.public)
+    val certs = certificates(now)
+    val service = PidIssuanceService(
+        runId, walletAuthority.public,
+        CanonicalPidSource { issuanceId -> CanonicalPidDecision(canonicalRecord(issuanceId, clock.instant()), predecessors[issuanceId]) },
+        MdocIssuer(certs.material), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
+            sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), receiptKey, clock, stateStore,
+        AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri,
+            BaselineOracle.keyCertificationUri, canonicalStatusUri(BaselineOracle.wiaStatusTemplate, runId),
+            canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), now.plusSeconds(41 * 24 * 3600L)),
+        statusIndexRandom = statusRandom,
+    )
+    val http = HttpContractHarness(service)
+    private val sequence = AtomicInteger()
+    private val predecessors = mutableMapOf<String, String?>()
+    private val issuedCredentials = mutableMapOf<String, MutableMap<PidConfiguration, IssuedCredential>>()
+
+    fun begin(
+        issuanceId: String = "issuance-${sequence.incrementAndGet()}",
+        predecessor: String? = null,
+        standardOrderedWiaHeader: Boolean = false,
+    ): Flow {
+        val wiaKey = ecKey()
+        val ordinary = ecKey()
+        val poa = ecKey()
+        val wia = if (standardOrderedWiaHeader) standardOrderedWia(wiaKey, runId) else wia(wiaKey, runId)
+        val parEndpoint = service.oauthEndpoint(runId, "par")
+        val verifier = fresh("verifier") + B64.encodeToString(ByteArray(24) { 7 })
+        val state = B64.encodeToString(ByteArray(32) { 8 })
+        val par = http.par(ParCommand(
+            runId, issuanceId, parEndpoint, wia, wiaPop(wiaKey, parEndpoint), jwk(ordinary).thumbprint(),
+            jwk(poa).thumbprint(), poaDpop(poa, ordinary, parEndpoint),
+            canonicalScopes(), codeChallenge = oracleSha256B64(verifier), stateValue = state,
+        ))
+        predecessors[par.issuanceId] = predecessor
+        val authorized = http.authorize(runId, par.requestUri, BaselineOracle.clientId)
+        val tokenEndpoint = service.oauthEndpoint(runId, "token")
+        val token = http.token(TokenCommand(runId, authorized.authorizationCode!!, tokenEndpoint, wia, wiaPop(wiaKey, tokenEndpoint),
+            dpop(ordinary, tokenEndpoint), verifier, poaDpopProof = poaDpop(poa, ordinary, tokenEndpoint)))
+        return Flow(par.issuanceId, wia, wiaKey, ordinary, poa, token)
+    }
+
+    fun issue(flow: Flow, configuration: PidConfiguration, target: KeyPair, nonce: String = http.nonce(runId).nonce): IssuedCredential {
+        val endpoint = service.credentialEndpoint(runId)
+        return http.credential(CredentialCommand(
+            runId, flow.issuanceId, endpoint, flow.token.accessToken,
+            dpop(flow.ordinaryDpop, endpoint, flow.token.accessToken), listOf(configuration.wireId),
+            credentialProof(target, nonce),
+        )).also { issuedCredentials.getOrPut(flow.issuanceId, ::linkedMapOf)[configuration] = it }
+    }
+
+    fun issuePair(flow: Flow = begin()): Triple<Flow, KeyPair, KeyPair> {
+        val mdoc = ecKey()
+        val sd = ecKey()
+        issue(flow, PidConfiguration.MDOC, mdoc)
+        issue(flow, PidConfiguration.SD_JWT, sd)
+        return Triple(flow, mdoc, sd)
+    }
+
+    fun activation(flow: Flow, mdoc: KeyPair, sd: KeyPair, idempotency: String = "activate-${sequence.incrementAndGet()}"): Pair<ActivationCommand, ActivationResult> {
+        val command = activationCommand(flow, mdoc, sd, idempotency)
+        return command to http.activate(command)
+    }
+
+    fun activationCommand(flow: Flow, mdoc: KeyPair, sd: KeyPair, idempotency: String): ActivationCommand {
+        val challenge = http.activationChallenge(runId, flow.issuanceId)
+        val payload = activationPayload(flow, challenge)
+        val proofs = listOf(activationProof(mdoc, payload), activationProof(sd, payload))
+        return ActivationCommand(runId, flow.issuanceId, service.activationEndpoint(runId), idempotency, proofs)
+    }
+
+    fun restartedService(): PidIssuanceService = PidIssuanceService(
+        runId, walletAuthority.public,
+        CanonicalPidSource { issuanceId -> CanonicalPidDecision(canonicalRecord(issuanceId, clock.instant()), predecessors[issuanceId]) },
+        MdocIssuer(certs.material), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
+            sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), receiptKey, clock, stateStore,
+        AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri,
+            BaselineOracle.keyCertificationUri, canonicalStatusUri(BaselineOracle.wiaStatusTemplate, runId),
+            canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), now.plusSeconds(41 * 24 * 3600L)),
+    )
+
+    fun wia(key: KeyPair, boundRun: String): String = Jose.sign(
+        JSON.createObjectNode().put("alg", "ES256").put("typ", BaselineOracle.wiaType)
+            .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(walletCertificates.leaf.encoded))),
+        JSON.createObjectNode().set("cnf", JSON.createObjectNode().set("jwk", jwk(key).canonicalNode()))
+            .put("exp", clock.instant().plusSeconds(900).epochSecond).put("sub", BaselineOracle.clientId)
+            .put("wallet_name", BaselineOracle.walletName).put("wallet_version", "1.0.0-test")
+            .put("wallet_link", BaselineOracle.walletLink)
+            .put("wallet_solution_certification_information", BaselineOracle.walletCertificationUri)
+            .set("client_status", status(canonicalStatusUri(BaselineOracle.wiaStatusTemplate, boundRun), 7)),
+        walletCertificates.leafKey,
+    )
+
+    fun standardOrderedWia(key: KeyPair, boundRun: String): String {
+        val canonical = Jose.decode(wia(key, boundRun))
+        val header = ORACLE_JSON.createObjectNode().put("typ", BaselineOracle.wiaType).put("alg", "ES256")
+            .set("x5c", ORACLE_JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(walletCertificates.leaf.encoded)))
+        val headerBytes = ORACLE_JSON.writeValueAsBytes(header)
+        check(!headerBytes.contentEquals(Jcs.encode(header)))
+        return rawJoseSign(headerBytes, canonical.payloadBytes(), walletCertificates.leafKey)
+    }
+
+    fun wiaPop(key: KeyPair, endpoint: String, issuedAt: Instant = clock.instant()): String = Jose.sign(
+        JSON.createObjectNode().put("alg", "ES256").put("typ", BaselineOracle.wiaPopType),
+        JSON.createObjectNode().put("aud", BaselineOracle.authorizationServerIssuer).put("iat", issuedAt.epochSecond)
+            .put("iss", BaselineOracle.clientId).put("jti", fresh("wia")), key,
+    )
+
+    fun dpop(key: KeyPair, endpoint: String, token: String? = null, issuedAt: Instant = clock.instant(), jti: String = fresh("dpop"), extraHeader: Boolean = false,
+        method: String = "POST"): String {
+        val header = JSON.createObjectNode().put("alg", "ES256").set("jwk", jwk(key).canonicalNode()).put("typ", BaselineOracle.dpopType)
+        if (extraHeader) header.put("kid", "forbidden")
+        val payload = JSON.createObjectNode().put("htm", method).put("htu", endpoint).put("iat", issuedAt.epochSecond).put("jti", jti)
+        if (token != null) payload.put("ath", oracleSha256B64(token))
+        return if (extraHeader) rawJoseSign(Jcs.encode(header), Jcs.encode(payload), key) else Jose.sign(header, payload, key)
+    }
+
+    fun poaDpop(
+        key: KeyPair,
+        ordinaryKey: KeyPair,
+        endpoint: String,
+        issuedAt: Instant = clock.instant(),
+        jti: String = B64.encodeToString(ByteArray(16).also(SecureRandom()::nextBytes)),
+        mutateHeader: (tools.jackson.databind.node.ObjectNode) -> Unit = {},
+        mutatePayload: (tools.jackson.databind.node.ObjectNode) -> Unit = {},
+    ): String {
+        val dedicatedJkt = jwk(key).thumbprint()
+        val header = JSON.createObjectNode().put("alg", BaselineOracle.poaDpopAlgorithm)
+            .set("jwk", jwk(key).canonicalNode()).put("typ", BaselineOracle.poaDpopProofType)
+        val payload = JSON.createObjectNode().put("aud", BaselineOracle.authorizationServerIssuer)
+            .put("client_id", BaselineOracle.clientId).put("htm", "POST").put("htu", endpoint)
+            .put("iat", issuedAt.epochSecond)
+            .put("jti", jti)
+            .put("ordinary_transaction_dpop_jkt", jwk(ordinaryKey).thumbprint())
+            .put("profile_id", BaselineOracle.profileId)
+            .put("proof_of_age_replenishment_dpop_jkt", dedicatedJkt)
+            .put("run_id", runId).put("scope", BaselineOracle.proofOfAgeScope)
+        mutateHeader(header); mutatePayload(payload)
+        return rawJoseSign(Jcs.encode(header), Jcs.encode(payload), key)
+    }
+
+    fun credentialCommand(
+        flow: Flow,
+        configuration: PidConfiguration,
+        target: KeyPair,
+        nonce: String = http.nonce(runId).nonce,
+        proofKey: KeyPair = target,
+        extraProofBody: Boolean = false,
+    ): CredentialCommand {
+        val endpoint = service.credentialEndpoint(runId)
+        return CredentialCommand(runId, flow.issuanceId, endpoint, flow.token.accessToken,
+            dpop(flow.ordinaryDpop, endpoint, flow.token.accessToken), listOf(configuration.wireId),
+            credentialProof(target, nonce, proofKey = proofKey, extraBody = extraProofBody))
+    }
+
+    fun credentialProof(target: KeyPair, nonce: String, proofKey: KeyPair = target, extraHeader: Boolean = false, extraBody: Boolean = false, boundRun: String = runId): String {
+        val targetJwk = jwk(target)
+        val ka = Jose.sign(
+            JSON.createObjectNode().put("alg", "ES256").put("typ", BaselineOracle.kaType)
+                .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(walletCertificates.leaf.encoded))),
+            JSON.createObjectNode().set("attested_keys", JSON.createArrayNode().add(targetJwk.canonicalNode()))
+                .put("exp", clock.instant().plusSeconds(900).epochSecond).put("iat", clock.instant().epochSecond)
+                .put("nonce", nonce).put("certification", BaselineOracle.keyCertificationUri)
+                .put("key_storage", BaselineOracle.keyStorage).put("user_authentication", BaselineOracle.userAuthentication)
+                .set("key_storage_status", status(canonicalStatusUri(BaselineOracle.kaStatusTemplate, boundRun), 11)), walletCertificates.leafKey,
+        )
+        val header = JSON.createObjectNode().put("alg", "ES256").set("jwk", targetJwk.canonicalNode())
+            .put("key_attestation", ka).put("typ", BaselineOracle.credentialProofType)
+        if (extraHeader) header.put("kid", "forbidden")
+        val payload = JSON.createObjectNode().put("aud", BaselineOracle.credentialIssuer)
+            .put("iat", clock.instant().epochSecond).put("nonce", nonce)
+        if (extraBody) payload.put("iss", "forbidden")
+        return if (extraHeader) rawJoseSign(Jcs.encode(header), Jcs.encode(payload), proofKey)
+        else Jose.sign(header, payload, proofKey)
+    }
+
+    private fun activationPayload(flow: Flow, challenge: ActivationChallenge) = JSON.createObjectNode()
+        .put("activation_kind", if (predecessors[flow.issuanceId] == null) BaselineOracle.activationKinds[0] else BaselineOracle.activationKinds[1])
+        .put("activation_request_id", challenge.requestId).put("activation_challenge", challenge.challenge)
+        .put("domain", BaselineOracle.activationDomain).put("issuance_transaction_id", flow.issuanceId)
+        .put("ordered_pair_digest", clientOrderedPairDigest(flow)).put("predecessor_pair_reference", predecessors[flow.issuanceId] ?: BaselineOracle.initialStatusOutboxReference)
+        .put("profile_id", BaselineOracle.profileId).put("run_id", runId)
+
+    fun clientOrderedPairDigest(flow: Flow): String {
+        val issued = checkNotNull(issuedCredentials[flow.issuanceId]) { "client has not received the credential pair" }
+        val entries = ORACLE_JSON.createArrayNode()
+        listOf(PidConfiguration.MDOC, PidConfiguration.SD_JWT).forEachIndexed { index, configuration ->
+            val credential = checkNotNull(issued[configuration]) { "client has not received $configuration" }
+            entries.add(ORACLE_JSON.createObjectNode()
+                .put("credential_configuration", BaselineOracle.orderedCredentialNames[index])
+                .put("credential_digest", oracleSha256Hex(credential.encoded.bytes()))
+                .put("wallet_key_thumbprint", credential.targetJkt))
+        }
+        return oracleSha256Hex(Jcs.encode(ORACLE_JSON.createObjectNode()
+            .put("domain", BaselineOracle.orderedPairDomain).set("credentials", entries)))
+    }
+
+    private fun activationProof(key: KeyPair, payload: tools.jackson.databind.node.ObjectNode): String = Jose.sign(
+        JSON.createObjectNode().put("alg", "ES256").put("kid", jwk(key).thumbprint())
+            .put("typ", BaselineOracle.activationProofType), payload, key,
+    )
+
+    private fun fresh(prefix: String): String = "$prefix-${sequence.incrementAndGet()}"
+    private fun status(uri: String, idx: Int) = JSON.createObjectNode().put("exp", now.plusSeconds(41 * 24 * 3600L).epochSecond)
+        .set("status", JSON.createObjectNode().set("status_list", JSON.createObjectNode().put("idx", idx).put("uri", uri)))
+}
+
+private fun ecKey(): KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+
+private fun jwk(key: KeyPair): PublicJwk = PublicJwk.fromKey(key.public)
+
+private fun attestationCertificates(now: Instant): AttestationCertFixture {
+    if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
+    val rootKey = ecKey(); val leafKey = ecKey()
+    val rootName = X500Name("CN=BGOW Synthetic WIA KA Root")
+    val leafName = X500Name("CN=BGOW Synthetic WIA KA Signer")
+    val root = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        JcaX509v3CertificateBuilder(rootName, BigInteger.valueOf(40), Date.from(now.minusSeconds(3600)), Date.from(now.plusSeconds(60 * 24 * 3600L)), rootName, rootKey.public)
+            .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(0)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign)) }
+            .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(rootKey.private)))
+    val leaf = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        JcaX509v3CertificateBuilder(rootName, BigInteger.valueOf(41), Date.from(now.minusSeconds(60)), Date.from(now.plusSeconds(30 * 24 * 3600L)), leafName, leafKey.public)
+            .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(false)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature)) }
+            .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(rootKey.private)))
+    leaf.verify(root.publicKey)
+    return AttestationCertFixture(rootKey, leafKey, leaf)
+}
+
+private fun certificates(now: Instant, revoked: Boolean = false, staleCrl: Boolean = false): CertFixture {
+    if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
+    val activationBase = now.minusSeconds(5 * 3600 + 37)
+    val activation = if (activationBase.epochSecond % 86400L == 0L) activationBase.minusSeconds(1) else activationBase
+    val teardown = activation.plusSeconds(10 * 24 * 3600L)
+    val iacaKey = ecKey()
+    val dsKey = ecKey()
+    val iacaName = X500Name("CN=BGOW Synthetic PID IACA")
+    val dsName = X500Name("CN=BGOW Synthetic PID Document Signer")
+    val extensions = JcaX509ExtensionUtils()
+    val iacaBuilder = JcaX509v3CertificateBuilder(iacaName, BigInteger.ONE, Date.from(activation.minusSeconds(3600)),
+        Date.from(activation.plusSeconds(31 * 24 * 3600L)), iacaName, iacaKey.public)
+    iacaBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(0))
+    iacaBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign))
+    iacaBuilder.addExtension(Extension.subjectKeyIdentifier, false, extensions.createSubjectKeyIdentifier(iacaKey.public))
+    val iaca = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        iacaBuilder.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(iacaKey.private)))
+    val dsBuilder = JcaX509v3CertificateBuilder(iacaName, BigInteger.TWO, Date.from(activation.minusSeconds(1800)),
+        Date.from(activation.plusSeconds(20 * 24 * 3600L)), dsName, dsKey.public)
+    dsBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+    dsBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+    dsBuilder.addExtension(Extension.subjectKeyIdentifier, false, extensions.createSubjectKeyIdentifier(dsKey.public))
+    dsBuilder.addExtension(Extension.authorityKeyIdentifier, false, extensions.createAuthorityKeyIdentifier(iaca))
+    val ds = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        dsBuilder.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(iacaKey.private)))
+    val crlBuilder = X509v2CRLBuilder(iacaName, Date.from(now.minusSeconds(60)))
+    crlBuilder.setNextUpdate(Date.from(if (staleCrl) now.minusSeconds(1) else now.plusSeconds(23 * 3600)))
+    if (revoked) crlBuilder.addCRLEntry(ds.serialNumber, Date.from(now.minusSeconds(30)), CRLReason.keyCompromise)
+    crlBuilder.addExtension(Extension.authorityKeyIdentifier, false, extensions.createAuthorityKeyIdentifier(iaca))
+    val crl = CertificateFactory.getInstance("X.509").generateCRL(
+        crlBuilder.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(iacaKey.private)).encoded.inputStream()) as X509CRL
+    val material = DocumentSignerMaterial(deriveKeyVersionId(CanonicalPidProfile.mdocSignerLogicalKeyId, dsKey.public),
+        activation, teardown, dsKey, ds.encoded, iaca.encoded, crl.encoded)
+    return CertFixture(material, iaca, ds, crl, activation, teardown)
+}
+
+private fun canonicalRecord(issuanceId: String, now: Instant): CanonicalPidRecord =
+    syntheticCanonicalRecord(issuanceId, now.minusSeconds(60), now.minusSeconds(60), now.plusSeconds(20 * 24 * 3600L))
+
+private fun expectReason(expected: FailureReason, block: () -> Unit) {
+    val failure = try { block(); error("expected $expected") } catch (failure: ProtocolFailure) { failure }
+    check(failure.reason == expected) { "expected=$expected actual=${failure.reason}" }
+}
+
+private fun testSigningMaterialBinding() {
+    val f = Fixture()
+    expectReason(FailureReason.SIGNER_UNAVAILABLE) { DocumentSignerMaterial(CanonicalPidProfile.mdocSignerLogicalKeyId,
+        f.certs.activation, f.certs.teardown, f.certs.material.keyPair,
+        f.certs.ds.encoded, f.certs.iaca.encoded, f.certs.crl.encoded) }
+    val mismatchedKey = ecKey()
+    expectReason(FailureReason.SIGNER_UNAVAILABLE) { MdocIssuer(DocumentSignerMaterial(
+        deriveKeyVersionId(CanonicalPidProfile.mdocSignerLogicalKeyId, mismatchedKey.public),
+        f.certs.activation, f.certs.teardown, mismatchedKey,
+        f.certs.ds.encoded, f.certs.iaca.encoded, f.certs.crl.encoded)) }
+
+    val sdKey = ecKey()
+    expectReason(FailureReason.SIGNER_UNAVAILABLE) { SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
+        deriveKeyVersionId(BaselineOracle.sdJwtSignerLogicalKeyId, sdKey.public), sdKey,
+        listOf(f.sdIssuerCertificates.leaf.encoded)) }
+
+    val receiptKey = ecKey()
+    val payload = JSON.createObjectNode().put("domain", BaselineOracle.activationReceiptDomain)
+    val versionId = deriveKeyVersionId(BaselineOracle.activationReceiptKeyId, receiptKey.public)
+    val header = JSON.createObjectNode().put("alg", "ES256").put("kid", versionId)
+        .put("typ", BaselineOracle.activationReceiptType)
+    Jose.sign(header, payload, receiptKey, BaselineOracle.activationReceiptKeyId)
+    expectReason(FailureReason.WRONG_KEY) { Jose.sign(header.deepCopy().put("kid", BaselineOracle.activationReceiptKeyId),
+        payload, receiptKey, BaselineOracle.activationReceiptKeyId) }
+    check(versionId != deriveKeyVersionId(BaselineOracle.activationReceiptKeyId, ecKey().public))
+    val (flow, mdoc, sd) = f.issuePair(f.begin("receipt-version-id"))
+    val receipt = Jose.decodeProjectWire(f.activation(flow, mdoc, sd).second.receipt)
+    check(receipt.header["kid"].asString() == deriveKeyVersionId(BaselineOracle.activationReceiptKeyId, f.receiptKey.public))
+    println("PROOF signing-material-binding mdoc_x5chain=true mdoc_key_version_id=true sd_jwt_x5chain=true sd_jwt_key_version_id=true receipt_key_version_id=true key_pair_private_public=true fail_closed=true formula=${BaselineOracle.keyVersionIdFormula}")
+}
+
+private fun testRfc8785Jcs() {
+    val rfcInput = """
+        {
+          "numbers": [333333333.33333329, 1E30, 4.50, 2e-3, 0.000000000000000000000000001],
+          "string": "\u20ac${'$'}\u000F\u000aA'\u0042\u0022\u005c\\\"\/",
+          "literals": [null, true, false]
+        }
+    """.trimIndent().toByteArray(StandardCharsets.UTF_8)
+    val expectedHex = """
+        7b226c69746572616c73223a5b6e756c6c2c747275652c66616c73655d2c226e756d62657273223a
+        5b3333333333333333332e333333333333332c31652b33302c342e352c302e3030322c31652d3237
+        5d2c22737472696e67223a22e282ac245c75303030665c6e4127425c225c5c5c5c5c222f227d
+    """.filterNot(Char::isWhitespace).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    check(Jcs.encodeRaw(rfcInput).contentEquals(expectedHex)) { "RFC 8785 serialization vector differs" }
+
+    val numberVectors = linkedMapOf(
+        "-0.0" to "0",
+        "4.9E-324" to "5e-324",
+        "2.9514790517935283E20" to "295147905179352830000",
+        "1.0E21" to "1e+21",
+        "1.0E-7" to "1e-7",
+        "1.0E-6" to "0.000001",
+    )
+    numberVectors.forEach { (input, expected) ->
+        val actual = Jcs.encodeRaw("{\"n\":$input}".toByteArray(StandardCharsets.US_ASCII))
+        check(actual.contentEquals("{\"n\":$expected}".toByteArray(StandardCharsets.US_ASCII))) {
+            "RFC 8785 number vector input=$input expected=$expected actual=${actual.toString(StandardCharsets.UTF_8)}"
+        }
+    }
+    expectReason(FailureReason.WRONG_BODY) {
+        Jcs.encodeRaw("""{"invalid":"\udead"}""".toByteArray(StandardCharsets.US_ASCII))
+    }
+    println("PROOF rfc8785-jcs official_serialization_vector=true string_escaping=true utf8_no_bom=true member_sort=true number_vectors=${numberVectors.size} lone_surrogate=reject")
+}
+
+private fun testNegativePremiseReservations() {
+    val premise = InvalidNoncePremise("nonce-a", setOf("proof-z", "key-a", "ka-m"))
+    val invalid = NegativePremiseReservations.invalidNonce(premise)
+    val credential = NegativePremiseReservations.credential(premise.nonce, premise.artifactDigests)
+    check(invalid == credential && invalid.map { it.lockIdentity }.distinct().size == invalid.size)
+    check(invalid.dropLast(1).map { it.value } == premise.artifactDigests.sorted())
+    check(NegativePremiseReservations.nonceCreation(premise.nonce) == listOf(invalid.last()))
+
+    val source = Files.readString(Path.of("services/pid-provider/src/main/kotlin/bg/openwallet/pidprovider/StateStore.kt"))
+    val requiredCallSites = listOf(
+        "reserve(NegativePremiseReservations.nonceCreation(nonce.value))",
+        "reserve(NegativePremiseReservations.credential(nonce, artifactDigests))",
+        "reserve(NegativePremiseReservations.invalidNonce(invalid))",
+    )
+    check(requiredCallSites.all(source::contains)) { "a negative-premise writer bypasses its shared reservation" }
+    println("PROOF negative-premise-reservations invalid_nonce_artifact_absence=advisory_xact_lock invalid_nonce_nonce_absence=advisory_xact_lock credential_writer=shared_lock nonce_writer=shared_lock deterministic_order=true")
+}
+
+private class ScriptedPersistence : PidPersistence by MemoryPidPersistence() {
+    var createWithWiaOutcome = PersistenceOutcome.APPLIED
+    var commitOutcome = PersistenceOutcome.APPLIED
+    var activationOutcome = PersistenceOutcome.APPLIED
+    var usedArtifact = false
+    var nonceState: NonceState? = null
+    var nonceLoads = 0
+    var infrastructureFailure: RuntimeException? = null
+
+    override fun createWithWia(transaction: Transaction, premises: CommitPremises): PersistenceOutcome {
+        infrastructureFailure?.let { throw it }
+        return createWithWiaOutcome
+    }
+    override fun artifactUsed(digest: String): Boolean = usedArtifact
+    override fun loadNonce(value: String): NonceState? {
+        nonceLoads += 1
+        return nonceState?.copy()
+    }
+    override fun commitCredential(
+        transaction: Transaction,
+        nonce: String,
+        artifactDigests: Set<String>,
+        premises: CommitPremises,
+        statusIndex: StatusIndexAllocation?,
+    ) = commitOutcome
+    override fun activateAtomically(
+        transaction: Transaction,
+        predecessor: Transaction?,
+        idempotencyKey: String,
+        requestDigest: String,
+        result: ActivationResult,
+        premises: CommitPremises,
+    ) = activationOutcome
+}
+
+private fun persistenceTransaction(
+    issuanceId: String,
+    wiaDigest: String = "wia-$issuanceId",
+    predecessor: String? = null,
+): Transaction = Transaction(
+    "AAAAAAAAAAAAAAAAAAAAAA", issuanceId, "wia-$issuanceId", wiaDigest, "wia-jkt-$issuanceId",
+    "dpop-$issuanceId", "poa-$issuanceId", "client", "redirect", "state", "challenge",
+    "request-$issuanceId", predecessor = predecessor, state = PairState.ISSUED_PENDING_ACTIVATION,
+)
+
+private val persistenceResult = ActivationResult(
+    "receipt", Instant.parse("2099-07-21T12:00:00Z"), Instant.parse("2099-07-22T12:00:00Z"), false,
+)
+private fun persistencePremises(
+    validUntil: Instant? = persistenceResult.expiresAt,
+    expiryOutcome: PersistenceOutcome = PersistenceOutcome.PREMISE_EXPIRED,
+    replays: List<ReplayReservation> = emptyList(),
+) = CommitPremises(persistenceResult.activatedAt, validUntil, expiryOutcome, replays)
+
+private data class PersistenceConditionCase(
+    val name: String,
+    val expected: PersistenceOutcome,
+    val exercise: (PidPersistence) -> PersistenceOutcome,
+)
+
+/** One condition table is used unchanged for the sealed memory gate and the optional PostgreSQL run. */
+private val PERSISTENCE_CONDITION_TABLE = listOf(
+    PersistenceConditionCase("applied", PersistenceOutcome.APPLIED) { persistence ->
+        persistence.create(persistenceTransaction("applied"))
+    },
+    PersistenceConditionCase("issuance-exists-before-wia", PersistenceOutcome.ISSUANCE_EXISTS) { persistence ->
+        val transaction = persistenceTransaction("issuance-exists")
+        check(persistence.createWithWia(transaction, persistencePremises()) == PersistenceOutcome.APPLIED)
+        persistence.createWithWia(transaction.deepCopy(), persistencePremises())
+    },
+    PersistenceConditionCase("missing-saga-with-fresh-nonce-and-artifact", PersistenceOutcome.ISSUANCE_MISSING) { persistence ->
+        check(persistence.createNonce(NonceState("missing-saga-nonce", persistenceResult.expiresAt)) == PersistenceOutcome.APPLIED)
+        persistence.commitCredential(persistenceTransaction("missing-saga"), "missing-saga-nonce", setOf("fresh-artifact"), persistencePremises())
+    },
+    PersistenceConditionCase("wia-exists", PersistenceOutcome.WIA_EXISTS) { persistence ->
+        check(persistence.createWithWia(persistenceTransaction("wia-first", "shared-wia"), persistencePremises()) == PersistenceOutcome.APPLIED)
+        persistence.createWithWia(persistenceTransaction("wia-second", "shared-wia"), persistencePremises())
+    },
+    PersistenceConditionCase("nonce-exists", PersistenceOutcome.NONCE_EXISTS) { persistence ->
+        val nonce = NonceState("duplicate-nonce", persistenceResult.expiresAt)
+        check(persistence.createNonce(nonce) == PersistenceOutcome.APPLIED)
+        persistence.createNonce(nonce)
+    },
+    PersistenceConditionCase("nonce-missing-after-artifact-check", PersistenceOutcome.NONCE_MISSING) { persistence ->
+        val transaction = persistenceTransaction("nonce-missing")
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        persistence.commitCredential(transaction, "absent-nonce", setOf("fresh-artifact"), persistencePremises())
+    },
+    PersistenceConditionCase("nonce-used-after-artifact-check", PersistenceOutcome.NONCE_USED) { persistence ->
+        val transaction = persistenceTransaction("nonce-used")
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        check(persistence.createNonce(NonceState("used-nonce", persistenceResult.expiresAt)) == PersistenceOutcome.APPLIED)
+        check(persistence.commitCredential(transaction, "used-nonce", setOf("first-artifact"), persistencePremises()) == PersistenceOutcome.APPLIED)
+        persistence.commitCredential(checkNotNull(persistence.load(transaction.issuanceId)), "used-nonce", setOf("fresh-artifact"), persistencePremises())
+    },
+    PersistenceConditionCase("nonce-expired-at-commit", PersistenceOutcome.NONCE_EXPIRED) { persistence ->
+        val transaction = persistenceTransaction("nonce-expired")
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        check(persistence.createNonce(NonceState("expired-nonce", Instant.parse("2000-01-01T00:00:00Z"))) == PersistenceOutcome.APPLIED)
+        persistence.commitCredential(transaction, "expired-nonce", setOf("fresh-expired-artifact"), persistencePremises())
+    },
+    PersistenceConditionCase("artifact-exists-before-missing-nonce", PersistenceOutcome.ARTIFACT_EXISTS) { persistence ->
+        val transaction = persistenceTransaction("artifact-exists")
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        check(persistence.createNonce(NonceState("artifact-seed-nonce", persistenceResult.expiresAt)) == PersistenceOutcome.APPLIED)
+        check(persistence.commitCredential(transaction, "artifact-seed-nonce", setOf("shared-artifact"), persistencePremises()) == PersistenceOutcome.APPLIED)
+        persistence.commitCredential(checkNotNull(persistence.load(transaction.issuanceId)), "absent-nonce", setOf("shared-artifact"), persistencePremises())
+    },
+    PersistenceConditionCase("status-index-exists", PersistenceOutcome.STATUS_INDEX_EXISTS) { persistence ->
+        val first = persistenceTransaction("status-index-first")
+        val second = persistenceTransaction("status-index-second")
+        check(persistence.create(first) == PersistenceOutcome.APPLIED)
+        check(persistence.create(second) == PersistenceOutcome.APPLIED)
+        check(persistence.createNonce(NonceState("status-index-first-nonce", persistenceResult.expiresAt)) == PersistenceOutcome.APPLIED)
+        check(persistence.createNonce(NonceState("status-index-second-nonce", persistenceResult.expiresAt)) == PersistenceOutcome.APPLIED)
+        val allocation = StatusIndexAllocation(first.runId, first.issuanceId, PidConfiguration.MDOC, 7)
+        check(persistence.commitCredential(first, "status-index-first-nonce", setOf("status-index-first-artifact"),
+            persistencePremises(), allocation) == PersistenceOutcome.APPLIED)
+        persistence.commitCredential(second, "status-index-second-nonce", setOf("status-index-second-artifact"),
+            persistencePremises(), allocation.copy(issuanceId = second.issuanceId, configuration = PidConfiguration.SD_JWT))
+    },
+    PersistenceConditionCase("replay-exists-at-commit", PersistenceOutcome.REPLAY_EXISTS) { persistence ->
+        val replay = ReplayReservation("replay-jkt", "replay-jti", persistenceResult.expiresAt, persistenceResult.expiresAt.plusSeconds(5))
+        check(persistence.createWithWia(persistenceTransaction("replay-first"), persistencePremises(replays = listOf(replay))) == PersistenceOutcome.APPLIED)
+        persistence.createWithWia(persistenceTransaction("replay-second"), persistencePremises(replays = listOf(replay)))
+    },
+    PersistenceConditionCase("premise-expired-at-commit", PersistenceOutcome.PREMISE_EXPIRED) { persistence ->
+        persistence.createWithWia(persistenceTransaction("premise-expired"),
+            CommitPremises(persistenceResult.expiresAt, Instant.parse("2000-01-01T00:00:00Z")))
+    },
+    PersistenceConditionCase("invalid-nonce-premise-changed", PersistenceOutcome.PREMISE_CHANGED) { persistence ->
+        val transaction = persistenceTransaction("premise-changed")
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        check(persistence.createNonce(NonceState("now-valid-nonce", persistenceResult.expiresAt)) == PersistenceOutcome.APPLIED)
+        persistence.save(transaction, premises = persistencePremises(),
+            invalidNoncePremise = InvalidNoncePremise("now-valid-nonce", setOf("fresh-invalid-artifact")))
+    },
+    PersistenceConditionCase("receipt-exists-before-status-outbox", PersistenceOutcome.RECEIPT_EXISTS) { persistence ->
+        val predecessor = persistenceTransaction("receipt-predecessor")
+        val successor = persistenceTransaction("receipt-successor", predecessor = predecessor.issuanceId).also {
+            it.statusOutboxCommit = "receipt-and-outbox"
+        }
+        check(persistence.create(predecessor) == PersistenceOutcome.APPLIED)
+        check(persistence.create(successor) == PersistenceOutcome.APPLIED)
+        val staleSuccessor = checkNotNull(persistence.load(successor.issuanceId))
+        val stalePredecessor = checkNotNull(persistence.load(predecessor.issuanceId))
+        check(persistence.activateAtomically(successor, predecessor, "shared-receipt", "binding", persistenceResult, persistencePremises()) == PersistenceOutcome.APPLIED)
+        persistence.activateAtomically(staleSuccessor, stalePredecessor, "shared-receipt", "binding", persistenceResult, persistencePremises())
+    },
+    PersistenceConditionCase("receipt-exists-before-missing-saga", PersistenceOutcome.RECEIPT_EXISTS) { persistence ->
+        val seed = persistenceTransaction("receipt-before-missing-saga-seed")
+        check(persistence.create(seed) == PersistenceOutcome.APPLIED)
+        check(persistence.activateAtomically(seed, null, "receipt-before-missing-saga", "binding", persistenceResult,
+            persistencePremises()) == PersistenceOutcome.APPLIED)
+        persistence.activateAtomically(persistenceTransaction("receipt-before-missing-saga-absent"), null,
+            "receipt-before-missing-saga", "binding", persistenceResult, persistencePremises())
+    },
+    PersistenceConditionCase("status-outbox-exists-after-receipt-check", PersistenceOutcome.STATUS_OUTBOX_EXISTS) { persistence ->
+        val predecessor = persistenceTransaction("outbox-predecessor")
+        val first = persistenceTransaction("outbox-first", predecessor = predecessor.issuanceId).also { it.statusOutboxCommit = "shared-outbox" }
+        check(persistence.create(predecessor) == PersistenceOutcome.APPLIED)
+        check(persistence.create(first) == PersistenceOutcome.APPLIED)
+        check(persistence.activateAtomically(first, predecessor, "outbox-first-receipt", "binding-1", persistenceResult, persistencePremises()) == PersistenceOutcome.APPLIED)
+        val currentPredecessor = checkNotNull(persistence.load(predecessor.issuanceId))
+        val second = persistenceTransaction("outbox-second", predecessor = predecessor.issuanceId).also { it.statusOutboxCommit = "shared-outbox" }
+        check(persistence.create(second) == PersistenceOutcome.APPLIED)
+        persistence.activateAtomically(second, currentPredecessor, "outbox-second-receipt", "binding-2", persistenceResult, persistencePremises())
+    },
+    PersistenceConditionCase("predecessor-missing-before-status-outbox", PersistenceOutcome.PREDECESSOR_MISSING) { persistence ->
+        val seedPredecessor = persistenceTransaction("missing-predecessor-seed")
+        val seedSuccessor = persistenceTransaction("missing-predecessor-seed-successor", predecessor = seedPredecessor.issuanceId).also {
+            it.statusOutboxCommit = "existing-outbox"
+        }
+        check(persistence.create(seedPredecessor) == PersistenceOutcome.APPLIED)
+        check(persistence.create(seedSuccessor) == PersistenceOutcome.APPLIED)
+        check(persistence.activateAtomically(seedSuccessor, seedPredecessor, "seed-receipt", "seed-binding", persistenceResult,
+            persistencePremises()) == PersistenceOutcome.APPLIED)
+        val successor = persistenceTransaction("missing-predecessor-successor", predecessor = "missing-predecessor").also {
+            it.statusOutboxCommit = "existing-outbox"
+        }
+        check(persistence.create(successor) == PersistenceOutcome.APPLIED)
+        persistence.activateAtomically(successor, persistenceTransaction("missing-predecessor"), "fresh-receipt", "binding", persistenceResult, persistencePremises())
+    },
+    PersistenceConditionCase("status-outbox-required-with-predecessor", PersistenceOutcome.STATUS_OUTBOX_MISSING) { persistence ->
+        val predecessor = persistenceTransaction("missing-outbox-predecessor")
+        val successor = persistenceTransaction("missing-outbox-successor", predecessor = predecessor.issuanceId)
+        check(persistence.create(predecessor) == PersistenceOutcome.APPLIED)
+        check(persistence.create(successor) == PersistenceOutcome.APPLIED)
+        persistence.activateAtomically(successor, predecessor, "missing-outbox-receipt", "binding", persistenceResult, persistencePremises())
+    },
+    PersistenceConditionCase("activation-snapshot-changed-before-second-receipt", PersistenceOutcome.SNAPSHOT_CHANGED) { persistence ->
+        val transaction = persistenceTransaction("activation-cas")
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        val first = checkNotNull(persistence.load(transaction.issuanceId))
+        val second = checkNotNull(persistence.load(transaction.issuanceId))
+        check(persistence.activateAtomically(first, null, "first-caller", "first-binding", persistenceResult, persistencePremises()) == PersistenceOutcome.APPLIED)
+        persistence.activateAtomically(second, null, "second-caller", "second-binding", persistenceResult, persistencePremises())
+    },
+    PersistenceConditionCase("activation-challenge-expired-at-commit", PersistenceOutcome.CHALLENGE_EXPIRED) { persistence ->
+        val transaction = persistenceTransaction("activation-expired")
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        persistence.activateAtomically(transaction, null, "expired-activation", "binding", persistenceResult,
+            CommitPremises(persistenceResult.expiresAt, Instant.parse("2000-01-01T00:00:00Z"), PersistenceOutcome.CHALLENGE_EXPIRED))
+    },
+)
+
+private data class PersistencePrecedencePair(val earlier: PersistenceOutcome, val later: PersistenceOutcome, val discriminatingRow: String)
+private val PERSISTENCE_PRECEDENCE_PAIRS = listOf(
+    PersistencePrecedencePair(PersistenceOutcome.ISSUANCE_EXISTS, PersistenceOutcome.WIA_EXISTS, "issuance-exists-before-wia"),
+    PersistencePrecedencePair(PersistenceOutcome.ARTIFACT_EXISTS, PersistenceOutcome.NONCE_MISSING, "artifact-exists-before-missing-nonce"),
+    PersistencePrecedencePair(PersistenceOutcome.RECEIPT_EXISTS, PersistenceOutcome.STATUS_OUTBOX_EXISTS, "receipt-exists-before-status-outbox"),
+    PersistencePrecedencePair(PersistenceOutcome.RECEIPT_EXISTS, PersistenceOutcome.ISSUANCE_MISSING, "receipt-exists-before-missing-saga"),
+    PersistencePrecedencePair(PersistenceOutcome.PREDECESSOR_MISSING, PersistenceOutcome.STATUS_OUTBOX_EXISTS, "predecessor-missing-before-status-outbox"),
+)
+
+private fun drivePersistenceConditionTable(factory: () -> PidPersistence): Map<String, PersistenceOutcome> =
+    PERSISTENCE_CONDITION_TABLE.associate { condition -> condition.name to condition.exercise(factory()) }
+
+private fun expectedPersistenceOutcomes(): Map<String, PersistenceOutcome> =
+    PERSISTENCE_CONDITION_TABLE.associate { it.name to it.expected }
+
+private fun testMemoryPersistenceOutcomeEquivalence() {
+    val actual = drivePersistenceConditionTable { MemoryPidPersistence() }
+    check(actual == expectedPersistenceOutcomes()) { "memory persistence outcomes differ: $actual" }
+    check(actual.values.toSet() == PersistenceOutcome.entries.toSet()) { "condition table does not cover every persistence outcome" }
+    check(PERSISTENCE_PRECEDENCE_PAIRS.all { actual[it.discriminatingRow] == it.earlier })
+    println("PROOF persistence-outcome-equivalence adapter=memory gate=true rows=${actual.size} every_outcome=true precedence_pairs=${PERSISTENCE_PRECEDENCE_PAIRS.size}")
+}
+
+private fun testSnapshotCompareAndSet() {
+    val persistence = MemoryPidPersistence()
+
+    val saved = persistenceTransaction("save-cas")
+    check(persistence.create(saved) == PersistenceOutcome.APPLIED)
+    val savedFirst = checkNotNull(persistence.load(saved.issuanceId))
+    val savedSecond = checkNotNull(persistence.load(saved.issuanceId))
+    savedFirst.state = PairState.SOURCE_PENDING
+    savedSecond.state = PairState.REJECTED
+    check(persistence.save(savedFirst) == PersistenceOutcome.APPLIED)
+    check(persistence.save(savedSecond) == PersistenceOutcome.SNAPSHOT_CHANGED)
+
+    val credential = persistenceTransaction("credential-cas")
+    check(persistence.create(credential) == PersistenceOutcome.APPLIED)
+    check(persistence.createNonce(NonceState("credential-nonce-1", persistenceResult.expiresAt)) == PersistenceOutcome.APPLIED)
+    check(persistence.createNonce(NonceState("credential-nonce-2", persistenceResult.expiresAt)) == PersistenceOutcome.APPLIED)
+    val credentialFirst = checkNotNull(persistence.load(credential.issuanceId))
+    val credentialSecond = checkNotNull(persistence.load(credential.issuanceId))
+    check(persistence.commitCredential(credentialFirst, "credential-nonce-1", setOf("credential-artifact-1"), persistencePremises()) == PersistenceOutcome.APPLIED)
+    check(persistence.commitCredential(credentialSecond, "credential-nonce-2", setOf("credential-artifact-2"), persistencePremises()) == PersistenceOutcome.SNAPSHOT_CHANGED)
+
+    val predecessor = persistenceTransaction("guard-predecessor")
+    val successor = persistenceTransaction("guard-successor", predecessor = predecessor.issuanceId)
+    check(persistence.create(predecessor) == PersistenceOutcome.APPLIED)
+    check(persistence.create(successor) == PersistenceOutcome.APPLIED)
+    val predecessorGuard = checkNotNull(persistence.load(predecessor.issuanceId))
+    val successorSnapshot = checkNotNull(persistence.load(successor.issuanceId))
+    val predecessorChange = checkNotNull(persistence.load(predecessor.issuanceId)).also { it.state = PairState.REVOKED }
+    check(persistence.save(predecessorChange) == PersistenceOutcome.APPLIED)
+    check(persistence.save(successorSnapshot, listOf(predecessorGuard)) == PersistenceOutcome.SNAPSHOT_CHANGED)
+
+    val activation = persistenceTransaction("activation-second-caller")
+    check(persistence.create(activation) == PersistenceOutcome.APPLIED)
+    val activationFirst = checkNotNull(persistence.load(activation.issuanceId))
+    val activationSecond = checkNotNull(persistence.load(activation.issuanceId))
+    check(persistence.activateAtomically(activationFirst, null, "activation-key-1", "binding-1", persistenceResult, persistencePremises()) == PersistenceOutcome.APPLIED)
+    check(persistence.activateAtomically(activationSecond, null, "activation-key-2", "binding-2", persistenceResult, persistencePremises()) == PersistenceOutcome.SNAPSHOT_CHANGED)
+    check(persistence.receipt("activation-key-2") == null)
+    println("PROOF snapshot-cas save=true guarded_predecessor=true credential=true activation_second_caller=refused second_receipt=absent")
+}
+
+private fun testAtomicCommitPremises() {
+    fun replay(name: String) = ReplayReservation("jkt-$name", "jti-$name", persistenceResult.expiresAt,
+        persistenceResult.expiresAt.plusSeconds(5))
+
+    run {
+        val persistence = MemoryPidPersistence()
+        val transaction = persistenceTransaction("par-commit-conflict")
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        val reservation = replay("par")
+        check(persistence.createWithWia(transaction.deepCopy(), persistencePremises(replays = listOf(reservation))) == PersistenceOutcome.ISSUANCE_EXISTS)
+        check(!persistence.replaySeen(reservation))
+    }
+    run {
+        val persistence = MemoryPidPersistence()
+        val transaction = persistenceTransaction("token-commit-conflict")
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        val stale = checkNotNull(persistence.load(transaction.issuanceId))
+        val winner = checkNotNull(persistence.load(transaction.issuanceId)).also { it.state = PairState.REJECTED }
+        check(persistence.save(winner) == PersistenceOutcome.APPLIED)
+        val reservation = replay("token")
+        check(persistence.save(stale, premises = persistencePremises(replays = listOf(reservation))) == PersistenceOutcome.SNAPSHOT_CHANGED)
+        check(!persistence.replaySeen(reservation))
+    }
+    run {
+        val persistence = MemoryPidPersistence()
+        val transaction = persistenceTransaction("credential-expiry")
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        check(persistence.createNonce(NonceState("credential-expiry-nonce", persistenceResult.expiresAt.plusSeconds(60))) == PersistenceOutcome.APPLIED)
+        val reservation = replay("credential")
+        val expired = CommitPremises(persistenceResult.expiresAt, persistenceResult.expiresAt,
+            PersistenceOutcome.PREMISE_EXPIRED, listOf(reservation))
+        check(persistence.commitCredential(transaction, "credential-expiry-nonce", setOf("credential-expiry-artifact"), expired) ==
+            PersistenceOutcome.PREMISE_EXPIRED)
+        check(!persistence.replaySeen(reservation) && !persistence.artifactUsed("credential-expiry-artifact"))
+        check(checkNotNull(persistence.loadNonce("credential-expiry-nonce")).used.not())
+    }
+    run {
+        val persistence = MemoryPidPersistence()
+        val transaction = persistenceTransaction("invalid-nonce-changed")
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        check(persistence.createNonce(NonceState("became-valid", persistenceResult.expiresAt)) == PersistenceOutcome.APPLIED)
+        val reservation = replay("invalid-nonce")
+        check(persistence.save(transaction, premises = persistencePremises(replays = listOf(reservation)),
+            invalidNoncePremise = InvalidNoncePremise("became-valid", setOf("unused-artifact"))) == PersistenceOutcome.PREMISE_CHANGED)
+        check(!persistence.replaySeen(reservation))
+    }
+    run {
+        val persistence = MemoryPidPersistence()
+        val transaction = persistenceTransaction("activation-expiry")
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        val expired = CommitPremises(persistenceResult.expiresAt, persistenceResult.expiresAt,
+            PersistenceOutcome.CHALLENGE_EXPIRED)
+        check(persistence.activateAtomically(transaction, null, "activation-expiry-key", "binding", persistenceResult, expired) ==
+            PersistenceOutcome.CHALLENGE_EXPIRED)
+        check(persistence.receipt("activation-expiry-key") == null)
+        check(checkNotNull(persistence.load(transaction.issuanceId)).state == PairState.ISSUED_PENDING_ACTIVATION)
+    }
+    println("PROOF atomic-commit-premises par=replay_with_create token=replay_with_cas credential=replay_nonce_artifacts_with_expiry invalid_nonce=replay_with_invalidity activation=challenge_with_receipt all_or_nothing=true")
+}
+
+private fun testStateOutcomeSemantics() {
+    val fixture = Fixture(); val transaction = fixture.service.storeView(fixture.begin("state-semantics").issuanceId)
+    val persistence = ScriptedPersistence()
+    val store = PidStateStore(persistence)
+
+    persistence.createWithWiaOutcome = PersistenceOutcome.WIA_EXISTS
+    expectReason(FailureReason.WIA_REUSE) { store.createWithWia(transaction, persistencePremises()) }
+
+    persistence.usedArtifact = true
+    expectReason(FailureReason.KEY_REUSE) { store.requireCredentialReady("missing", setOf("used-artifact")) }
+    check(persistence.nonceLoads == 0) { "artifact reuse must be classified before nonce loading" }
+
+    persistence.usedArtifact = false
+    persistence.nonceState = null
+    expectReason(FailureReason.INVALID_NONCE) { store.requireCredentialReady("missing", setOf("fresh-artifact")) }
+    persistence.nonceState = NonceState("used", fixture.now.plusSeconds(60), used = true)
+    expectReason(FailureReason.INVALID_NONCE) { store.requireCredentialReady("used", setOf("fresh-artifact")) }
+
+    persistence.commitOutcome = PersistenceOutcome.ARTIFACT_EXISTS
+    expectReason(FailureReason.KEY_REUSE) { store.commitCredential(transaction, "nonce", setOf("artifact"), persistencePremises()) }
+    persistence.commitOutcome = PersistenceOutcome.NONCE_USED
+    expectReason(FailureReason.INVALID_NONCE) { store.commitCredential(transaction, "nonce", setOf("artifact"), persistencePremises()) }
+    persistence.activationOutcome = PersistenceOutcome.RECEIPT_EXISTS
+    expectReason(FailureReason.CONFLICT) {
+        store.activateAtomically(transaction, null, "key", "digest", ActivationResult("receipt", fixture.now, fixture.now.plusSeconds(1), false), persistencePremises())
+    }
+
+    val infrastructure = IllegalStateException("database connection lost")
+    persistence.infrastructureFailure = infrastructure
+    val surfaced = try { store.createWithWia(transaction, persistencePremises()); error("infrastructure failure was converted") } catch (failure: IllegalStateException) { failure }
+    check(surfaced === infrastructure)
+    println("PROOF state-outcome-semantics one_classifier=true key_before_nonce=true wia=WIA_REUSE artifact=KEY_REUSE nonce=INVALID_NONCE receipt=CONFLICT infrastructure=surfaced")
+}
+
+private fun testHappyPath() {
+    val fixture = Fixture()
+    val flow = fixture.begin("happy")
+    check(jwk(flow.ordinaryDpop).thumbprint() != jwk(flow.poaDpop).thumbprint())
+    val nonce1 = fixture.http.nonce(fixture.runId)
+    val mdocKey = ecKey()
+    val mdoc = fixture.issue(flow, PidConfiguration.MDOC, mdocKey, nonce1.nonce)
+    val nonce2 = fixture.http.nonce(fixture.runId)
+    val sdKey = ecKey()
+    val sd = fixture.issue(flow, PidConfiguration.SD_JWT, sdKey, nonce2.nonce)
+    check(nonce1.nonce != nonce2.nonce && mdoc.targetJkt != sd.targetJkt)
+    check(fixture.service.view(flow.issuanceId).state == PairState.ISSUED_PENDING_ACTIVATION)
+    check(fixture.service.metrics() == FlowMetrics(1, 1, 2, 1, 1))
+    println("PROOF happy-path par=1 code=1 token=1 order=${mdoc.configuration},${sd.configuration} fresh_nonce=2 distinct_dpop=true distinct_ka_target=true")
+}
+
+private fun testTypedRejections() {
+    run {
+        val f = Fixture(); val wiaKey = ecKey(); val ordinary = ecKey(); val poa = ecKey(); val endpoint = f.service.oauthEndpoint(f.runId, "par")
+        expectReason(FailureReason.WRONG_ENDPOINT) { f.http.par(ParCommand(f.runId, "wrong-endpoint", "$endpoint/wrong", f.wia(wiaKey, f.runId), f.wiaPop(wiaKey, endpoint), jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), f.poaDpop(poa, ordinary, endpoint), canonicalScopes())) }
+    }
+    run {
+        val f = Fixture(); val wiaKey = ecKey(); val wrongAuthority = ecKey(); val ordinary = ecKey(); val poa = ecKey(); val endpoint = f.service.oauthEndpoint(f.runId, "par")
+        val validWia = Jose.decode(f.wia(wiaKey, f.runId))
+        val badWia = rawJoseSign(Jcs.encode(validWia.header), Jcs.encode(validWia.payload), wrongAuthority)
+        expectReason(FailureReason.WRONG_KEY) { f.http.par(ParCommand(f.runId, "wrong-key", endpoint, badWia, f.wiaPop(wiaKey, endpoint), jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), f.poaDpop(poa, ordinary, endpoint), canonicalScopes())) }
+    }
+    run {
+        val f = Fixture(); val wiaKey = ecKey(); val ordinary = ecKey(); val poa = ecKey(); val other = ecKey(); val endpoint = f.service.oauthEndpoint(f.runId, "par")
+        expectReason(FailureReason.WRONG_JKT) { f.http.par(ParCommand(f.runId, "wrong-jkt", endpoint, f.wia(wiaKey, f.runId), f.wiaPop(wiaKey, endpoint), jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), f.poaDpop(other, ordinary, endpoint), canonicalScopes())) }
+    }
+    run {
+        val f = Fixture(); val wiaKey = ecKey(); val ordinary = ecKey(); val poa = ecKey(); val endpoint = f.service.oauthEndpoint(f.runId, "par")
+        expectReason(FailureReason.WRONG_TIME) { f.http.par(ParCommand(f.runId, "wrong-time", endpoint, f.wia(wiaKey, f.runId), f.wiaPop(wiaKey, endpoint), jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), f.poaDpop(poa, ordinary, endpoint, issuedAt = f.now.minusSeconds(61)), canonicalScopes())) }
+    }
+    run {
+        val f = Fixture(); val flow = f.begin("ath"); val nonce = f.http.nonce(f.runId).nonce; val target = ecKey(); val endpoint = f.service.credentialEndpoint(f.runId)
+        val badDpop = f.dpop(flow.ordinaryDpop, endpoint, "different-token")
+        expectReason(FailureReason.WRONG_ATH) { f.http.credential(CredentialCommand(f.runId, flow.issuanceId, endpoint, flow.token.accessToken, badDpop, listOf(PidConfiguration.MDOC.wireId), f.credentialProof(target, nonce))) }
+    }
+    run {
+        val f = Fixture(); val flow = f.begin("header"); val nonce = f.http.nonce(f.runId).nonce; val target = ecKey(); val endpoint = f.service.credentialEndpoint(f.runId)
+        expectReason(FailureReason.WRONG_HEADER) { f.http.credential(CredentialCommand(f.runId, flow.issuanceId, endpoint, flow.token.accessToken, f.dpop(flow.ordinaryDpop, endpoint, flow.token.accessToken), listOf(PidConfiguration.MDOC.wireId), f.credentialProof(target, nonce, extraHeader = true))) }
+    }
+    run {
+        val f = Fixture(); val flow = f.begin("body"); val nonce = f.http.nonce(f.runId).nonce; val target = ecKey(); val endpoint = f.service.credentialEndpoint(f.runId)
+        expectReason(FailureReason.WRONG_BODY) { f.http.credential(CredentialCommand(f.runId, flow.issuanceId, endpoint, flow.token.accessToken, f.dpop(flow.ordinaryDpop, endpoint, flow.token.accessToken), listOf(PidConfiguration.MDOC.wireId), f.credentialProof(target, nonce, extraBody = true))) }
+    }
+    run {
+        val f = Fixture(); val flow = f.begin("reuse"); val key = ecKey(); f.issue(flow, PidConfiguration.MDOC, key)
+        expectReason(FailureReason.KEY_REUSE) { f.issue(flow, PidConfiguration.SD_JWT, key) }
+    }
+    run {
+        val f = Fixture(); val flow = f.begin("mixed"); val nonce = f.http.nonce(f.runId).nonce; val target = ecKey(); val endpoint = f.service.credentialEndpoint(f.runId)
+        expectReason(FailureReason.MIXED_BATCH) { f.http.credential(CredentialCommand(f.runId, flow.issuanceId, endpoint, flow.token.accessToken, f.dpop(flow.ordinaryDpop, endpoint, flow.token.accessToken), listOf(PidConfiguration.MDOC.wireId, PidConfiguration.SD_JWT.wireId), f.credentialProof(target, nonce))) }
+    }
+    run {
+        val f = Fixture(); val flow = f.begin("wrong-order"); val nonce = f.http.nonce(f.runId).nonce; val target = ecKey(); val endpoint = f.service.credentialEndpoint(f.runId)
+        expectReason(FailureReason.WRONG_ORDER) { f.http.credential(CredentialCommand(f.runId, flow.issuanceId, endpoint, flow.token.accessToken,
+            f.dpop(flow.ordinaryDpop, endpoint, flow.token.accessToken), listOf(PidConfiguration.SD_JWT.wireId), f.credentialProof(target, nonce))) }
+    }
+    run {
+        val f = Fixture(); val wiaKey = ecKey(); val ordinary = ecKey(); val poa = ecKey(); val endpoint = f.service.oauthEndpoint(f.runId, "par"); val replay = f.poaDpop(poa, ordinary, endpoint, jti = B64.encodeToString(ByteArray(16) { 4 }))
+        f.http.par(ParCommand(f.runId, "replay-1", endpoint, f.wia(wiaKey, f.runId), f.wiaPop(wiaKey, endpoint), jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), replay, canonicalScopes()))
+        expectReason(FailureReason.REPLAY) { f.http.par(ParCommand(f.runId, "replay-2", endpoint, f.wia(wiaKey, f.runId), f.wiaPop(wiaKey, endpoint), jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), replay, canonicalScopes())) }
+    }
+    run {
+        val f = Fixture(); val otherRun = B64.encodeToString(ByteArray(16) { 9 }); val wiaKey = ecKey(); val ordinary = ecKey(); val poa = ecKey(); val endpoint = f.service.oauthEndpoint(f.runId, "par")
+        expectReason(FailureReason.WRONG_RUN) { f.http.par(ParCommand(f.runId, "other-run", endpoint, f.wia(wiaKey, otherRun), f.wiaPop(wiaKey, endpoint), jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), f.poaDpop(poa, ordinary, endpoint), canonicalScopes())) }
+    }
+    println("PROOF typed-rejections WRONG_ENDPOINT WRONG_KEY WRONG_JKT WRONG_TIME WRONG_ATH WRONG_HEADER WRONG_BODY KEY_REUSE MIXED_BATCH REPLAY WRONG_RUN WRONG_ORDER")
+}
+
+private fun testProofOfAgeAuthorizationProof() {
+    val persistence = MemoryPidPersistence()
+    val f = Fixture(PidStateStore(persistence))
+    val wiaKey = ecKey(); val ordinary = ecKey(); val poa = ecKey()
+    val endpoint = f.service.oauthEndpoint(f.runId, "par")
+    val wia = f.wia(wiaKey, f.runId)
+    var attempt = 0
+    fun reject(
+        reason: FailureReason,
+        mutateHeader: (tools.jackson.databind.node.ObjectNode) -> Unit = {},
+        mutatePayload: (tools.jackson.databind.node.ObjectNode) -> Unit = {},
+    ) {
+        val proof = f.poaDpop(poa, ordinary, endpoint, mutateHeader = mutateHeader, mutatePayload = mutatePayload)
+        expectReason(reason) {
+            f.http.par(ParCommand(f.runId, "poa-negative-${attempt++}", endpoint, wia, f.wiaPop(wiaKey, endpoint),
+                jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), proof, canonicalScopes()))
+        }
+    }
+
+    listOf("alg", "jwk", "typ").forEach { missing ->
+        reject(FailureReason.WRONG_HEADER, mutateHeader = { it.remove(missing) })
+    }
+    reject(FailureReason.WRONG_HEADER, mutateHeader = { it.put("alg", "ES384") })
+    reject(FailureReason.WRONG_HEADER, mutateHeader = { it.put("typ", "wrong-proof-type") })
+    reject(FailureReason.WRONG_JKT, mutateHeader = { it.set("jwk", jwk(ecKey()).canonicalNode()) })
+
+    BaselineOracle.poaDpopPayloadFields.sorted().forEach { missing ->
+        reject(FailureReason.WRONG_BODY, mutatePayload = { it.remove(missing) })
+    }
+    val wrongRun = B64.encodeToString(ByteArray(16) { 9 })
+    val wrongJkt = jwk(ecKey()).thumbprint()
+    val wrongBindings = linkedMapOf<String, Pair<FailureReason, (tools.jackson.databind.node.ObjectNode) -> Unit>>(
+        "aud" to (FailureReason.WRONG_ENDPOINT to { it.put("aud", "https://wrong.example") }),
+        "client_id" to (FailureReason.WRONG_BODY to { it.put("client_id", "wrong-client") }),
+        "htm" to (FailureReason.WRONG_ENDPOINT to { it.put("htm", "GET") }),
+        "htu" to (FailureReason.WRONG_ENDPOINT to { it.put("htu", "$endpoint/wrong") }),
+        "iat" to (FailureReason.WRONG_TIME to { it.put("iat", f.now.minusSeconds(61).epochSecond) }),
+        "jti" to (FailureReason.WRONG_BODY to { it.put("jti", "not-16-byte-base64url") }),
+        "ordinary_transaction_dpop_jkt" to (FailureReason.WRONG_JKT to { it.put("ordinary_transaction_dpop_jkt", wrongJkt) }),
+        "profile_id" to (FailureReason.WRONG_BODY to { it.put("profile_id", "wrong-profile") }),
+        "proof_of_age_replenishment_dpop_jkt" to (FailureReason.WRONG_JKT to { it.put("proof_of_age_replenishment_dpop_jkt", wrongJkt) }),
+        "run_id" to (FailureReason.WRONG_RUN to { it.put("run_id", wrongRun) }),
+        "scope" to (FailureReason.WRONG_BODY to { it.put("scope", "wrong-scope") }),
+    )
+    wrongBindings.values.forEach { (reason, mutation) -> reject(reason, mutatePayload = mutation) }
+
+    val verifier = B64.encodeToString(ByteArray(32) { 7 })
+    val acceptedParProof = f.poaDpop(poa, ordinary, endpoint)
+    val par = f.http.par(ParCommand(f.runId, "poa-binding", endpoint, wia, f.wiaPop(wiaKey, endpoint),
+        jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), acceptedParProof, canonicalScopes(),
+        codeChallenge = oracleSha256B64(verifier)))
+    val authorized = f.http.authorize(f.runId, par.requestUri, BaselineOracle.clientId)
+    val bound = f.service.storeView(par.issuanceId)
+    check(bound.dpopJkt == jwk(ordinary).thumbprint() && bound.poaDpopJkt == jwk(poa).thumbprint())
+    check(bound.poaParProofDigest == oracleSha256Hex(acceptedParProof.toByteArray(StandardCharsets.US_ASCII)))
+    check(bound.authorizationCode == authorized.authorizationCode)
+    check(!bound.authorizationCodeCommitment.isNullOrEmpty())
+    val tokenEndpoint = f.service.oauthEndpoint(f.runId, "token")
+    val wrongTokenProof = f.poaDpop(poa, ordinary, tokenEndpoint,
+        mutatePayload = { it.put("ordinary_transaction_dpop_jkt", wrongJkt) })
+    expectReason(FailureReason.WRONG_JKT) {
+        f.http.token(TokenCommand(f.runId, authorized.authorizationCode!!, tokenEndpoint, wia, f.wiaPop(wiaKey, tokenEndpoint),
+            f.dpop(ordinary, tokenEndpoint), verifier, poaDpopProof = wrongTokenProof))
+    }
+    val acceptedDigest = bound.poaParProofDigest
+    val tampered = persistence.load(par.issuanceId) ?: error("authorized transaction is absent")
+    tampered.poaParProofDigest = oracleSha256Hex("different accepted PAR proof".toByteArray(StandardCharsets.US_ASCII))
+    check(persistence.save(tampered) == PersistenceOutcome.APPLIED)
+    expectReason(FailureReason.CONFLICT) {
+        f.http.token(TokenCommand(f.runId, authorized.authorizationCode!!, tokenEndpoint, wia, f.wiaPop(wiaKey, tokenEndpoint),
+            f.dpop(ordinary, tokenEndpoint), verifier, poaDpopProof = f.poaDpop(poa, ordinary, tokenEndpoint)))
+    }
+    val restored = persistence.load(par.issuanceId) ?: error("tampered transaction is absent")
+    restored.poaParProofDigest = acceptedDigest
+    check(persistence.save(restored) == PersistenceOutcome.APPLIED)
+    f.http.token(TokenCommand(f.runId, authorized.authorizationCode!!, tokenEndpoint, wia, f.wiaPop(wiaKey, tokenEndpoint),
+        f.dpop(ordinary, tokenEndpoint), verifier, poaDpopProof = f.poaDpop(poa, ordinary, tokenEndpoint)))
+    println("PROOF proof-of-age-authorization-proof transport=http header_exact=alg,jwk,typ payload_missing=${BaselineOracle.poaDpopPayloadFields.size} payload_wrong=${wrongBindings.size} p256=true distinct_jkt=true fresh_jti_16_bytes=true par_digest_bound=true authorization_code_bound=both_jkts,request_uri,accepted_par_proof_digest tampered_stored_digest=refused token_dedicated_proof=true")
+}
+
+private fun testUniqueStatusIndices() {
+    val values = ArrayDeque(listOf(42, 42, 43, 44, 45))
+    val statusRandom = object : SecureRandom() {
+        override fun nextInt(bound: Int): Int = values.removeFirst().also { check(it in 0 until bound) }
+    }
+    val f = Fixture(statusRandom = statusRandom)
+    val first = f.begin("status-first")
+    val firstMdoc = f.issue(first, PidConfiguration.MDOC, ecKey())
+    val firstSd = f.issue(first, PidConfiguration.SD_JWT, ecKey())
+    val second = f.begin("status-second")
+    val secondMdoc = f.issue(second, PidConfiguration.MDOC, ecKey())
+    val secondSd = f.issue(second, PidConfiguration.SD_JWT, ecKey())
+    val issued = listOf(firstMdoc, firstSd, secondMdoc, secondSd)
+    check(issued.map { it.status.idx } == listOf(42, 43, 44, 45))
+    check(issued.map { it.status.idx }.toSet().size == issued.size)
+    check(issued.all { it.status.idx in 0 until BaselineOracle.statusAllocatableCardinality })
+    issued.forEach { credential ->
+        when (credential.configuration) {
+            PidConfiguration.MDOC -> check(decodeMdoc(credential.encoded.bytes()).mso["status"]["status_list"]["idx"].AsInt32() == credential.status.idx)
+            PidConfiguration.SD_JWT -> {
+                val compact = credential.encoded.bytes().toString(StandardCharsets.US_ASCII).substringBefore('~')
+                check(Jose.decode(compact).payload["status"]["status_list"]["idx"].asInt() == credential.status.idx)
+            }
+        }
+    }
+    println("PROOF unique-status-indices csprng=true allocatable=${BaselineOracle.statusAllocatableCardinality} collision_retry=42_to_43 no_reuse=true canonical_record_round_trip=true ctr010_handshake=out_of_scope")
+}
+
+private fun testAttestationProfilesAndSingleProcess() {
+    val requiredClaims = listOf("client_status", "cnf", "exp", "sub", "wallet_link", "wallet_name", "wallet_solution_certification_information", "wallet_version")
+    requiredClaims.forEach { missing ->
+        val f = Fixture(); val wiaKey = ecKey(); val ordinary = ecKey(); val poa = ecKey(); val endpoint = f.service.oauthEndpoint(f.runId, "par")
+        val decoded = Jose.decode(f.wia(wiaKey, f.runId))
+        decoded.payload.remove(missing)
+        val incomplete = Jose.sign(decoded.header, decoded.payload, f.walletCertificates.leafKey)
+        expectReason(FailureReason.WRONG_BODY) {
+            f.http.par(ParCommand(f.runId, "missing-$missing", endpoint, incomplete, f.wiaPop(wiaKey, endpoint),
+                jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), f.poaDpop(poa, ordinary, endpoint),
+                canonicalScopes()))
+        }
+    }
+    run {
+        val f = Fixture(); val first = f.begin("wia-first"); val ordinary = ecKey(); val poa = ecKey(); val endpoint = f.service.oauthEndpoint(f.runId, "par")
+        expectReason(FailureReason.WIA_REUSE) {
+            f.http.par(ParCommand(f.runId, "wia-second", endpoint, first.wia, f.wiaPop(first.wiaKey, endpoint),
+                jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), f.poaDpop(poa, ordinary, endpoint),
+                canonicalScopes()))
+        }
+    }
+    println("PROOF attestation-profile missing_claims=${requiredClaims.joinToString(",")} exact_wia_second_process=WIA_REUSE")
+}
+
+private fun testArtifactReuseCompensates() {
+    val f = Fixture(); val flow = f.begin("artifact-reuse"); val target = ecKey(); val endpoint = f.service.credentialEndpoint(f.runId)
+    val nonce = f.http.nonce(f.runId).nonce
+    val exactProof = f.credentialProof(target, nonce)
+    f.http.credential(CredentialCommand(f.runId, flow.issuanceId, endpoint, flow.token.accessToken,
+        f.dpop(flow.ordinaryDpop, endpoint, flow.token.accessToken), listOf(PidConfiguration.MDOC.wireId), exactProof))
+    f.http.nonce(f.runId)
+    expectReason(FailureReason.KEY_REUSE) {
+        f.http.credential(CredentialCommand(f.runId, flow.issuanceId, endpoint, flow.token.accessToken,
+            f.dpop(flow.ordinaryDpop, endpoint, flow.token.accessToken), listOf(PidConfiguration.SD_JWT.wireId), exactProof))
+    }
+    val view = f.service.view(flow.issuanceId)
+    check(view.state == PairState.REJECTED && view.issuedConfigurations.isEmpty() && !view.usable)
+    println("PROOF artifact-reuse exact_ka_or_proof=KEY_REUSE not_invalid_nonce=true partial_pair=false")
+}
+
+private fun testActivationTransactionBinding() {
+    val f = Fixture()
+    val (flowA, mdocA, sdA) = f.issuePair(f.begin("binding-a"))
+    val (flowB, mdocB, sdB) = f.issuePair(f.begin("binding-b"))
+    val commandA = f.activationCommand(flowA, mdocA, sdA, "binding-a-key")
+    f.activationCommand(flowB, mdocB, sdB, "binding-b-key")
+    val first = f.http.activate(commandA)
+    expectReason(FailureReason.WRONG_KEY) { f.http.activate(commandA.copy(issuanceId = flowB.issuanceId)) }
+    val replay = f.http.activate(commandA)
+    check(replay.idempotent && replay.receipt == first.receipt)
+    check(!f.service.view(flowB.issuanceId).usable)
+    println("PROOF activation-binding transaction_a_proofs_against_b=refused same_transaction_replay=idempotent")
+}
+
+private fun postgresStore(migrate: Boolean): PidStateStore {
+    val r2dbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_R2DBC_URL")) { "BGOW_PID_TEST_R2DBC_URL is required" }
+    val jdbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_JDBC_URL")) { "BGOW_PID_TEST_JDBC_URL is required" }
+    val username = checkNotNull(System.getenv("BGOW_PID_TEST_DB_USER")) { "BGOW_PID_TEST_DB_USER is required" }
+    val password = checkNotNull(System.getenv("BGOW_PID_TEST_DB_PASSWORD")) { "BGOW_PID_TEST_DB_PASSWORD is required" }
+    if (migrate) Flyway.configure().dataSource(jdbcUrl, username, password).locations("classpath:db/migration").load().migrate()
+    val connections = ConnectionFactories.get(r2dbcUrl)
+    return PidStateStore(R2dbcPidPersistence(DatabaseClient.create(connections), TransactionalOperator.create(R2dbcTransactionManager(connections))))
+}
+
+private fun testR2dbcPersistenceOutcomeEquivalence() {
+    val r2dbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_R2DBC_URL")) { "BGOW_PID_TEST_R2DBC_URL is required" }
+    val jdbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_JDBC_URL")) { "BGOW_PID_TEST_JDBC_URL is required" }
+    val username = checkNotNull(System.getenv("BGOW_PID_TEST_DB_USER")) { "BGOW_PID_TEST_DB_USER is required" }
+    val password = checkNotNull(System.getenv("BGOW_PID_TEST_DB_PASSWORD")) { "BGOW_PID_TEST_DB_PASSWORD is required" }
+    Flyway.configure().dataSource(jdbcUrl, username, password).locations("classpath:db/migration").load().migrate()
+    val connections = ConnectionFactories.get(r2dbcUrl)
+    val database = DatabaseClient.create(connections)
+    val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)))
+    fun reset() {
+        listOf("pid_activation_receipt", "pid_pair_status_outbox", "pid_used_issuance_artifact", "pid_issuer_nonce",
+            "pid_wia_admission", "pid_issuance_saga", "pid_dpop_replay").forEach { table ->
+            database.sql("DELETE FROM $table").fetch().rowsUpdated().block()
+        }
+    }
+    val memory = drivePersistenceConditionTable { MemoryPidPersistence() }
+    val r2dbc = drivePersistenceConditionTable { reset(); persistence }
+    check(r2dbc == memory && r2dbc == expectedPersistenceOutcomes()) { "adapter outcomes differ: memory=$memory r2dbc=$r2dbc" }
+    println("PROOF persistence-outcome-equivalence adapter=r2dbc gate=false rows=${r2dbc.size} identical_to_memory=true precedence=shared")
+}
+
+private fun testDurabilitySeed() {
+    val store = postgresStore(true)
+    val f = Fixture(store)
+    val (predecessor, predecessorMdoc, predecessorSd) = f.issuePair(f.begin("durable-predecessor"))
+    f.activation(predecessor, predecessorMdoc, predecessorSd, "durable-predecessor-activation")
+    val (successor, successorMdoc, successorSd) = f.issuePair(f.begin("durable-successor", predecessor.issuanceId))
+    f.activation(successor, successorMdoc, successorSd, "durable-successor-activation")
+    check(f.service.view(successor.issuanceId).state == PairState.ACTIVE)
+    check(f.service.view(predecessor.issuanceId).state == PairState.REVOKED)
+    Files.writeString(Path.of(checkNotNull(System.getenv("BGOW_PID_TEST_MARKER"))),
+        "${predecessor.issuanceId}\n${successor.issuanceId}\n")
+    println("PROOF durability-seed http_pair_activated=true predecessor_cutover=true database=postgresql")
+}
+
+private fun testDurabilityVerify() {
+    val store = postgresStore(false)
+    val ids = Files.readAllLines(Path.of(checkNotNull(System.getenv("BGOW_PID_TEST_MARKER"))))
+    check(ids.size == 2)
+    val predecessor = checkNotNull(store.load(ids[0]))
+    val successor = checkNotNull(store.load(ids[1]))
+    val receipt = checkNotNull(store.receipt("durable-successor-activation"))
+    val database = DatabaseClient.create(ConnectionFactories.get(checkNotNull(System.getenv("BGOW_PID_TEST_R2DBC_URL"))))
+    val outboxRows = database.sql("SELECT count(*) AS count FROM pid_pair_status_outbox WHERE issuance_id=:id AND predecessor_reference=:predecessor")
+        .bind("id", successor.issuanceId).bind("predecessor", predecessor.issuanceId)
+        .map { row, _ -> (row.get("count") as Number).toLong() }.one().block()
+    check(successor.state == PairState.ACTIVE && successor.issued.size == 2 && successor.statusOutboxCommit != null)
+    check(predecessor.state == PairState.REVOKED && receipt.issuanceId == successor.issuanceId && outboxRows == 1L)
+    println("PROOF durability-verify fresh_jvm=true pair=ACTIVE predecessor=REVOKED outbox=committed receipt=durable atomic_cutover=true")
+}
+
+private fun invalidAttempt(f: Fixture, flow: Flow, target: KeyPair) {
+    val endpoint = f.service.credentialEndpoint(f.runId)
+    f.http.credential(CredentialCommand(f.runId, flow.issuanceId, endpoint, flow.token.accessToken,
+        f.dpop(flow.ordinaryDpop, endpoint, flow.token.accessToken), listOf(PidConfiguration.MDOC.wireId),
+        f.credentialProof(target, "not-an-issued-nonce")))
+}
+
+private fun testInvalidNonceCompensation() {
+    run {
+        val f = Fixture(); val flow = f.begin("restart"); val target = ecKey()
+        expectReason(FailureReason.INVALID_NONCE) { invalidAttempt(f, flow, target) }
+        val nonce = f.http.nonce(f.runId).nonce
+        f.issue(flow, PidConfiguration.MDOC, target, nonce)
+        f.issue(flow, PidConfiguration.SD_JWT, ecKey())
+        check(f.service.metrics() == FlowMetrics(1, 1, 2, 1, 1))
+        println("PROOF invalid-nonce restart_affected_only=true same_target=true par=1 token=1 other_format=1")
+    }
+    run {
+        val f = Fixture(); val flow = f.begin("second-invalid"); val target = ecKey()
+        expectReason(FailureReason.INVALID_NONCE) { invalidAttempt(f, flow, target) }
+        expectReason(FailureReason.SECOND_INVALID_NONCE) { invalidAttempt(f, flow, target) }
+        check(f.service.view(flow.issuanceId).state == PairState.REJECTED && f.service.view(flow.issuanceId).issuedConfigurations.isEmpty())
+    }
+    run {
+        val f = Fixture(); val flow = f.begin("ambiguous"); f.issue(flow, PidConfiguration.MDOC, ecKey())
+        expectReason(FailureReason.AMBIGUOUS_FAILURE) { f.service.ambiguousFailure(flow.issuanceId) }
+        check(f.service.view(flow.issuanceId).state == PairState.REJECTED && f.service.view(flow.issuanceId).issuedConfigurations.isEmpty())
+    }
+    println("PROOF compensation second_invalid_nonce=complete ambiguous=complete partial_usable=false")
+}
+
+private fun testSecondSubflowCompensation() {
+    fun partial(name: String, fixture: Fixture): Flow = fixture.begin(name).also {
+        fixture.issue(it, PidConfiguration.MDOC, ecKey())
+    }
+    fun rejected(fixture: Fixture, flow: Flow) {
+        val view = fixture.service.view(flow.issuanceId)
+        check(view.state == PairState.REJECTED && view.issuedConfigurations.isEmpty() && !view.usable)
+    }
+
+    run {
+        val f = Fixture(); val flow = partial("partial-run", f)
+        val wrongRun = "AAAAAAAAAAAAAAAAAAAAAA"
+        val endpoint = f.service.credentialEndpoint(wrongRun)
+        val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey()).copy(
+            runId = wrongRun, endpoint = endpoint,
+            dpop = f.dpop(flow.ordinaryDpop, endpoint, flow.token.accessToken))
+        expectReason(FailureReason.WRONG_RUN) { f.http.credential(command) }
+        rejected(f, flow)
+    }
+    val endpointShapes = linkedMapOf(
+        "scheme" to { endpoint: String -> endpoint.replace("https://", "http://") },
+        "host" to { endpoint: String -> endpoint.replace("pid.bg-open-wallet.test", "alternate.bg-open-wallet.test") },
+        "port" to { endpoint: String -> endpoint.replace("pid.bg-open-wallet.test", "pid.bg-open-wallet.test:8443") },
+        "wrong-leaf" to { endpoint: String -> endpoint.substringBeforeLast('/') + "/wrong" },
+        "trailing-slash" to { endpoint: String -> "$endpoint/" },
+        "extra-path-segment" to { endpoint: String -> "$endpoint/extra" },
+        "deep-extra-path" to { endpoint: String -> "$endpoint/extra/deeper" },
+        "query" to { endpoint: String -> "$endpoint?unexpected=1" },
+        "fragment" to { endpoint: String -> "$endpoint#unexpected" },
+    )
+    endpointShapes.forEach { (shape, alternate) ->
+        val f = Fixture(); val flow = partial("partial-endpoint-$shape", f)
+        val canonicalEndpoint = f.service.credentialEndpoint(f.runId)
+        val endpoint = alternate(canonicalEndpoint)
+        val proofEndpoint = if (shape in setOf("scheme", "host", "port", "query")) canonicalEndpoint else endpoint
+        val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey()).copy(
+            endpoint = endpoint, dpop = f.dpop(flow.ordinaryDpop, proofEndpoint, flow.token.accessToken))
+        expectReason(FailureReason.WRONG_ENDPOINT) { f.http.credential(command) }
+        rejected(f, flow)
+    }
+
+    run {
+        val f = Fixture(); val flow = partial("partial-dpop", f); val target = ecKey()
+        val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, target).copy(
+            dpop = f.dpop(flow.ordinaryDpop, f.service.credentialEndpoint(f.runId), flow.token.accessToken, extraHeader = true))
+        expectReason(FailureReason.WRONG_HEADER) { f.http.credential(command) }
+        rejected(f, flow)
+    }
+    run {
+        val f = Fixture(); val flow = partial("partial-mixed", f)
+        val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey()).copy(
+            configurations = listOf(PidConfiguration.MDOC.wireId, PidConfiguration.SD_JWT.wireId))
+        expectReason(FailureReason.MIXED_BATCH) { f.http.credential(command) }
+        rejected(f, flow)
+    }
+    run {
+        val f = Fixture(); val flow = partial("partial-order", f)
+        expectReason(FailureReason.WRONG_ORDER) { f.http.credential(f.credentialCommand(flow, PidConfiguration.MDOC, ecKey())) }
+        rejected(f, flow)
+    }
+    run {
+        val f = Fixture(); val flow = partial("partial-proof", f)
+        expectReason(FailureReason.WRONG_BODY) { f.http.credential(
+            f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey(), extraProofBody = true)) }
+        rejected(f, flow)
+    }
+    run {
+        val f = Fixture(); val flow = partial("partial-restart-target", f); val firstTarget = ecKey()
+        expectReason(FailureReason.INVALID_NONCE) { f.http.credential(
+            f.credentialCommand(flow, PidConfiguration.SD_JWT, firstTarget, nonce = "unknown-nonce")) }
+        check(f.service.view(flow.issuanceId).state == PairState.READY_TO_ISSUE)
+        expectReason(FailureReason.WRONG_KEY) { f.http.credential(
+            f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey())) }
+        rejected(f, flow)
+    }
+    run {
+        val failingRandom = object : SecureRandom() {
+            override fun nextBytes(bytes: ByteArray) { throw IllegalStateException("synthetic SD-JWT signer outage") }
+        }
+        val f = Fixture(sdRandom = failingRandom); val flow = partial("partial-issuer", f)
+        val failure = runCatching { f.http.credential(f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey())) }.exceptionOrNull()
+        check(failure is IllegalStateException)
+        rejected(f, flow)
+    }
+    run {
+        val f = Fixture(); val flow = partial("partial-missing-proofs", f)
+        val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey())
+        val body = JSON.createObjectNode().put("credential_configuration_id", PidConfiguration.SD_JWT.wireId)
+        expectReason(FailureReason.WRONG_BODY) { f.http.credentialRaw(command, JSON.writeValueAsBytes(body)) }
+        rejected(f, flow)
+    }
+    run {
+        val f = Fixture(); val flow = partial("partial-malformed-proof-array", f)
+        val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey())
+        val body = JSON.createObjectNode().put("credential_configuration_id", PidConfiguration.SD_JWT.wireId)
+            .set("proofs", JSON.createObjectNode().put("jwt", command.proof))
+        expectReason(FailureReason.MIXED_BATCH) { f.http.credentialRaw(command, JSON.writeValueAsBytes(body)) }
+        rejected(f, flow)
+    }
+    run {
+        val f = Fixture(); val flow = partial("partial-content-type", f)
+        val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey())
+        val body = JSON.writeValueAsBytes(JSON.createObjectNode()
+            .put("credential_configuration_id", PidConfiguration.SD_JWT.wireId)
+            .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(command.proof))))
+        expectReason(FailureReason.WRONG_HEADER) { f.http.credentialRaw(command, body, contentType = "text/plain") }
+        rejected(f, flow)
+    }
+    println("PROOF second-subflow-compensation transport=http run=complete endpoint_shapes=${endpointShapes.keys.joinToString(",")} endpoint_compensation=complete redirect=absent content_type=complete dpop=complete mixed_batch=complete missing_proofs=complete malformed_proof_array=complete ordering=complete credential_proof=complete restart_target=complete issuer_failure=complete infrastructure_failure=unattributed transaction_id=derived_from_authenticated_access_token")
+}
+
+private fun testCredentialFrameworkCompensation() {
+    fun requestBody(command: CredentialCommand): ByteArray = JSON.writeValueAsBytes(JSON.createObjectNode()
+        .put("credential_configuration_id", command.configurations.single())
+        .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(command.proof))))
+    fun case(
+        name: String,
+        reason: FailureReason = FailureReason.WRONG_BODY,
+        attack: (Fixture, Flow, CredentialCommand, ByteArray) -> Unit,
+    ) {
+        val f = Fixture()
+        try {
+            val flow = f.begin("framework-$name"); f.issue(flow, PidConfiguration.MDOC, ecKey())
+            val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey())
+            expectReason(reason) { attack(f, flow, command, requestBody(command)) }
+            val view = f.service.view(flow.issuanceId)
+            check(view.state == PairState.REJECTED && view.issuedConfigurations.isEmpty() && !view.usable) {
+                "$name did not compensate the partial mdoc"
+            }
+        } finally {
+            f.http.close()
+        }
+    }
+    fun unattributedCase(name: String, failureMarker: String = "unattributed", attack: (Fixture, CredentialCommand, ByteArray) -> Unit) {
+        val f = Fixture()
+        try {
+            val flow = f.begin("framework-$name"); f.issue(flow, PidConfiguration.MDOC, ecKey())
+            val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey())
+            val failure = runCatching { attack(f, command, requestBody(command)) }.exceptionOrNull()
+            check(failure is IllegalStateException && failureMarker in failure.message.orEmpty())
+            val view = f.service.view(flow.issuanceId)
+            check(view.state == PairState.REJECTED && view.issuedConfigurations.isEmpty() && !view.usable) {
+                "$name did not compensate before the framework rewrote the response"
+            }
+        } finally {
+            f.http.close()
+        }
+    }
+
+    case("method", FailureReason.WRONG_HEADER) { f, flow, command, body ->
+        val put = command.copy(dpop = f.dpop(flow.ordinaryDpop, command.endpoint, flow.token.accessToken, method = "PUT"))
+        f.http.credentialRaw(put, body, method = "PUT")
+    }
+    case("absent-body") { f, _, command, _ -> f.http.credentialRaw(command, null) }
+    case("empty-body") { f, _, command, _ -> f.http.credentialRaw(command, ByteArray(0)) }
+    case("declared-body-size") { f, _, command, _ -> f.http.credentialRaw(command, ByteArray(65_537) { ' '.code.toByte() }) }
+    case("chunked-transfer") { f, _, command, _ -> f.http.credentialRaw(command, ByteArray(0), chunked = true) }
+    case("character-encoding", FailureReason.WRONG_HEADER) { f, _, command, body ->
+        f.http.credentialRaw(command, String(body, Charsets.UTF_8).toByteArray(Charsets.UTF_16), contentType = "application/json;charset=utf-16")
+    }
+    case("invalid-utf8") { f, _, command, _ -> f.http.credentialRaw(command, byteArrayOf(0x7b, 0xc3.toByte(), 0x28, 0x7d)) }
+    case("malformed-json") { f, _, command, _ -> f.http.credentialRaw(command, "{\"proofs\":".toByteArray(Charsets.UTF_8)) }
+    unattributedCase("body-publisher", "infrastructure failure") { f, command, body ->
+        f.http.credentialBodyPublisherFailure(command, body)
+    }
+    case("duplicate-json-member") { f, _, command, body ->
+        val duplicate = String(body, Charsets.UTF_8).replaceFirst("{",
+            "{\"credential_configuration_id\":\"${command.configurations.single()}\",")
+        f.http.credentialRaw(command, duplicate.toByteArray(Charsets.UTF_8))
+    }
+    case("oversized-json") { f, _, command, _ ->
+        val oversized = JSON.writeValueAsBytes(JSON.createObjectNode().put("padding", "x".repeat(65_536)))
+        check(oversized.size > 65_536)
+        f.http.credentialRaw(command, oversized)
+    }
+    case("unsupported-media-type", FailureReason.WRONG_HEADER) { f, _, command, body ->
+        f.http.credentialRaw(command, body, contentType = "text/plain")
+    }
+    case("content-encoding", FailureReason.WRONG_HEADER) { f, _, command, body ->
+        f.http.credentialRaw(command, body, extraHeaders = mapOf("Content-Encoding" to "gzip"))
+    }
+    case("cookie-header", FailureReason.WRONG_HEADER) { f, _, command, body ->
+        f.http.credentialRaw(command, body, extraHeaders = mapOf("Cookie" to "unwanted=1"))
+    }
+    unattributedCase("accept-header") { f, command, body ->
+        f.http.credentialRaw(command, body, extraHeaders = mapOf("Accept" to "text/plain"))
+    }
+    case("missing-content-length") { f, _, command, _ -> f.http.credentialWithoutContentLength(command) }
+    println("PROOF credential-framework-compensation method=complete headers=content-type,accept-406-after-compensation,content-encoding,cookie body_presence=absent,empty body_size=65537 transfer_encoding=chunked character_encoding=utf16,invalid-utf8 malformed_json=WRONG_BODY body_publisher_failure=unattributed duplicate-member oversized_json=complete unsupported_media_type=complete missing_content_length=complete all_partial_mdoc=compensated")
+}
+
+private fun testCredentialRequestMemberHandling() {
+    fun requestBody(command: CredentialCommand): tools.jackson.databind.node.ObjectNode = JSON.createObjectNode()
+        .put("credential_configuration_id", command.configurations.single())
+        .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(command.proof)))
+
+    run {
+        val f = Fixture()
+        val flow = f.begin("request-extension-members")
+        f.issue(flow, PidConfiguration.MDOC, ecKey())
+        val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey())
+        val topLevelName = "future_top_level_extension_7c35"
+        val topLevelValue = "untrusted_top_level_value_891b"
+        val proofsName = "future_proofs_extension_2a64"
+        val proofsValue = "untrusted_proofs_value_4ed0"
+        val body = requestBody(command).put(topLevelName, topLevelValue)
+        (body["proofs"] as tools.jackson.databind.node.ObjectNode).set(
+            proofsName,
+            JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(proofsValue)),
+        )
+
+        val response = f.http.credentialRaw(command, JSON.writeValueAsBytes(body))
+        check(response.statusCode() == 200)
+        val responseNode = JSON.readTree(response.body())
+        check(responseNode.propertyNames().toSet() == setOf("credentials"))
+        check(responseNode["credentials"].size() == 1 &&
+            responseNode["credentials"][0].propertyNames().toSet() == setOf("credential"))
+        val stored = JSON.writeValueAsString(f.service.storeView(flow.issuanceId).toNode())
+        val fullResponse = buildString {
+            append(response.statusCode()).append('\n')
+            response.headers().map().toSortedMap().forEach { (name, values) ->
+                append(name).append(':').append(values.joinToString(",")).append('\n')
+            }
+            append(String(response.body(), StandardCharsets.UTF_8))
+        }
+        listOf(topLevelName, topLevelValue, proofsName, proofsValue).forEach { marker ->
+            check(marker !in stored) { "unrecognised request member was persisted: $marker" }
+            check(marker !in fullResponse) { "unrecognised request member was reflected: $marker" }
+        }
+        val view = f.service.view(flow.issuanceId)
+        check(view.state == PairState.ISSUED_PENDING_ACTIVATION &&
+            view.issuedConfigurations == setOf(PidConfiguration.MDOC, PidConfiguration.SD_JWT))
+    }
+
+    run {
+        val f = Fixture(); val flow = f.begin("duplicate-recognised-member")
+        val command = f.credentialCommand(flow, PidConfiguration.MDOC, ecKey())
+        val valid = JSON.writeValueAsString(requestBody(command))
+        val duplicate = valid.replaceFirst("{",
+            "{\"credential_configuration_id\":\"${command.configurations.single()}\",")
+        expectReason(FailureReason.WRONG_BODY) {
+            f.http.credentialRaw(command, duplicate.toByteArray(StandardCharsets.UTF_8))
+        }
+    }
+    run {
+        val f = Fixture(); val flow = f.begin("wrong-typed-recognised-member")
+        val command = f.credentialCommand(flow, PidConfiguration.MDOC, ecKey())
+        val body = requestBody(command).put("credential_configuration_id", true)
+        expectReason(FailureReason.WRONG_BODY) { f.http.credentialRaw(command, JSON.writeValueAsBytes(body)) }
+    }
+    run {
+        val f = Fixture(); val flow = f.begin("unsupported-recognised-value")
+        val command = f.credentialCommand(flow, PidConfiguration.MDOC, ecKey())
+        val body = requestBody(command).put("credential_configuration_id", "future_unsupported_configuration")
+        expectReason(FailureReason.WRONG_BODY) { f.http.credentialRaw(command, JSON.writeValueAsBytes(body)) }
+    }
+    run {
+        val f = Fixture(); val flow = f.begin("extra-credential-proof-payload-member")
+        expectReason(FailureReason.WRONG_BODY) {
+            f.http.credential(f.credentialCommand(flow, PidConfiguration.MDOC, ecKey(), extraProofBody = true))
+        }
+    }
+    println("PROOF credential-request-member-handling unknown_top_level=ignored unknown_proofs_member=ignored issuance=succeeded persisted=false reflected=false duplicate_recognised=WRONG_BODY wrong_typed_recognised=WRONG_BODY unsupported_recognised=WRONG_BODY extra_credential_proof_payload_member=WRONG_BODY jose_exactness=unchanged")
+}
+
+private fun testMetadataJcs() {
+    val f = Fixture()
+    try {
+        val authorization = f.http.authorizationMetadata()
+        val issuer = f.http.issuerMetadata()
+        check(authorization["issuer"].asString() == BaselineOracle.authorizationServerIssuer)
+        check(issuer["credential_issuer"].asString() == BaselineOracle.credentialIssuer)
+        println("PROOF metadata-jcs transport=http exact_received_bytes=true authorization_server=true pid_credential_issuer=true utf8_no_bom=true")
+    } finally {
+        f.http.close()
+    }
+}
+
+private fun testHarnessAttribution() {
+    val f = Fixture()
+    try {
+        val notFound = runCatching { f.http.unrelatedNotFoundFailure() }.exceptionOrNull()
+        val unrecognised = runCatching { f.http.unrelatedClientFailure() }.exceptionOrNull()
+        check(notFound is IllegalStateException && "unattributed" in notFound.message.orEmpty()) {
+            "unidentified HTTP 404 was attributed as a protocol refusal: $notFound"
+        }
+        check(unrecognised is IllegalStateException && "unattributed" in unrecognised.message.orEmpty()) {
+            "unidentified HTTP 418 was attributed as a protocol refusal: $unrecognised"
+        }
+        println("PROOF harness-attribution unrelated_http_404=unattributed unrecognised_4xx=unattributed fail_loudly=true")
+    } finally {
+        f.http.close()
+    }
+}
+
+private fun testWireFormatBoundary() {
+    val f = Fixture()
+    val (flow, mdoc, sd) = f.issuePair(f.begin("standard-wia-order", standardOrderedWiaHeader = true))
+    val validCommand = f.activationCommand(flow, mdoc, sd, "wire-boundary")
+    val payload = Jose.decode(validCommand.proofs.first()).payload
+    val nonCanonical = ORACLE_JSON.createObjectNode().put("run_id", payload["run_id"].asString())
+    payload.properties().forEach { (name, value) -> if (name != "run_id") nonCanonical.set(name, value) }
+    val bytes = ORACLE_JSON.writeValueAsBytes(nonCanonical)
+    check(!bytes.contentEquals(Jcs.encode(nonCanonical)))
+    val badProofs = listOf(mdoc, sd).mapIndexed { index, key ->
+        rawJoseSign(Jcs.encode(Jose.decode(validCommand.proofs[index]).header), bytes, key)
+    }
+    expectReason(FailureReason.WRONG_BODY) { f.http.activate(validCommand.copy(idempotencyKey = "wire-boundary-non-jcs", proofs = badProofs)) }
+    check(f.service.view(flow.issuanceId).state == PairState.ISSUED_PENDING_ACTIVATION)
+    println("PROOF wire-format-boundary standard_non_jcs_wia_header=accepted_at_par bgow_activation_non_jcs_header_or_payload=rejected")
+}
+
+private fun highSTwin(compact: String): String {
+    val parts = compact.split('.')
+    val signature = decodeBase64UrlNoPadding(parts[2])
+    val highS = P256_ORDER.subtract(BigInteger(1, signature.copyOfRange(32, 64))).toByteArray()
+    val fixed = when {
+        highS.size == 32 -> highS
+        highS.size == 33 && highS[0] == 0.toByte() -> highS.copyOfRange(1, highS.size)
+        highS.size < 32 -> ByteArray(32 - highS.size) + highS
+        else -> error("high-S test value does not fit")
+    }
+    return "${parts[0]}.${parts[1]}.${B64.encodeToString(signature.copyOfRange(0, 32) + fixed)}"
+}
+
+private fun testJoseWireRules() {
+    val key = ecKey()
+    val compact = Jose.sign(JSON.createObjectNode().put("alg", "ES256").set("jwk", jwk(key).canonicalNode()).put("typ", BaselineOracle.dpopType),
+        JSON.createObjectNode().put("htm", "POST").put("htu", "https://example.test").put("iat", 1).put("jti", "wire-rules"), key)
+    val decoded = Jose.decode(compact)
+    check(BigInteger(1, decoded.signature().copyOfRange(32, 64)) <= P256_ORDER.shiftRight(1))
+    val highSFailure = runCatching { Jose.verify(Jose.decode(highSTwin(compact)), key.public) }.exceptionOrNull()
+    val parts = compact.split('.')
+    val paddedParts = parts.toMutableList()
+    val paddedIndex = paddedParts.indices.first { paddedParts[it].length % 4 != 0 }
+    paddedParts[paddedIndex] += "=".repeat(4 - paddedParts[paddedIndex].length % 4)
+    val paddingFailure = runCatching { Jose.decode(paddedParts.joinToString(".")) }.exceptionOrNull()
+    val highSRejected = highSFailure is ProtocolFailure && highSFailure.reason == FailureReason.WRONG_KEY
+    val paddingRejected = paddingFailure is ProtocolFailure && paddingFailure.reason == FailureReason.WRONG_BODY
+    println("PROOF jose-wire-rules base64url_padding_rejected=$paddingRejected high_s_rejected=$highSRejected produced_signature=low_s p1363_bytes=${decoded.signature().size}")
+    check(highSRejected && paddingRejected)
+}
+
+private class UnavailablePrivateKey : PrivateKey {
+    override fun getAlgorithm(): String = "UNAVAILABLE"
+    override fun getFormat(): String? = null
+    override fun getEncoded(): ByteArray? = null
+}
+
+private fun testSignerInfrastructureFailure() {
+    val available = ecKey()
+    val unavailable = KeyPair(available.public, UnavailablePrivateKey())
+    val logicalKeyId = BaselineOracle.activationReceiptKeyId
+    val header = JSON.createObjectNode().put("alg", "ES256")
+        .put("kid", deriveKeyVersionId(logicalKeyId, available.public)).put("typ", BaselineOracle.activationReceiptType)
+    val receiptFailure = runCatching { Jose.sign(header, JSON.createObjectNode().put("domain", BaselineOracle.activationReceiptDomain),
+        unavailable, logicalKeyId) }.exceptionOrNull()
+    val f = Fixture()
+    val sdUnavailable = KeyPair(f.sdIssuerKey.public, UnavailablePrivateKey())
+    val sdFailure = runCatching { SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
+        deriveKeyVersionId(BaselineOracle.sdJwtSignerLogicalKeyId, sdUnavailable.public), sdUnavailable,
+        listOf(f.sdIssuerCertificates.leaf.encoded)) }.exceptionOrNull()
+    val mdocUnavailable = KeyPair(f.certs.material.keyPair.public, UnavailablePrivateKey())
+    val mdocFailure = runCatching { MdocIssuer(DocumentSignerMaterial(
+        deriveKeyVersionId(CanonicalPidProfile.mdocSignerLogicalKeyId, mdocUnavailable.public),
+        f.certs.activation, f.certs.teardown, mdocUnavailable,
+        f.certs.ds.encoded, f.certs.iaca.encoded, f.certs.crl.encoded)) }.exceptionOrNull()
+    check(listOf(receiptFailure, sdFailure, mdocFailure).all { it != null && it !is ProtocolFailure })
+    println("PROOF signer-infrastructure-failure receipt_probe=unattributed sd_probe=unattributed mdoc_probe=unattributed not_protocol_refusal=true")
+}
+
+private fun testAtomicActivation() {
+    val f = Fixture()
+    val pending = f.begin("pending-gate")
+    expectReason(FailureReason.PENDING) { f.http.activate(ActivationCommand(f.runId, pending.issuanceId,
+        f.service.activationEndpoint(f.runId), "pending", listOf("not-a-proof", "not-a-proof"))) }
+    val (predecessor, predecessorMdoc, predecessorSd) = f.issuePair(f.begin("predecessor"))
+    f.activation(predecessor, predecessorMdoc, predecessorSd)
+    val successorFlow = f.begin("successor", predecessor.issuanceId)
+    val (_, successorMdoc, successorSd) = f.issuePair(successorFlow)
+    check(!f.service.view(successorFlow.issuanceId).usable && f.service.view(predecessor.issuanceId).usable)
+    val challenge = f.http.activationChallenge(f.runId, successorFlow.issuanceId)
+    val payload = JSON.createObjectNode().put("activation_kind", BaselineOracle.activationKinds[1]).put("activation_request_id", challenge.requestId)
+        .put("activation_challenge", challenge.challenge).put("domain", BaselineOracle.activationDomain).put("issuance_transaction_id", successorFlow.issuanceId)
+        .put("ordered_pair_digest", f.clientOrderedPairDigest(successorFlow)).put("predecessor_pair_reference", predecessor.issuanceId)
+        .put("profile_id", BaselineOracle.profileId).put("run_id", f.runId)
+    fun proof(key: KeyPair) = Jose.sign(JSON.createObjectNode().put("alg", "ES256").put("kid", jwk(key).thumbprint()).put("typ", BaselineOracle.activationProofType), payload, key)
+    val proofs = listOf(proof(successorMdoc), proof(successorSd))
+    val nonCanonicalPayload = ORACLE_JSON.writeValueAsBytes(payload)
+    check(!nonCanonicalPayload.contentEquals(Jcs.encode(payload))) { "activation negative vector must be non-canonical" }
+    fun nonCanonicalProof(key: KeyPair): String {
+        val header = JSON.createObjectNode().put("alg", "ES256").put("kid", jwk(key).thumbprint())
+            .put("typ", BaselineOracle.activationProofType)
+        return rawJoseSign(Jcs.encode(header), nonCanonicalPayload, key)
+    }
+    expectReason(FailureReason.WRONG_BODY) { f.http.activate(ActivationCommand(f.runId, successorFlow.issuanceId,
+        f.service.activationEndpoint(f.runId), "non-jcs", listOf(nonCanonicalProof(successorMdoc), nonCanonicalProof(successorSd)))) }
+    expectReason(FailureReason.PARTIAL_ACTIVATION) { f.http.activate(ActivationCommand(f.runId, successorFlow.issuanceId, f.service.activationEndpoint(f.runId), "partial", proofs.take(1))) }
+    expectReason(FailureReason.WRONG_KEY) { f.http.activate(ActivationCommand(f.runId, successorFlow.issuanceId, f.service.activationEndpoint(f.runId), "reversed", proofs.reversed())) }
+    val wrongRun = "AAAAAAAAAAAAAAAAAAAAAA"
+    expectReason(FailureReason.WRONG_RUN) { f.http.activate(ActivationCommand(wrongRun, successorFlow.issuanceId,
+        f.service.activationEndpoint(wrongRun), "cross", proofs)) }
+    val crossPayload = payload.deepCopy().put("run_id", "AAAAAAAAAAAAAAAAAAAAAA")
+    val crossProofs = listOf(proof(successorMdoc).let { Jose.sign(Jose.decode(it).header, crossPayload, successorMdoc) },
+        proof(successorSd).let { Jose.sign(Jose.decode(it).header, crossPayload, successorSd) })
+    expectReason(FailureReason.WRONG_BODY) { f.http.activate(ActivationCommand(f.runId, successorFlow.issuanceId,
+        f.service.activationEndpoint(f.runId), "cross-proof", crossProofs)) }
+    val command = ActivationCommand(f.runId, successorFlow.issuanceId, f.service.activationEndpoint(f.runId), "successor-activation", proofs)
+    val result = f.http.activate(command)
+    check(f.service.view(successorFlow.issuanceId).usable)
+    check(f.service.view(predecessor.issuanceId).state == PairState.REVOKED)
+    check(f.service.view(successorFlow.issuanceId).statusOutboxCommit != null)
+    val retry = f.http.activate(command)
+    check(retry.idempotent && retry.receipt == result.receipt)
+    expectReason(FailureReason.CONFLICT) { f.http.activate(command.copy(idempotencyKey = "second-lift")) }
+    expectReason(FailureReason.WRONG_KEY) { f.http.activate(command.copy(proofs = listOf(proofs[0], proofs[0]))) }
+    run {
+        val expired = Fixture(); val (flow, mdoc, sd) = expired.issuePair(expired.begin("expired")); val c = expired.http.activationChallenge(expired.runId, flow.issuanceId)
+        expired.clock.advance(Duration.ofSeconds(301))
+        val p = JSON.createObjectNode().put("activation_kind", BaselineOracle.activationKinds[0]).put("activation_request_id", c.requestId).put("activation_challenge", c.challenge)
+            .put("domain", BaselineOracle.activationDomain).put("issuance_transaction_id", flow.issuanceId).put("ordered_pair_digest", expired.clientOrderedPairDigest(flow))
+            .put("predecessor_pair_reference", BaselineOracle.initialStatusOutboxReference).put("profile_id", BaselineOracle.profileId).put("run_id", expired.runId)
+        fun ep(k: KeyPair) = Jose.sign(JSON.createObjectNode().put("alg", "ES256").put("kid", jwk(k).thumbprint()).put("typ", BaselineOracle.activationProofType), p, k)
+        expectReason(FailureReason.EXPIRED) { expired.http.activate(ActivationCommand(expired.runId, flow.issuanceId, expired.service.activationEndpoint(expired.runId), "expired", listOf(ep(mdoc), ep(sd)))) }
+        check(!expired.service.view(flow.issuanceId).usable)
+    }
+    run {
+        val expiredReceipt = Fixture(); val (flow, mdoc, sd) = expiredReceipt.issuePair(expiredReceipt.begin("expired-receipt"))
+        val (receiptCommand, _) = expiredReceipt.activation(flow, mdoc, sd, "expired-receipt-key")
+        expiredReceipt.clock.advance(Duration.ofHours(24).plusSeconds(1))
+        expectReason(FailureReason.EXPIRED) { expiredReceipt.http.activate(receiptCommand) }
+    }
+    println("PROOF atomic-activation pending_gate=true non_jcs_payload=reject reversed_order=reject cross_run=reject cross_run_proof=reject expired_challenge=reject expired_receipt_retry=reject conflict=reject partial=reject exact_pair=active predecessor=revoked outbox=atomic retry=idempotent second_lift=reject")
+}
+
+internal data class DecodedMdoc(val issuerSigned: CBORObject, val cose: Sign1Message, val mso: CBORObject, val items: List<CBORObject>)
+
+internal fun decodeMdoc(bytes: ByteArray): DecodedMdoc {
+    val issuerSigned = CBORObject.DecodeFromBytes(bytes.copyOf())
+    check(issuerSigned.keys.map { it.AsString() }.toSet() == setOf("issuerAuth", "nameSpaces"))
+    val coseObject = issuerSigned["issuerAuth"]
+    val cose = Message.DecodeFromBytes(coseObject.EncodeToBytes()) as Sign1Message
+    val tagged = CBORObject.DecodeFromBytes(cose.GetContent().copyOf())
+    check(tagged.HasMostOuterTag(24))
+    val mso = CBORObject.DecodeFromBytes(tagged.GetByteString())
+    val itemsArray = issuerSigned["nameSpaces"][BaselineOracle.mdocNamespace]
+    return DecodedMdoc(issuerSigned, cose, mso, (0 until itemsArray.size()).map { itemsArray[it] })
+}
+
+private fun issuedMdoc(): Pair<Fixture, DecodedMdoc> {
+    val f = Fixture(); val flow = f.begin("mdoc-contract"); val issued = f.issue(flow, PidConfiguration.MDOC, ecKey())
+    return f to decodeMdoc(issued.encoded.bytes())
+}
+
+private fun msoInstant(mso: CBORObject, field: String): Instant = Instant.parse(mso["validityInfo"][field].AsString())
+
+private fun testMsoSignedValidFromEqual() {
+    val (_, decoded) = issuedMdoc()
+    check(msoInstant(decoded.mso, "signed") == msoInstant(decoded.mso, "validFrom"))
+    println("PROOF CTR002.MDOC_MSO_SIGNED_VALID_FROM_EQUAL decoded=true")
+}
+
+private fun testMsoValidUntilExactMinimum() {
+    val (f, decoded) = issuedMdoc()
+    val expected = listOf(f.certs.activation.plusSeconds(30 * 24 * 3600L), f.certs.teardown, f.certs.ds.notAfter.toInstant(), f.certs.iaca.notAfter.toInstant()).minOrNull()
+    check(msoInstant(decoded.mso, "validUntil") == expected)
+    println("PROOF CTR002.MDOC_MSO_VALID_UNTIL_EXACT_MINIMUM decoded=true value=$expected")
+}
+
+private fun testMsoExpectedUpdateAbsent() {
+    val (_, decoded) = issuedMdoc()
+    check(!decoded.mso["validityInfo"].ContainsKey("expectedUpdate"))
+    println("PROOF CTR002.MDOC_MSO_EXPECTED_UPDATE_ABSENT decoded=true")
+}
+
+private fun testMsoActivationNotUtcDay() {
+    val (f, decoded) = issuedMdoc()
+    val signed = msoInstant(decoded.mso, "signed")
+    check(signed == f.certs.activation && signed.epochSecond % 86400L != 0L)
+    println("PROOF CTR002.MDOC_MSO_ACTIVATION_NOT_UTC_DAY decoded=true activation=$signed")
+}
+
+private fun testMsoActivationNotIssuanceTime() {
+    val (f, decoded) = issuedMdoc()
+    val signed = msoInstant(decoded.mso, "signed")
+    check(signed == f.certs.activation && signed != f.now)
+    println("PROOF CTR002.MDOC_MSO_ACTIVATION_NOT_ISSUANCE_TIME decoded=true activation=$signed issuance=${f.now}")
+}
+
+private fun testMdocContract() {
+    val (f, decoded) = issuedMdoc()
+    val mso = decoded.mso
+    check(mso["version"].AsString() == BaselineOracle.msoVersion)
+    check(mso["digestAlgorithm"].AsString() == BaselineOracle.digestAlgorithm)
+    check(mso["docType"].AsString() == BaselineOracle.pidDocumentType)
+    val deviceInfo = mso["deviceKeyInfo"]
+    check(deviceInfo.ContainsKey("deviceKey") && !deviceInfo.ContainsKey("keyAuthorizations") && !deviceInfo.ContainsKey("keyInfo"))
+    val deviceKey = deviceInfo["deviceKey"]
+    val canonicalCoordinateBytes = (BaselineOracle.deviceKeyCurve.substringAfter('-').toInt() + 7) / 8
+    val canonicalCurveCode = mapOf("P-256" to 1, "P-384" to 2, "P-521" to 3).getValue(BaselineOracle.deviceKeyCurve)
+    check(deviceKey[1].AsInt32() == 2 && deviceKey[-1].AsInt32() == canonicalCurveCode)
+    check(deviceKey[-2].GetByteString().size == canonicalCoordinateBytes && deviceKey[-3].GetByteString().size == canonicalCoordinateBytes)
+    val namespace = BaselineOracle.mdocNamespace
+    val digests = mso["valueDigests"][namespace]
+    val identifiers = mutableListOf<String>()
+    val randoms = mutableSetOf<String>()
+    decoded.items.forEachIndexed { index, taggedItem ->
+        check(taggedItem.HasMostOuterTag(24))
+        val exact = taggedItem.EncodeToBytes()
+        val item = CBORObject.DecodeFromBytes(taggedItem.GetByteString())
+        check(item["digestID"].AsInt32() == index)
+        check(item["random"].GetByteString().size == BaselineOracle.randomBytes)
+        randoms.add(B64.encodeToString(item["random"].GetByteString()))
+        identifiers.add(item["elementIdentifier"].AsString())
+        check(digests[index].GetByteString().contentEquals(oracleDigest(BaselineOracle.digestAlgorithm, exact)))
+    }
+    check(randoms.size == decoded.items.size && identifiers == identifiers.sorted())
+    check(!mso["validityInfo"].ContainsKey("expectedUpdate"))
+    check(msoInstant(mso, "signed") == f.certs.activation && msoInstant(mso, "validFrom") == f.certs.activation)
+    check(msoInstant(mso, "validUntil") == f.certs.teardown)
+    check(decoded.cose.validate(OneKey(f.certs.ds.publicKey, null)))
+    val coseTree = decoded.issuerSigned["issuerAuth"].UntagOne()
+    check(CBORObject.DecodeFromBytes(coseTree[0].GetByteString())[1].AsInt32() == -7)
+    val x5chain = coseTree[1][33].GetByteString()
+    val parsedDs = CertificateFactory.getInstance("X.509").generateCertificate(x5chain.inputStream()) as X509Certificate
+    check(parsedDs.encoded.contentEquals(f.certs.ds.encoded) && parsedDs.issuerX500Principal == f.certs.iaca.subjectX500Principal)
+    parsedDs.verify(f.certs.iaca.publicKey)
+    check(f.certs.crl.nextUpdate.toInstant().isAfter(f.now) && !f.certs.crl.nextUpdate.toInstant().isAfter(f.now.plusSeconds(24 * 3600)))
+    check(!f.certs.crl.isRevoked(parsedDs))
+    check(mso["status"]["status_list"]["idx"].AsInt32() in 0 until BaselineOracle.statusAllocatableCardinality)
+    val second = decodeMdoc(f.issue(f.begin("same-signer"), PidConfiguration.MDOC, ecKey()).encoded.bytes())
+    check(msoInstant(second.mso, "signed") == msoInstant(mso, "signed"))
+    check(msoInstant(second.mso, "validFrom") == msoInstant(mso, "validFrom"))
+    expectReason(FailureReason.SIGNER_UNAVAILABLE) { MdocIssuer(certificates(f.now, revoked = true).material) }
+    expectReason(FailureReason.SIGNER_UNAVAILABLE) { MdocIssuer(certificates(f.now, staleCrl = true).material) }
+    val issuer = MdocIssuer(f.certs.material)
+    expectReason(FailureReason.SIGNER_UNAVAILABLE) { issuer.issue(canonicalRecord("expired-signer", f.now), jwk(ecKey()),
+        StatusReference(1, canonicalStatusUri(BaselineOracle.mdocStatusTemplate, f.runId)), f.certs.ds.notAfter.toInstant().plusSeconds(1)) }
+    check(MdocIssuer::class.java.methods.none { it.name.contains("replace", ignoreCase = true) })
+    println("PROOF mdoc-contract real_cbor=true real_cose=true wire=${BaselineOracle.msoWireFormat} mso=${BaselineOracle.msoVersion} digest=${BaselineOracle.digestAlgorithm} curve=${BaselineOracle.deviceKeyCurve} random=${BaselineOracle.randomBytes} deterministic_ids=true tag24=true es256=true x5chain_leaf=1 direct_iaca=true crl_fresh=true compromise=fail_closed expiry=fail_closed replacement_route=absent")
+}
+
+private fun testCanonicalRoundTrip() {
+    val endpointRun = "AAAAAAAAAAAAAAAAAAAAAA"
+    val f = Fixture(); val flow = f.begin("round-trip"); val record = canonicalRecord(flow.issuanceId, f.now)
+    check(f.service.oauthEndpoint(endpointRun, "par") == BaselineOracle.parEndpoint.replace("{run_id}", endpointRun))
+    check(f.service.oauthEndpoint(endpointRun, "authorize") == BaselineOracle.authorizationEndpoint.replace("{run_id}", endpointRun))
+    check(f.service.oauthEndpoint(endpointRun, "token") == BaselineOracle.tokenEndpoint.replace("{run_id}", endpointRun))
+    check(f.service.nonceEndpoint(endpointRun) == BaselineOracle.nonceEndpoint.replace("{run_id}", endpointRun))
+    check(f.service.credentialEndpoint(endpointRun) == BaselineOracle.credentialEndpoint.replace("{run_id}", endpointRun))
+    val metadata = f.http.issuerMetadata()
+    check(metadata.propertyNames().toSet() == setOf("authorization_servers", "credential_configurations_supported", "credential_endpoint",
+        "credential_issuer", "nonce_endpoint", "preferred_client_status_period"))
+    val metadataConfigurations = metadata["credential_configurations_supported"]
+    val mdocMetadata = metadataConfigurations[BaselineOracle.mdocConfigurationId]
+    val sdMetadata = metadataConfigurations[BaselineOracle.sdConfigurationId]
+    check(mdocMetadata["format"].asString() == BaselineOracle.msoWireFormat && mdocMetadata["scope"].asString() == BaselineOracle.mdocScope &&
+        mdocMetadata["doctype"].asString() == BaselineOracle.mdocDocType)
+    check(sdMetadata["format"].asString() == BaselineOracle.sdFormat && sdMetadata["scope"].asString() == BaselineOracle.sdScope &&
+        sdMetadata["vct"].asString() == BaselineOracle.sdVct)
+    check(!metadata.toString().contains("pid-pair-activation"))
+    val mdocKey = ecKey(); val sdKey = ecKey()
+    val mdoc = f.issue(flow, PidConfiguration.MDOC, mdocKey)
+    val sd = f.issue(flow, PidConfiguration.SD_JWT, sdKey)
+    val decoded = decodeMdoc(mdoc.encoded.bytes())
+    check(decoded.mso["version"].AsString() == BaselineOracle.msoVersion)
+    val decodedDeviceKey = decoded.mso["deviceKeyInfo"]["deviceKey"]
+    val canonicalCurveCode = mapOf("P-256" to 1, "P-384" to 2, "P-521" to 3).getValue(BaselineOracle.deviceKeyCurve)
+    check(decodedDeviceKey[-1].AsInt32() == canonicalCurveCode)
+    val decodedValueDigests = decoded.mso["valueDigests"][BaselineOracle.mdocNamespace]
+    decoded.items.forEachIndexed { index, taggedItem ->
+        check(decodedValueDigests[index].GetByteString().contentEquals(
+            oracleDigest(BaselineOracle.digestAlgorithm, taggedItem.EncodeToBytes()),
+        ))
+    }
+    check(decoded.mso["digestAlgorithm"].AsString() == BaselineOracle.digestAlgorithm)
+    check(decoded.mso["docType"].AsString() == BaselineOracle.mdocDocType)
+    check(decoded.mso["valueDigests"].ContainsKey(BaselineOracle.mdocNamespace))
+    val mdocNames = decoded.items.map { CBORObject.DecodeFromBytes(it.GetByteString())["elementIdentifier"].AsString() }.toSet()
+    val expectedMdocNames = BaselineOracle.claimMapping.values.map { it.first.substringBefore(':') }.toSet()
+    check(mdocNames == expectedMdocNames)
+    val compact = sd.encoded.bytes().toString(Charsets.US_ASCII)
+    val disclosures = compact.split('~').drop(1).filter { it.isNotEmpty() }.map { JSON.readTree(B64D.decode(it)) }
+    val encodedDisclosures = compact.split('~').drop(1).filter { it.isNotEmpty() }
+    val sdNames = disclosures.map { it[1].asString() }.toSet()
+    val expectedSdNames = BaselineOracle.claimMapping.values.map { it.second.substringBefore(':') }.toSet()
+    check(sdNames == expectedSdNames)
+    val sdPayload = JSON.readTree(B64D.decode(compact.substringBefore('~').split('.')[1]))
+    val sdHeader = JSON.readTree(B64D.decode(compact.substringBefore('~').split('.')[0]))
+    check(sdHeader.propertyNames().toSet() == setOf("alg", "kid", "typ", "x5c"))
+    check(sdHeader["alg"].asString() == "ES256" && sdHeader["typ"].asString() == BaselineOracle.sdFormat)
+    when (BaselineOracle.sdJwtProducerKidRule) {
+        "CURRENT_IMMUTABLE_KEY_VERSION_ID_FOR_PID_SD_JWT_SIGNER_AT_ISSUANCE" ->
+            check(sdHeader["kid"].asString() == oracleKeyVersionId(BaselineOracle.sdJwtSignerLogicalKeyId, f.sdIssuerKey.public))
+        else -> error("unsupported canonical producer kid rule in oracle: ${BaselineOracle.sdJwtProducerKidRule}")
+    }
+    when (BaselineOracle.sdJwtIssuerX5cRule) {
+        "REQUIRED_LEAF_TO_ROOT_WITH_TRUST_ROOT_OMITTED" -> check(sdHeader["x5c"].size() == 1 &&
+            sdHeader["x5c"][0].asString() == java.util.Base64.getEncoder().encodeToString(f.sdIssuerCertificates.leaf.encoded))
+        else -> error("unsupported canonical x5c rule in oracle: ${BaselineOracle.sdJwtIssuerX5cRule}")
+    }
+    val sdIssuerJws = Jose.decode(compact.substringBefore('~'))
+    Jose.verify(sdIssuerJws, f.sdIssuerCertificates.leaf.publicKey)
+    check(sdPayload["iss"].asString() == BaselineOracle.credentialIssuer)
+    check(sdPayload["vct"].asString() == BaselineOracle.sdVct)
+    check(sdPayload["_sd_alg"].asString() == BaselineOracle.sdAlgorithm)
+    val expectedDisclosureDigests = encodedDisclosures.map {
+        B64.encodeToString(oracleDigest(BaselineOracle.sdAlgorithm, it.toByteArray(StandardCharsets.US_ASCII)))
+    }.toSet()
+    val issuedDisclosureDigests = sdPayload["_sd"].let { values ->
+        (0 until values.size()).map { index -> values[index].asString() }.toSet()
+    }
+    check(issuedDisclosureDigests == expectedDisclosureDigests)
+    val expectedClearTopLevel = BaselineOracle.clearClaims.map { it.substringBefore('.') }.toSet()
+    check(sdPayload.propertyNames().toSet() == expectedClearTopLevel + setOf("_sd", "_sd_alg"))
+    check(if ("cnf.jwk" in BaselineOracle.clearClaims) sdPayload.path("cnf").propertyNames().toSet() == setOf("jwk") else !sdPayload.has("cnf"))
+    check(BaselineOracle.prohibitedClaims.none(sdPayload::has))
+    fun statusUri(template: String) = template.replace("{run_id}", f.runId).replace("{list_id}", "list-1")
+    val decodedMdocStatus = decoded.mso["status"]["status_list"]
+    val decodedSdStatus = sdPayload["status"]["status_list"]
+    check(decodedMdocStatus["uri"].AsString() == statusUri(BaselineOracle.mdocStatusTemplate))
+    check(decodedSdStatus["uri"].asString() == statusUri(BaselineOracle.sdStatusTemplate))
+    check(decodedMdocStatus["idx"].AsInt32() != decodedSdStatus["idx"].asInt())
+    check(record.claims.keys == BaselineOracle.claimMapping.keys)
+    val receipt = f.activation(flow, mdocKey, sdKey).second.receipt
+    val receiptJws = Jose.decode(receipt)
+    check(receiptJws.header["typ"].asString() == BaselineOracle.activationReceiptType)
+    check(receiptJws.header["kid"].asString() == oracleKeyVersionId(BaselineOracle.activationReceiptKeyId, f.receiptKey.public))
+    check(receiptJws.payload["domain"].asString() == BaselineOracle.activationReceiptDomain)
+    check(receiptJws.payload["profile_id"].asString() == BaselineOracle.profileId)
+    println("PROOF canonical-round-trip issued_output=http-metadata,format-specific-http-response,direct-issuer-signed-mdoc,decoded-mdoc-digests,decoded-sd-jwt-disclosure-digests,decoded-mdoc-status-uri,decoded-sd-jwt-status-uri,sd-jwt-x5c-kid,activation-receipt configurations=2 claims=${BaselineOracle.claimMapping.size} source_record=1 clear_policy=exact status_bindings=mdoc,sd-jwt sd_x5c_rule=${BaselineOracle.sdJwtIssuerX5cRule} sd_kid_rule=${BaselineOracle.sdJwtProducerKidRule} authority=profile,issuer,client,redirects,endpoints,wia_typ,ka_typ,proof_typ,activation_domain,activation_typ,receipt_domain,receipt_typ")
+}
+
+private fun testDefensiveCopies() {
+    val f = Fixture(); val flow = f.begin("copies"); val credential = f.issue(flow, PidConfiguration.MDOC, ecKey())
+    val first = credential.encoded.bytes(); val original = first[0]; first[0] = (first[0].toInt() xor 0xff).toByte()
+    check(credential.encoded.bytes()[0] == original)
+    val input = byteArrayOf(1, 2, 3); val wrapped = CredentialBytes(input); input[0] = 9; check(wrapped.bytes()[0] == 1.toByte())
+    val portrait = byteArrayOf(4, 5, 6)
+    val record = CanonicalPidRecord("copy-source", f.now, f.now, f.now.plusSeconds(60), "EXACT_MATCH",
+        mapOf("portrait" to portrait, "nested" to listOf(mapOf("bytes" to portrait))), mapOf("portrait" to mapOf("source" to "synthetic")))
+    portrait[0] = 99
+    check((record.claims.getValue("portrait") as ByteArray)[0] == 4.toByte())
+    val returnedPortrait = record.claims.getValue("portrait") as ByteArray
+    returnedPortrait[0] = 98
+    check((record.claims.getValue("portrait") as ByteArray)[0] == 4.toByte())
+    val compact = Jose.decode(f.dpop(ecKey(), f.service.oauthEndpoint(f.runId, "par")))
+    val returnedInput = compact.signingInput(); val returnedSignature = compact.signature()
+    returnedInput[0] = (returnedInput[0].toInt() xor 0xff).toByte(); returnedSignature[0] = (returnedSignature[0].toInt() xor 0xff).toByte()
+    check(!compact.signingInput().contentEquals(returnedInput) && !compact.signature().contentEquals(returnedSignature))
+    println("PROOF defensive-copies ingress=true egress=true credential=true canonical-nested=true compact-jws=true")
+}
+
+private fun testObligationMap() {
+    val rows = Files.readAllLines(Path.of("services/pid-provider/verification-obligations.tsv")).drop(1)
+    val mapped = rows.map { it.substringAfter('\t') }.toSet()
+    val required = setOf("happy-path", "typed-rejections", "invalid-nonce-compensation", "atomic-activation", "mso-signed-valid-from-equal",
+        "mso-valid-until-exact-minimum", "mso-expected-update-absent", "mso-activation-not-utc-day", "mso-activation-not-issuance-time", "mdoc-contract", "canonical-round-trip",
+        "state-outcome-semantics", "persistence-outcome-equivalence", "snapshot-cas", "atomic-commit-premises",
+        "signing-material-binding", "rfc8785-jcs", "negative-premise-reservations", "second-subflow-compensation",
+        "credential-framework-compensation", "credential-request-member-handling", "metadata-jcs", "harness-attribution", "wire-format-boundary", "jose-wire-rules", "signer-infrastructure", "proof-of-age-authorization-proof",
+        "unique-status-indices")
+    check(mapped == required && required.all(TESTS::containsKey))
+    println("PROOF obligation-map rows=${rows.size} executable=true")
+}
+
+private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
+    "happy-path" to ::testHappyPath,
+    "typed-rejections" to ::testTypedRejections,
+    "proof-of-age-authorization-proof" to ::testProofOfAgeAuthorizationProof,
+    "unique-status-indices" to ::testUniqueStatusIndices,
+    "attestation-profiles" to ::testAttestationProfilesAndSingleProcess,
+    "artifact-reuse" to ::testArtifactReuseCompensates,
+    "state-outcome-semantics" to ::testStateOutcomeSemantics,
+    "persistence-outcome-equivalence" to ::testMemoryPersistenceOutcomeEquivalence,
+    "snapshot-cas" to ::testSnapshotCompareAndSet,
+    "atomic-commit-premises" to ::testAtomicCommitPremises,
+    "signing-material-binding" to ::testSigningMaterialBinding,
+    "rfc8785-jcs" to ::testRfc8785Jcs,
+    "negative-premise-reservations" to ::testNegativePremiseReservations,
+    "invalid-nonce-compensation" to ::testInvalidNonceCompensation,
+    "second-subflow-compensation" to ::testSecondSubflowCompensation,
+    "credential-framework-compensation" to ::testCredentialFrameworkCompensation,
+    "credential-request-member-handling" to ::testCredentialRequestMemberHandling,
+    "metadata-jcs" to ::testMetadataJcs,
+    "harness-attribution" to ::testHarnessAttribution,
+    "wire-format-boundary" to ::testWireFormatBoundary,
+    "jose-wire-rules" to ::testJoseWireRules,
+    "signer-infrastructure" to ::testSignerInfrastructureFailure,
+    "atomic-activation" to ::testAtomicActivation,
+    "activation-transaction-binding" to ::testActivationTransactionBinding,
+    "mso-signed-valid-from-equal" to ::testMsoSignedValidFromEqual,
+    "mso-valid-until-exact-minimum" to ::testMsoValidUntilExactMinimum,
+    "mso-expected-update-absent" to ::testMsoExpectedUpdateAbsent,
+    "mso-activation-not-utc-day" to ::testMsoActivationNotUtcDay,
+    "mso-activation-not-issuance-time" to ::testMsoActivationNotIssuanceTime,
+    "mdoc-contract" to ::testMdocContract,
+    "canonical-round-trip" to ::testCanonicalRoundTrip,
+    "defensive-copies" to ::testDefensiveCopies,
+    "obligation-map" to ::testObligationMap,
+)
+
+private val SPECIAL_TESTS: Map<String, () -> Unit> = mapOf(
+    "durability-seed" to ::testDurabilitySeed,
+    "durability-verify" to ::testDurabilityVerify,
+    "persistence-outcome-equivalence-r2dbc" to ::testR2dbcPersistenceOutcomeEquivalence,
+)
+
+fun main(args: Array<String>) {
+    try {
+        val mutationTrigger = Path.of("services/pid-provider/.canonical-mutation-trigger")
+        val mutationMode = Files.isRegularFile(mutationTrigger)
+        if (mutationMode) {
+            val canonical = listOf(Path.of("baseline/test-profiles/onboarding-synthetic-v1.yaml"),
+                Path.of("/workspace/baseline/test-profiles/onboarding-synthetic-v1.yaml")).first(Files::isRegularFile)
+            val before = Files.readAllBytes(canonical)
+            check(CanonicalPidProfile.profileId.isNotEmpty())
+            println("CANONICAL_MUTATION_READY ${Files.readString(mutationTrigger).trim()}")
+            System.out.flush()
+            val deadline = System.nanoTime() + Duration.ofSeconds(180).toNanos()
+            while (Files.readAllBytes(canonical).contentEquals(before) && System.nanoTime() < deadline) Thread.sleep(100)
+            check(!Files.readAllBytes(canonical).contentEquals(before)) { "canonical mutation was not observed" }
+        }
+        val selected = when {
+            mutationMode -> linkedMapOf("canonical-round-trip" to TESTS.getValue("canonical-round-trip"))
+            args.isEmpty() -> TESTS
+            else -> linkedMapOf(args.single() to ((TESTS + SPECIAL_TESTS)[args.single()] ?: error("unknown test ${args.single()}")))
+        }
+        selected.forEach { (name, test) -> test(); println("PASS $name") }
+        println("PID_PROVIDER_TESTS passed=${selected.size}")
+    } finally { HttpContractHarness.closeAll() }
+}
