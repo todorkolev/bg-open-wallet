@@ -896,6 +896,57 @@ oracle, and it would make a future framework-level rejection look like a
 conformant refusal — exactly the shape of fault 1 above. Attribute only what the
 response actually identifies and fail loudly otherwise.
 
+## Faults from review 10
+
+Review 10 re-executed every committed proof rather than carrying prior results
+forward, and confirmed acceptance criteria #2, #3, #4, #5 and #6 met against this
+exact commit, with 32 SVC-PID tests and the declared gate at exit 0. It confirmed
+the commit boundary, and it correctly excluded the owner-adjudicated unframeable-
+message category. A credential request of exactly 65,536 bytes succeeded; wrong
+types, null recognised members, empty arrays, duplicate recognised members,
+replay and mixed batches all rejected.
+
+One fault blocks, and nine previous reviews missed it.
+
+**1. BLOCKING — the credential endpoint rejects unrecognised request members that
+canon requires it to ignore.** An otherwise valid, authenticated credential
+request carrying an unrecognised top-level member, or an unrecognised member
+inside the `proofs` object, receives `WRONG_BODY` and compensates the partial
+pair. `baseline/test-profiles/onboarding-synthetic-v1.yaml:1590` fixes the
+opposite behaviour:
+
+`credential_issuer_unknown_request_member_handling:
+IGNORE_UNRECOGNIZED_TOP_LEVEL_OR_PROOFS_OBJECT_MEMBERS_WITHOUT_TRUSTING_PERSISTING_OR_REFLECTING_THEM_BUT_REJECT_DUPLICATE_MALFORMED_OR_UNSUPPORTED_RECOGNIZED_MEMBERS`
+
+So an unrecognised top-level or `proofs` member must be **ignored** — not trusted,
+not persisted, not reflected back — while duplicate, malformed or unsupported
+**recognised** members must still be rejected. A conforming wallet sending a
+forward-compatible extension member currently has its issuance refused and its
+partial pair destroyed. AC #1 is not met.
+
+**Scope this precisely; do not over-relax.** Three distinct rules are in play and
+only the first changes:
+
+- The **credential request JSON body** — top-level members and members of the
+  `proofs` object. Unrecognised members here must be ignored. This is the defect.
+- **Recognised** members anywhere — duplicates, wrong types, malformed or
+  unsupported values must continue to reject exactly as they do now. Review 10
+  verified these all reject today; that must not regress.
+- The **JOSE structures** — WIA, WIA-PoP, KA, credential proofs, activation
+  proofs and receipts. Canon fixes exact member sets for these, and
+  `Jose.exact(...)` must keep enforcing them unchanged. The long-standing
+  `WRONG_BODY` rejection for an extra member in a credential *proof payload* is
+  correct and stays. Do not confuse the proof payload with the request body.
+
+The committed suite enshrines the defect by asserting the wrong behaviour for the
+request body, so the oracle again agrees with the producer against canon. Correct
+the assertion, and add a positive case proving an unrecognised member is ignored
+while issuance still succeeds — then prove it is not persisted or reflected by
+checking the stored transaction and the response for any trace of it.
+
+`wallet_unknown_response_member_handling` on the following line governs the
+wallet, not SVC-PID, and is out of scope here.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
