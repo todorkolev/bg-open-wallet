@@ -591,6 +591,97 @@ production behaviour for that key changes; that holds. Additional coverage
 failing alongside it is redundancy, not a fault, and removing it would weaken the
 suite. The review also notes it did not rerun the five mutations. No change.
 
+## Faults from review 5
+
+Review 5 confirmed the hardest parts of attempt 7. The JCS implementation is
+RFC 8785-correct rather than merely self-consistent: beyond the committed vector
+the reviewer independently passed UTF-16 ordering across control, ASCII, BMP and
+astral member names, literal U+2028/U+2029 with unescaped solidus, duplicate-name
+rejection and recursive object sorting. The nine negative-premise categories are
+complete, artifact identities are sorted with the nonce always last, and no
+bypassing writer exists. The gate passed at exit 0 over the pinned 321-artifact
+closure with 23 PID tests green, and the raw-signer malformed activation vector
+still reaches the exact-byte rejection it claims to test.
+
+Seven faults block. Several were proved by execution.
+
+**1. BLOCKING — the receipt `kid` is a bare logical ID, not the key-version ID
+canon computes from the key.** `Crypto.kt:217` validates a named `kid` only
+against the caller-supplied string, and `PidIssuanceService.kt:388` supplies
+`pid-activation-receipt-signer`. `baseline/test-profiles/onboarding-synthetic-v1.yaml`
+fixes `key_version_id_formula:
+ASCII_LOGICAL_KEY_ID_DOT_BASE64URL_NO_PADDING_SHA256_EXACT_SPKI_DER`. Replacing
+the receipt key pair while keeping that string still signs and still presents the
+same `kid`. Derive the key-version ID from the signing key's exact SPKI DER and
+verify it before signing. This is the one path the otherwise-correct binding work
+missed — mdoc certificate, SD-JWT JWK, generic JWK/x5c and thumbprint-`kid` paths
+are all bound correctly.
+
+**2. BLOCKING — acceptance criterion 3 is not met: several second-subflow
+failures skip compensation.** After mdoc issuance, the DPoP, mixed-batch,
+ordering, credential-proof, restart-target and issuer-signing failures at
+`PidIssuanceService.kt:283` throw directly instead of calling `compensate`.
+Proved over real HTTP: after a successful mdoc issuance, a second SD-JWT request
+carrying a prohibited proof-body member returned `WRONG_BODY` and the transaction
+remained `READY_TO_ISSUE` instead of becoming `REJECTED`. Every second-subflow
+failure must apply complete partial compensation, not only the ones already
+wired to it.
+
+**3. BLOCKING — the SD-JWT VC presents an invented issuer key profile.**
+`Profiles.kt:190` emits `{alg,typ,jwk}` and `Main.kt:43` loads no SD-JWT
+certificate or key-version ID. Canon requires `issuer_x5c:
+REQUIRED_LEAF_TO_ROOT_WITH_TRUST_ROOT_OMITTED` and `producer_issuer_kid:
+CURRENT_IMMUTABLE_KEY_VERSION_ID_FOR_PID_SD_JWT_SIGNER_AT_ISSUANCE`. The
+reference fork emits both. The committed test checks only `typ` and payload
+fields (`PidProviderTest.kt:1282`), which is why the divergence survived.
+
+**4. BLOCKING — the `mso_mdoc` credential has the wrong outer wire object.**
+`MdocIssuer.kt:117` wraps `IssuerSigned` in a document carrying `docType`; the
+reference fork serializes `mdoc.issuerSigned` directly, and
+`docs/architecture/interfaces.md:21-23` states that the pinned mdoc wire format
+is **not redefined** by this project. No pair-activation rule overrides it. The
+decoder at `PidProviderTest.kt:1131` assumes the producer's wrapper, so the
+oracle again repeats the implementation instead of checking the adopted contract.
+
+**5. BLOCKING — JCS was applied too widely and makes valid standard tokens
+unreachable. This one is my fault, not the attempt's.** My attempt-7 brief said
+to serialize every signed or hashed JSON artefact as JCS and not to limit the
+search. `Crypto.kt:112` duly applies exact-JCS protected-header validation to
+every decoded JWS, including WIA, WIA-PoP, KA, credential proofs and DPoP.
+`docs/architecture/interfaces.md:21-23` says the pinned WIA/KA, DPoP, Status List
+JWT, mdoc/ReaderAuth, JAR, CRL/PDF, DSSE and transparency wire formats are not
+redefined. Proved by execution: signing an otherwise identical, valid WIA with
+`typ` before `alg` made PAR return `WRONG_BODY`.
+
+The correct boundary: JCS governs **BGOW project-wire artefacts we define** — the
+ordered-pair digest, activation proofs and receipts, the idempotency binding,
+thumbprint objects and our own compact-JWS payloads. It must not be imposed on
+inbound standards-defined tokens, which are accepted in their standard form.
+
+**6. BLOCKING — two mandatory project-wire rules are unenforced.**
+`Crypto.kt:23` decodes with a padding-tolerant Base64 decoder and
+`Crypto.kt:127` verifies length and cryptographic validity but not low-S. Canon
+fixes `base64url: RFC4648_URL_NO_PADDING`, `signature_encoding:
+IEEE_P1363_FIXED_64_BYTE_R_CONCAT_S` and `high_s_signature: REJECT`. A probe
+confirmed both gaps: a valid high-S twin verified, and padded compact segments
+verified. Signing also performs no low-S normalisation, so our own receipts are
+not guaranteed canonical. Reject padding and high-S on input, and normalise to
+low-S on output.
+
+**7. BLOCKING — signing-probe infrastructure failures are reported as protocol
+refusals.** `Crypto.kt:227` catches every exception from provider lookup, private
+key initialisation, signing and verification and converts it to the supplied
+protocol reason; on the receipt path that becomes `WRONG_KEY`, which `Api.kt:183`
+returns as HTTP 400. A signer or provider outage is thereby attributed to the
+caller's request. This is the unattributed-failure class, reintroduced by the
+fault-1 binding work — verify it has not appeared anywhere else the same fix
+touched.
+
+**Note for the implementer.** Faults 6 and 7 are the same classes an independent
+reference audit found in SVC-WP (see BGOW-001.64). Where a canon rule is
+project-wide — low-S, no padding, key-version IDs — assume it binds every
+component, not only the one under review.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
