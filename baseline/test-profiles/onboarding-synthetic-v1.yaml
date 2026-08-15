@@ -1262,6 +1262,8 @@ protocols:
         token: "https://pid.bg-open-wallet.test/oauth/{run_id}/token"
         pid_nonce: "https://pid.bg-open-wallet.test/openid4vci/{run_id}/nonce"
         pid_credential: "https://pid.bg-open-wallet.test/openid4vci/{run_id}/credential"
+        pid_pair_activation_challenge: "https://pid.bg-open-wallet.test/openid4vci/{run_id}/pid-pair-activation/{issuance_transaction_id}"
+        pid_pair_activation: "https://pid.bg-open-wallet.test/openid4vci/{run_id}/pid-pair-activation"
         proof_of_age_nonce: "https://attest.bg-open-wallet.test/openid4vci/{run_id}/nonce"
         proof_of_age_credential: "https://attest.bg-open-wallet.test/openid4vci/{run_id}/credential"
       run_id_substitution: BASE64URL_NO_PADDING_EXACTLY_22_ASCII_CHARACTERS_DECODING_TO_16_OCTETS_AND_MUST_EQUAL_THE_ACTIVE_BOOTSTRAP_RUN
