@@ -607,8 +607,8 @@ Implement the Spring WebFlux/R2DBC PID provider with PAR/token/nonce/credential 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 6
-Worker branch: codex/bgow-001-14-attempt-6
+Attempt: 7
+Worker branch: codex/bgow-001-14-attempt-7
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 
 Link recorded from the G2 semantic lab. The lab leaves exactly five semantic rule identities undecided, all on CTR-002 and all about mdoc MSO validity: CTR002.MDOC_MSO_SIGNED_VALID_FROM_EQUAL, CTR002.MDOC_MSO_VALID_UNTIL_EXACT_MINIMUM, CTR002.MDOC_MSO_EXPECTED_UPDATE_ABSENT, CTR002.MDOC_MSO_ACTIVATION_NOT_UTC_DAY and CTR002.MDOC_MSO_ACTIVATION_NOT_ISSUANCE_TIME. Their subject sits inside a CBOR credential and the lab carries no decoder, so each is emitted typed with its identifier and rationale and never as a pass, with the exact set pinned by a gate so a row entering or leaving it fails loudly.
