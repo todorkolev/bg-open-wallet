@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.15
 title: 'Implement PID reissuance, status lineage and PoA authorization family'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
 updated_date: '2026-07-27 17:33'
@@ -141,6 +141,14 @@ producer.
 <!-- SECTION:PLAN:BEGIN -->
 Extend the accepted PID provider rather than rebuilding it. Keep an ordinary successor pending with its predecessor untouched until one atomic commit cuts over the pair, the status decision and the lineage together, and admit no credential overlap on lost-unit replacement. Give the proof-of-age refresh family its own DPoP key distinct from the ordinary PID key, bind it through consent, PAR, code and token, and rotate atomically into one-time privacy-safe true grants carrying a random one-time derivation reference. Make a false or unknown predicate store a fixed padded no-grant result, revoke the family, command complete WIA and KA cleanup, and replay byte-identically only for the identical binding. Fail closed on expiry, conflict, key substitution, ambiguous commit and teardown without emitting identity-bearing grant, token or status data and without resurrecting a credential. Own the semantic status decision and its outbox record; leave list publication and index allocation to BGOW-001.20 and the attestation issuer to BGOW-001.16. Prove each guard with a negative control over HTTP.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-15-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
