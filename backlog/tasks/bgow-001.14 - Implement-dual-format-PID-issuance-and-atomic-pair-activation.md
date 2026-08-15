@@ -947,6 +947,48 @@ checking the stored transaction and the response for any trace of it.
 `wallet_unknown_response_member_handling` on the following line governs the
 wallet, not SVC-PID, and is out of scope here.
 
+## Faults from review 11
+
+Review 11 re-executed every acceptance criterion against this exact commit and
+found **all six MET**, with no criterion resting solely on carried-forward
+evidence. The unknown-member fix is confirmed with the reviewer's own markers:
+unknown top-level and `proofs` members are ignored and issuance succeeds, with no
+trace of any marker name or value in the serialised transaction or the complete
+response. Every no-widening case rejects — duplicate recognised members including
+identical values, wrong-typed and null recognised members, unsupported recognised
+values, and an extra member in a credential proof payload — as do additional JOSE
+header and payload members on WIA, WIA-PoP, KA, credential proofs and activation
+proofs, with the receipt carrying exactly its canonical sets. A case-colliding
+`Credential_Configuration_Id`, an unknown null-valued member and an unknown
+nested object inside `proofs` were all ignored correctly. 33 tests, gate exit 0,
+commit boundary exact.
+
+One fault remains. It is fixed on class grounds, not because a criterion requires
+it.
+
+**1. Arbitrary internal body-stream failures are reported as a definite client
+refusal.** `Api.kt:182` catches every error from the request-body publisher and
+converts it to `WRONG_BODY`, which `Api.kt:284` renders as HTTP 400. Independent
+fault injection supplied an authenticated, transaction-identifiable exchange
+whose body publisher failed with an arbitrary `IllegalStateException`; the
+implementation reported `WRONG_BODY` and `PidIssuanceService.kt:340` terminally
+compensated the partial pair.
+
+The compensation is correct and AC #3 is met — an ambiguous failure must
+compensate. The defect is the attribution: a transient connection reset, timeout
+or internal pipeline error is asserted to the caller as a malformed request, and
+the wallet loses its partial pair over a fault that was never its own. This is
+the unattributed-failure class, which this campaign has already corrected three
+times — the blanket R2DBC persistence handlers, the signing-probe handlers, and
+the harness 404 mapping — and which BGOW-001.64 records against SVC-WP. Accepting
+it here would be incoherent with all four.
+
+Keep compensating. Distinguish a body-read or pipeline failure from malformed
+body content, and let the unattributed failure surface as a failure rather than
+as a statement about the request. Prove it with the same fault injection: an
+arbitrary publisher error must compensate without claiming `WRONG_BODY`, while
+genuinely malformed content must still return it.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
