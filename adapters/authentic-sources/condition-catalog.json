@@ -429,7 +429,7 @@
         "end_line": 2448,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2448,
-        "phrase": "      domain: BGOW_PID_SOURCE_PROFILE_SNAPSHOT_V1"
+        "phrase": "      digest: SHA256_CANONICAL_JSON_LOWERCASE_HEX"
       },
       "identifier": "S-02",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -444,7 +444,7 @@
         "end_line": 2449,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2449,
-        "phrase": "      serialization: RFC8785_JCS_UTF8"
+        "phrase": "    pid_source_profile_snapshot:"
       },
       "identifier": "S-03-RFC8785",
       "isolated_failing_case": "mutate only whole document bytes",
@@ -466,7 +466,7 @@
         "end_line": 2449,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2449,
-        "phrase": "      serialization: RFC8785_JCS_UTF8"
+        "phrase": "    pid_source_profile_snapshot:"
       },
       "identifier": "S-03-UTF8",
       "isolated_failing_case": "mutate only whole document bytes",
@@ -489,7 +489,7 @@
         "end_line": 2451,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2451,
-        "phrase": "        - domain"
+        "phrase": "      serialization: RFC8785_JCS_UTF8"
       },
       "identifier": "S-04",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -505,7 +505,7 @@
         "end_line": 2452,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2452,
-        "phrase": "        - source_profile"
+        "phrase": "      object_fields:"
       },
       "identifier": "S-05",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -521,7 +521,7 @@
         "end_line": 2453,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2453,
-        "phrase": "        - source_record_version"
+        "phrase": "        - domain"
       },
       "identifier": "S-06",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -537,7 +537,7 @@
         "end_line": 2454,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2454,
-        "phrase": "        - canonical_pid_record"
+        "phrase": "        - source_profile"
       },
       "identifier": "S-07",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -553,7 +553,7 @@
         "end_line": 2456,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2456,
-        "phrase": "        - source_id"
+        "phrase": "        - canonical_pid_record"
       },
       "identifier": "S-08",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -569,7 +569,7 @@
         "end_line": 2457,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2457,
-        "phrase": "        - retrieved_at"
+        "phrase": "      canonical_pid_record_fields:"
       },
       "identifier": "S-09",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -585,7 +585,7 @@
         "end_line": 2458,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2458,
-        "phrase": "        - valid_from"
+        "phrase": "        - source_id"
       },
       "identifier": "S-10",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -601,7 +601,7 @@
         "end_line": 2459,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2459,
-        "phrase": "        - valid_until"
+        "phrase": "        - retrieved_at"
       },
       "identifier": "S-11",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -617,7 +617,7 @@
         "end_line": 2460,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2460,
-        "phrase": "        - match_result"
+        "phrase": "        - valid_from"
       },
       "identifier": "S-12",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -633,7 +633,7 @@
         "end_line": 2461,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2461,
-        "phrase": "        - claims"
+        "phrase": "        - valid_until"
       },
       "identifier": "S-13",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -649,7 +649,7 @@
         "end_line": 2462,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2462,
-        "phrase": "        - provenance"
+        "phrase": "        - match_result"
       },
       "identifier": "S-14",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -665,7 +665,7 @@
         "end_line": 2464,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2464,
-        "phrase": "        - family_name"
+        "phrase": "        - provenance"
       },
       "identifier": "S-15",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -681,7 +681,7 @@
         "end_line": 2465,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2465,
-        "phrase": "        - given_name"
+        "phrase": "      claims_fields:"
       },
       "identifier": "S-16",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -697,7 +697,7 @@
         "end_line": 2466,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2466,
-        "phrase": "        - birth_date"
+        "phrase": "        - family_name"
       },
       "identifier": "S-17",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -713,7 +713,7 @@
         "end_line": 2467,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2467,
-        "phrase": "        - birth_place"
+        "phrase": "        - given_name"
       },
       "identifier": "S-18",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -729,7 +729,7 @@
         "end_line": 2468,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2468,
-        "phrase": "        - nationality"
+        "phrase": "        - birth_date"
       },
       "identifier": "S-19",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -745,7 +745,7 @@
         "end_line": 2469,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2469,
-        "phrase": "        - issuing_authority"
+        "phrase": "        - birth_place"
       },
       "identifier": "S-20",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -761,7 +761,7 @@
         "end_line": 2470,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2470,
-        "phrase": "        - issuing_country"
+        "phrase": "        - nationality"
       },
       "identifier": "S-21",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -777,7 +777,7 @@
         "end_line": 2471,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2471,
-        "phrase": "        - portrait"
+        "phrase": "        - issuing_authority"
       },
       "identifier": "S-22",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -793,7 +793,7 @@
         "end_line": 2472,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2472,
-        "phrase": "        - personal_administrative_number"
+        "phrase": "        - issuing_country"
       },
       "identifier": "S-23",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -809,7 +809,7 @@
         "end_line": 2473,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2473,
-        "phrase": "      absent_optional_claim_encoding: MEMBER_ABSENT_NEVER_NULL"
+        "phrase": "        - portrait"
       },
       "identifier": "S-24",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -825,7 +825,7 @@
         "end_line": 2474,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2474,
-        "phrase": "      provenance_map_keys: EXACTLY_PRESENT_CLAIMS_FIELDS"
+        "phrase": "        - personal_administrative_number"
       },
       "identifier": "S-25",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -841,7 +841,7 @@
         "end_line": 2476,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2476,
-        "phrase": "        - source_field"
+        "phrase": "      provenance_map_keys: EXACTLY_PRESENT_CLAIMS_FIELDS"
       },
       "identifier": "S-26",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -857,7 +857,7 @@
         "end_line": 2477,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2477,
-        "phrase": "        - source_record_version"
+        "phrase": "      provenance_entry_fields:"
       },
       "identifier": "S-27",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -872,7 +872,7 @@
         "end_line": 2478,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2478,
-        "phrase": "      digest: SHA256_CANONICAL_JSON_LOWERCASE_HEX"
+        "phrase": "        - source_field"
       },
       "identifier": "S-28-SHA256",
       "isolated_failing_case": "mutate only /payload/source_snapshot_digest",
@@ -894,7 +894,7 @@
         "end_line": 2478,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2478,
-        "phrase": "      digest: SHA256_CANONICAL_JSON_LOWERCASE_HEX"
+        "phrase": "        - source_field"
       },
       "identifier": "S-28-CANONICAL-JSON",
       "isolated_failing_case": "mutate only snapshot_jcs exact digest input bytes",
@@ -916,7 +916,7 @@
         "end_line": 2478,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2478,
-        "phrase": "      digest: SHA256_CANONICAL_JSON_LOWERCASE_HEX"
+        "phrase": "        - source_field"
       },
       "identifier": "S-28-LOWERCASE-HEX",
       "isolated_failing_case": "mutate only /payload/source_snapshot_digest",
@@ -939,7 +939,7 @@
         "end_line": 2479,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2479,
-        "phrase": "      use_scope: SVC_PID_PROTECTED_INTERNAL_EVIDENCE_ONLY_NEVER_GRANT_OR_CROSS_SERVICE"
+        "phrase": "        - source_record_version"
       },
       "identifier": "S-29-SVC-PID",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -955,7 +955,7 @@
         "end_line": 2479,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2479,
-        "phrase": "      use_scope: SVC_PID_PROTECTED_INTERNAL_EVIDENCE_ONLY_NEVER_GRANT_OR_CROSS_SERVICE"
+        "phrase": "        - source_record_version"
       },
       "identifier": "S-29-PROTECTED",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -971,7 +971,7 @@
         "end_line": 2479,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2479,
-        "phrase": "      use_scope: SVC_PID_PROTECTED_INTERNAL_EVIDENCE_ONLY_NEVER_GRANT_OR_CROSS_SERVICE"
+        "phrase": "        - source_record_version"
       },
       "identifier": "S-29-INTERNAL-EVIDENCE",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -987,7 +987,7 @@
         "end_line": 2479,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2479,
-        "phrase": "      use_scope: SVC_PID_PROTECTED_INTERNAL_EVIDENCE_ONLY_NEVER_GRANT_OR_CROSS_SERVICE"
+        "phrase": "        - source_record_version"
       },
       "identifier": "S-29-NO-GRANT",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -1003,7 +1003,7 @@
         "end_line": 2479,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
         "line": 2479,
-        "phrase": "      use_scope: SVC_PID_PROTECTED_INTERNAL_EVIDENCE_ONLY_NEVER_GRANT_OR_CROSS_SERVICE"
+        "phrase": "        - source_record_version"
       },
       "identifier": "S-29-NO-CROSS-SERVICE",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
