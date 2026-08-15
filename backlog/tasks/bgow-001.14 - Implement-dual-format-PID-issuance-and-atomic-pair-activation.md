@@ -411,6 +411,103 @@ the checks is not the same as acting on it before the checks, and the property
 that matters — a stored receipt is never returned to a caller whose proofs have
 not been fully verified — holds. No change is required.
 
+## Faults from review 3
+
+Review 3 of candidate `249b6830` confirmed that all three of review 2's faults
+are fixed. The activation race is closed: every state-changing path now carries a
+revision compare-and-set, the R2DBC adapter takes row locks, and a second caller
+with a different idempotency key receives `SNAPSHOT_CHANGED` and writes no
+receipt. The digest function is selected from the canonical algorithm and the
+review independently reproduced the `SHA-256`/`SHA-384` mutation, failing at an
+assertion over decoded issued mdoc value-digest bytes. Both named adapter
+divergences are gone, and reversing receipt/outbox precedence fails the shared
+table. The declared verification passed at exit 0 over a 319-artifact pinned
+closure. Every previously confirmed property still holds.
+
+Three faults block. Part of a fourth finding is rejected; see below.
+
+**1. BLOCKING — a decision is committed before the work its premises depend on
+has succeeded. One class, two forms.** The revision compare-and-set solved this
+for saga state and must now be extended to the two premises it does not cover.
+
+*Replay admission is committed before later fallible steps.* PAR commits the
+reservation at `PidIssuanceService.kt:213` before `createWithWia` at `:214`;
+token at `:251` before the guarded save at `:258`; credential at `:307` before
+issuer and signing work at `:308`-`:311` and `commitCredential` at `:321`;
+first-invalid-nonce at `:560` before its save at `:564`. Two concrete harms, one
+of which needs no concurrency at all. With concurrency: instance A admits a
+proof, instance B advances the saga, A permanently inserts the replay row and
+then receives `SNAPSHOT_CHANGED`; A's request never applied, yet repeating it now
+returns `REPLAY`. Without concurrency: a signer failure after `:307` consumes the
+proof although nonce, artifacts and saga never commit.
+
+*Expiry is checked and then not revalidated at the commit.* Credential checks
+access-token expiry at `:280` and nonce expiry at `:303`, then signs, then
+commits at `:321`; memory persistence checks only `used` and revision
+(`StateStore.kt:155`) and the R2DBC nonce lock has no `expires_at` predicate
+(`:267`). Activation checks challenge expiry at `:342` and commits at `:394`
+under revision predicates only. If the signing or verification work crosses the
+boundary, an expired token, nonce or challenge still commits.
+
+Fix the class, not the eight lines. Every premise a decision rests on —
+admission, expiry, state — must still hold at the moment of commit, or the commit
+must fail. Audit every state-mutating path and report, per path, which premises
+it decided on and what makes the commit fail if each has since changed.
+
+**2. BLOCKING — canonical values are parsed and then ignored by the producer.**
+This is the residue of the earlier canonical-authority fault: attempt 5 bound the
+digest algorithm but left other parsed values decorative.
+
+The device curve is parsed at `Profiles.kt:91` and ignored; `MdocIssuer.kt:86`
+always writes the COSE EC2/P-256 numeric values, and the tests always generate
+`secp256r1` and assert those same numeric constants at `PidProviderTest.kt:329`
+and `:956`. Claim types are selected by hand-typed canonical claim names at
+`MdocIssuer.kt:148` rather than from the parsed mapping type. The SD-JWT
+clear-claim policy is parsed at `Profiles.kt:87` but the payload structure is
+hardcoded at `:171`-`:178`, and the test at `PidProviderTest.kt:1054` checks only
+that configured clear claims are present rather than that the set is exactly the
+canonical one. `Main.kt:80` and `PidProviderTest.kt:385` duplicate the synthetic
+canonical record.
+
+A parsed value that no output depends on is not a binding to canon. For each
+canonical value the component reads, either the issued output must change when it
+changes, or the value must not be read at all. Prove it the same way the digest
+algorithm was proved: change the canonical device curve and require an assertion
+over decoded issued bytes to fail.
+
+**3. BLOCKING — the test signs a producer-supplied answer.** The activation proof
+copies the `orderedPairDigest` the service returned in its challenge
+(`PidProviderTest.kt:250`-`:253` and `:312`-`:321`) instead of recomputing it
+from the two credential byte strings the HTTP responses returned. An error in the
+producer's ordered-pair digest is therefore unobservable: the test signs whatever
+the producer says, and the producer verifies what it said. Recompute the digest
+in the test from the returned credential bytes and the canonical ordering rule.
+
+**4. BLOCKING — the adapter equivalence table has a gap that hides a live
+divergence.** The row `predecessor-missing-before-status-outbox`
+(`PidProviderTest.kt:515`) supplies a fresh absent outbox reference, so reversing
+the predecessor and outbox checks would not fail it. And for a transaction with a
+non-null predecessor but a null `statusOutboxCommit`, the memory adapter skips the
+outbox and returns `APPLIED` (`StateStore.kt:186`) while the R2DBC adapter throws
+on the forced `!!` at `:311`. The table never supplies that condition. The
+service currently populates the field, but the persistence contract accepts the
+input and the adapters do not agree on it.
+
+Close the gap and remove the `!!`. Then check the table the same way you check
+the producer: for every precedence pair it claims to pin, reversing that pair
+must fail a row. Report any pair for which it does not.
+
+**Finding partially rejected.** Review 3 additionally listed as answer channels
+the tests' use of the production `Jose`, `PublicJwk` and `B64` helpers, the
+`wireId` accessor, and endpoints obtained from the service. These are rejected.
+The test acts as a protocol client, and a client legitimately uses a JOSE
+library to sign its own proofs and a base64 codec to encode them; the endpoints
+are separately asserted against canon by the round-trip test. The answer-channel
+defect is the producer supplying an *expected value*, not a shared library
+computing a signature. Only the `orderedPairDigest` item from that list is a real
+instance, and it is carried above as fault 3. Do not reimplement JOSE, base64 or
+key handling in the test suite.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
