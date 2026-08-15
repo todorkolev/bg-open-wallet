@@ -682,6 +682,91 @@ reference audit found in SVC-WP (see BGOW-001.64). Where a canon rule is
 project-wide — low-S, no padding, key-version IDs — assume it binds every
 component, not only the one under review.
 
+## Faults from review 6
+
+Review 6 confirmed six of review 5's seven faults fixed, each with an independent
+0/1/0 control: key-version IDs derived from exact SPKI DER and bound on receipt,
+SD-JWT and mdoc material; the SD-JWT header exactly `alg,kid,typ,x5c` with the
+root omitted and `jwk` gone; raw `IssuerSigned` with the decoder expecting exactly
+`issuerAuth,nameSpaces`; the JCS boundary correct in both directions with no
+project-wire input released; padding and high-S rejected on input with low-S
+P1363 output; and signer infrastructure failures propagating unattributed while
+genuine mismatches stay protocol failures. The five decoded CTR-002 identities
+still consume issued bytes through the new decoder. Gate exit 0; commit boundary
+exact. AC #2, #4 and #5 are met.
+
+Three faults block and one is minor.
+
+**1. BLOCKING — compensation is still bypassed, one layer further out, and the
+committed control hides it.** `Api.kt:145` rejects an array-valued configuration,
+missing proofs or a malformed proof array *before* the compensation wrapper at
+`PidIssuanceService.kt:274` is entered. After a successful mdoc issuance, a
+well-formed authenticated request carrying a mixed configuration array therefore
+returns `MIXED_BATCH` and leaves the transaction `READY_TO_ISSUE` holding the
+partial mdoc. Proved by execution: changing only the test's call from
+`f.service.credential` to `f.http.credential` produced HTTP 400 and then failed
+the state assertion, exit 1; restoring the direct call passed.
+
+Two defects, and the second is the more important. The bypass is one thing; the
+reason five reviews missed it is that the committed control at
+`PidProviderTest.kt:1170` calls the service object directly instead of going over
+HTTP, so it never exercises the boundary the fault lives at. A test that reaches
+around the transport cannot see a transport-layer bypass. Every compensation case
+must be driven over HTTP, and any other test that calls `f.service.*` where a
+real client would use `f.http.*` must be moved to the transport path or justified
+individually.
+
+Fix the class: any request that is authenticated and identifiable to a
+transaction must reach compensation when it fails after the first subflow
+succeeded, whatever layer rejects it. Enumerate every rejection site in `Api.kt`
+that can fire for an identifiable transaction and state what each now does.
+
+**2. BLOCKING — the dedicated proof-of-age authorization proof is implemented as
+ordinary DPoP, so its canonical bindings are absent.** PAR
+(`PidIssuanceService.kt:206`) and Token (`:240`) both call the generic verifier,
+which requires only `htm,htu,iat,jti` (`Crypto.kt:196`).
+`docs/architecture/interfaces.md:151` (CTR-002) requires a distinct protected
+P-256 family key with `proof_of_age_replenishment_dpop_jkt` and a fresh compact
+ES256 `proof_of_age_replenishment_dpop_proof` carrying
+`typ=application/vnd.bg-open-wallet.proof-of-age-replenishment-dpop-proof+jwt`,
+an exact `alg,jwk,typ` header, and a payload binding both JKTs, profile, run,
+client, scope, endpoint, method, time and a fresh `jti`. It further requires that
+consent, PAR and the authorization code bind both JKTs **and the accepted
+PAR-proof digest**; the transaction stores no such digest today. The happy-path
+fixture submits the reduced proof at `PidProviderTest.kt:262` and `:269`, so the
+gate accepts it. AC #1 is not met.
+
+**3. BLOCKING, WITH SCOPE NARROWED BY THE MANAGER — status indices are fixed and
+reused.** Every mdoc is issued at index 17 and every SD-JWT at 29, always in
+`list-1` (`PidIssuanceService.kt:321`), with the test enshrining 17 at
+`PidProviderTest.kt:1443`; WIA and KA verification uses one process-wide
+configured index (`Main.kt:65`). Two pairs therefore share status entries, which
+is wrong however allocation is organised.
+
+The scope ruling: canon assigns allocation — "CSPRNG only from unused allocatable
+with atomic CAS collision retry/no reuse" — to **SVC-STATUS**
+(`docs/architecture/data-and-events.md:59`), reached over `CTR-010`, and
+SVC-STATUS is owned by BGOW-001.20 which is still To Do. This task cannot
+implement a handshake with a service that does not exist, and must not invent
+one.
+
+What BGOW-001.14 owns and must fix: no credential may reuse another credential's
+status index. Select each index by CSPRNG from the unused allocatable range,
+record the ones taken within the run, retry on collision, and never reuse. Bind
+the resulting reference into the credential so it round-trips from the canonical
+record, which is what AC #6 requires. Leave the CTR-010 CAS handshake to
+BGOW-001.20 and say plainly in the report where the boundary was drawn.
+
+**4. MINOR — three parsed canonical rule tokens are decorative.**
+`Profiles.kt:101` parses `issuer_x5c`, `producer_issuer_kid` and
+`key_version_id_formula`, but output construction never consults them; the test
+oracle parses the same strings at `PidProviderTest.kt:157` and then prints them
+while asserting hardcoded semantics at `:1497`-`:1501` and `:1525`. Changing any
+of those canonical tokens would neither alter output nor fail the suite. Current
+output is correct and implementation mutations are detected, so no wire mismatch
+exists today — but this is the parsed-but-not-binding class that has already
+produced two blocking faults on this task, so close it while the code is open.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
