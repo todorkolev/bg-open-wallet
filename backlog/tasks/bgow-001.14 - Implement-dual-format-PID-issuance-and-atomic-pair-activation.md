@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.14
 title: Implement dual-format PID issuance and atomic pair activation
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:01'
 updated_date: '2026-07-30 20:33'
@@ -58,12 +58,12 @@ risk_ids: R-04–R-05; R-17; R-19; R-21–R-26
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 One PAR/code/token authorization covers both exact PID configurations with distinct ordinary and PoA DPoP keys and ordered mdoc then SD-JWT single-format credential subflows
-- [ ] #2 Each format uses fresh issuer nonce, fresh nonce-bound single-key KA and exact JOSE proof; wrong endpoint/key/JKT/time/ath/header/body, key reuse, mixed batch or replay rejects, as does a proof bound to another run
-- [ ] #3 One authenticated invalid_nonce restarts only the affected three-leg subflow with the same unissued target key; second/other/ambiguous failure applies complete partial compensation
-- [ ] #4 Exact two-key receipt atomically activates the pair and predecessor status; pending, cross-run, expired, conflicting or partial activation never exposes one usable credential; retrying the same fresh receipt lifts the gate exactly once and is idempotent, and a retry that lifts it twice or activates a second time fails
-- [ ] #5 Issued mdoc credentials satisfy the exact issuerAuth contract: MSO 1.0 with SHA-256 and P-256, absent keyAuthorizations and keyInfo, 32-byte OS-CSPRNG item random, deterministic digest identifiers, tag-24 MSO in ES256 COSE_Sign1, one document-signer leaf directly under the synthetic IACA and a non-stale document-signer CRL with nextUpdate at most 24 hours; MSO signed and validFrom are the one authenticated document-signer key-version activation timestamp shared by every credential under that version, validUntil equals the minimum of validFrom plus 30 days, environment teardown, DS notAfter and IACA notAfter, expectedUpdate is absent, and in-run document-signer replacement rejects while compromise or expiry fails closed
-- [ ] #6 Both PID configuration identifiers, scopes, docType and vct, claim names, types and clear-policy and status bindings round-trip from one canonical record
+- [x] #1 One PAR/code/token authorization covers both exact PID configurations with distinct ordinary and PoA DPoP keys and ordered mdoc then SD-JWT single-format credential subflows
+- [x] #2 Each format uses fresh issuer nonce, fresh nonce-bound single-key KA and exact JOSE proof; wrong endpoint/key/JKT/time/ath/header/body, key reuse, mixed batch or replay rejects, as does a proof bound to another run
+- [x] #3 One authenticated invalid_nonce restarts only the affected three-leg subflow with the same unissued target key; second/other/ambiguous failure applies complete partial compensation
+- [x] #4 Exact two-key receipt atomically activates the pair and predecessor status; pending, cross-run, expired, conflicting or partial activation never exposes one usable credential; retrying the same fresh receipt lifts the gate exactly once and is idempotent, and a retry that lifts it twice or activates a second time fails
+- [x] #5 Issued mdoc credentials satisfy the exact issuerAuth contract: MSO 1.0 with SHA-256 and P-256, absent keyAuthorizations and keyInfo, 32-byte OS-CSPRNG item random, deterministic digest identifiers, tag-24 MSO in ES256 COSE_Sign1, one document-signer leaf directly under the synthetic IACA and a non-stale document-signer CRL with nextUpdate at most 24 hours; MSO signed and validFrom are the one authenticated document-signer key-version activation timestamp shared by every credential under that version, validUntil equals the minimum of validFrom plus 30 days, environment teardown, DS notAfter and IACA notAfter, expectedUpdate is absent, and in-run document-signer replacement rejects while compromise or expiry fails closed
+- [x] #6 Both PID configuration identifiers, scopes, docType and vct, claim names, types and clear-policy and status bindings round-trip from one canonical record
 <!-- AC:END -->
 
 ## Authorities and scope, settled before dispatch
@@ -991,9 +991,9 @@ genuinely malformed content must still return it.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -1015,3 +1015,15 @@ The substance those five encode is this task's acceptance criterion on mdoc issu
 
 Whoever implements this task should treat those five as the specific properties the mdoc criterion has to demonstrate, and should not assume the semantic lab covers them.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 13
+Assigned base: 209ad627f492c4f14092887390cd1b3967e3f4cd
+Candidate commit: fedd8934d1b9af859ec7f0dee03b422c03bb7213
+Reviewed candidate: fedd8934d1b9af859ec7f0dee03b422c03bb7213
+Review verdict: PASS
+Verification result: PASS
+Integration commit: fedd8934d1b9af859ec7f0dee03b422c03bb7213
+<!-- SECTION:SUMMARY:END -->
