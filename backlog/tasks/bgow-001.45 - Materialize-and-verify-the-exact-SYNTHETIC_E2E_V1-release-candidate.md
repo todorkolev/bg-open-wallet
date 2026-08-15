@@ -70,6 +70,7 @@ dependencies:
   - BGOW-001.61
   - BGOW-001.62
   - BGOW-001.63
+  - BGOW-001.64
 references:
   - baseline/change-watch.md
   - baseline/conformance-profile.md
