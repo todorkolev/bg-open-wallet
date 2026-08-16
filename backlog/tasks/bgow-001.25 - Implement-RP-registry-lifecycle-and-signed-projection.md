@@ -243,8 +243,8 @@ expiry at `:276`, so it claims a property it does not exercise.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-25-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-25-attempt-3
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
