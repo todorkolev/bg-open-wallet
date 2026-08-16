@@ -233,6 +233,41 @@ default gate and need external database environment variables. They remain
 inspection-only from the reviewer's position. That is a limit on the evidence,
 not a defect in the candidate.
 
+## Manager correction to the review-1 timing ruling
+
+**The manager's narrowing of review 1 fault 5 was wrong, and attempt 5 was right
+to report it rather than obey silently.**
+
+I ruled that the 5000–5100 ms release window belonged to CTR-026 and did not bind
+this component, because the figure appears once in
+`docs/architecture/interfaces.md` and that occurrence is in the CTR-026 row. I
+searched one file and treated the result as proof of absence. It binds here, in
+four places:
+
+- `baseline/test-profiles/onboarding-synthetic-v1.yaml:1167` —
+  `error_padding_and_timing:
+  SAME_EXACT_ENCODED_BODY_SIZE_DATA_FRAME_PROFILE_AND_5000_TO_5100_MILLISECOND_RELEASE_WINDOW_AS_THE_MESSAGE_CLASS_SUCCESS_RESPONSE`,
+  which fixes the window and additionally requires the error response to match
+  the success response exactly.
+- `docs/governance/decisions/DEC-006.md:121` — the 5000–5100 ms release profile.
+- `docs/requirements/acceptance-criteria.md:25` — the same release window.
+- `docs/components/svc-pid.md:158`.
+
+Attempt 5 implemented the indistinguishability correctly but applied a 100 ms
+boundary described as a synthetic fixture value, because my dispatch forbade the
+canonical figure. A hand-chosen constant is exactly the invented-value class this
+campaign rejects everywhere else, so it cannot stand either.
+
+**Required.** Adopt the canonical 5000–5100 ms release window for the PoA
+exchange. Successful refresh, true-grant, no-grant and protocol-error responses
+must all release inside it, so outcome is indistinguishable by timing as well as
+by length. Cite `onboarding-synthetic-v1.yaml:1167` as the binding line. Prove it
+by measuring the release time of each of the four response classes and showing
+every one inside the window, and keep a negative control that removes the delay
+and fails.
+
+The rest of review 1's findings and the manager's other rulings are unchanged.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
