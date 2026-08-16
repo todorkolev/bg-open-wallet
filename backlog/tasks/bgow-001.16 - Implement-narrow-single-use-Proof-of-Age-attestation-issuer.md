@@ -34,6 +34,9 @@ references:
   - docs/requirements/wallet.md
 modified_files:
   - services/attestation-provider
+  - settings.gradle.kts
+  - gradle/libs.versions.toml
+  - gradle/verification-metadata.xml
 parent_task_id: BGOW-001
 type: task
 ordinal: 17000
@@ -72,8 +75,86 @@ risk_ids: R-04; R-17; R-19; R-21–R-26
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
+## Authorities and scope, settled before dispatch
+
+**A new first-party component.** `services/attestation-provider` does not exist
+yet. A new Gradle component must register itself in `settings.gradle.kts`, and
+any new dependency must be pinned in `gradle/libs.versions.toml` and
+`gradle/verification-metadata.xml` so the sealed offline build resolves it.
+`modified_files` is widened accordingly; the task as written declared only the
+service directory, which would have made the component unbuildable.
+
+**What this component consumes.** BGOW-001.15 is Done and emits the wallet-facing
+proof-of-age grant: a five-minute ES256 grant with `aud=SVC-ATTEST`, bound to
+profile, request and run, carrying a random one-time 16-octet base64url
+`derivation_reference` plus WIA/KA and ordered-key-set digests. This component
+consumes exactly that. `docs/architecture/interfaces.md` CTR-026 is the binding
+contract; read it in full before writing anything, together with
+`docs/components/svc-attest.md`.
+
+**Boundaries with tasks that are not done.**
+
+- `CTR-010` status publication belongs to **SVC-STATUS**, owned by BGOW-001.20
+  (To Do). AC #2 requires the WIA+KA to ordered-30 status association to be
+  **durable before release**; that durability and the association record are this
+  component's, but list publication, snapshot epochs and CSPRNG/CAS index
+  allocation are not. Do not invent that service or its protocol. Where the
+  counterpart is absent, define the verifiable artefact required from it and fail
+  closed without it — never self-acknowledge. BGOW-001.15 established that
+  pattern and BGOW-001.64 records where a missing counterpart route blocked it.
+- Generic EAA/PuB-EAA/QEAA, ZKP, representation, catalogue, matching and external
+  issuer routes are **out of scope by canon**, and AC #4 requires them to reject
+  before any call, queue, state or qualification claim. Retain only schema,
+  models and negative no-route fixtures.
+
+**Rulings inherited from BGOW-001.14 and BGOW-001.15, which still bind.**
+
+- A test acting as a protocol client may use production JOSE, base64, key and
+  wire-id helpers and endpoint getters to construct its own requests. The
+  answer-channel defect is the producer supplying an *expected value*.
+- HTTP/1.1 framing errors that the server rejects before routing are not defects;
+  an unframeable message cannot be authenticated or attributed.
+- The 5000–5100 ms release window is real and binds here explicitly through AC #3.
+  `baseline/test-profiles/onboarding-synthetic-v1.yaml:1167` states the error
+  response must use the same window and body profile as the success response.
+  Parse the window from canon rather than hardcoding it; a hand-chosen constant
+  is the invented-value class.
+- A framework layer that refuses an authenticated request before the
+  padded-response path runs reopens the timing side channel. BGOW-001.14 fixed
+  that class three times — `consumes`, catchall body binding, required body
+  presence — and BGOW-001.15 found it a fourth time on a new exchange. Take
+  requests raw and enumerate every framework-level rejection reachable for an
+  authenticated request, proving each releases inside the window.
+
+**The defect classes this campaign has actually produced.** Audit against every
+one, including classes already fixed elsewhere, because new code reintroduces
+them: a decision committed before its premises hold, for positive *and* negative
+premises; the oracle taking its expected answer from the thing being judged,
+including agreeing on field order; a canonical value parsed but not binding on
+any output; two implementations of one contract that can diverge in outcome or
+precedence; a guard another route walks around; byte arrays crossing a boundary
+without a copy at both ends; an unattributed failure reported as a definite
+refusal; and a decision that is configured rather than computed, which took three
+attempts to eliminate on BGOW-001.15.
+
+**Evidence standard.** Every guard needs a negative control: break it, show the
+named test exits 1, restore, show 0. Protocol behaviour is proved over HTTP
+against the deployed application composition, not a hand-built fixture — that
+distinction was the last defect closed on BGOW-001.15. Expected values come from
+canon or an independent computation, never from the producer.
+
+**Reference implementation.** `upstream/eu-digital-identity-wallet/eudi-srv-pid-issuer/`
+in the MAIN tree only, absent from worker worktrees, for the standard OpenID4VCI
+credential-endpoint shape. Canon wins where they disagree; the 30-credential
+single-use batch, the derivation grant and run scoping are BGOW-specific.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Implement the attestation provider credential/grant/batch/retirement state machines, ISO project-profile mdoc issuer-auth encoding, status association and exact bounded transport. Add deterministic pure vectors, OS-random runtime tests, all crash/retry/retirement branches and disabled-route probes.
+Build the narrow attestation issuer as a new first-party component registered in the root build. Accept exactly the BGOW-001.15 grant, issue a fresh five-minute c_nonce, require one one-process WIA and one nonce-bound 30-key KA with a single exact proof, and return exactly 30 ordered single-use eu.europa.ec.av.1 mdocs carrying only boolean age_over_18. Make the identity-free WIA plus KA to ordered-30 status association durable before any credential is released, with fresh key, randomness and status binding per credential and no subject or source lookup, and reject any association carrying a person identifier, PID credential reference or derivation reference. Enforce the exact transport: connection and padding profile, HPACK and framing shape, the canonical 5000-5100ms release window parsed from canon, UTC retry slots, the single invalid_nonce restart, crash ambiguity handling and all-30 retirement. Reject every generic EAA, PuB-EAA, QEAA, ZKP, representation, catalogue, matching and external issuer route before any call, queue, state or qualification claim. Prove each guard with a negative control over HTTP against the deployed composition.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->
