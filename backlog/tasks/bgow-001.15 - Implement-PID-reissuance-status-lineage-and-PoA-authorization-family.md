@@ -271,8 +271,8 @@ The rest of review 1's findings and the manager's other rulings are unchanged.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 5
-Worker branch: codex/bgow-001-15-attempt-5
+Attempt: 6
+Worker branch: codex/bgow-001-15-attempt-6
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
