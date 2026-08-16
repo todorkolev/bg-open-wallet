@@ -435,6 +435,34 @@ attempt must show — by mutating the production guard away and observing the na
 test fail — that each control detects the loss of the thing it claims to protect.
 A control that survives deletion of its own guard is not evidence.
 
+
+## Faults from review 6
+
+Review 6 confirmed the reintroduced lifecycle audit record is keyed by privileged
+lifecycle operations rather than caller lookups and could not be used to correlate
+across RPs, verified the complete-origin binding including port, and confirmed
+idempotent retries return the committed result across a restart. One fault blocks.
+
+**BLOCKING — recovery accepts a truncated lifecycle audit.** `Registry.kt:306`
+compares only the final signed decision against stored statuses, and
+`validateLifecycleChanges` (`:363`) validates only the audit rows that remain; it
+never requires every signed lifecycle content change to have a corresponding row.
+Executed against this candidate: publish `REGISTERED → SUSPENDED → REGISTERED`,
+retain all three signed projections and the final statuses, delete both audit
+rows, restart — recovery succeeded and `/current` returned HTTP 200.
+
+The mechanism is worth naming: **compensating transitions net to the initial
+status, so a comparison against the final state cannot see the history that was
+removed.** The idempotency bindings carried by those rows are lost with them, so
+a retry after the truncation would also behave differently.
+
+This is the fail-closed-recovery obligation applied to the record added in attempt
+7 — the risk that accompanies any reintroduced state. Recovery must reconcile the
+projection's status deltas against the complete audit and fail closed on missing,
+extra, reordered or mismatched rows, not merely agree about the endpoint. Prove it
+by deleting, duplicating, reordering and altering a row in turn and showing
+recovery refuses in each case.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
