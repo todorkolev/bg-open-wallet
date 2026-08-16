@@ -264,3 +264,65 @@ Retirement behaviour owned by SVC-STATUS belongs to BGOW-001.20 (To Do): command
 it and require verifiable committed evidence, fail closed without it, and do not
 invent that protocol. Where a peer is absent, prove this side against canon and
 record the gap rather than standing up a hand-built peer and calling it evidence.
+
+## Manager correction: the grant-as-access-token ruling was WRONG
+
+Review 1 refuted it with citations and I have verified the decisive one.
+`baseline/test-profiles/onboarding-synthetic-v1.yaml:660` defines a distinct
+proof-of-age replenishment **access token**: DPoP type, ES256 compact JWS, its own
+JOSE `typ`, and a 15-minute expiry — separate from the five-minute derivation
+grant at `:2705` signed by `pid-poa-grant-signer`. `docs/components/app-and.md:251`
+shows the wallet rotating the token, obtaining the grant, and sending
+`Authorization: DPoP <exact access token>` with `ath` over that access token, and
+SVC-PID already produces both JWSs.
+
+**My error.** I reasoned that SVC-ATTEST has no token endpoint, therefore no
+SVC-ATTEST access token can exist. The access token is issued by **SVC-PID's**
+token endpoint, which does exist. I searched the wrong component's endpoint set
+and treated that absence as proof. This is the fourth time in this campaign that
+I have taken a narrow search for an exhaustive one; the previous three were the
+5000–5100 ms window, the "0 shifted" anchor script, and the predicate scoping.
+
+**Consequence.** Attempt 1's blocker stands: canon mandates the wallet present
+the derivation grant at the Credential Endpoint but declares no carrier for it,
+while the body fields, the header set and the proof fields are all closed. That
+is the same class as the CTR-002 activation-route omission corrected in
+`1f382536` and it needs a canon fix, not a reinterpretation. Resolving it costs
+regeneration of the line-anchored derived artefacts in all four formats — the
+condition catalogue, the key-management ledger, the observability ledger's
+comma-separated ranges, and the rp-access-ca `path:line` matrix.
+
+The candidate built on my wrong ruling therefore enforces the wrong credential:
+it treats `Authorization` as the grant, so a canonical access token is rejected
+while an arbitrary DPoP key can present a grant without `cnf.jkt`, scope, epoch
+or 15-minute validity checks.
+
+## Faults from review 1
+
+Review 1 returned REWORK with eight blocking findings. Beyond the credential
+confusion above, the ones that must shape the next attempt:
+
+- **AC #2 association incomplete and unguarded.** Canon requires WIA *and* KA
+  status URI, index and expiry (`profile:825`); the component stores only
+  `wiaDigest` plus the KA status and substitutes `wia_sha256` for the required WIA
+  status reference. Independent probes injected `person_identifier`,
+  `pid_credential_reference` and `derivation_reference` and **each was accepted**,
+  though canon requires presence of any of the three to fail.
+- **No TLS 1.3 ingress.** The server is a raw `ServerSocket` over cleartext
+  HTTP/2, so AC #3's transport contract is not implemented and real framework
+  rejections stay outside the padded path.
+- **The parsed 5100 ms maximum is not binding.** Both bounds are parsed, but the
+  code sleeps only to the minimum and never refuses when processing exceeds the
+  ceiling; a probe produced a successful response at **5622 ms**.
+- **`invalid_nonce` restart keyed by grant JTI, not epoch**, so two fresh grants
+  in one epoch each got a restart where canon permits one.
+- **Local `PREPARED` durability written after external status effects**, so a
+  crash between them leaves remote allocation with no local recovery record.
+- **Document-signer activation configured, not authenticated** — taken from an
+  environment variable and written into MSO `signed` and `validFrom`.
+- **Positive tests use a hand-built service graph with a self-confirming oracle**
+  that mirrors the production digest field-for-field, which is why both sides
+  agree on the missing WIA status fields.
+
+The next attempt must not start until the canon carrier gap is resolved, because
+the authorization model depends on it.
