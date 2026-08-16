@@ -330,6 +330,69 @@ saga column, and prove it by reading each table back after teardown and showing
 the rows and columns are gone or blanked. The current teardown test
 (`PidProviderTest.kt:2517`) does not read those tables, which is why it passed.
 
+## Faults from review 3
+
+Review 3 confirmed the teardown purge across both adapters by reading every table
+back after teardown, confirmed the release window binds and all four response
+classes sit inside it, confirmed byte arrays copy at both ends, and confirmed the
+oracle reads canon independently. It also confirmed SVC-WP exposes no cleanup
+route and correctly declined to report that absence as a defect here.
+
+Two faults block. Both were proved by execution, and both are repeats of classes
+this task already believed closed.
+
+**1. BLOCKING — the predicate is still a configured constant, not a derivation.**
+`Main.kt:65` reads an independent `BGOW_PID_SYNTHETIC_AGE_OVER_18` enum that
+defaults to `TRUE`, while the same canonical record carries a fixed birth date.
+No date calculation exists anywhere. A person one day below the threshold is
+granted, and the fixed adult record can be configured to false or unknown.
+`PidProviderTest.kt:317` and `:2355` only validate enum parsing and then exercise
+a hand-built `Fixture` with an injected predicate; no test ever instantiates
+`PidProviderApplication`, so nothing proves a true grant through deployed wiring.
+
+I ruled that the predicate must be "derived from what this component already
+holds, minimised at issuance time and stored as the outcome". That was
+implemented as reading a configuration value rather than computing the outcome.
+The distinction that matters: `age_over_18` must be **computed at issuance from
+the canonical record's birth date against the issuance instant**, then stored as
+the minimised boolean and never recomputed. A configured enum is a third form of
+the same stub review 1 and review 2 each found — it makes the answer an input.
+
+Compute it, cover the boundary cases (one day below, exactly on, one day above),
+and prove a true grant end to end through the deployed `PidProviderApplication`
+composition rather than through a `Fixture`.
+
+**2. BLOCKING — two escapes from the exact PoA transport, one of which reopens
+the timing side channel.** `baseline/test-profiles/onboarding-synthetic-v1.yaml:1170`
+fixes `optional_user_device_credential_cookie_tracing_or_pool_specific_header:
+PROHIBITED`.
+
+- `Api.kt:173` admits `User-Agent`. The reviewer sent
+  `User-Agent: stable-wallet-identity` and received a full 16,384-byte successful
+  grant, so a stable per-device value rides the exchange canon declares must
+  carry only fixed-length run and cryptographic values.
+- Spring's `consumes` guard runs before `requireCoverHeaders` and before the
+  padded `ProtocolFailure` recovery at `Api.kt:323`. A wrong `Content-Type` was
+  rejected in **12 ms** as an unattributed framework failure instead of the
+  canonical 5000–5100 ms padded protocol error, so the outcome is again
+  distinguishable by timing.
+
+The second is the framework-escape class BGOW-001.14 fixed three times — the
+`consumes` constraint, catchall body binding, then required body presence — and
+it has reappeared on this exchange. Take the PoA routes' requests raw as that
+task did, enumerate every framework-level rejection reachable for an
+authenticated request on these routes, and prove each releases inside the
+canonical window.
+
+The existing test checks three hand-selected unknown headers and cannot see
+either escape. Replace it with an allowlist assertion: exactly the canonical
+header set is accepted and everything else is refused inside the window.
+
+**Bookkeeping, not a defect.** Review 3 could not corroborate finding 10 on
+BGOW-001.64 from its checkout, because that entry was committed after its
+worktree was created, and it correctly retracted the point while flagging it for
+the owner. The entry is present on the campaign branch.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
