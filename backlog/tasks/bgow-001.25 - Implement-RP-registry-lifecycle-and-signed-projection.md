@@ -280,6 +280,48 @@ complete restores the very gap it was meant to remove. Enumerate the section
 programmatically from canon rather than by hand, so a rule added to canon and not
 bound by the component fails the test automatically.
 
+
+## Faults from review 3: the fourth join form, found in the mitigation itself
+
+**1. BLOCKING — the decoy bucket is shared across both RPs, so it is a cross-RP
+activity oracle at capacity.** `Registry.kt:438` keeps one purpose-wide lookup
+bucket for both RPs, removes a decoy per accepted proof, and fails at `:446` when
+none remain. Proved by execution: 127 fresh RP1 lookups succeeded, one RP2 lookup
+took the last slot and returned 200, and the next fresh RP2 lookup returned 500.
+Activity in one RP directly changes an observable result in the other.
+
+This is the fourth form of the same defect, and the most instructive: the fixed
+cardinality was added to *hide* activity, and a shared finite pool converts hidden
+activity into an observable failure. A privacy mitigation with a global budget is
+a covert channel whenever the budget can be exhausted. Partition per RP so no
+RP's activity can affect another's outcome, or make the structure unbounded in
+the dimension a caller can drive. The claimed control at `RpRegistryTest.kt:303`
+inserts twice and never drives exhaustion, which is why it passed.
+
+**2. BLOCKING — publication is not compare-and-swap, so parallel current heads are
+possible.** `@Synchronized` at `Registry.kt:136` protects one service object,
+`:495` calls a blind `save`, and the persistence contract at `Model.kt:185` has no
+expected-namespace or prior-digest operand. Proved by execution: two live
+instances loaded the same genesis and each published a distinct sequence-1 current
+head. This is the state-committed-without-guarding-its-premise class, and canon's
+rule is one the parser already claims to bind at `CanonicalProfile.kt:237`.
+
+**3. BLOCKING — parsed retrieval restrictions are not enforced by the route.** The
+parser asserts GET-only (`CanonicalProfile.kt:244`) and prohibited credentials
+(`:279`), but `Api.kt:23` explicitly admits `HEAD` and `Api.kt:105` rejects only
+query, fragment and cookies. Proved by execution: both `HEAD /current.jws` and
+`GET /current.jws` with an `Authorization: Bearer` header returned 200. The
+parsed-but-not-binding class again — and the regression test at
+`RpRegistryTest.kt:537` exercises only a credentialed `POST`, so it touches
+neither restriction.
+
+**The pattern across this task.** Six of the last eight findings were controls
+that asserted more than they exercised: two insertions standing for exhaustion, a
+credentialed POST standing for two different restrictions, a token test that never
+touched the secret, an expiry test that never advanced the clock. The code has
+been closer to correct than the evidence for it. Every new assertion must drive
+the condition it names, and where a limit exists the test must reach it.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
