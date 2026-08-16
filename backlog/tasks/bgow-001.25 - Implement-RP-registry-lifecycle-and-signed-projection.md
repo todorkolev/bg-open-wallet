@@ -283,8 +283,8 @@ bound by the component fails the test automatically.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-25-attempt-3
+Attempt: 4
+Worker branch: codex/bgow-001-25-attempt-4
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
