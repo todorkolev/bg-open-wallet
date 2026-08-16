@@ -240,6 +240,46 @@ are kept only as long as replay protection requires. The candidate test at
 `RpRegistryTest.kt:266` never advances the lifecycle clock and then asserts
 expiry at `:276`, so it claims a property it does not exercise.
 
+
+## Faults from review 2 (second round)
+
+The declared gate passes at exit 0 and the earlier fixes hold. Two faults block.
+
+**1. BLOCKING — the join key moved rather than being eliminated: caller-signed
+`exp` is retained beside the opaque token.** The reviewer submitted TS7 and TS8
+lookups for the two different RPs with distinct JTIs but the **same unusual
+caller-signed `exp`**; both returned HTTP 200 and the persisted map held two
+opaque keys carrying an identical timestamp (`2026-08-16T12:02:17Z`).
+`Crypto.kt:121` accepts the caller-signed expiry, `Registry.kt:275` persists it,
+`Model.kt:166` exposes the token-to-expiry map, and the lifecycle replay maps
+retain signed expiries the same way at `Registry.kt:180`.
+
+Hashing the identifier was necessary and not sufficient. The ruling this task has
+been working to is a retained structure that **cannot be joined across RPs**, not
+merely one whose obvious field is opaque. Any caller-chosen value kept alongside
+the token — expiry, ordering, cardinality, arrival time at second granularity —
+reconstitutes the join. Derive the retention window from something the component
+controls, quantise or bucket it so it carries no caller-selected entropy, and
+then enumerate every field persisted next to a replay token and show, for each,
+that a caller cannot set it to a distinguishing value. Expiry and restart
+protection currently work and must survive the change.
+
+**2. BLOCKING — the every-rule control does not exercise every rule.**
+`RpRegistryTest.kt:91` enumerates a subset of the chain section yet reports at
+`:141` that every chain scalar and list is covered; it omits at least
+`run_id_encoding`, `current_response_maximum_bytes` and
+`chain_object_cardinality_maximum` from
+`baseline/test-profiles/onboarding-synthetic-v1.yaml:2297`.
+
+The reviewer's independent mutations proved the implementation does bind all
+three, so this is an **evidence defect, not a runtime defect** — the behaviour is
+correct and the control that claims to guarantee it is not. That distinction
+matters because the control was introduced precisely to close the
+parsed-but-not-binding class as a class; a claim of completeness that is not
+complete restores the very gap it was meant to remove. Enumerate the section
+programmatically from canon rather than by hand, so a rule added to canon and not
+bound by the component fails the test automatically.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
