@@ -326,3 +326,58 @@ confusion above, the ones that must shape the next attempt:
 
 The next attempt must not start until the canon carrier gap is resolved, because
 the authorization model depends on it.
+
+## Exhaustive canon analysis: conclusion B, canon is incomplete
+
+A dedicated read-only analysis searched all of `docs/` and `baseline/` and
+concluded that canon requires the grant to reach SVC-ATTEST but defines no wire
+field, embedded claim, prior exchange, shared state or service-to-service route
+that carries it. The intent is explicit in four places; only the transport
+binding is missing.
+
+**Requirement, unambiguous.** `docs/architecture/interfaces.md:175` (CTR-026),
+`docs/governance/decisions/DEC-003.md:147` (the grant is returned only through
+CTR-002 and presented only through CTR-026),
+`docs/components/svc-attest.md:40` (the grant reaches SVC-ATTEST "via wallet /
+CTR-026"), and `baseline/test-profiles/onboarding-synthetic-v1.yaml:965` (the
+batch request shape contains "30 fresh target keys and one valid derivation
+grant").
+
+**No carrier, with the negatives enumerated.** Body members are exactly
+`credential_configuration_id` and `proofs` (`:1545`); `proofs` contains only
+`jwt` (`:1550`); the proof header is exactly `alg,jwk,key_attestation,typ` and its
+payload exactly `aud,iat,nonce` (`:1561`, `:1571`); the header set carries the
+access token and DPoP proof and nothing else (`:1098`). The access token cannot
+carry it either: its claims are exactly
+`iss,aud,iat,exp,jti,scope,cnf,profile_id,run_id,epoch_id` with no grant, digest
+or reference (`:667`, `:2731`), it is minted *before* the grant in the fixed
+token→grant→credential order (`:1174`), and its validation performs zero
+introspection or lookup (`:679`). Inventing an extra body member in the
+implementation would not help, because unrecognised members are ignored without
+being trusted or persisted (`:1592`).
+
+**Recommended minimal repair, not yet applied.** Make the credential request
+schema configuration-specific and add one recognised PoA-only top-level member
+carrying the byte-identical compact grant:
+
+- PID configurations keep exactly `credential_configuration_id, proofs`.
+- `synthetic_proof_of_age_mdoc_v1` becomes exactly
+  `credential_configuration_id, proof_of_age_derivation_grant, proofs`.
+
+This is preferred over a custom header because it preserves the closed semantic
+header profile, stays inside the already padded 65,536-byte body, implements the
+existing statement at `:965`, follows canon's existing configuration-specific
+"common fields plus extension" style (`:1397`), and mirrors the project extension
+already present in the standard batch response, `retirement_authorization_receipt`
+(`:1583`).
+
+**Not applied in this session.** The change costs regeneration of the
+line-anchored derived artefacts in all four formats, and the two canon edits
+already made in this campaign each broke the build until every anchor was
+repaired. It should be made deliberately, with the full anchor sweep and the
+`scripts/check-docs` protocols digest updated in the same commit, and then
+BGOW-001.16 re-dispatched against the corrected contract.
+
+Consumption rules for the implementer already exist:
+`docs/components/svc-attest.md:81` for validation, `:2705` for the grant claims,
+and `:718` for the atomic consumption boundary.
