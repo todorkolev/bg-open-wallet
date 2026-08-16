@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.16
 title: Implement narrow single-use Proof-of-Age attestation issuer
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
 updated_date: '2026-07-27 17:33'
@@ -153,6 +153,14 @@ single-use batch, the derivation grant and run scoping are BGOW-specific.
 <!-- SECTION:PLAN:BEGIN -->
 Build the narrow attestation issuer as a new first-party component registered in the root build. Accept exactly the BGOW-001.15 grant, issue a fresh five-minute c_nonce, require one one-process WIA and one nonce-bound 30-key KA with a single exact proof, and return exactly 30 ordered single-use eu.europa.ec.av.1 mdocs carrying only boolean age_over_18. Make the identity-free WIA plus KA to ordered-30 status association durable before any credential is released, with fresh key, randomness and status binding per credential and no subject or source lookup, and reject any association carrying a person identifier, PID credential reference or derivation reference. Enforce the exact transport: connection and padding profile, HPACK and framing shape, the canonical 5000-5100ms release window parsed from canon, UTC retry slots, the single invalid_nonce restart, crash ambiguity handling and all-30 retirement. Reject every generic EAA, PuB-EAA, QEAA, ZKP, representation, catalogue, matching and external issuer route before any call, queue, state or qualification claim. Prove each guard with a negative control over HTTP against the deployed composition.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-16-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
