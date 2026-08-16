@@ -27,3 +27,16 @@ FAULT_JOSE_WIRE_RULES	jose-wire-rules
 FAULT_SIGNER_INFRASTRUCTURE_ATTRIBUTION	signer-infrastructure
 FAULT_PROOF_OF_AGE_AUTHORIZATION_PROOF	proof-of-age-authorization-proof
 FAULT_UNIQUE_STATUS_INDICES	unique-status-indices
+BGOW001.15_REISSUANCE_STATUS_LINEAGE	pid-reissuance-status-lineage
+BGOW001.15_POA_TRUE_GRANT_FAMILY	poa-true-grant-family
+BGOW001.15_FALSE_UNKNOWN_CLEANUP	poa-false-unknown-cleanup
+BGOW001.15_FAIL_CLOSED	poa-fail-closed
+BGOW001.15_ISSUANCE_TIME_AGE_DERIVATION	poa-age-derivation-and-deployed-composition
+BGOW001.15_DEPLOYED_COMPOSITION_TRUE_GRANT	poa-age-derivation-and-deployed-composition
+BGOW001.15_EXTERNAL_CLEANUP_RECEIPT	poa-false-unknown-cleanup
+BGOW001.15_CONFIGURED_CANONICAL_LINEAGE	configured-canonical-lineage
+BGOW001.15_COMPLETE_UNIT_INVALIDATION	pid-reissuance-status-lineage
+BGOW001.15_BOUND_CONSENT_DECISION	proof-of-age-authorization-proof
+BGOW001.15_RELEASE_TIMING	poa-release-timing-and-exact-headers
+BGOW001.15_EXACT_REQUEST_HEADERS	poa-release-timing-and-exact-headers
+BGOW001.15_TEARDOWN_PURGE	poa-fail-closed

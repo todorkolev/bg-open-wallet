@@ -73,6 +73,7 @@ val pidProviderTest by tasks.registering(JavaExec::class) {
     dependsOn(processResources)
     classpath = files(testClasses, mainClasses, mainResources, componentRuntime)
     workingDir(rootProject.projectDir)
+    jvmArgs("--enable-native-access=ALL-UNNAMED", "-Dio.netty.native.workdir=/work/netty")
     providers.gradleProperty("pidProviderTestName").orNull?.let { args(it) }
 }
 

@@ -6,6 +6,8 @@ import org.flywaydb.core.Flyway
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.runApplication
 import org.springframework.context.annotation.Bean
+import org.springframework.scheduling.annotation.EnableScheduling
+import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.r2dbc.connection.R2dbcTransactionManager
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.transaction.reactive.TransactionalOperator
@@ -21,6 +23,7 @@ import java.time.Instant
 import java.util.Base64
 
 @SpringBootApplication
+@EnableScheduling
 class PidProviderApplication {
     @Bean
     fun connectionFactory(): ConnectionFactory = ConnectionFactories.get(required("BGOW_PID_R2DBC_URL"))
@@ -41,6 +44,8 @@ class PidProviderApplication {
         val runId = required("BGOW_RUN_ID")
         val walletRoot = publicKey(required("BGOW_PID_WALLET_ROOT_PUBLIC_KEY_X509"))
         val receiptKey = keyPair("BGOW_PID_RECEIPT")
+        val poaGrantKey = keyPair("BGOW_PID_POA_GRANT")
+        val poaAccessTokenKey = keyPair("BGOW_PID_POA_ACCESS_TOKEN")
         val sdKey = keyPair("BGOW_PID_SD_JWT")
         val sdMaterial = SdJwtSignerMaterial(
             CanonicalPidProfile.sdJwtSignerLogicalKeyId,
@@ -56,18 +61,56 @@ class PidProviderApplication {
             certificate(required("BGOW_PID_IACA_CERTIFICATE_DER")).encoded.copyOf(), crl(required("BGOW_PID_DOCUMENT_SIGNER_CRL_DER")).encoded.copyOf(),
         )
         val statusExpiry = Instant.parse(required("BGOW_PID_ATTESTATION_STATUS_EXPIRES_AT"))
-        val source = CanonicalPidSource { issuanceId ->
-            val now = clock.instant()
-            CanonicalPidDecision(syntheticCanonicalRecord(issuanceId, now, now, Instant.parse(required("BGOW_PLANNED_TEARDOWN"))), null)
-        }
-        return PidIssuanceService(runId, walletRoot, source, MdocIssuer(material), SdJwtIssuer(sdMaterial),
-            receiptKey, clock, store,
-            AttestationProfile(required("BGOW_WALLET_VERSION"), CanonicalPidProfile.walletCertificationUri,
+        val lineage = configuredCanonicalLineage(System.getenv())
+        return composePidIssuanceService(
+            clock, runId, walletRoot, receiptKey, poaGrantKey, poaAccessTokenKey, MdocIssuer(material), SdJwtIssuer(sdMaterial),
+            store, AttestationProfile(required("BGOW_WALLET_VERSION"), CanonicalPidProfile.walletCertificationUri,
                 CanonicalPidProfile.keyCertificationUri,
                 CanonicalPidProfile.statusUri(CanonicalPidProfile.wiaStatusTemplate, runId, "list-1"),
                 CanonicalPidProfile.statusUri(CanonicalPidProfile.kaStatusTemplate, runId, "list-1"), statusExpiry,
-                required("BGOW_PID_WIA_STATUS_INDEX").toInt(), required("BGOW_PID_KA_STATUS_INDEX").toInt()))
+                required("BGOW_PID_WIA_STATUS_INDEX").toInt(), required("BGOW_PID_KA_STATUS_INDEX").toInt()),
+            Instant.parse(required("BGOW_PLANNED_TEARDOWN")), lineage,
+            publicKey(required("BGOW_PID_WALLET_CLEANUP_AUTHORITY_PUBLIC_KEY_X509")), UnavailableWalletCleanupCounterpart,
+            publicKey(required("BGOW_PID_POA_CONSENT_AUTHORITY_PUBLIC_KEY_X509")),
+            publicKey(required("BGOW_PID_UNIT_INVALIDATION_AUTHORITY_PUBLIC_KEY_X509")),
+        )
     }
+
+    /** The same composition seam is used by the deployed bean and its end-to-end test. */
+    internal fun composePidIssuanceService(
+        clock: Clock,
+        runId: String,
+        walletRoot: java.security.PublicKey,
+        receiptKey: KeyPair,
+        poaGrantKey: KeyPair,
+        poaAccessTokenKey: KeyPair,
+        mdocIssuer: MdocIssuer,
+        sdJwtIssuer: SdJwtIssuer,
+        store: PidStateStore,
+        attestationProfile: AttestationProfile,
+        plannedTeardown: Instant,
+        lineage: CanonicalLineageConfiguration,
+        cleanupAuthority: java.security.PublicKey,
+        cleanupCounterpart: WalletCleanupCounterpart,
+        consentAuthority: java.security.PublicKey,
+        unitInvalidationAuthority: java.security.PublicKey,
+        poaReleaseDelay: java.time.Duration = java.time.Duration.ofMillis(CanonicalPidProfile.poaReleaseMinimumMillis),
+    ): PidIssuanceService {
+        val source = CanonicalPidSource { issuanceId ->
+            val now = clock.instant()
+            CanonicalPidDecision(syntheticCanonicalRecord(issuanceId, now, now, plannedTeardown),
+                lineage.predecessorPairReference, lineage.reissuanceKind, lineage.lostUnitStatusCommitReference,
+                lineage.lostUnitInvalidationProof)
+        }
+        return PidIssuanceService(runId, walletRoot, source, mdocIssuer, sdJwtIssuer, receiptKey, clock, store,
+            attestationProfile, poaGrantKey = poaGrantKey, poaTokenKey = poaAccessTokenKey,
+            walletCleanup = VerifiedWalletCleanup(cleanupAuthority, clock::instant, cleanupCounterpart),
+            consentAuthority = VerifiedPoaConsentAuthority(consentAuthority, clock::instant),
+            unitInvalidationAuthority = VerifiedUnitInvalidationAuthority(unitInvalidationAuthority, clock::instant),
+            poaReleaseDelay = poaReleaseDelay)
+    }
+
+    @Bean fun teardownWorker(service: PidIssuanceService): PidTeardownWorker = PidTeardownWorker(service)
 
     @Bean fun jwks(): Map<String, Any> = mapOf("keys" to emptyList<Any>())
 
@@ -83,14 +126,49 @@ class PidProviderApplication {
         ?: error("required environment variable is missing: $name")
 }
 
+data class CanonicalLineageConfiguration(
+    val predecessorPairReference: String?,
+    val reissuanceKind: ReissuanceKind,
+    val lostUnitStatusCommitReference: String?,
+    val lostUnitInvalidationProof: String?,
+)
+
+internal fun configuredCanonicalLineage(environment: Map<String, String>): CanonicalLineageConfiguration {
+    fun optional(name: String) = environment[name]?.takeIf(String::isNotBlank)
+    val predecessor = optional("BGOW_PID_PREDECESSOR_PAIR_REFERENCE")
+    val kindText = optional("BGOW_PID_REISSUANCE_KIND")
+    val status = optional("BGOW_PID_LOST_UNIT_STATUS_COMMIT_REFERENCE")
+    val proof = optional("BGOW_PID_LOST_UNIT_INVALIDATION_PROOF_JWS")
+    if (predecessor == null) {
+        if (kindText != null || status != null || proof != null) error("initial canonical lineage cannot carry reissuance fields")
+        return CanonicalLineageConfiguration(null, ReissuanceKind.INITIAL, null, null)
+    }
+    val kind = kindText?.let { runCatching { ReissuanceKind.valueOf(it) }.getOrNull() }
+        ?: error("canonical predecessor requires BGOW_PID_REISSUANCE_KIND")
+    if (kind == ReissuanceKind.INITIAL) error("canonical predecessor cannot use INITIAL")
+    if (kind == ReissuanceKind.LOST_UNIT_REPLACEMENT && (status == null || proof == null)) {
+        error("lost-unit canonical lineage requires status commit and invalidation proof")
+    }
+    if (kind == ReissuanceKind.ORDINARY_REISSUANCE && (status != null || proof != null)) {
+        error("ordinary canonical lineage cannot carry lost-unit evidence")
+    }
+    return CanonicalLineageConfiguration(predecessor, kind, status, proof)
+}
+
+class PidTeardownWorker(private val service: PidIssuanceService) {
+    @Scheduled(fixedDelay = 1000)
+    fun purgeExpiredMaterial() { service.purgeAtTeardown() }
+}
+
 internal fun syntheticCanonicalRecord(
     issuanceId: String,
     retrievedAt: Instant,
     validFrom: Instant,
     validUntil: Instant,
+    birthDate: String = "1990-02-03",
 ): CanonicalPidRecord {
     val claims = linkedMapOf<String, Any>(
-        "family_name" to "Синтетичен", "given_name" to "Тест", "birth_date" to "1990-02-03",
+        "family_name" to "Синтетичен", "given_name" to "Тест", "birth_date" to birthDate,
         "birth_place" to linkedMapOf("country" to "BG", "locality" to "Синтетичен град"), "nationality" to listOf("BG"),
         "issuing_authority" to "BGOW synthetic issuer", "issuing_country" to "BG",
         "portrait" to byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0xd9.toByte()),

@@ -20,7 +20,10 @@ import org.springframework.r2dbc.connection.R2dbcTransactionManager
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.transaction.reactive.TransactionalOperator
 import io.r2dbc.spi.ConnectionFactories
+import io.r2dbc.postgresql.PostgresqlConnectionConfiguration
+import io.r2dbc.postgresql.PostgresqlConnectionFactory
 import java.math.BigInteger
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.charset.StandardCharsets
@@ -43,7 +46,7 @@ import java.time.temporal.ChronoUnit
 import java.util.Date
 import java.util.concurrent.atomic.AtomicInteger
 
-private object BaselineOracle {
+internal object BaselineOracle {
     private val canonicalProfile = listOf(
         Path.of("baseline/test-profiles/onboarding-synthetic-v1.yaml"),
         Path.of("/workspace/baseline/test-profiles/onboarding-synthetic-v1.yaml"),
@@ -71,6 +74,14 @@ private object BaselineOracle {
             it.isBlank() || it.indexOfFirst { char -> !char.isWhitespace() } > indent
         }.map(String::trim).filter { it.startsWith("- ") }.map { it.removePrefix("- ").trim() }.toSet()
     }
+    private fun orderedList(lines: List<String>, key: String): List<String> {
+        val start = lines.indexOfFirst { it.trim() == "$key:" }
+        check(start >= 0) { "baseline list is absent: $key" }
+        val indent = lines[start].indexOfFirst { !it.isWhitespace() }
+        return lines.drop(start + 1).takeWhile {
+            it.isBlank() || it.indexOfFirst { char -> !char.isWhitespace() } > indent
+        }.map(String::trim).filter { it.startsWith("- ") }.map { it.removePrefix("- ").trim() }
+    }
 
     private val pidWire = section("  wire_profile:", "  status:")
     private val pidStatus = section("  status:", "  technical_validity_days: 30")
@@ -91,6 +102,30 @@ private object BaselineOracle {
     private val sdJwtVc = section("  sd_jwt_vc:", "  iso_18013_5_proximity:")
     private val projectCompactJws = section("  compact_jws:", "  sha256:")
     private val poaDpopBootstrap = section("      dedicated_replenishment_dpop_bootstrap:", "    refresh_token_family_binding:")
+    private val poaGrant = section("    proof_of_age_derivation_grant:", "    proof_of_age_replenishment_access_token:")
+    private val poaAccessToken = section("    proof_of_age_replenishment_access_token:", "    proof_of_age_generation_retirement_authorization_receipt:")
+    private val poaKeySet = section("    proof_of_age_target_key_set:", "    pid_source_profile_snapshot:")
+    private val poaTransport = section("    cover_transport:", "    consumed_available_or_reserved_count_disclosure:")
+    private val poaGrantProfile = section("  derivation_grant:", "  replenishment_authorization:")
+    private val poaRefreshHttp = section("      proof_of_age_refresh_token_request:", "      standard_nonce_http:")
+    private val poaPaddedSizes = section("      exact_encoded_body_bytes_by_message:", "      content_length:")
+    private val poaRequestHeaders = section("      request_header_fields_in_order_by_message_class:",
+        "      response_header_fields_in_order_by_message_class:")
+
+    private fun requestHeaderNames(messageClass: String): Set<String> {
+        val start = poaRequestHeaders.indexOfFirst { it.trim() == "$messageClass:" }
+        check(start >= 0) { "baseline message header class is absent: $messageClass" }
+        val indent = poaRequestHeaders[start].indexOfFirst { !it.isWhitespace() }
+        return poaRequestHeaders.drop(start + 1).takeWhile { line ->
+            line.isBlank() || line.indexOfFirst { character -> !character.isWhitespace() } > indent
+        }.map(String::trim).filter { it.startsWith("- ") }
+            .map { it.removePrefix("- ").trim().removeSurrounding("'").substringBefore('=').lowercase() }
+            .mapNotNull { name -> when (name) {
+                ":authority" -> "host"
+                ":method", ":scheme", ":path" -> null
+                else -> name
+            } }.toSet()
+    }
 
     val profileId = scalar(lines, "profile_id")
     val authorizationServerIssuer = scalar(endpointContract, "authorization_server_issuer")
@@ -161,6 +196,31 @@ private object BaselineOracle {
     val poaDpopProofType = scalar(poaDpopBootstrap, "compact_proof_typ")
     val poaDpopAlgorithm = scalar(poaDpopBootstrap, "protected_header_alg")
     val poaDpopPayloadFields = list(poaDpopBootstrap, "payload_exact_fields")
+    val poaGrantClaims = list(poaGrant, "payload_fields")
+    val poaGrantKeyId = scalar(poaGrant, "key_id")
+    val poaGrantType = scalar(poaGrant, "typ")
+    val poaGrantDomain = scalar(poaGrant, "domain")
+    val poaAccessTokenClaims = list(poaAccessToken, "payload_fields")
+    val poaAccessTokenKeyId = scalar(poaAccessToken, "key_id")
+    val poaAccessTokenType = scalar(poaAccessToken, "typ")
+    val poaTargetKeySetDomain = scalar(poaKeySet, "domain")
+    val poaGrantEndpoint = scalar(poaTransport, "path_template", 3)
+    val poaGrantRequestFields = orderedList(poaGrantProfile, "request_exact_fields")
+    val poaRefreshFormFields = orderedList(poaRefreshHttp, "exact_form_parameters")
+    val poaRefreshRequestBytes = scalar(poaPaddedSizes, "SVC_PID_TOKEN_REFRESH_REQUEST").toInt()
+    val poaRefreshResponseBytes = scalar(poaPaddedSizes, "SVC_PID_TOKEN_REFRESH_RESPONSE").toInt()
+    val poaGrantRequestBytes = scalar(poaPaddedSizes, "SVC_PID_DERIVATION_GRANT_REQUEST").toInt()
+    val poaGrantResponseBytes = scalar(poaPaddedSizes, "SVC_PID_DERIVATION_GRANT_RESPONSE").toInt()
+    val poaRefreshRequestHeaderNames = requestHeaderNames("SVC_PID_TOKEN_REFRESH")
+    val poaGrantRequestHeaderNames = requestHeaderNames("SVC_PID_DERIVATION_GRANT")
+    private val poaReleaseWindow = Regex(
+        "^SAME_EXACT_ENCODED_BODY_SIZE_DATA_FRAME_PROFILE_AND_(\\d+)_TO_(\\d+)_MILLISECOND_RELEASE_WINDOW_AS_THE_MESSAGE_CLASS_SUCCESS_RESPONSE$",
+    ).matchEntire(scalar(poaTransport, "error_padding_and_timing"))
+        ?: error("baseline PoA release window is malformed")
+    val poaReleaseMinimumMillis = poaReleaseWindow.groupValues[1].toLong()
+    val poaReleaseMaximumMillis = poaReleaseWindow.groupValues[2].toLong().also {
+        check(poaReleaseMinimumMillis <= it) { "baseline PoA release window is reversed" }
+    }
     val statusAllocatableCardinality = scalar(lines, "allocatable_cardinality_per_list").toInt()
     val sdJwtSignerLogicalKeyId = run {
         val purposeIndex = lines.indexOfFirst { it.trim() == "purpose: PID_SD_JWT_VC_SIGNING" }
@@ -205,6 +265,30 @@ private fun oracleSha256B64(value: String): String =
     B64.encodeToString(MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.US_ASCII)))
 private fun oracleSha256Hex(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes.copyOf()).joinToString("") { "%02x".format(it) }
+private fun oraclePad(inner: ByteArray, size: Int): ByteArray {
+    val magic = "BGOWPAD1".toByteArray(StandardCharsets.US_ASCII)
+    check(inner.size <= size - 12)
+    return ByteArray(size).also { result ->
+        magic.copyInto(result)
+        java.nio.ByteBuffer.wrap(result, 8, 4).putInt(inner.size)
+        inner.copyInto(result, 12)
+        SecureRandom().nextBytes(result, 12 + inner.size, size - 12 - inner.size)
+    }
+}
+private fun SecureRandom.nextBytes(target: ByteArray, offset: Int, length: Int) {
+    if (length == 0) return
+    ByteArray(length).also { bytes -> nextBytes(bytes); bytes.copyInto(target, offset) }
+}
+private fun oracleUnpad(value: ByteArray, size: Int): ByteArray {
+    val magic = "BGOWPAD1".toByteArray(StandardCharsets.US_ASCII)
+    check(value.size == size && value.copyOfRange(0, 8).contentEquals(magic))
+    val length = java.nio.ByteBuffer.wrap(value, 8, 4).int
+    check(length in 0..(size - 12))
+    return value.copyOfRange(12, 12 + length)
+}
+private fun oracleForm(values: LinkedHashMap<String, String>): ByteArray = values.entries.joinToString("&") {
+    "${java.net.URLEncoder.encode(it.key, StandardCharsets.UTF_8)}=${java.net.URLEncoder.encode(it.value, StandardCharsets.UTF_8)}"
+}.toByteArray(StandardCharsets.US_ASCII)
 private fun oracleKeyVersionId(logicalKeyId: String, key: java.security.PublicKey): String =
     when (BaselineOracle.keyVersionIdFormula) {
         "ASCII_LOGICAL_KEY_ID_DOT_BASE64URL_NO_PADDING_SHA256_EXACT_SPKI_DER" ->
@@ -228,13 +312,40 @@ private fun rawJoseSign(header: ByteArray, payload: ByteArray, key: KeyPair): St
     return "$encodedHeader.$encodedPayload.${B64.encodeToString(signature)}"
 }
 
+private class SignedCleanupCounterpart(
+    private val key: KeyPair,
+    private val clock: MutableClock,
+    var ambiguousOnce: Boolean = false,
+) : WalletCleanupCounterpart {
+    var commits = 0
+    override fun command(command: WalletCleanupCommand): String {
+        commits += 1
+        val committed = !ambiguousOnce
+        if (ambiguousOnce) {
+            ambiguousOnce = false
+        }
+        val now = clock.instant()
+        return Jose.sign(ORACLE_JSON.createObjectNode().put("alg", "ES256")
+            .put("typ", "application/vnd.bg-open-wallet.wallet-cleanup-receipt.v1+jwt"),
+            ORACLE_JSON.createObjectNode().put("command_sha256", command.commandDigest).put("committed", committed)
+                .put("exp", now.plusSeconds(60).epochSecond).put("iat", now.epochSecond).put("issuance_id", command.issuanceId)
+                .put("ka_sha256", command.kaDigest).put("profile_id", BaselineOracle.profileId).put("run_id", command.runId)
+                .put("wia_sha256", command.wiaDigest), key)
+    }
+}
+
 private class Fixture(
     private val stateStore: PidStateStore = PidStateStore(MemoryPidPersistence()),
     val receiptKey: KeyPair = ecKey(),
     private val sdRandom: SecureRandom = SecureRandom(),
     private val statusRandom: SecureRandom = SecureRandom(),
+    private val birthDate: String = "1990-02-03",
+    cleanupAmbiguousOnce: Boolean = false,
+    private val poaReleaseDelay: Duration = Duration.ZERO,
+    initialNow: Instant = Instant.now().truncatedTo(ChronoUnit.SECONDS),
+    private val deployedComposition: Boolean = false,
 ) {
-    val now: Instant = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val now: Instant = initialNow
     val clock = MutableClock(now)
     val runId = B64.encodeToString(ByteArray(16) { (it + 1).toByte() })
     val walletCertificates = attestationCertificates(now)
@@ -243,24 +354,65 @@ private class Fixture(
     val sdIssuerKey = sdIssuerCertificates.leafKey
     val sdIssuerKeyVersion = deriveKeyVersionId(BaselineOracle.sdJwtSignerLogicalKeyId, sdIssuerKey.public)
     val certs = certificates(now)
-    val service = PidIssuanceService(
-        runId, walletAuthority.public,
-        CanonicalPidSource { issuanceId -> CanonicalPidDecision(canonicalRecord(issuanceId, clock.instant()), predecessors[issuanceId]) },
-        MdocIssuer(certs.material), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
-            sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), receiptKey, clock, stateStore,
-        AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri,
-            BaselineOracle.keyCertificationUri, canonicalStatusUri(BaselineOracle.wiaStatusTemplate, runId),
-            canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), now.plusSeconds(41 * 24 * 3600L)),
-        statusIndexRandom = statusRandom,
-    )
+    val poaGrantKey = ecKey()
+    val poaTokenKey = ecKey()
+    private val cleanupKey = ecKey()
+    private val consentKey = ecKey()
+    private val unitInvalidationKey = ecKey()
+    var sourceLookups = 0
+    val cleanupCounterpart = SignedCleanupCounterpart(cleanupKey, clock, cleanupAmbiguousOnce)
+    val cleanup = VerifiedWalletCleanup(cleanupKey.public, clock::instant, cleanupCounterpart)
+    private val consentAuthority = VerifiedPoaConsentAuthority(consentKey.public, clock::instant)
+    private val invalidationAuthority = VerifiedUnitInvalidationAuthority(unitInvalidationKey.public, clock::instant)
+    private val predecessors = mutableMapOf<String, String?>()
+    private val reissuanceKinds = mutableMapOf<String, ReissuanceKind>()
+    private val lostStatusCommits = mutableMapOf<String, String?>()
+    private val lostInvalidationProofs = mutableMapOf<String, String?>()
+    private val expectedWiaDigests = mutableMapOf<String, MutableSet<String>>()
+    private val expectedKaDigests = mutableMapOf<String, MutableSet<String>>()
+    private val expectedPoaMaterialDigests = mutableMapOf<String, MutableSet<String>>()
+    val service = if (deployedComposition) {
+        PidProviderApplication().composePidIssuanceService(
+            clock, runId, walletAuthority.public, receiptKey, poaGrantKey, poaTokenKey,
+            MdocIssuer(certs.material), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
+                sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), stateStore,
+            AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri,
+                BaselineOracle.keyCertificationUri, canonicalStatusUri(BaselineOracle.wiaStatusTemplate, runId),
+                canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), now.plusSeconds(41 * 24 * 3600L)),
+            certs.teardown, CanonicalLineageConfiguration(null, ReissuanceKind.INITIAL, null, null),
+            cleanupKey.public, cleanupCounterpart, consentKey.public, unitInvalidationKey.public, poaReleaseDelay,
+        )
+    } else {
+        PidIssuanceService(
+            runId, walletAuthority.public,
+            CanonicalPidSource { issuanceId ->
+                sourceLookups += 1
+                CanonicalPidDecision(canonicalRecord(issuanceId, clock.instant(), birthDate), predecessors[issuanceId],
+                    reissuanceKinds[issuanceId] ?: if (predecessors[issuanceId] == null) ReissuanceKind.INITIAL else ReissuanceKind.ORDINARY_REISSUANCE,
+                    lostStatusCommits[issuanceId], lostInvalidationProofs[issuanceId])
+            },
+            MdocIssuer(certs.material), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
+                sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), receiptKey, clock, stateStore,
+            AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri,
+                BaselineOracle.keyCertificationUri, canonicalStatusUri(BaselineOracle.wiaStatusTemplate, runId),
+                canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), now.plusSeconds(41 * 24 * 3600L)),
+            statusIndexRandom = statusRandom,
+            poaGrantKey = poaGrantKey, poaTokenKey = poaTokenKey,
+            walletCleanup = cleanup, consentAuthority = consentAuthority,
+            unitInvalidationAuthority = invalidationAuthority,
+            poaReleaseDelay = poaReleaseDelay,
+        )
+    }
     val http = HttpContractHarness(service)
     private val sequence = AtomicInteger()
-    private val predecessors = mutableMapOf<String, String?>()
     private val issuedCredentials = mutableMapOf<String, MutableMap<PidConfiguration, IssuedCredential>>()
 
     fun begin(
         issuanceId: String = "issuance-${sequence.incrementAndGet()}",
         predecessor: String? = null,
+        reissuanceKind: ReissuanceKind = if (predecessor == null) ReissuanceKind.INITIAL else ReissuanceKind.ORDINARY_REISSUANCE,
+        lostStatusCommit: String? = null,
+        omitLostKa: Boolean = false,
         standardOrderedWiaHeader: Boolean = false,
     ): Flow {
         val wiaKey = ecKey()
@@ -270,13 +422,21 @@ private class Fixture(
         val parEndpoint = service.oauthEndpoint(runId, "par")
         val verifier = fresh("verifier") + B64.encodeToString(ByteArray(24) { 7 })
         val state = B64.encodeToString(ByteArray(32) { 8 })
+        val poaParProof = poaDpop(poa, ordinary, parEndpoint)
         val par = http.par(ParCommand(
             runId, issuanceId, parEndpoint, wia, wiaPop(wiaKey, parEndpoint), jwk(ordinary).thumbprint(),
-            jwk(poa).thumbprint(), poaDpop(poa, ordinary, parEndpoint),
+            jwk(poa).thumbprint(), poaParProof,
             canonicalScopes(), codeChallenge = oracleSha256B64(verifier), stateValue = state,
         ))
         predecessors[par.issuanceId] = predecessor
-        val authorized = http.authorize(runId, par.requestUri, BaselineOracle.clientId)
+        reissuanceKinds[par.issuanceId] = reissuanceKind
+        lostStatusCommits[par.issuanceId] = lostStatusCommit
+        lostInvalidationProofs[par.issuanceId] = if (reissuanceKind == ReissuanceKind.LOST_UNIT_REPLACEMENT &&
+            predecessor != null && lostStatusCommit != null) unitInvalidationProof(predecessor, lostStatusCommit, omitLostKa) else null
+        expectedWiaDigests.getOrPut(par.issuanceId, ::mutableSetOf).add(oracleSha256Hex(wia.toByteArray(StandardCharsets.US_ASCII)))
+        val consent = consentDecision(par.requestUri, jwk(ordinary).thumbprint(), jwk(poa).thumbprint(),
+            oracleSha256Hex(poaParProof.toByteArray(StandardCharsets.US_ASCII)))
+        val authorized = http.authorize(runId, par.requestUri, BaselineOracle.clientId, consent)
         val tokenEndpoint = service.oauthEndpoint(runId, "token")
         val token = http.token(TokenCommand(runId, authorized.authorizationCode!!, tokenEndpoint, wia, wiaPop(wiaKey, tokenEndpoint),
             dpop(ordinary, tokenEndpoint), verifier, poaDpopProof = poaDpop(poa, ordinary, tokenEndpoint)))
@@ -285,10 +445,13 @@ private class Fixture(
 
     fun issue(flow: Flow, configuration: PidConfiguration, target: KeyPair, nonce: String = http.nonce(runId).nonce): IssuedCredential {
         val endpoint = service.credentialEndpoint(runId)
+        val proof = credentialProof(target, nonce)
+        expectedKaDigests.getOrPut(flow.issuanceId, ::mutableSetOf)
+            .add(oracleSha256Hex(Jose.decode(proof).header["key_attestation"].asString().toByteArray(StandardCharsets.US_ASCII)))
         return http.credential(CredentialCommand(
             runId, flow.issuanceId, endpoint, flow.token.accessToken,
             dpop(flow.ordinaryDpop, endpoint, flow.token.accessToken), listOf(configuration.wireId),
-            credentialProof(target, nonce),
+            proof,
         )).also { issuedCredentials.getOrPut(flow.issuanceId, ::linkedMapOf)[configuration] = it }
     }
 
@@ -312,15 +475,64 @@ private class Fixture(
         return ActivationCommand(runId, flow.issuanceId, service.activationEndpoint(runId), idempotency, proofs)
     }
 
-    fun restartedService(): PidIssuanceService = PidIssuanceService(
+    fun restartedService(releaseDelay: Duration = poaReleaseDelay): PidIssuanceService = PidIssuanceService(
         runId, walletAuthority.public,
-        CanonicalPidSource { issuanceId -> CanonicalPidDecision(canonicalRecord(issuanceId, clock.instant()), predecessors[issuanceId]) },
+        CanonicalPidSource { issuanceId ->
+            sourceLookups += 1
+            CanonicalPidDecision(canonicalRecord(issuanceId, clock.instant(), birthDate), predecessors[issuanceId],
+                reissuanceKinds[issuanceId] ?: if (predecessors[issuanceId] == null) ReissuanceKind.INITIAL else ReissuanceKind.ORDINARY_REISSUANCE,
+                lostStatusCommits[issuanceId], lostInvalidationProofs[issuanceId])
+        },
         MdocIssuer(certs.material), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
             sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), receiptKey, clock, stateStore,
         AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri,
             BaselineOracle.keyCertificationUri, canonicalStatusUri(BaselineOracle.wiaStatusTemplate, runId),
             canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), now.plusSeconds(41 * 24 * 3600L)),
+        poaGrantKey = poaGrantKey, poaTokenKey = poaTokenKey,
+        walletCleanup = cleanup, consentAuthority = consentAuthority,
+        unitInvalidationAuthority = invalidationAuthority,
+        poaReleaseDelay = releaseDelay,
     )
+
+    fun consentDecision(
+        requestUri: String,
+        ordinaryJkt: String,
+        poaJkt: String,
+        parProofDigest: String,
+        decision: String = "GRANTED",
+    ): String {
+        val now = clock.instant()
+        return Jose.sign(ORACLE_JSON.createObjectNode().put("alg", "ES256")
+            .put("typ", "application/vnd.bg-open-wallet.poa-consent-decision.v1+jwt"),
+            ORACLE_JSON.createObjectNode().put("client_id", BaselineOracle.clientId).put("decision", decision)
+                .put("exp", now.plusSeconds(60).epochSecond).put("iat", now.epochSecond).put("ordinary_dpop_jkt", ordinaryJkt)
+                .put("par_proof_sha256", parProofDigest).put("poa_dpop_jkt", poaJkt).put("profile_id", BaselineOracle.profileId)
+                .put("request_uri", requestUri).put("run_id", runId).put("scope", BaselineOracle.proofOfAgeScope), consentKey)
+    }
+
+    private fun unitInvalidationProof(predecessor: String, statusCommit: String, omitKa: Boolean = false): String {
+        val now = clock.instant()
+        fun array(values: Set<String>, omitOne: Boolean = false) = ORACLE_JSON.createArrayNode().also { output ->
+            values.sorted().let { if (omitOne) it.drop(1) else it }.forEach(output::add)
+        }
+        val payload = ORACLE_JSON.createObjectNode().put("committed", true).put("exp", now.plusSeconds(60).epochSecond)
+            .put("iat", now.epochSecond).set("ka_sha256", array(expectedKaDigests[predecessor].orEmpty(), omitKa))
+            .set("poa_material_sha256", array(expectedPoaMaterialDigests[predecessor].orEmpty()))
+            .put("predecessor_pair_reference", predecessor).put("profile_id", BaselineOracle.profileId).put("run_id", runId)
+            .put("status_commit_reference", statusCommit).set("wia_sha256", array(expectedWiaDigests[predecessor].orEmpty()))
+        return Jose.sign(ORACLE_JSON.createObjectNode().put("alg", "ES256")
+            .put("typ", "application/vnd.bg-open-wallet.unit-invalidation-receipt.v1+jwt"), payload, unitInvalidationKey)
+    }
+
+    fun captureInvalidationEvidence(predecessor: String) {
+        val transaction = service.storeView(predecessor)
+        expectedWiaDigests.getOrPut(predecessor, ::mutableSetOf)
+            .addAll(setOf(transaction.wiaDigest) + transaction.poaUsedWiaDigests)
+        expectedKaDigests.getOrPut(predecessor, ::mutableSetOf)
+            .addAll(transaction.credentialKaDigests + transaction.poaKaDigests)
+        expectedPoaMaterialDigests.getOrPut(predecessor, ::mutableSetOf)
+            .addAll(transaction.poaMaterialDigests)
+    }
 
     fun wia(key: KeyPair, boundRun: String): String = Jose.sign(
         JSON.createObjectNode().put("alg", "ES256").put("typ", BaselineOracle.wiaType)
@@ -417,8 +629,24 @@ private class Fixture(
         else Jose.sign(header, payload, proofKey)
     }
 
+    fun poaKa(keys: List<KeyPair>, nonce: String): String = Jose.sign(
+        JSON.createObjectNode().put("alg", "ES256").put("typ", BaselineOracle.kaType)
+            .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(walletCertificates.leaf.encoded))),
+        JSON.createObjectNode().set("attested_keys", JSON.createArrayNode().also { array ->
+            keys.forEach { array.add(jwk(it).canonicalNode()) }
+        }).put("exp", clock.instant().plusSeconds(900).epochSecond).put("iat", clock.instant().epochSecond)
+            .put("nonce", nonce).put("certification", BaselineOracle.keyCertificationUri)
+            .put("key_storage", BaselineOracle.keyStorage).put("user_authentication", BaselineOracle.userAuthentication)
+            .set("key_storage_status", status(canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), 11)),
+        walletCertificates.leafKey,
+    )
+
     private fun activationPayload(flow: Flow, challenge: ActivationChallenge) = JSON.createObjectNode()
-        .put("activation_kind", if (predecessors[flow.issuanceId] == null) BaselineOracle.activationKinds[0] else BaselineOracle.activationKinds[1])
+        .put("activation_kind", when (reissuanceKinds[flow.issuanceId]) {
+            ReissuanceKind.LOST_UNIT_REPLACEMENT -> BaselineOracle.activationKinds[2]
+            ReissuanceKind.ORDINARY_REISSUANCE -> BaselineOracle.activationKinds[1]
+            else -> BaselineOracle.activationKinds[0]
+        })
         .put("activation_request_id", challenge.requestId).put("activation_challenge", challenge.challenge)
         .put("domain", BaselineOracle.activationDomain).put("issuance_transaction_id", flow.issuanceId)
         .put("ordered_pair_digest", clientOrderedPairDigest(flow)).put("predecessor_pair_reference", predecessors[flow.issuanceId] ?: BaselineOracle.initialStatusOutboxReference)
@@ -505,8 +733,16 @@ private fun certificates(now: Instant, revoked: Boolean = false, staleCrl: Boole
     return CertFixture(material, iaca, ds, crl, activation, teardown)
 }
 
-private fun canonicalRecord(issuanceId: String, now: Instant): CanonicalPidRecord =
-    syntheticCanonicalRecord(issuanceId, now.minusSeconds(60), now.minusSeconds(60), now.plusSeconds(20 * 24 * 3600L))
+private fun canonicalRecord(
+    issuanceId: String,
+    now: Instant,
+    birthDate: String = "1990-02-03",
+): CanonicalPidRecord {
+    val source = syntheticCanonicalRecord(issuanceId, now.minusSeconds(60), now.minusSeconds(60),
+        now.plusSeconds(20 * 24 * 3600L), birthDate)
+    return CanonicalPidRecord(source.sourceId, source.retrievedAt, source.validFrom, source.validUntil, source.matchResult,
+        source.claims, source.provenance)
+}
 
 private fun expectReason(expected: FailureReason, block: () -> Unit) {
     val failure = try { block(); error("expected $expected") } catch (failure: ProtocolFailure) { failure }
@@ -801,6 +1037,57 @@ private val PERSISTENCE_CONDITION_TABLE = listOf(
         persistence.activateAtomically(transaction, null, "expired-activation", "binding", persistenceResult,
             CommitPremises(persistenceResult.expiresAt, Instant.parse("2000-01-01T00:00:00Z"), PersistenceOutcome.CHALLENGE_EXPIRED))
     },
+    PersistenceConditionCase("status-decision-applied", PersistenceOutcome.APPLIED) { persistence ->
+        val transaction = persistenceTransaction("status-decision-applied").also { it.state = PairState.ACTIVE }
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        transaction.pairStatus = PairStatus.SUSPENDED
+        transaction.statusDecisionCommit = "status-decision-applied"
+        transaction.statusOutboxCommit = "status-decision-applied"
+        persistence.commitStatusDecision(transaction, "status-decision-applied", PairStatus.SUSPENDED, persistencePremises())
+    },
+    PersistenceConditionCase("status-decision-outbox-exists", PersistenceOutcome.STATUS_OUTBOX_EXISTS) { persistence ->
+        val transaction = persistenceTransaction("status-decision-outbox-exists").also { it.state = PairState.ACTIVE }
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        transaction.pairStatus = PairStatus.INVALID
+        transaction.statusDecisionCommit = "duplicate-status-decision"
+        transaction.statusOutboxCommit = "duplicate-status-decision"
+        check(persistence.commitStatusDecision(transaction, "duplicate-status-decision", PairStatus.INVALID,
+            persistencePremises()) == PersistenceOutcome.APPLIED)
+        val current = checkNotNull(persistence.load(transaction.issuanceId))
+        persistence.commitStatusDecision(current, "duplicate-status-decision", PairStatus.INVALID, persistencePremises())
+    },
+    PersistenceConditionCase("lost-status-outbox-present", PersistenceOutcome.APPLIED) { persistence ->
+        val predecessor = persistenceTransaction("lost-present-predecessor").also { it.state = PairState.REVOKED }
+        check(persistence.create(predecessor) == PersistenceOutcome.APPLIED)
+        predecessor.pairStatus = PairStatus.INVALID
+        predecessor.statusDecisionCommit = "lost-present-status"
+        predecessor.statusOutboxCommit = "lost-present-status"
+        check(persistence.commitStatusDecision(predecessor, "lost-present-status", PairStatus.INVALID,
+            persistencePremises()) == PersistenceOutcome.APPLIED)
+        val committedPredecessor = checkNotNull(persistence.load(predecessor.issuanceId))
+        val successor = persistenceTransaction("lost-present-successor", predecessor = predecessor.issuanceId).also {
+            it.reissuanceKind = ReissuanceKind.LOST_UNIT_REPLACEMENT
+            it.statusOutboxCommit = "lost-present-status"
+        }
+        check(persistence.create(successor) == PersistenceOutcome.APPLIED)
+        persistence.activateAtomically(successor, committedPredecessor, "lost-present-receipt", "binding",
+            persistenceResult, persistencePremises())
+    },
+    PersistenceConditionCase("lost-status-outbox-missing", PersistenceOutcome.STATUS_OUTBOX_MISSING) { persistence ->
+        val predecessor = persistenceTransaction("lost-missing-predecessor").also {
+            it.state = PairState.REVOKED
+            it.pairStatus = PairStatus.INVALID
+            it.statusDecisionCommit = "lost-missing-status"
+        }
+        val successor = persistenceTransaction("lost-missing-successor", predecessor = predecessor.issuanceId).also {
+            it.reissuanceKind = ReissuanceKind.LOST_UNIT_REPLACEMENT
+            it.statusOutboxCommit = "lost-missing-status"
+        }
+        check(persistence.create(predecessor) == PersistenceOutcome.APPLIED)
+        check(persistence.create(successor) == PersistenceOutcome.APPLIED)
+        persistence.activateAtomically(successor, predecessor, "lost-missing-receipt", "binding",
+            persistenceResult, persistencePremises())
+    },
 )
 
 private data class PersistencePrecedencePair(val earlier: PersistenceOutcome, val later: PersistenceOutcome, val discriminatingRow: String)
@@ -1085,10 +1372,17 @@ private fun testProofOfAgeAuthorizationProof() {
     val par = f.http.par(ParCommand(f.runId, "poa-binding", endpoint, wia, f.wiaPop(wiaKey, endpoint),
         jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), acceptedParProof, canonicalScopes(),
         codeChallenge = oracleSha256B64(verifier)))
-    val authorized = f.http.authorize(f.runId, par.requestUri, BaselineOracle.clientId)
+    val consent = f.consentDecision(par.requestUri, jwk(ordinary).thumbprint(), jwk(poa).thumbprint(),
+        oracleSha256Hex(acceptedParProof.toByteArray(StandardCharsets.US_ASCII)))
+    val denied = f.consentDecision(par.requestUri, jwk(ordinary).thumbprint(), jwk(poa).thumbprint(),
+        oracleSha256Hex(acceptedParProof.toByteArray(StandardCharsets.US_ASCII)), decision = "DENIED")
+    expectReason(FailureReason.WRONG_BODY) { f.http.authorize(f.runId, par.requestUri, BaselineOracle.clientId, denied) }
+    expectReason(FailureReason.WRONG_BODY) { f.http.authorize(f.runId, par.requestUri, BaselineOracle.clientId, "") }
+    val authorized = f.http.authorize(f.runId, par.requestUri, BaselineOracle.clientId, consent)
     val bound = f.service.storeView(par.issuanceId)
     check(bound.dpopJkt == jwk(ordinary).thumbprint() && bound.poaDpopJkt == jwk(poa).thumbprint())
     check(bound.poaParProofDigest == oracleSha256Hex(acceptedParProof.toByteArray(StandardCharsets.US_ASCII)))
+    check(bound.poaConsentDecisionDigest == oracleSha256Hex(consent.toByteArray(StandardCharsets.US_ASCII)))
     check(bound.authorizationCode == authorized.authorizationCode)
     check(!bound.authorizationCodeCommitment.isNullOrEmpty())
     val tokenEndpoint = f.service.oauthEndpoint(f.runId, "token")
@@ -1216,7 +1510,7 @@ private fun testR2dbcPersistenceOutcomeEquivalence() {
     val database = DatabaseClient.create(connections)
     val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)))
     fun reset() {
-        listOf("pid_activation_receipt", "pid_pair_status_outbox", "pid_used_issuance_artifact", "pid_issuer_nonce",
+        listOf("pid_activation_receipt", "pid_pair_status_outbox", "pid_status_index_allocation", "pid_used_issuance_artifact", "pid_issuer_nonce",
             "pid_wia_admission", "pid_issuance_saga", "pid_dpop_replay").forEach { table ->
             database.sql("DELETE FROM $table").fetch().rowsUpdated().block()
         }
@@ -1928,7 +2222,8 @@ private fun testDefensiveCopies() {
     val input = byteArrayOf(1, 2, 3); val wrapped = CredentialBytes(input); input[0] = 9; check(wrapped.bytes()[0] == 1.toByte())
     val portrait = byteArrayOf(4, 5, 6)
     val record = CanonicalPidRecord("copy-source", f.now, f.now, f.now.plusSeconds(60), "EXACT_MATCH",
-        mapOf("portrait" to portrait, "nested" to listOf(mapOf("bytes" to portrait))), mapOf("portrait" to mapOf("source" to "synthetic")))
+        mapOf("portrait" to portrait, "nested" to listOf(mapOf("bytes" to portrait))),
+        mapOf("portrait" to mapOf("source" to "synthetic")))
     portrait[0] = 99
     check((record.claims.getValue("portrait") as ByteArray)[0] == 4.toByte())
     val returnedPortrait = record.claims.getValue("portrait") as ByteArray
@@ -1941,6 +2236,489 @@ private fun testDefensiveCopies() {
     println("PROOF defensive-copies ingress=true egress=true credential=true canonical-nested=true compact-jws=true")
 }
 
+private data class PoaEpoch(
+    val flow: Flow,
+    val wia: String,
+    val wiaKey: KeyPair,
+    val accessToken: String,
+    val rotatedRefreshToken: String,
+    val refreshResponse: ByteArray,
+)
+
+private data class PreparedPoaRefresh(
+    val flow: Flow,
+    val wia: String,
+    val wiaKey: KeyPair,
+    val command: PoaRefreshCommand,
+    val exactPaddedBody: ByteArray,
+)
+
+private fun preparePoaRefresh(f: Fixture): PreparedPoaRefresh {
+    check(CanonicalPidProfile.poaRefreshRequestBytes == BaselineOracle.poaRefreshRequestBytes)
+    check(CanonicalPidProfile.poaRefreshResponseBytes == BaselineOracle.poaRefreshResponseBytes)
+    check(CanonicalPidProfile.poaGrantRequestBytes == BaselineOracle.poaGrantRequestBytes)
+    check(CanonicalPidProfile.poaGrantResponseBytes == BaselineOracle.poaGrantResponseBytes)
+    val (flow, mdoc, sd) = f.issuePair()
+    f.activation(flow, mdoc, sd)
+    check(flow.token.refreshToken.isNotEmpty())
+    val wiaKey = ecKey()
+    val wia = f.wia(wiaKey, f.runId)
+    val endpoint = f.service.oauthEndpoint(f.runId, "token")
+    val form = oracleForm(linkedMapOf(
+        "client_id" to BaselineOracle.clientId,
+        "grant_type" to "refresh_token",
+        "refresh_token" to flow.token.refreshToken,
+        "scope" to BaselineOracle.proofOfAgeScope,
+    ))
+    check(BaselineOracle.poaRefreshFormFields == listOf("client_id", "grant_type", "refresh_token", "scope"))
+    val command = PoaRefreshCommand(f.runId, endpoint, BaselineOracle.clientId,
+        flow.token.refreshToken, BaselineOracle.proofOfAgeScope, wia, f.wiaPop(wiaKey, endpoint),
+        f.dpop(flow.poaDpop, endpoint))
+    return PreparedPoaRefresh(flow, wia, wiaKey, command, oraclePad(form, BaselineOracle.poaRefreshRequestBytes))
+}
+
+private fun activePoaEpoch(f: Fixture): PoaEpoch {
+    val prepared = preparePoaRefresh(f)
+    val wrongOrder = oracleForm(linkedMapOf(
+        "grant_type" to "refresh_token",
+        "client_id" to BaselineOracle.clientId,
+        "refresh_token" to prepared.flow.token.refreshToken,
+        "scope" to BaselineOracle.proofOfAgeScope,
+    ))
+    expectReason(FailureReason.WRONG_BODY) { f.http.poaRefresh(prepared.command.copy(
+        dpop = f.dpop(prepared.flow.poaDpop, prepared.command.endpoint)),
+        oraclePad(wrongOrder, BaselineOracle.poaRefreshRequestBytes)) }
+    val response = f.http.poaRefresh(prepared.command, prepared.exactPaddedBody)
+    val inner = oracleUnpad(response, BaselineOracle.poaRefreshResponseBytes)
+    val json = ORACLE_JSON.readTree(inner)
+    check(json.propertyNames().toSet() == setOf("access_token", "expires_in", "refresh_token", "scope", "token_type"))
+    check(json["scope"].asString() == BaselineOracle.proofOfAgeScope && json["token_type"].asString() == "DPoP")
+    val compact = Jose.decodeProjectWire(json["access_token"].asString())
+    check(compact.header["typ"].asString() == BaselineOracle.poaAccessTokenType)
+    check(compact.header["kid"].asString() == oracleKeyVersionId(BaselineOracle.poaAccessTokenKeyId, f.poaTokenKey.public))
+    check(compact.payload.propertyNames().toSet() == BaselineOracle.poaAccessTokenClaims)
+    check(compact.payload["cnf"]["jkt"].asString() == jwk(prepared.flow.poaDpop).thumbprint())
+    check(setOf("sub", "person_id", "account_id", "wallet_unit_id", "credential_id").none(compact.payload::has))
+    Jose.verify(compact, jwk(f.poaTokenKey).publicKey())
+    val rotationBinding = ORACLE_JSON.createObjectNode().put("dpop_jkt", jwk(prepared.flow.poaDpop).thumbprint())
+        .put("prior_refresh_token_sha256", oracleSha256Hex(prepared.flow.token.refreshToken.toByteArray(StandardCharsets.US_ASCII)))
+        .put("profile_id", BaselineOracle.profileId).put("run_id", f.runId).put("server_resolved_epoch_id", 1)
+        .put("wia_sha256", oracleSha256Hex(prepared.wia.toByteArray(StandardCharsets.US_ASCII)))
+    check(f.service.storeView(prepared.flow.issuanceId).poaRotationBinding == oracleSha256Hex(Jcs.encode(rotationBinding)))
+    val replay = f.http.poaRefresh(prepared.command.copy(
+        wiaPop = f.wiaPop(prepared.wiaKey, prepared.command.endpoint),
+        dpop = f.dpop(prepared.flow.poaDpop, prepared.command.endpoint)), prepared.exactPaddedBody)
+    check(replay.contentEquals(response))
+    return PoaEpoch(prepared.flow, prepared.wia, prepared.wiaKey,
+        json["access_token"].asString(), json["refresh_token"].asString(), response)
+}
+
+private fun poaGrantRequest(f: Fixture, epoch: PoaEpoch, requestId: String = B64.encodeToString(ByteArray(16).also(SecureRandom()::nextBytes)),
+    providedKeys: List<KeyPair>? = null): Pair<PoaGrantCommand, List<KeyPair>> {
+    val keys = providedKeys ?: List(30) { ecKey() }
+    val ka = f.poaKa(keys, B64.encodeToString(ByteArray(32).also(SecureRandom()::nextBytes)))
+    val request = ORACLE_JSON.createObjectNode().put("issuance_request_id", requestId).put("ka_compact_jwt", ka)
+        .set("ordered_target_public_keys", ORACLE_JSON.createArrayNode().also { array -> keys.forEach { array.add(jwk(it).canonicalNode()) } })
+        .put("profile_id", BaselineOracle.profileId).put("run_id", f.runId).put("wia_compact_jwt", epoch.wia)
+    check(request.propertyNames().toSet() == BaselineOracle.poaGrantRequestFields.toSet())
+    val endpoint = BaselineOracle.poaGrantEndpoint.replace("{run_id}", f.runId).let { "https://pid.bg-open-wallet.test$it" }
+    val padded = oraclePad(Jcs.encode(request), BaselineOracle.poaGrantRequestBytes)
+    return PoaGrantCommand(f.runId, endpoint, epoch.accessToken,
+        f.dpop(epoch.flow.poaDpop, endpoint, epoch.accessToken), ExactBytes(padded)) to keys
+}
+
+private fun testPidReissuanceStatusLineage() {
+    val f = Fixture()
+    val (initial, initialMdoc, initialSd) = f.issuePair()
+    f.activation(initial, initialMdoc, initialSd)
+    val ordinaryFlow = f.begin(predecessor = initial.issuanceId)
+    val (ordinary, ordinaryMdoc, ordinarySd) = f.issuePair(ordinaryFlow)
+    check(f.service.view(initial.issuanceId).state == PairState.ACTIVE)
+    check(f.service.view(initial.issuanceId).status == PairStatus.VALID)
+    check(f.service.view(ordinary.issuanceId).state == PairState.ISSUED_PENDING_ACTIVATION)
+    check(!f.service.view(ordinary.issuanceId).usable)
+    f.activation(ordinary, ordinaryMdoc, ordinarySd)
+    val predecessorAfter = f.service.view(initial.issuanceId)
+    check(predecessorAfter.state == PairState.REVOKED && predecessorAfter.status == PairStatus.INVALID)
+    check(f.service.view(ordinary.issuanceId).usable)
+    check(predecessorAfter.statusOutboxCommit == f.service.view(ordinary.issuanceId).statusOutboxCommit)
+
+    f.service.decideStatus(ordinary.issuanceId, PairStatus.SUSPENDED, "status-suspended")
+    check(!f.service.view(ordinary.issuanceId).usable)
+    f.service.decideStatus(ordinary.issuanceId, PairStatus.INVALID, "status-lost-terminal")
+    expectReason(FailureReason.CONFLICT) { f.service.decideStatus(ordinary.issuanceId, PairStatus.VALID, "resurrection") }
+    val lostFlow = f.begin(predecessor = ordinary.issuanceId, reissuanceKind = ReissuanceKind.LOST_UNIT_REPLACEMENT,
+        lostStatusCommit = "status-lost-terminal")
+    val (lost, lostMdoc, lostSd) = f.issuePair(lostFlow)
+    check(f.service.view(ordinary.issuanceId).state == PairState.REVOKED)
+    f.activation(lost, lostMdoc, lostSd)
+    check(f.service.view(lost.issuanceId).usable)
+    check(f.service.view(ordinary.issuanceId).statusOutboxCommit == f.service.view(lost.issuanceId).statusOutboxCommit)
+    check(f.service.view(lost.issuanceId).reissuanceKind == ReissuanceKind.LOST_UNIT_REPLACEMENT)
+    val missingPrerequisite = Fixture()
+    val (prior, priorMdoc, priorSd) = missingPrerequisite.issuePair()
+    missingPrerequisite.activation(prior, priorMdoc, priorSd)
+    expectReason(FailureReason.PENDING) { missingPrerequisite.begin(predecessor = prior.issuanceId,
+        reissuanceKind = ReissuanceKind.LOST_UNIT_REPLACEMENT, lostStatusCommit = "absent-status-commit") }
+    val incomplete = Fixture()
+    val (incompletePrior, incompleteMdoc, incompleteSd) = incomplete.issuePair()
+    incomplete.activation(incompletePrior, incompleteMdoc, incompleteSd)
+    incomplete.service.decideStatus(incompletePrior.issuanceId, PairStatus.INVALID, "complete-status-incomplete-unit")
+    expectReason(FailureReason.PENDING) { incomplete.begin(predecessor = incompletePrior.issuanceId,
+        reissuanceKind = ReissuanceKind.LOST_UNIT_REPLACEMENT, lostStatusCommit = "complete-status-incomplete-unit",
+        omitLostKa = true) }
+    println("PROOF pid-reissuance-status-lineage ordinary=pending-until-atomic-cutover status=pair-atomic lost=external-complete-wia-all-ka-poa-proof resurrection=reject")
+}
+
+private fun testConfiguredCanonicalLineage() {
+    check(configuredCanonicalLineage(emptyMap()).reissuanceKind == ReissuanceKind.INITIAL)
+    val ordinary = configuredCanonicalLineage(mapOf("BGOW_PID_PREDECESSOR_PAIR_REFERENCE" to "pair-1",
+        "BGOW_PID_REISSUANCE_KIND" to "ORDINARY_REISSUANCE"))
+    check(ordinary.predecessorPairReference == "pair-1" && ordinary.reissuanceKind == ReissuanceKind.ORDINARY_REISSUANCE)
+    val lost = configuredCanonicalLineage(mapOf("BGOW_PID_PREDECESSOR_PAIR_REFERENCE" to "pair-2",
+        "BGOW_PID_REISSUANCE_KIND" to "LOST_UNIT_REPLACEMENT", "BGOW_PID_LOST_UNIT_STATUS_COMMIT_REFERENCE" to "status-2",
+        "BGOW_PID_LOST_UNIT_INVALIDATION_PROOF_JWS" to "external-proof"))
+    check(lost.predecessorPairReference == "pair-2" && lost.lostUnitStatusCommitReference == "status-2" &&
+        lost.lostUnitInvalidationProof == "external-proof")
+    check(runCatching { configuredCanonicalLineage(mapOf("BGOW_PID_PREDECESSOR_PAIR_REFERENCE" to "pair-3")) }.isFailure)
+    check(runCatching { configuredCanonicalLineage(mapOf("BGOW_PID_REISSUANCE_KIND" to "ORDINARY_REISSUANCE")) }.isFailure)
+    println("PROOF configured-canonical-lineage initial=absence ordinary=accepted lost=accepted incomplete=fail-closed predicate_configuration=absent")
+}
+
+private fun testPoaAgeDerivationAndDeployedComposition() {
+    val issuanceInstant = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val issuanceDate = issuanceInstant.atZone(ZoneOffset.UTC).toLocalDate()
+    val boundaries = linkedMapOf(
+        "one_day_below" to (issuanceDate.minusYears(18).plusDays(1).toString() to PredicateValue.FALSE),
+        "exactly_18" to (issuanceDate.minusYears(18).toString() to PredicateValue.TRUE),
+        "one_day_above" to (issuanceDate.minusYears(18).minusDays(1).toString() to PredicateValue.TRUE),
+    )
+    val results = boundaries.mapValues { (name, expected) ->
+        val fixture = Fixture(birthDate = expected.first, initialNow = issuanceInstant)
+        val flow = fixture.begin("age-$name")
+        fixture.service.storeView(flow.issuanceId).poaAgeOver18.also { actual -> check(actual == expected.second) }
+    }
+
+    val crossingInstant = issuanceDate.atStartOfDay(ZoneOffset.UTC).minusSeconds(30).toInstant()
+    val crossing = Fixture(birthDate = issuanceDate.minusYears(18).toString(), initialNow = crossingInstant)
+    val crossingEpoch = activePoaEpoch(crossing)
+    check(crossing.service.storeView(crossingEpoch.flow.issuanceId).poaAgeOver18 == PredicateValue.FALSE)
+    val sourceLookupsAtIssuance = crossing.sourceLookups
+    crossing.clock.advance(Duration.ofSeconds(31))
+    val crossingResponse = crossing.http.poaGrant(poaGrantRequest(crossing, crossingEpoch).first)
+    val crossingOutcome = ORACLE_JSON.readTree(oracleUnpad(crossingResponse, BaselineOracle.poaGrantResponseBytes))
+    check(crossingOutcome["outcome"].asString() == "PREDICATE_NOT_SATISFIED")
+    check(crossing.sourceLookups == sourceLookupsAtIssuance)
+
+    val deployed = Fixture(deployedComposition = true)
+    val deployedEpoch = activePoaEpoch(deployed)
+    val deployedResponse = deployed.http.poaGrant(poaGrantRequest(deployed, deployedEpoch).first)
+    val deployedGrant = Jose.decodeProjectWire(ORACLE_JSON.readTree(
+        oracleUnpad(deployedResponse, BaselineOracle.poaGrantResponseBytes))["derivation_grant"].asString())
+    check(deployedGrant.payload["predicate"].asString() == "age_over_18" && deployedGrant.payload["value"].asBoolean())
+    check(deployed.service.storeView(deployedEpoch.flow.issuanceId).poaAgeOver18 == PredicateValue.TRUE)
+    check(setOf("birth_date", "exact_age").none(deployedGrant.payload::has))
+
+    println("PROOF poa-age-derivation issuance_instant=$issuanceInstant boundary_results=$results " +
+        "grant_after_birthday=stored_false source_lookups=$sourceLookupsAtIssuance " +
+        "deployed_composition=PidProviderApplication true_grant=http-16384 no_dob_or_exact_age=true")
+}
+
+private fun testPoaTrueGrantFamily() {
+    val f = Fixture()
+    val epoch = activePoaEpoch(f)
+    val malformedEncoding = oraclePad(oracleForm(linkedMapOf(
+        "client_id" to BaselineOracle.clientId,
+        "grant_type" to "refresh_token",
+        "refresh_token" to epoch.rotatedRefreshToken,
+        "scope" to BaselineOracle.proofOfAgeScope,
+    )), BaselineOracle.poaRefreshRequestBytes)
+    expectReason(FailureReason.WRONG_HEADER) { f.http.poaRefresh(PoaRefreshCommand(f.runId,
+        f.service.oauthEndpoint(f.runId, "token"), BaselineOracle.clientId, epoch.rotatedRefreshToken,
+        BaselineOracle.proofOfAgeScope, epoch.wia, f.wiaPop(epoch.wiaKey, f.service.oauthEndpoint(f.runId, "token")),
+        f.dpop(epoch.flow.poaDpop, f.service.oauthEndpoint(f.runId, "token"))), malformedEncoding,
+        mapOf("Content-Encoding" to "gzip")) }
+    val repeated = ecKey()
+    val (duplicateKeys, _) = poaGrantRequest(f, epoch, providedKeys = List(30) { repeated })
+    expectReason(FailureReason.WRONG_KEY) { f.http.poaGrant(duplicateKeys) }
+    val (command, keys) = poaGrantRequest(f, epoch)
+    val response = f.http.poaGrant(command)
+    val inner = oracleUnpad(response, BaselineOracle.poaGrantResponseBytes)
+    val result = ORACLE_JSON.readTree(inner)
+    Jcs.requireExact(inner, result)
+    check(result.propertyNames().toSet() == setOf("derivation_grant"))
+    val compact = Jose.decodeProjectWire(result["derivation_grant"].asString())
+    check(compact.header["typ"].asString() == BaselineOracle.poaGrantType)
+    check(compact.header["kid"].asString() == oracleKeyVersionId(BaselineOracle.poaGrantKeyId, f.poaGrantKey.public))
+    check(compact.payload.propertyNames().toSet() == BaselineOracle.poaGrantClaims)
+    check(compact.payload["domain"].asString() == BaselineOracle.poaGrantDomain)
+    check(compact.payload["predicate"].asString() == "age_over_18" && compact.payload["value"].asBoolean())
+    check(B64D.decode(compact.payload["derivation_reference"].asString()).size == 16)
+    check(setOf("birth_date", "exact_age", "pid_attribute", "source_identifier", "person_identifier", "holder_account_identifier").none(compact.payload::has))
+    val rows = ORACLE_JSON.createArrayNode().also { array -> keys.forEachIndexed { index, key ->
+        array.add(ORACLE_JSON.createObjectNode().put("credential_ordinal", index).put("rfc7638_jkt", jwk(key).thumbprint()))
+    } }
+    val aggregate = ORACLE_JSON.createObjectNode().put("domain", BaselineOracle.poaTargetKeySetDomain).set("keys", rows)
+    check(compact.payload["ordered_target_key_set_sha256"].asString() == oracleSha256Hex(Jcs.encode(aggregate)))
+    Jose.verify(compact, jwk(f.poaGrantKey).publicKey())
+    val exactRequest = ORACLE_JSON.readTree(oracleUnpad(command.exactPaddedRequest.bytes(), BaselineOracle.poaGrantRequestBytes))
+    val expectedGrantBinding = ORACLE_JSON.createObjectNode().put("issuance_request_id", exactRequest["issuance_request_id"].asString())
+        .put("ka_sha256", oracleSha256Hex(exactRequest["ka_compact_jwt"].asString().toByteArray(StandardCharsets.US_ASCII)))
+        .put("ordered_target_key_set_sha256", oracleSha256Hex(Jcs.encode(aggregate)))
+        .put("profile_id", BaselineOracle.profileId).put("run_id", f.runId)
+        .put("wia_sha256", oracleSha256Hex(epoch.wia.toByteArray(StandardCharsets.US_ASCII)))
+    val stored = f.service.storeView(epoch.flow.issuanceId)
+    check(stored.poaGrantBinding == oracleSha256Hex(Jcs.encode(expectedGrantBinding)))
+    check(stored.poaPredicateEvidenceBinding?.matches(Regex("[0-9a-f]{64}")) == true)
+    check(stored.poaUsedTargetKeys == keys.map { jwk(it).thumbprint() }.toSet())
+    val replay = command.copy(dpop = f.dpop(epoch.flow.poaDpop, command.endpoint, epoch.accessToken))
+    check(f.http.poaGrant(replay).contentEquals(response))
+    check(f.sourceLookups == 1)
+    val wrongRole = command.copy(dpop = f.dpop(epoch.flow.ordinaryDpop, command.endpoint, epoch.accessToken))
+    expectReason(FailureReason.WRONG_JKT) { f.http.poaGrant(wrongRole) }
+    val (conflict, _) = poaGrantRequest(f, epoch)
+    expectReason(FailureReason.CONFLICT) { f.http.poaGrant(conflict) }
+    check(f.sourceLookups == 1)
+    println("PROOF poa-true-grant-family transport=http predicate=issuance-stored-no-lookup refresh=dedicated-rotating grant=one-time-private replay=byte-identical oracle=baseline-independent")
+}
+
+private fun testPoaFalseUnknownCleanup() {
+    listOf(PredicateValue.FALSE to "2020-01-01", PredicateValue.UNKNOWN to "2999-01-01").forEach { (value, birthDate) ->
+        val f = Fixture(birthDate = birthDate)
+        val epoch = activePoaEpoch(f)
+        val (command, _) = poaGrantRequest(f, epoch)
+        val response = f.http.poaGrant(command)
+        val inner = oracleUnpad(response, BaselineOracle.poaGrantResponseBytes)
+        val result = ORACLE_JSON.readTree(inner)
+        Jcs.requireExact(inner, result)
+        check(result.propertyNames().toSet() == setOf("issuance_request_id", "outcome"))
+        check(result["outcome"].asString() == "PREDICATE_NOT_SATISFIED")
+        val state = f.service.storeView(epoch.flow.issuanceId)
+        check(state.poaFamilyState == PoaFamilyState.REVOKED && state.poaAccessToken == null && state.poaRotationResponse == null)
+        check(state.poaCleanupReceiptDigest != null && state.poaGrantJti == null)
+        check(state.poaPredicateEvidenceBinding?.matches(Regex("[0-9a-f]{64}")) == true)
+        check(f.cleanupCounterpart.commits == 1 && f.sourceLookups == 1)
+        check(f.http.poaGrant(command.copy(dpop = f.dpop(epoch.flow.poaDpop, command.endpoint, epoch.accessToken))).contentEquals(response))
+        check(f.cleanupCounterpart.commits == 1 && f.sourceLookups == 1)
+    }
+    println("PROOF poa-false-unknown-cleanup transport=http predicate=issuance-stored-no-lookup result=fixed-16384-only-outcome-request-id family=revoked cleanup=committed-once replay=byte-identical")
+}
+
+private fun testPoaReleaseTimingAndExactHeaders() {
+    fun timed(action: () -> Unit): Long {
+        val started = System.nanoTime()
+        action()
+        return Duration.ofNanos(System.nanoTime() - started).toMillis()
+    }
+    check(CanonicalPidProfile.poaReleaseMinimumMillis == BaselineOracle.poaReleaseMinimumMillis)
+    check(CanonicalPidProfile.poaReleaseMaximumMillis == BaselineOracle.poaReleaseMaximumMillis)
+    check(CanonicalPidProfile.poaRefreshRequestHeaderNames == BaselineOracle.poaRefreshRequestHeaderNames)
+    check(CanonicalPidProfile.poaGrantRequestHeaderNames == BaselineOracle.poaGrantRequestHeaderNames)
+    val requestHeaderUniverse = setOf("host", "authorization", "dpop", "oauth-client-attestation",
+        "oauth-client-attestation-pop", "content-type", "content-encoding", "accept-encoding", "content-length",
+        "cache-control", "accept", "cookie", "forwarded", "traceparent", "tracestate", "user-agent",
+        "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-request-id", "x-pool-route")
+    val forbiddenRefreshHeaders = requestHeaderUniverse - BaselineOracle.poaRefreshRequestHeaderNames
+    val forbiddenGrantHeaders = requestHeaderUniverse - BaselineOracle.poaGrantRequestHeaderNames
+    check(setOf("user-agent", "cookie", "forwarded", "traceparent", "x-request-id", "x-pool-route")
+        .all { it in forbiddenRefreshHeaders && it in forbiddenGrantHeaders })
+    val canonicalDelay = Duration.ofMillis(BaselineOracle.poaReleaseMinimumMillis)
+
+    val refresh = Fixture()
+    val preparedRefresh = preparePoaRefresh(refresh)
+    val timedRefreshHttp = HttpContractHarness(refresh.restartedService(canonicalDelay))
+    val refreshMillis = timed {
+        val response = timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody)
+        check(ORACLE_JSON.readTree(oracleUnpad(response, BaselineOracle.poaRefreshResponseBytes))["token_type"].asString() == "DPoP")
+    }
+
+    val granted = Fixture()
+    val grantedEpoch = activePoaEpoch(granted)
+    val (grantedCommand, _) = poaGrantRequest(granted, grantedEpoch)
+    val timedGrantHttp = HttpContractHarness(granted.restartedService(canonicalDelay))
+    val grantedMillis = timed { timedGrantHttp.poaGrant(grantedCommand) }
+    val invalidMillis = timed { expectReason(FailureReason.WRONG_HEADER) {
+        timedGrantHttp.poaGrant(grantedCommand, mapOf("User-Agent" to "stable-wallet-identity"))
+    } }
+
+    val frameworkRejections = linkedMapOf<String, Long>()
+    fun rejected(name: String, expected: FailureReason = FailureReason.WRONG_HEADER, action: () -> Unit) {
+        frameworkRejections[name] = timed { expectReason(expected, action) }
+    }
+    rejected("grant_wrong_content_type") {
+        timedGrantHttp.poaGrant(grantedCommand, mapOf("Content-Type" to "application/octet-stream"))
+    }
+    rejected("grant_missing_content_type") {
+        timedGrantHttp.poaGrant(grantedCommand, removedHeaders = setOf("Content-Type"))
+    }
+    rejected("grant_missing_content_encoding") {
+        timedGrantHttp.poaGrant(grantedCommand, removedHeaders = setOf("Content-Encoding"))
+    }
+    rejected("grant_wrong_method") { timedGrantHttp.poaGrant(grantedCommand, method = "PUT") }
+    rejected("grant_query") { timedGrantHttp.poaGrant(grantedCommand,
+        path = URI(grantedCommand.endpoint).rawPath + "?tracking=stable") }
+    rejected("grant_absent_body") { timedGrantHttp.poaGrant(grantedCommand, body = ByteArray(0)) }
+    rejected("grant_oversize_body", FailureReason.WRONG_BODY) {
+        timedGrantHttp.poaGrant(grantedCommand, body = ByteArray(BaselineOracle.poaGrantRequestBytes + 1))
+    }
+    rejected("grant_chunked_body") { timedGrantHttp.poaGrant(grantedCommand, chunked = true) }
+    rejected("grant_body_publisher_failure", FailureReason.WRONG_BODY) {
+        timedGrantHttp.poaGrant(grantedCommand, mapOf("X-BGOW-Test-Body-Publisher-Failure" to "true"))
+    }
+
+    rejected("refresh_wrong_content_type") {
+        timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
+            mapOf("Content-Type" to "application/octet-stream"))
+    }
+    rejected("refresh_missing_content_type") {
+        timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
+            removedHeaders = setOf("Content-Type"))
+    }
+    rejected("refresh_missing_content_encoding") {
+        timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
+            removedHeaders = setOf("Content-Encoding"))
+    }
+    rejected("refresh_wrong_method") {
+        timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody, method = "PUT")
+    }
+    rejected("refresh_query") {
+        timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
+            path = URI(preparedRefresh.command.endpoint).rawPath + "?tracking=stable")
+    }
+    rejected("refresh_absent_body") {
+        timedRefreshHttp.poaRefresh(preparedRefresh.command, ByteArray(0))
+    }
+    rejected("refresh_oversize_body", FailureReason.WRONG_BODY) {
+        timedRefreshHttp.poaRefresh(preparedRefresh.command,
+            ByteArray(BaselineOracle.poaRefreshRequestBytes + 1))
+    }
+    rejected("refresh_chunked_body") {
+        timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody, chunked = true)
+    }
+    rejected("refresh_body_publisher_failure", FailureReason.WRONG_BODY) {
+        timedRefreshHttp.poaRefresh(preparedRefresh.command, preparedRefresh.exactPaddedBody,
+            mapOf("X-BGOW-Test-Body-Publisher-Failure" to "true"))
+    }
+
+    val refused = Fixture(birthDate = "2020-01-01")
+    val refusedEpoch = activePoaEpoch(refused)
+    val (refusedCommand, _) = poaGrantRequest(refused, refusedEpoch)
+    val timedRefusalHttp = HttpContractHarness(refused.restartedService(canonicalDelay))
+    val refusedMillis = timed { timedRefusalHttp.poaGrant(refusedCommand) }
+
+    val timings = linkedMapOf("successful_refresh" to refreshMillis, "true_grant" to grantedMillis,
+        "no_grant" to refusedMillis, "protocol_error" to invalidMillis)
+    val releaseWindow = BaselineOracle.poaReleaseMinimumMillis..BaselineOracle.poaReleaseMaximumMillis
+    check((timings.values + frameworkRejections.values).all { it in releaseWindow }) {
+        "CTR-002 release profile diverged: responses=$timings framework=$frameworkRejections"
+    }
+    println("PROOF poa-release-timing-and-exact-headers transport=http canon=baseline/test-profiles/onboarding-synthetic-v1.yaml:1167 " +
+        "release_window_ms=$releaseWindow successful_refresh_ms=$refreshMillis true_grant_ms=$grantedMillis " +
+        "no_grant_ms=$refusedMillis protocol_error_ms=$invalidMillis canonical_refresh_headers=${BaselineOracle.poaRefreshRequestHeaderNames.sorted()} " +
+        "canonical_grant_headers=${BaselineOracle.poaGrantRequestHeaderNames.sorted()} forbidden_header_universe=refused framework_rejections_ms=$frameworkRejections")
+}
+
+private fun testPoaFailClosed() {
+    val f = Fixture(cleanupAmbiguousOnce = true, birthDate = "2020-01-01")
+    val epoch = activePoaEpoch(f)
+    val (command, _) = poaGrantRequest(f, epoch)
+    expectReason(FailureReason.AMBIGUOUS_FAILURE) { f.http.poaGrant(command) }
+    var state = f.service.storeView(epoch.flow.issuanceId)
+    check(state.poaGrantResponse == null && state.poaGrantJti == null && state.poaFamilyState == PoaFamilyState.REVOKED_PENDING_CLEANUP)
+    val recovered = f.http.poaGrant(command.copy(dpop = f.dpop(epoch.flow.poaDpop, command.endpoint, epoch.accessToken)))
+    check(oracleUnpad(recovered, BaselineOracle.poaGrantResponseBytes).toString(StandardCharsets.UTF_8).contains("PREDICATE_NOT_SATISFIED"))
+    check(f.sourceLookups == 1 && f.cleanupCounterpart.commits == 2)
+
+    val substitution = Fixture()
+    val substitutionEpoch = activePoaEpoch(substitution)
+    val (substitutionCommand, _) = poaGrantRequest(substitution, substitutionEpoch)
+    expectReason(FailureReason.WRONG_JKT) { substitution.http.poaGrant(substitutionCommand.copy(
+        dpop = substitution.dpop(substitutionEpoch.flow.ordinaryDpop, substitutionCommand.endpoint, substitutionEpoch.accessToken))) }
+    state = substitution.service.storeView(substitutionEpoch.flow.issuanceId)
+    check(state.poaGrantResponse == null && state.poaGrantJti == null)
+    substitution.clock.advance(Duration.ofSeconds(901))
+    expectReason(FailureReason.EXPIRED) { substitution.http.poaGrant(substitutionCommand.copy(
+        dpop = substitution.dpop(substitutionEpoch.flow.poaDpop, substitutionCommand.endpoint, substitutionEpoch.accessToken))) }
+    check(substitution.service.storeView(substitutionEpoch.flow.issuanceId).poaGrantResponse == null)
+
+    val conflict = Fixture()
+    val conflictEpoch = activePoaEpoch(conflict)
+    val endpoint = conflict.service.oauthEndpoint(conflict.runId, "token")
+    val changedWiaKey = ecKey(); val changedWia = conflict.wia(changedWiaKey, conflict.runId)
+    val conflictingForm = oracleForm(linkedMapOf("client_id" to BaselineOracle.clientId, "grant_type" to "refresh_token",
+        "refresh_token" to conflictEpoch.flow.token.refreshToken, "scope" to BaselineOracle.proofOfAgeScope))
+    expectReason(FailureReason.CONFLICT) { conflict.http.poaRefresh(PoaRefreshCommand(conflict.runId, endpoint,
+        BaselineOracle.clientId, conflictEpoch.flow.token.refreshToken, BaselineOracle.proofOfAgeScope, changedWia,
+        conflict.wiaPop(changedWiaKey, endpoint), conflict.dpop(conflictEpoch.flow.poaDpop, endpoint)),
+        oraclePad(conflictingForm, BaselineOracle.poaRefreshRequestBytes)) }
+    check(conflict.service.storeView(conflictEpoch.flow.issuanceId).poaFamilyState == PoaFamilyState.REVOKED)
+
+    val teardown = Fixture()
+    val teardownEpoch = activePoaEpoch(teardown)
+    val (teardownCommand, _) = poaGrantRequest(teardown, teardownEpoch)
+    teardown.http.poaGrant(teardownCommand)
+    val beforeTeardown = teardown.service.storeView(teardownEpoch.flow.issuanceId)
+    check(beforeTeardown.record != null && beforeTeardown.issued.size == 2 && beforeTeardown.poaAccessToken != null &&
+        beforeTeardown.poaRotationResponse != null && beforeTeardown.poaGrantResponse != null && beforeTeardown.wia.isNotEmpty() &&
+        beforeTeardown.poaAgeOver18 == PredicateValue.TRUE)
+    teardown.captureInvalidationEvidence(teardownEpoch.flow.issuanceId)
+    teardown.service.decideStatus(teardownEpoch.flow.issuanceId, PairStatus.INVALID, "teardown-lost-unit-status")
+    val lost = teardown.begin("teardown-lost-successor", teardownEpoch.flow.issuanceId,
+        ReissuanceKind.LOST_UNIT_REPLACEMENT, "teardown-lost-unit-status")
+    check(teardown.service.storeView(lost.issuanceId).unitInvalidationEvidenceDigest != null)
+    teardown.clock.advance(Duration.ofDays(10))
+    check(teardown.service.purgeAtTeardown() == 2 && teardown.service.purgeAtTeardown() == 0)
+    expectReason(FailureReason.WRONG_BODY) { teardown.service.storeView(teardownEpoch.flow.issuanceId) }
+    expectReason(FailureReason.WRONG_BODY) { teardown.service.storeView(lost.issuanceId) }
+    expectReason(FailureReason.WRONG_BODY) { teardown.service.issuanceIdForToken(teardownEpoch.flow.token.accessToken) }
+    println("PROOF poa-fail-closed ambiguous-cleanup=no-result-recover-once substitution=no-grant expiry=no-grant conflict=family-revoked teardown=saga-and-auxiliary-stores-deleted")
+}
+
+private fun testTeardownR2dbcReadback() {
+    val username = checkNotNull(System.getenv("BGOW_PID_TEST_DB_USER")) { "BGOW_PID_TEST_DB_USER is required" }
+    val password = checkNotNull(System.getenv("BGOW_PID_TEST_DB_PASSWORD")) { "BGOW_PID_TEST_DB_PASSWORD is required" }
+    val databaseName = System.getenv("BGOW_PID_TEST_DB_NAME")?.takeIf(String::isNotBlank) ?: "pid_provider"
+    val socket = System.getenv("BGOW_PID_TEST_DB_SOCKET")?.takeIf(String::isNotBlank)
+    val connections = if (socket == null) {
+        val r2dbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_R2DBC_URL")) { "BGOW_PID_TEST_R2DBC_URL is required" }
+        val jdbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_JDBC_URL")) { "BGOW_PID_TEST_JDBC_URL is required" }
+        Flyway.configure().dataSource(jdbcUrl, username, password).locations("classpath:db/migration").load().migrate()
+        ConnectionFactories.get(r2dbcUrl)
+    } else {
+        PostgresqlConnectionFactory(PostgresqlConnectionConfiguration.builder().socket(socket)
+            .username(username).password(password).database(databaseName).build())
+    }
+    val database = DatabaseClient.create(connections)
+    val tables = listOf("pid_activation_receipt", "pid_pair_status_outbox", "pid_status_index_allocation",
+        "pid_used_issuance_artifact", "pid_issuer_nonce", "pid_wia_admission", "pid_issuance_saga", "pid_dpop_replay")
+    tables.forEach { table -> database.sql("DELETE FROM $table").fetch().rowsUpdated().block() }
+    val store = PidStateStore(R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections))))
+    val fixture = Fixture(store)
+    val epoch = activePoaEpoch(fixture)
+    fixture.http.poaGrant(poaGrantRequest(fixture, epoch).first)
+    fixture.captureInvalidationEvidence(epoch.flow.issuanceId)
+    fixture.service.decideStatus(epoch.flow.issuanceId, PairStatus.INVALID, "postgres-teardown-lost-status")
+    val lost = fixture.begin("postgres-teardown-lost", epoch.flow.issuanceId,
+        ReissuanceKind.LOST_UNIT_REPLACEMENT, "postgres-teardown-lost-status")
+    check(fixture.service.storeView(lost.issuanceId).unitInvalidationEvidenceDigest != null)
+    val before = tables.associateWith { table ->
+        database.sql("SELECT count(*) AS count FROM $table").map { row, _ -> (row.get("count") as Number).toLong() }.one().block() ?: 0L
+    }
+    check(before.values.all { it > 0L }) { "teardown fixture did not populate every store: $before" }
+    fixture.clock.advance(Duration.ofDays(10))
+    check(fixture.service.purgeAtTeardown() == 2)
+    val after = tables.associateWith { table ->
+        database.sql("SELECT count(*) AS count FROM $table").map { row, _ -> (row.get("count") as Number).toLong() }.one().block() ?: -1L
+    }
+    check(after.values.all { it == 0L }) { "identity-bearing rows survived teardown: $after" }
+    val sagaColumns = database.sql("SELECT canonical_request_digest,encrypted_saga FROM pid_issuance_saga")
+        .map { _, _ -> 1 }.all().collectList().block().orEmpty()
+    val receipts = database.sql("SELECT exact_compact_jws FROM pid_activation_receipt")
+        .map { _, _ -> 1 }.all().collectList().block().orEmpty()
+    check(sagaColumns.isEmpty() && receipts.isEmpty())
+    println("PROOF teardown-r2dbc-readback before=$before after=$after canonical_request_digest=gone encrypted_saga=gone activation_receipt_jws=gone unit_invalidation_evidence=gone")
+}
+
 private fun testObligationMap() {
     val rows = Files.readAllLines(Path.of("services/pid-provider/verification-obligations.tsv")).drop(1)
     val mapped = rows.map { it.substringAfter('\t') }.toSet()
@@ -1949,7 +2727,9 @@ private fun testObligationMap() {
         "state-outcome-semantics", "persistence-outcome-equivalence", "snapshot-cas", "atomic-commit-premises",
         "signing-material-binding", "rfc8785-jcs", "negative-premise-reservations", "second-subflow-compensation",
         "credential-framework-compensation", "credential-request-member-handling", "metadata-jcs", "harness-attribution", "wire-format-boundary", "jose-wire-rules", "signer-infrastructure", "proof-of-age-authorization-proof",
-        "unique-status-indices")
+        "unique-status-indices", "pid-reissuance-status-lineage", "configured-canonical-lineage", "poa-true-grant-family",
+        "poa-age-derivation-and-deployed-composition", "poa-false-unknown-cleanup",
+        "poa-release-timing-and-exact-headers", "poa-fail-closed")
     check(mapped == required && required.all(TESTS::containsKey))
     println("PROOF obligation-map rows=${rows.size} executable=true")
 }
@@ -1959,6 +2739,13 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "typed-rejections" to ::testTypedRejections,
     "proof-of-age-authorization-proof" to ::testProofOfAgeAuthorizationProof,
     "unique-status-indices" to ::testUniqueStatusIndices,
+    "pid-reissuance-status-lineage" to ::testPidReissuanceStatusLineage,
+    "configured-canonical-lineage" to ::testConfiguredCanonicalLineage,
+    "poa-age-derivation-and-deployed-composition" to ::testPoaAgeDerivationAndDeployedComposition,
+    "poa-true-grant-family" to ::testPoaTrueGrantFamily,
+    "poa-false-unknown-cleanup" to ::testPoaFalseUnknownCleanup,
+    "poa-release-timing-and-exact-headers" to ::testPoaReleaseTimingAndExactHeaders,
+    "poa-fail-closed" to ::testPoaFailClosed,
     "attestation-profiles" to ::testAttestationProfilesAndSingleProcess,
     "artifact-reuse" to ::testArtifactReuseCompensates,
     "state-outcome-semantics" to ::testStateOutcomeSemantics,
@@ -1994,6 +2781,7 @@ private val SPECIAL_TESTS: Map<String, () -> Unit> = mapOf(
     "durability-seed" to ::testDurabilitySeed,
     "durability-verify" to ::testDurabilityVerify,
     "persistence-outcome-equivalence-r2dbc" to ::testR2dbcPersistenceOutcomeEquivalence,
+    "teardown-r2dbc-readback" to ::testTeardownR2dbcReadback,
 )
 
 fun main(args: Array<String>) {

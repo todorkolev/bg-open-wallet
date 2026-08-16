@@ -26,7 +26,9 @@ import tools.jackson.core.StreamReadFeature
 import tools.jackson.core.json.JsonFactory
 import tools.jackson.databind.ObjectMapper
 import java.net.URI
+import java.net.URLDecoder
 import java.nio.ByteBuffer
+import java.security.SecureRandom
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
@@ -118,29 +120,104 @@ class PidController(private val service: PidIssuanceService, @param:Qualifier("j
 
     @GetMapping("/oauth/{runId}/authorize")
     fun authorize(@PathVariable runId: String, @RequestParam query: MultiValueMap<String, String>): Mono<ResponseEntity<Void>> = blocking {
-        val values = exactForm(query, setOf("client_id", "request_uri"))
-        val transaction = service.authorize(runId, values.getValue("request_uri"), values.getValue("client_id"))
+        val values = exactForm(query, setOf("client_id", "proof_of_age_replenishment_consent", "request_uri"))
+        val transaction = service.authorize(runId, values.getValue("request_uri"), values.getValue("client_id"),
+            values.getValue("proof_of_age_replenishment_consent"))
         val separator = if (transaction.redirectUri.contains('?')) '&' else '?'
         val encodedIssuer = java.net.URLEncoder.encode(CanonicalPidProfile.authorizationServerIssuer, Charsets.UTF_8)
         val location = transaction.redirectUri + separator + "code=${transaction.authorizationCode}&iss=$encodedIssuer&state=${transaction.stateValue}"
         ResponseEntity.status(HttpStatus.FOUND).location(URI.create(location)).cacheControl(CacheControl.noStore()).build()
     }
 
-    @PostMapping("/oauth/{runId}/token", consumes = [MediaType.APPLICATION_FORM_URLENCODED_VALUE])
+    @RequestMapping("/oauth/{runId}/token")
     fun token(
         @PathVariable runId: String,
-        @RequestHeader("OAuth-Client-Attestation") wia: String,
-        @RequestHeader("OAuth-Client-Attestation-PoP") wiaPop: String,
-        @RequestHeader("DPoP") dpop: String,
         exchange: ServerWebExchange,
-    ): Mono<ResponseEntity<Map<String, Any>>> = exchange.formData.flatMap { form -> blocking {
-            val values = exactForm(form, setOf("client_id", "code", "code_verifier", "grant_type", "proof_of_age_replenishment_dpop_proof", "redirect_uri"))
-            val token = service.token(TokenCommand(runId, values.getValue("code"), requestEndpoint(exchange), wia, wiaPop,
-                dpop, values.getValue("code_verifier"), values.getValue("client_id"), values.getValue("redirect_uri"),
-                values.getValue("grant_type"), values.getValue("proof_of_age_replenishment_dpop_proof")))
-            noStore(linkedMapOf("access_token" to token.accessToken, "expires_in" to 900,
-                "refresh_token" to service.newRefreshToken(), "token_type" to "DPoP"))
+    ): Mono<ResponseEntity<Any>> {
+        val routeStarted = System.nanoTime()
+        val headerCandidate = isPoaTransportCandidate(exchange)
+        return exactBodyBytes(exchange, CanonicalPidProfile.poaRefreshRequestBytes).flatMap { body ->
+            if (headerCandidate || body.size == CanonicalPidProfile.poaRefreshRequestBytes) {
+                val bodyCompleted = System.nanoTime()
+                blocking {
+                    requireCoverHeaders(exchange, MediaType.APPLICATION_FORM_URLENCODED_VALUE,
+                        CanonicalPidProfile.poaRefreshRequestBytes, CanonicalPidProfile.poaRefreshRequestHeaderNames)
+                    val wia = exactHeader(exchange, "OAuth-Client-Attestation")
+                        ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
+                    val wiaPop = exactHeader(exchange, "OAuth-Client-Attestation-PoP")
+                        ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
+                    val dpop = exactHeader(exchange, "DPoP") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
+                    val inner = BgowPad.decode(ExactBytes(body.copyOf()), CanonicalPidProfile.poaRefreshRequestBytes)
+                    val values = exactEncodedForm(inner, listOf("client_id", "grant_type", "refresh_token", "scope"))
+                    if (values.getValue("grant_type") != "refresh_token") throw ProtocolFailure(FailureReason.WRONG_BODY)
+                    val result = service.refreshPoa(PoaRefreshCommand(runId, requestEndpoint(exchange),
+                        values.getValue("client_id"), values.getValue("refresh_token"), values.getValue("scope"),
+                        wia, wiaPop, dpop))
+                    ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
+                        .header(HttpHeaders.CONTENT_ENCODING, "bgow-pad-v1")
+                        .contentLength(CanonicalPidProfile.poaRefreshResponseBytes.toLong())
+                        .cacheControl(CacheControl.noStore()).header(HttpHeaders.PRAGMA, "no-cache")
+                        .body(result.paddedBody.bytes())
+                }.flatMap { releasePadded(it, bodyCompleted) }
+                    .onErrorResume(ProtocolFailure::class.java) {
+                        paddedProtocolFailure(it, grant = false, bodyCompleted)
+                    }.map { it.asAnyResponse() }
+            } else {
+                blocking {
+                    if (exchange.request.method.name() != "POST" || exchange.request.uri.rawQuery != null ||
+                        exactHeader(exchange, HttpHeaders.CONTENT_TYPE) != MediaType.APPLICATION_FORM_URLENCODED_VALUE) {
+                        throw ProtocolFailure(FailureReason.WRONG_HEADER)
+                    }
+                    val wia = exactHeader(exchange, "OAuth-Client-Attestation")
+                        ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
+                    val wiaPop = exactHeader(exchange, "OAuth-Client-Attestation-PoP")
+                        ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
+                    val dpop = exactHeader(exchange, "DPoP") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
+                    val values = exactEncodedForm(body, listOf("client_id", "code", "code_verifier", "grant_type",
+                        "proof_of_age_replenishment_dpop_proof", "redirect_uri"))
+                    val token = service.token(TokenCommand(runId, values.getValue("code"), requestEndpoint(exchange),
+                        wia, wiaPop, dpop, values.getValue("code_verifier"), values.getValue("client_id"),
+                        values.getValue("redirect_uri"), values.getValue("grant_type"),
+                        values.getValue("proof_of_age_replenishment_dpop_proof")))
+                    noStore<Any>(linkedMapOf("access_token" to token.accessToken, "expires_in" to 900,
+                        "refresh_token" to token.refreshToken, "token_type" to "DPoP"))
+                }
+            }
+        }.onErrorResume(ProtocolFailure::class.java) {
+            if (headerCandidate) paddedProtocolFailure(it, grant = false, routeStarted).map { response -> response.asAnyResponse() }
+            else Mono.error(it)
         }
+    }
+
+    @RequestMapping("/proof-of-age/v1/{runId}/derivation-grants")
+    fun poaGrant(
+        @PathVariable runId: String,
+        exchange: ServerWebExchange,
+    ): Mono<ResponseEntity<ByteArray>> {
+        val routeStarted = System.nanoTime()
+        return exactBodyBytes(exchange, CanonicalPidProfile.poaGrantRequestBytes).flatMap { body ->
+            val bodyCompleted = System.nanoTime()
+            blocking {
+                requireCoverHeaders(exchange, "application/vnd.bg-open-wallet.proof-of-age-derivation-grant-request.v1+json",
+                    CanonicalPidProfile.poaGrantRequestBytes, CanonicalPidProfile.poaGrantRequestHeaderNames)
+                val authorization = exactHeader(exchange, HttpHeaders.AUTHORIZATION)
+                    ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
+                val dpop = exactHeader(exchange, "DPoP") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
+                if (!authorization.startsWith("DPoP ") || authorization.length <= 5) {
+                    throw ProtocolFailure(FailureReason.WRONG_HEADER)
+                }
+                val result = service.grantPoa(PoaGrantCommand(runId, requestEndpoint(exchange),
+                    authorization.removePrefix("DPoP "), dpop, ExactBytes(body.copyOf())))
+                ResponseEntity.ok().contentType(MediaType.parseMediaType(
+                    "application/vnd.bg-open-wallet.proof-of-age-derivation-grant.v1+json"))
+                    .header(HttpHeaders.CONTENT_ENCODING, "bgow-pad-v1")
+                    .contentLength(CanonicalPidProfile.poaGrantResponseBytes.toLong())
+                    .cacheControl(CacheControl.noStore()).body(result.paddedBody.bytes())
+            }.flatMap { releasePadded(it, bodyCompleted) }
+                .onErrorResume(ProtocolFailure::class.java) {
+                    paddedProtocolFailure(it, grant = true, bodyCompleted)
+                }
+        }.onErrorResume(ProtocolFailure::class.java) { paddedProtocolFailure(it, grant = true, routeStarted) }
     }
 
     @PostMapping("/openid4vci/{runId}/nonce")
@@ -249,10 +326,67 @@ class PidController(private val service: PidIssuanceService, @param:Qualifier("j
         if (form.keys != expected || form.any { it.value.size != 1 || it.value.single().isEmpty() }) throw ProtocolFailure(FailureReason.WRONG_BODY)
         return form.mapValues { it.value.single() }
     }
+    private fun exactEncodedForm(body: ByteArray, expected: List<String>): Map<String, String> {
+        val ascii = try { body.toString(Charsets.US_ASCII) } catch (_: Exception) { throw ProtocolFailure(FailureReason.WRONG_BODY) }
+        val rows = ascii.split('&')
+        if (rows.size != expected.size || rows.any { '=' !in it }) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val result = linkedMapOf<String, String>()
+        rows.forEach { row ->
+            val (key, value) = try {
+                URLDecoder.decode(row.substringBefore('='), Charsets.UTF_8) to
+                    URLDecoder.decode(row.substringAfter('='), Charsets.UTF_8)
+            } catch (_: IllegalArgumentException) {
+                throw ProtocolFailure(FailureReason.WRONG_BODY)
+            }
+            if (key !in expected || value.isEmpty() || result.put(key, value) != null) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        if (result.keys.toList() != expected) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        return result
+    }
     private fun rejectCredential(runId: String?, endpoint: String, method: String, accessToken: String, dpop: String, reason: FailureReason): Nothing =
         service.rejectCredentialRequest(runId, endpoint, method, accessToken, dpop, reason)
     private fun exactHeader(exchange: ServerWebExchange, name: String): String? =
         exchange.request.headers[name]?.singleOrNull()
+    private fun requireCoverHeaders(exchange: ServerWebExchange, contentType: String, exactBytes: Int, permitted: Set<String>) {
+        val presented = mutableSetOf<String>()
+        exchange.request.headers.forEach { name, _ -> presented += name.lowercase() }
+        if (exchange.request.method.name() != "POST" || exchange.request.uri.rawQuery != null || presented != permitted ||
+            exactHeader(exchange, HttpHeaders.CONTENT_TYPE) != contentType ||
+            exactHeader(exchange, HttpHeaders.CONTENT_ENCODING) != "bgow-pad-v1" ||
+            exactHeader(exchange, HttpHeaders.ACCEPT_ENCODING) != "bgow-pad-v1" ||
+            exactHeader(exchange, HttpHeaders.CACHE_CONTROL) != "no-store" ||
+            exactHeader(exchange, HttpHeaders.CONTENT_LENGTH)?.toIntOrNull() != exactBytes ||
+            exchange.request.headers[HttpHeaders.COOKIE] != null ||
+            exchange.request.headers[HttpHeaders.TRANSFER_ENCODING] != null) {
+            throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        }
+    }
+    private fun isPoaTransportCandidate(exchange: ServerWebExchange): Boolean =
+        listOf(HttpHeaders.CONTENT_ENCODING, HttpHeaders.ACCEPT_ENCODING, HttpHeaders.CACHE_CONTROL)
+            .any { exchange.request.headers[it] != null } ||
+            exactHeader(exchange, HttpHeaders.CONTENT_LENGTH)?.toIntOrNull() == CanonicalPidProfile.poaRefreshRequestBytes
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T : Any> ResponseEntity<T>.asAnyResponse(): ResponseEntity<Any> = this as ResponseEntity<Any>
+    private fun paddedProtocolFailure(failure: ProtocolFailure, grant: Boolean, started: Long): Mono<ResponseEntity<ByteArray>> {
+        val status = when (failure.reason) {
+            FailureReason.WRONG_ATH, FailureReason.WRONG_JKT, FailureReason.WRONG_KEY -> HttpStatus.UNAUTHORIZED
+            FailureReason.CONFLICT, FailureReason.REPLAY, FailureReason.AMBIGUOUS_FAILURE -> HttpStatus.CONFLICT
+            FailureReason.EXPIRED -> HttpStatus.GONE
+            else -> HttpStatus.BAD_REQUEST
+        }
+        val size = if (grant) CanonicalPidProfile.poaGrantResponseBytes else CanonicalPidProfile.poaRefreshResponseBytes
+        val mediaType = if (grant) MediaType.parseMediaType("application/vnd.bg-open-wallet.proof-of-age-derivation-grant.v1+json") else MediaType.APPLICATION_JSON
+        val body = BgowPad.encode(Jcs.encode(JSON.createObjectNode().put("error", failure.reason.name)), size, SecureRandom()).bytes()
+        var builder = ResponseEntity.status(status).contentType(mediaType).header(HttpHeaders.CONTENT_ENCODING, "bgow-pad-v1")
+            .contentLength(size.toLong()).cacheControl(CacheControl.noStore())
+        if (!grant) builder = builder.header(HttpHeaders.PRAGMA, "no-cache")
+        return releasePadded(builder.body(body), started)
+    }
+    private fun <T : Any> releasePadded(response: ResponseEntity<T>, started: Long): Mono<ResponseEntity<T>> {
+        val remaining = service.poaReleaseDelay().minusNanos((System.nanoTime() - started).coerceAtLeast(0))
+        return if (remaining.isNegative || remaining.isZero) Mono.just(response) else Mono.delay(remaining).map { response }
+    }
     private fun credentialRequestBytes(exchange: ServerWebExchange): Mono<ByteArray> =
         DataBufferUtils.join(exchange.request.body, MAX_CREDENTIAL_REQUEST_BYTES)
             .map { buffer ->
@@ -263,6 +397,19 @@ class PidController(private val service: PidIssuanceService, @param:Qualifier("j
                 }
             }
             .defaultIfEmpty(ByteArray(0))
+    private fun exactBodyBytes(exchange: ServerWebExchange, maximumBytes: Int): Mono<ByteArray> =
+        DataBufferUtils.join(exchange.request.body, maximumBytes)
+            .map { buffer ->
+                try {
+                    ByteArray(buffer.readableByteCount()).also(buffer::read)
+                } finally {
+                    DataBufferUtils.release(buffer)
+                }
+            }
+            .defaultIfEmpty(ByteArray(0))
+            .onErrorMap { failure ->
+                if (failure is ProtocolFailure) failure else ProtocolFailure(FailureReason.WRONG_BODY)
+            }
     private fun requireUtf8(bytes: ByteArray, reject: (FailureReason) -> Nothing) {
         try {
             StandardCharsets.UTF_8.newDecoder()

@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.http.ResponseEntity
+import org.springframework.http.HttpHeaders
 import org.springframework.http.server.reactive.ServerHttpRequestDecorator
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RestController
@@ -51,10 +52,30 @@ private class BodyPublisherFailureFilter : WebFilter {
         }
 }
 
+/** Forwarded is a harness-only origin rewrite; the application receives the canonical authority, not a non-canonical header. */
+private class CanonicalEndpointHeaderFilter : WebFilter {
+    override fun filter(exchange: org.springframework.web.server.ServerWebExchange, chain: org.springframework.web.server.WebFilterChain) =
+        chain.filter(exchange.mutate().request(object : ServerHttpRequestDecorator(exchange.request) {
+            override fun getHeaders(): HttpHeaders = HttpHeaders().also { headers ->
+                headers.putAll(super.getHeaders())
+                headers.remove("Forwarded")
+                if (headers.getFirst(HttpHeaders.USER_AGENT)?.startsWith("Java-http-client/") == true) {
+                    headers.remove(HttpHeaders.USER_AGENT)
+                }
+            }
+        }).build())
+}
+
 internal class HttpContractHarness(private val service: PidIssuanceService) : AutoCloseable {
     companion object {
         private val running = mutableListOf<HttpContractHarness>()
-        fun closeAll() { running.toList().forEach { it.close() }; running.clear() }
+        private val sharedClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(3)).followRedirects(HttpClient.Redirect.NEVER).build()
+        fun closeAll() {
+            running.toList().forEach { it.close() }
+            running.clear()
+            sharedClient.close()
+        }
     }
     private val context = SpringApplicationBuilder(ContractHttpConfiguration::class.java)
         .web(WebApplicationType.REACTIVE)
@@ -66,10 +87,10 @@ internal class HttpContractHarness(private val service: PidIssuanceService) : Au
             application.beanFactory.registerSingleton("pidFailureAdvice", PidFailureAdvice())
             application.beanFactory.registerSingleton("harnessFailureController", HarnessFailureController())
             application.beanFactory.registerSingleton("bodyPublisherFailureFilter", BodyPublisherFailureFilter())
+            application.beanFactory.registerSingleton("canonicalEndpointHeaderFilter", CanonicalEndpointHeaderFilter())
         }).run()
     private val base = URI("http://127.0.0.1:${(context as ReactiveWebServerApplicationContext).webServer!!.port}")
-    private val client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3))
-        .followRedirects(HttpClient.Redirect.NEVER).build()
+    private val client = sharedClient
     init { running += this }
 
     fun par(command: ParCommand): ParResult {
@@ -87,8 +108,8 @@ internal class HttpContractHarness(private val service: PidIssuanceService) : Au
         return ParResult(service.issuanceIdForRequestUri(requestUri), requestUri)
     }
 
-    fun authorize(runId: String, requestUri: String, clientId: String): Transaction {
-        val path = "/oauth/$runId/authorize?client_id=${encode(clientId)}&request_uri=${encode(requestUri)}"
+    fun authorize(runId: String, requestUri: String, clientId: String, consentDecision: String): Transaction {
+        val path = "/oauth/$runId/authorize?client_id=${encode(clientId)}&proof_of_age_replenishment_consent=${encode(consentDecision)}&request_uri=${encode(requestUri)}"
         val response = exchange("GET", path, null, effectiveEndpoint = service.oauthEndpoint(runId, "authorize"))
         if (response.statusCode() != 302) failure(response)
         val location = response.headers().firstValue("Location").orElseThrow()
@@ -107,7 +128,55 @@ internal class HttpContractHarness(private val service: PidIssuanceService) : Au
             "OAuth-Client-Attestation-PoP" to command.wiaPop, "DPoP" to command.dpop), command.endpoint)
         val body = JSON.readTree(response.body())
         check(body.propertyNames().toSet() == setOf("access_token", "expires_in", "refresh_token", "token_type"))
-        return TokenResult(body["access_token"].asString(), service.storeView(service.issuanceIdForToken(body["access_token"].asString())).accessTokenExpiresAt!!)
+        return TokenResult(body["access_token"].asString(), service.storeView(service.issuanceIdForToken(body["access_token"].asString())).accessTokenExpiresAt!!,
+            body["refresh_token"].asString())
+    }
+
+    fun poaRefresh(
+        command: PoaRefreshCommand,
+        exactPaddedBody: ByteArray,
+        headerOverrides: Map<String, String> = emptyMap(),
+        removedHeaders: Set<String> = emptySet(),
+        method: String = "POST",
+        path: String = requestTarget(URI(command.endpoint)),
+        chunked: Boolean = false,
+    ): ByteArray {
+        val headers = linkedMapOf(
+            "Content-Type" to "application/x-www-form-urlencoded",
+            "Content-Encoding" to "bgow-pad-v1",
+            "Accept-Encoding" to "bgow-pad-v1",
+            "Cache-Control" to "no-store",
+            "OAuth-Client-Attestation" to command.wia,
+            "OAuth-Client-Attestation-PoP" to command.wiaPop,
+            "DPoP" to command.dpop,
+        ).also { headers -> headers.putAll(headerOverrides); removedHeaders.forEach(headers::remove) }
+        val response = exchange(method, path, exactPaddedBody.copyOf(), headers, command.endpoint, chunked)
+        check(response.headers().firstValue("Content-Encoding").orElse(null) == "bgow-pad-v1")
+        check(response.headers().firstValue("Content-Length").orElseThrow().toInt() == BaselineOracle.poaRefreshResponseBytes)
+        return response.body().copyOf()
+    }
+
+    fun poaGrant(
+        command: PoaGrantCommand,
+        headerOverrides: Map<String, String> = emptyMap(),
+        removedHeaders: Set<String> = emptySet(),
+        method: String = "POST",
+        path: String = requestTarget(URI(command.endpoint)),
+        body: ByteArray = command.exactPaddedRequest.bytes(),
+        chunked: Boolean = false,
+    ): ByteArray {
+        val headers = linkedMapOf(
+            "Content-Type" to "application/vnd.bg-open-wallet.proof-of-age-derivation-grant-request.v1+json",
+            "Content-Encoding" to "bgow-pad-v1",
+            "Accept-Encoding" to "bgow-pad-v1",
+            "Cache-Control" to "no-store",
+            "Authorization" to "DPoP ${command.accessToken}",
+            "DPoP" to command.dpop,
+        ).also { headers -> headers.putAll(headerOverrides); removedHeaders.forEach(headers::remove) }
+        val response = exchange(method, path, body.copyOf(), headers, command.endpoint, chunked)
+        check(response.headers().firstValue("Content-Encoding").orElse(null) == "bgow-pad-v1")
+        check(response.headers().firstValue("Content-Length").orElseThrow().toInt() == BaselineOracle.poaGrantResponseBytes)
+        return response.body().copyOf()
     }
 
     fun nonce(runId: String): NonceResult {
@@ -250,9 +319,17 @@ internal class HttpContractHarness(private val service: PidIssuanceService) : Au
             else -> HttpRequest.BodyPublishers.ofByteArray(body.copyOf())
         }
         val response = client.send(builder.method(method, publisher).build(), HttpResponse.BodyHandlers.ofByteArray())
+        val paddedRoute = URI(path).rawPath.let { it.endsWith("/token") || it.contains("/derivation-grants") }
+        if (paddedRoute && headers.containsKey("Content-Encoding")) {
+            val expected = if (URI(path).rawPath.contains("/derivation-grants"))
+                BaselineOracle.poaGrantResponseBytes else BaselineOracle.poaRefreshResponseBytes
+            check(response.headers().firstValue("Content-Encoding").orElse(null) == "bgow-pad-v1")
+            check(response.headers().firstValue("Content-Length").orElseThrow().toInt() == expected)
+            check(response.headers().firstValue("Cache-Control").orElse(null) == "no-store")
+        }
         val requestShape = when {
             body == null -> "empty"
-            headers["Content-Type"] == "application/x-www-form-urlencoded" -> String(body, StandardCharsets.US_ASCII)
+            !paddedRoute && headers["Content-Type"] == "application/x-www-form-urlencoded" && headers["Content-Encoding"] == null -> String(body, StandardCharsets.US_ASCII)
                 .split('&').filter(String::isNotBlank).map { URLDecoder.decode(it.substringBefore('='), StandardCharsets.UTF_8) }.sorted().joinToString(",", "form[", "]")
             headers["Content-Type"] == "application/json" -> runCatching { JSON.readTree(body).propertyNames().toList().sorted().joinToString(",", "json[", "]") }.getOrDefault("json")
             else -> "bytes[${body.size}]"
@@ -271,10 +348,14 @@ internal class HttpContractHarness(private val service: PidIssuanceService) : Au
     }
     private fun failure(status: Int, body: ByteArray): Nothing {
         if (status >= 500) throw IllegalStateException("HTTP $status PID provider infrastructure failure")
-        val error = runCatching { JSON.readTree(body) }.getOrElse {
+        val decoded = if (body.size in setOf(BaselineOracle.poaRefreshResponseBytes, BaselineOracle.poaGrantResponseBytes) &&
+            body.copyOfRange(0, 8).contentEquals("BGOWPAD1".toByteArray(StandardCharsets.US_ASCII))) {
+            oracleUnpad(body)
+        } else body
+        val error = runCatching { JSON.readTree(decoded) }.getOrElse {
             throw IllegalStateException("HTTP $status PID provider unattributed non-JSON failure", it)
         }
-        if (status != 400 || !error.isObject || error.propertyNames().toSet() != setOf("error") ||
+        if (status !in setOf(400, 401, 409, 410) || !error.isObject || error.propertyNames().toSet() != setOf("error") ||
             error["error"] == null || !error["error"].isString) {
             throw IllegalStateException("HTTP $status PID provider unattributed failure: ${String(body, StandardCharsets.UTF_8)}")
         }
@@ -282,6 +363,11 @@ internal class HttpContractHarness(private val service: PidIssuanceService) : Au
             throw IllegalStateException("HTTP 400 PID provider unknown protocol reason: ${error["error"].asString()}", it)
         }
         throw ProtocolFailure(reason)
+    }
+    private fun oracleUnpad(body: ByteArray): ByteArray {
+        val length = java.nio.ByteBuffer.wrap(body, 8, 4).int
+        if (length !in 0..(body.size - 12)) throw IllegalStateException("invalid padded protocol error")
+        return body.copyOfRange(12, 12 + length)
     }
     private fun ByteArray.indexOfSlice(needle: ByteArray): Int = indices.firstOrNull { start ->
         start + needle.size <= size && needle.indices.all { this[start + it] == needle[it] }
@@ -331,7 +417,6 @@ internal class HttpContractHarness(private val service: PidIssuanceService) : Au
     private fun form(values: Map<String, String>): ByteArray = values.entries.joinToString("&") { "${encode(it.key)}=${encode(it.value)}" }.toByteArray(StandardCharsets.US_ASCII)
     private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8)
     override fun close() {
-        client.close()
         context.close()
         running.remove(this)
     }

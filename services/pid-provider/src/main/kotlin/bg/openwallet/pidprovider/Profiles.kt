@@ -34,6 +34,13 @@ object CanonicalPidProfile {
     private val sdJwtVc = source.section("  sd_jwt_vc:", "  iso_18013_5_proximity:")
     private val projectCompactJws = source.section("  compact_jws:", "  sha256:")
     private val poaDpopBootstrap = source.section("      dedicated_replenishment_dpop_bootstrap:", "    refresh_token_family_binding:")
+    private val poaGrant = source.section("    proof_of_age_derivation_grant:", "    proof_of_age_replenishment_access_token:")
+    private val poaAccessToken = source.section("    proof_of_age_replenishment_access_token:", "    proof_of_age_generation_retirement_authorization_receipt:")
+    private val poaKeySet = source.section("    proof_of_age_target_key_set:", "    pid_source_profile_snapshot:")
+    private val poaTransport = source.section("    cover_transport:", "    consumed_available_or_reserved_count_disclosure:")
+    private val poaPaddedSizes = source.section("      exact_encoded_body_bytes_by_message:", "      content_length:")
+    private val poaRequestHeaders = source.section("      request_header_fields_in_order_by_message_class:",
+        "      response_header_fields_in_order_by_message_class:")
 
     val profileId = source.scalar(source.lines, "profile_id")
     val authorizationServerIssuer = source.scalar(endpointContract, "authorization_server_issuer")
@@ -75,7 +82,31 @@ object CanonicalPidProfile {
     val activationKinds = source.list(source.section("  reissuance_cutover:", "proof_of_age:"), "activation_kind_values")
     val initialActivationKind = activationKinds.first()
     val ordinaryReissuanceKind = activationKinds[1]
+    val lostUnitReplacementKind = activationKinds[2]
     val preferredStatusPeriod = source.scalar(metadataRows, "preferred_key_storage_status_period").toLong()
+    val poaGrantKeyId = source.scalar(poaGrant, "key_id")
+    val poaGrantType = source.scalar(poaGrant, "typ")
+    val poaGrantDomain = source.scalar(poaGrant, "domain")
+    val poaGrantClaims = source.list(poaGrant, "payload_fields").toSet()
+    val poaAccessTokenKeyId = source.scalar(poaAccessToken, "key_id")
+    val poaAccessTokenType = source.scalar(poaAccessToken, "typ")
+    val poaAccessTokenClaims = source.list(poaAccessToken, "payload_fields").toSet()
+    val poaTargetKeySetDomain = source.scalar(poaKeySet, "domain")
+    val poaGrantEndpointTemplate = source.scalar(poaTransport, "path_template", 3)
+    val poaGrantRequestBytes = source.scalar(poaPaddedSizes, "SVC_PID_DERIVATION_GRANT_REQUEST").toInt()
+    val poaGrantResponseBytes = source.scalar(poaPaddedSizes, "SVC_PID_DERIVATION_GRANT_RESPONSE").toInt()
+    val poaRefreshRequestBytes = source.scalar(poaPaddedSizes, "SVC_PID_TOKEN_REFRESH_REQUEST").toInt()
+    val poaRefreshResponseBytes = source.scalar(poaPaddedSizes, "SVC_PID_TOKEN_REFRESH_RESPONSE").toInt()
+    val poaRefreshRequestHeaderNames = source.messageHeaderNames(poaRequestHeaders, "SVC_PID_TOKEN_REFRESH")
+    val poaGrantRequestHeaderNames = source.messageHeaderNames(poaRequestHeaders, "SVC_PID_DERIVATION_GRANT")
+    private val poaReleaseWindow = Regex(
+        "^SAME_EXACT_ENCODED_BODY_SIZE_DATA_FRAME_PROFILE_AND_(\\d+)_TO_(\\d+)_MILLISECOND_RELEASE_WINDOW_AS_THE_MESSAGE_CLASS_SUCCESS_RESPONSE$",
+    ).matchEntire(source.scalar(poaTransport, "error_padding_and_timing"))
+        ?: error("canonical PoA release window is malformed")
+    val poaReleaseMinimumMillis = poaReleaseWindow.groupValues[1].toLong()
+    val poaReleaseMaximumMillis = poaReleaseWindow.groupValues[2].toLong().also {
+        check(poaReleaseMinimumMillis <= it) { "canonical PoA release window is reversed" }
+    }
 
     val mdoc = FormatProfile(
         source.scalar(pidWire, "credential_configuration_id", 0),
@@ -164,6 +195,21 @@ private class CanonicalProfileText private constructor(val lines: List<String>) 
         check(purposeIndex >= 0) { "canonical key purpose is absent: $purpose" }
         return lines.subList(0, purposeIndex).asReversed().firstOrNull { it.trim().startsWith("- key_id:") }
             ?.substringAfter(':')?.trim() ?: error("canonical key ID is absent for purpose: $purpose")
+    }
+
+    fun messageHeaderNames(rows: List<String>, messageClass: String): Set<String> {
+        val start = rows.indexOfFirst { it.trim() == "$messageClass:" }
+        check(start >= 0) { "canonical message header class is absent: $messageClass" }
+        val indent = rows[start].indexOfFirst { !it.isWhitespace() }
+        return rows.drop(start + 1).takeWhile {
+            it.isBlank() || it.indexOfFirst { character -> !character.isWhitespace() } > indent
+        }.map(String::trim).filter { it.startsWith("- ") }
+            .map { it.removePrefix("- ").trim().removeSurrounding("'").substringBefore('=').lowercase() }
+            .mapNotNull { name -> when (name) {
+                ":authority" -> "host"
+                ":method", ":scheme", ":path" -> null
+                else -> name
+            } }.toSet().also { check(it.isNotEmpty()) { "canonical message header set is empty: $messageClass" } }
     }
 
     companion object {

@@ -16,6 +16,14 @@ enum class PairState {
     ACTIVE, CANCELLED, EXPIRED, REJECTED, REVOKED,
 }
 
+enum class PairStatus { VALID, SUSPENDED, INVALID }
+
+enum class ReissuanceKind { INITIAL, ORDINARY_REISSUANCE, LOST_UNIT_REPLACEMENT }
+
+enum class PredicateValue { TRUE, FALSE, UNKNOWN }
+
+enum class PoaFamilyState { INACTIVE, ACTIVE, REVOKED_PENDING_CLEANUP, REVOKED }
+
 enum class PidConfiguration { MDOC, SD_JWT }
 
 class CredentialBytes(bytes: ByteArray) {
@@ -66,8 +74,20 @@ data class PairView(
     val usable: Boolean,
     val predecessorDisposition: String?,
     val statusOutboxCommit: String?,
+    val status: PairStatus,
+    val reissuanceKind: ReissuanceKind,
 )
 
 data class NonceResult(val nonce: String, val expiresAt: Instant)
-data class TokenResult(val accessToken: String, val expiresAt: Instant)
+data class TokenResult(val accessToken: String, val expiresAt: Instant, val refreshToken: String = "")
 data class ActivationResult(val receipt: String, val activatedAt: Instant, val expiresAt: Instant, val idempotent: Boolean)
+
+class ExactBytes(bytes: ByteArray) {
+    private val value = bytes.copyOf()
+    fun bytes(): ByteArray = value.copyOf()
+    override fun equals(other: Any?): Boolean = other is ExactBytes && value.contentEquals(other.value)
+    override fun hashCode(): Int = value.contentHashCode()
+}
+
+data class PoaTokenResult(val accessToken: String, val refreshToken: String, val expiresAt: Instant, val paddedBody: ExactBytes)
+data class PoaGrantResult(val paddedBody: ExactBytes, val granted: Boolean)
