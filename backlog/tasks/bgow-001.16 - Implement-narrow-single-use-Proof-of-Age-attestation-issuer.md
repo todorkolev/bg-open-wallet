@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.16
 title: Implement narrow single-use Proof-of-Age attestation issuer
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
 updated_date: '2026-07-27 17:33'
