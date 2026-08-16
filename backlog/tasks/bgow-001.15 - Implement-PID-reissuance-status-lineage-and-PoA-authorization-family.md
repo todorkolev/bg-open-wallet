@@ -145,8 +145,8 @@ Extend the accepted PID provider rather than rebuilding it. Keep an ordinary suc
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-15-attempt-3
+Attempt: 4
+Worker branch: codex/bgow-001-15-attempt-4
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
