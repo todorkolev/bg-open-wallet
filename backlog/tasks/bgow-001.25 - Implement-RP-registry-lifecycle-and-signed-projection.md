@@ -385,6 +385,56 @@ Finding 4 is independent of that and should be fixed directly: bind the parsed
 origin and transport values to the routes, and re-check every parser assertion
 against actual route enforcement rather than only the chain section.
 
+
+## Faults from review 5
+
+**The structural decision is confirmed.** Review 5 tested the canon reading that
+SVC-RPREG owes no replay detection, persistence or one-time lookup proofs, and
+found no canon statement requiring them. It also retracted part of its earlier
+transport concern: TLS 1.3 and hostname validation now execute correctly. The
+replay store that produced five successive cross-RP join vectors is gone, and no
+sixth form was found. Three faults block.
+
+**1. BLOCKING — privileged lifecycle retries are not idempotent and the durable
+write record is missing.** `Api.kt:49`-`:55` accepts an idempotency key but no
+request ID; `Registry.kt:132`-`:146` validates and proof-binds the key, then
+decides from current lifecycle state; `PersistedRegistry` (`Model.kt:133`) stores
+neither the key nor an append-only audit record. Executed: after a successful
+transition, an identical body, key and approvals returned `409
+INVALID_TRANSITION` instead of the already-committed result. That breaks SRV-013
+and the four-eyes durable lifecycle-record contract for any client that loses the
+first response and retries — the ordinary case this rule exists for.
+
+**2. BLOCKING — the origin binds the hostname but not the port.** Canon fixes the
+origin as `https://trust.bg-open-wallet.test` with implicit port 443
+(`baseline/test-profiles/onboarding-synthetic-v1.yaml:2347`).
+`CanonicalProfile.kt:266`-`:276` parses that exact origin, but `Api.kt:107`-`:110`
+compares only the hostname. Executed: HTTP 200 served at
+`https://trust.bg-open-wallet.test:<random-port>`. Another authority on the
+canonical hostname but a noncanonical port therefore serves the retrieval
+contract. Bind the complete origin — scheme, host and port — not its hostname
+component.
+
+**3. BLOCKING — the projection-limit control cannot detect loss of the limit it
+names.** `RpRegistryTest.kt:158`-`:179` requests only genesis through sequence 0
+and then asserts the resulting one-object page is within the 120-object and byte
+caps. In scratch the reviewer replaced the production truncation at
+`Registry.kt:99` with an unbounded `targetSequence` and `retrieval-restrictions-http`
+still passed at exit 0.
+
+**This class has now produced seven of the last thirteen findings on this task**:
+two insertions standing for exhaustion, a credentialed POST standing for two
+restrictions, a token test that never touched the secret, an expiry test that
+never advanced the clock, a capacity test that stopped exactly at capacity, and
+now a limit test that never approaches the limit. The code has been consistently
+closer to correct than the evidence for it.
+
+The remedy is mechanical, not exhortative: for every assertion naming a limit,
+window, capacity or cap, the test must produce input that crosses it, and the
+attempt must show — by mutating the production guard away and observing the named
+test fail — that each control detects the loss of the thing it claims to protect.
+A control that survives deletion of its own guard is not evidence.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
