@@ -191,6 +191,28 @@ and `/workspaces/bg-open-wallet/upstream/member-states/sweden/`. Do not copy the
 and do not add a dependency on them; they are not in the pinned offline closure.
 Canon always wins where it and a reference disagree.
 
+
+## Finding added from BGOW-001.15, 2026-08-16
+
+**10. SVC-WP exposes no WIA/KA cleanup command route, so a canon-required
+cross-component obligation cannot be discharged.** `docs/components/svc-pid.md:113`
+names the "WIA/KA cleanup command" and states that SVC-WP, not SVC-PID, owns
+`CTR-010`. `CAP-SVC-PID-004` requires that a false or unknown proof-of-age
+predicate trigger "committed SVC-WP-owned WIA/KA cleanup" before the no-grant
+result is released.
+
+BGOW-001.15 implemented the commanding side and, correctly, refused to invent the
+counterpart protocol: its deployed composition remains fail-closed at `Main.kt:72`
+because no canonical narrow cleanup-command and receipt route exists on SVC-WP.
+Its component logic is proved against a signed canonical test peer — both
+outcomes complete once with byte-identical replay — but the deployed path cannot
+complete a false or unknown cleanup until this route exists.
+
+Implement the route on SVC-WP so that a commanded cleanup invalidates the WIA and
+every KA and returns committed evidence the caller can verify. Until then
+BGOW-001.15's AC #3 is satisfiable only in component tests, which is recorded in
+that task rather than treated as a defect there.
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
