@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.25
 title: Implement RP registry lifecycle and signed projection
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-07-27 17:33'
@@ -145,6 +145,14 @@ it evidence.
 <!-- SECTION:PLAN:BEGIN -->
 Build the RP registry as a new first-party component registered in the root build. Materialize exactly the two synthetic relying parties with channel-discriminated schemas, purpose, allowed attributes and the REGISTERED/SUSPENDED/CANCELLED lifecycle. Publish immediate content successors and unchanged heartbeats within fifteen minutes, each valid at most twenty-four hours and strictly chained by digest, with fail-closed recovery. Bind access-leaf SPKI, relying party, purpose and attribute policy, and serve explicitly authorized TS7/TS8 lookups without a per-use lookup, an activity graph or a stable cross-RP join key. Prove the registration-certificate CA, provider registry, catalogue runtime and source worker, and provider notifications have no process, image, endpoint, credential, cache, queue or state, keeping only schema, models and negative no-route fixtures. Carry identity_required, registered attributes and predicates, and a separately sourced synthetic lawful-basis marker in each projection, and enforce requested-intersect-registered admission with raw-versus-derived rules so that an identity, pseudonym or excess-attribute request outside the exact approved or alternative path is rejected and a lawful-basis marker sourced from the request itself fails. Prove every guard with a negative control over HTTP against the deployed composition.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-25-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
