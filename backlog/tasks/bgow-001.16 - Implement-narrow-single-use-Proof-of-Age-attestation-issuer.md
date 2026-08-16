@@ -166,3 +166,47 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 
 <!-- SECTION:SUMMARY:BEGIN -->
 <!-- SECTION:SUMMARY:END -->
+
+## Blocker from attempt 1, pending manager resolution
+
+Attempt 1 produced no candidate and reported the task blocked on a canon gap. The
+manager verified the structural claims but has NOT yet resolved the question.
+
+**Verified.** `CTR-026` (`docs/architecture/interfaces.md:175`) requires the
+wallet to present the one-time SVC-PID derivation grant at the Credential
+Endpoint. The canonical request body's `exact_fields` are exactly
+`credential_configuration_id` and `proofs`
+(`baseline/test-profiles/onboarding-synthetic-v1.yaml:1545`). The
+`SVC_ATTEST_BATCH_CREDENTIAL` header set (`:1098`-`:1109`) is closed and contains
+only `:method`, `:scheme`, `:authority`, `:path`,
+`authorization=DPoP_SPACE_EXACT_ACCESS_TOKEN`, `dpop`, `content-type`,
+`content-encoding`, `accept-encoding`, `content-length` and `cache-control`. The
+credential proof's header may carry only `alg`, `typ`, `jwk` and
+`key_attestation`, and its payload only `aud`, `iat` and `nonce` (`:1561`). So no
+declared field carries the grant.
+
+**The reading the manager tested and could not confirm.** The grant is an ES256
+JWT with `aud=SVC-ATTEST` and a five-minute lifetime, which is the shape of an
+access token, and the header set does carry
+`authorization=DPoP_SPACE_EXACT_ACCESS_TOKEN`. If the grant *is* that access
+token, canon is complete and attempt 1's blocker dissolves. Against that reading,
+`docs/components/svc-attest.md:185` destroys "nonce, access token и grant" as
+**separate** artefacts, which implies they are distinct. That is suggestive, not
+decisive — a destruction list may enumerate one artefact under two names.
+
+**What must be settled before the next dispatch.** Either (a) the grant is the
+access token carried in `authorization`, in which case this is an implementation
+instruction and no canon change is needed; or (b) they are distinct, SVC-ATTEST
+has no token endpoint in this flow, and canon omits a carrier for the grant —
+which is the same class as the CTR-002 activation-route omission already
+corrected in `1f382536`, and would need a canon fix plus regeneration of the
+line-anchored derived artefacts in all four formats.
+
+**Also unresolved.** AC #3's 5/6-connection choreography spans the wallet,
+SVC-WP, SVC-PID and SVC-STATUS retirement behaviour, and SVC-STATUS is owned by
+BGOW-001.20 (To Do). The extent provable from within SVC-ATTEST's declared paths,
+without hand-built peers standing in for real components, needs scoping in the
+same pass.
+
+Attempt 1 was correct to stop rather than invent a carrier: adding a header, body
+member or local mapping would have violated the exact-field contracts it cites.
