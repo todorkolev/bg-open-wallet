@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.15
 title: 'Implement PID reissuance, status lineage and PoA authorization family'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:01'
 updated_date: '2026-07-27 17:33'
@@ -52,17 +52,17 @@ risk_ids: R-04; R-17; R-19; R-22; R-24–R-26
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Ordinary successor remains pending with predecessor unchanged until atomic pair, status and lineage cutover; lost-unit replacement admits no credential overlap
-- [ ] #2 Dedicated PoA DPoP refresh family is distinct from ordinary PID, bound through consent/PAR/code/token and atomically rotates to one-time privacy-safe true grants
-- [ ] #3 False or unknown predicate atomically stores a fixed padded no-grant result, revokes the family, commands complete WIA/KA cleanup and replays byte-identically only for the same binding
-- [ ] #4 Expiry, conflict, key substitution, ambiguous commit and teardown fail closed without identity-bearing grant/token/status data or credential resurrection
+- [x] #1 Ordinary successor remains pending with predecessor unchanged until atomic pair, status and lineage cutover; lost-unit replacement admits no credential overlap
+- [x] #2 Dedicated PoA DPoP refresh family is distinct from ordinary PID, bound through consent/PAR/code/token and atomically rotates to one-time privacy-safe true grants
+- [x] #3 False or unknown predicate atomically stores a fixed padded no-grant result, revokes the family, commands complete WIA/KA cleanup and replays byte-identically only for the same binding
+- [x] #4 Expiry, conflict, key substitution, ambiguous commit and teardown fail closed without identity-bearing grant/token/status data or credential resurrection
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Authorities and scope, settled before dispatch
@@ -404,4 +404,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 8
+Assigned base: ef75549131be43530af8eb3edd654b0ca09f4aff
+Candidate commit: c9d43232d88d0c15aba7a8743add8832d422d07d
+Reviewed candidate: c9d43232d88d0c15aba7a8743add8832d422d07d
+Review verdict: PASS
+Verification result: PASS
+Integration commit: c9d43232d88d0c15aba7a8743add8832d422d07d
 <!-- SECTION:SUMMARY:END -->
