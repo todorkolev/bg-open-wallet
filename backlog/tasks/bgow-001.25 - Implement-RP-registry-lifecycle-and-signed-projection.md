@@ -146,6 +146,55 @@ it evidence.
 Build the RP registry as a new first-party component registered in the root build. Materialize exactly the two synthetic relying parties with channel-discriminated schemas, purpose, allowed attributes and the REGISTERED/SUSPENDED/CANCELLED lifecycle. Publish immediate content successors and unchanged heartbeats within fifteen minutes, each valid at most twenty-four hours and strictly chained by digest, with fail-closed recovery. Bind access-leaf SPKI, relying party, purpose and attribute policy, and serve explicitly authorized TS7/TS8 lookups without a per-use lookup, an activity graph or a stable cross-RP join key. Prove the registration-certificate CA, provider registry, catalogue runtime and source worker, and provider notifications have no process, image, endpoint, credential, cache, queue or state, keeping only schema, models and negative no-route fixtures. Carry identity_required, registered attributes and predicates, and a separately sourced synthetic lawful-basis marker in each projection, and enforce requested-intersect-registered admission with raw-versus-derived rules so that an identity, pseudonym or excess-attribute request outside the exact approved or alternative path is rejected and a lawful-basis marker sourced from the request itself fails. Prove every guard with a negative control over HTTP against the deployed composition.
 <!-- SECTION:PLAN:END -->
 
+
+## Faults from review 1
+
+Review 1 confirmed the candidate boundary, the gate at exit 0, that all twelve
+tests genuinely drive `RpRegistryApplication` over HTTP, and that RP/SPKI/purpose
+and attribute binding, lookup authorization, sequence, previous-compact-JWS
+digest, payload digest, 24-hour expiry and gap rejection all work. Two faults
+block; one is minor.
+
+**1. BLOCKING — replay protection creates the cross-RP join key AC #3 forbids.**
+`Crypto.kt:123` accepts any caller-signed `jti` of 16–128 characters,
+`Registry.kt:218` treats it as replay state, and `Registry.kt:226` with
+`Model.kt:126` retain it indefinitely in shared registry state. Proved by
+execution against the deployed application: authorized TS7 and TS8 lookups for
+the two different RPs, using distinct JTIs that embedded a common caller-chosen
+stable marker, both returned HTTP 200, and the persisted state retained both
+strings. Exact-`jti` replay prevention does not stop a caller embedding the same
+join value inside otherwise unique identifiers.
+
+This is the tension the criterion exists to resolve: replay protection wants to
+remember what the caller sent, and unlinkability forbids retaining anything the
+caller can choose. Retain a value the *component* derives — for example a
+salted digest under a run-scoped secret the caller cannot influence, or a
+window-bounded structure that cannot be joined across RPs — and retain it only as
+long as replay protection requires. Prove the fix the way the review broke it:
+two lookups for different RPs carrying a common caller-chosen marker must leave
+nothing joinable in state.
+
+**2. BLOCKING — the projection chain is not monotonic and recovery does not fail
+closed.** `Registry.kt:124` checks lifecycle `effective_at` against the current
+clock and the run horizon but never against the prior projection, and
+`Registry.kt:248` validates expiry duration and digests during recovery while
+omitting predecessor time ordering. Canon fixes
+`GREATER_THAN_OR_EQUAL_PRIOR_ISSUED_AT` at
+`baseline/test-profiles/onboarding-synthetic-v1.yaml:2305`. Proved by execution:
+a successor published at run start +1 hour, the injected clock moved back to +30
+minutes, a second successor published — both HTTP 200 — and a fresh
+`RpRegistryApplication` then recovered the decreasing-time chain and served
+`/current` at HTTP 200. AC #2's fail-closed recovery is unmet.
+
+**3. MINOR — unexpected internal failures are reported as definite caller
+refusals.** `Api.kt:109` converts every non-`RegistryRefusal` exception to
+`WRONG_BODY`, which `Api.kt:121` returns as HTTP 403. Proved by making
+persistence throw during an otherwise valid signed lifecycle request: the
+component asserted a definite request refusal for an internal failure. No
+acceptance criterion requires correct unexpected-failure classification, so this
+is minor — but it is the unattributed-failure class this campaign has corrected
+four times elsewhere, and it should be closed while the code is open.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
