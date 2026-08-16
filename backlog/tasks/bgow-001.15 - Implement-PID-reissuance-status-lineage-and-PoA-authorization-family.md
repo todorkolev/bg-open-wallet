@@ -268,6 +268,68 @@ and fails.
 
 The rest of review 1's findings and the manager's other rulings are unchanged.
 
+## Faults from review 2, with the manager's scope ruling on the predicate source
+
+Review 2 confirmed by execution that fail-closed behaviour works: predicate
+unavailable, cleanup unavailable, absent consent and absent complete-unit
+invalidation evidence each refused without producing a grant. The canonical
+release window is genuinely parsed and binding, and the four response classes
+release inside it.
+
+Two faults block.
+
+**1. BLOCKING — the deployed composition can now never succeed.** `Main.kt:71`
+permanently wires `UnavailablePoaPredicateCounterpart` and `:74`
+`UnavailableWalletCleanupCounterpart`, both of which throw `AMBIGUOUS_FAILURE`
+(`Poa.kt:49`, `:90`). The passing tests substitute signed test counterparts
+(`PidProviderTest.kt:293`, `:313`, selected at `:362`). Deployment therefore
+refuses every grant evaluation and can never complete a false or unknown cleanup.
+The tested composition is still not the deployable one — the same
+two-divergent-implementations defect review 1 found, inverted.
+
+**This is my scoping error, not the attempt's.** I told attempt 5 that the
+predicate decision must come from outside the component and that it must fail
+closed when unavailable. Half of that was wrong.
+
+*The predicate is not external.* `docs/components/svc-pid.md:47` states the PoA
+grant carries "No DOB/exact-age/PID/source/person/account data **or source
+lookup**", and `docs/architecture/interfaces.md` repeats that "source-snapshot
+digest/reference lookup is prohibited". SVC-PID already holds the canonical PID
+record from issuance. The `age_over_18` predicate must therefore be derived from
+what this component already holds, minimised at issuance time and stored as the
+outcome rather than as a date of birth, and evaluated at grant time without any
+lookup. Introducing an external predicate counterpart contradicts canon's
+prohibition on source lookup. Remove it and derive the predicate from the held
+canonical record.
+
+*The cleanup acknowledgement is external and stays external.*
+`CAP-SVC-PID-004` requires "committed SVC-WP-owned WIA/KA cleanup", so this
+component commands it and requires committed evidence; it must never
+self-acknowledge. SVC-WP exists (BGOW-001.10 and BGOW-001.11 are Done), so wire
+the command to it over the canonical contract. If the required route is not
+available on SVC-WP today, say so with the canon reference rather than inventing
+a protocol — BGOW-001.64 already records that SVC-WP's issuance wire diverges
+from canon, and a second finding there is more useful than a guess here.
+
+After this change the deployed composition must be able to complete a true grant
+and a false or unknown cleanup end to end, and the tests must exercise that same
+composition. Keep the fail-closed behaviour for the counterpart that remains
+genuinely external.
+
+**2. BLOCKING — teardown leaves identity-bearing data in the database.**
+`purgeAtTeardown()` rewrites only the serialised saga (`PidIssuanceService.kt:920`)
+and does not clear `unitInvalidationEvidenceDigest` (`:114`). It never deletes
+the WIA-admission digest (`StateStore.kt:380`), the KA and proof artifact digests
+(`:470`), the exact activation receipt JWS (`:531`), or the immutable
+`canonical_request_digest` (`:567`); the update at `:573` touches only state,
+revision and encrypted saga. AC #4 requires that no identity-bearing material
+survive teardown.
+
+Purge every store that holds run-scoped identity-bearing material, not only the
+saga column, and prove it by reading each table back after teardown and showing
+the rows and columns are gone or blanked. The current teardown test
+(`PidProviderTest.kt:2517`) does not read those tables, which is why it passed.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
