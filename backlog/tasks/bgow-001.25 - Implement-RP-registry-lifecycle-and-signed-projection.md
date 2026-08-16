@@ -388,8 +388,8 @@ against actual route enforcement rather than only the chain section.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 5
-Worker branch: codex/bgow-001-25-attempt-5
+Attempt: 6
+Worker branch: codex/bgow-001-25-attempt-6
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
