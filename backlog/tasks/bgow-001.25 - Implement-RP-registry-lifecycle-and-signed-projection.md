@@ -195,6 +195,51 @@ acceptance criterion requires correct unexpected-failure classification, so this
 is minor — but it is the unattributed-failure class this campaign has corrected
 four times elsewhere, and it should be closed while the code is open.
 
+
+## Faults from review 2
+
+Review 2 confirmed the gate at exit 0, the commit boundary, that the replay
+secret is a component-generated caller-uninfluenceable 32-byte CSPRNG value, and
+that RP domain separation produces unequal tokens. Three faults block, each
+proved by execution.
+
+**1. BLOCKING — the join key is recoverable because the secret is stored beside
+the tokens.** `Model.kt:132` persists the raw `replaySecret` in the same state
+object that holds the derived tokens (`Registry.kt:355`), and `Registry.kt:325`
+defines an HMAC input whose other components are all known. The reviewer dumped
+the secret, recomputed both persisted tokens exactly from its own caller-chosen
+marker plus the known profile, run, purpose and RP fields, and joined the TS7 and
+TS8 entries.
+
+The construction was right; its storage defeats it. A derived value is only
+unlinkable while the derivation cannot be reproduced, so the secret must not be
+recoverable from the same state the tokens live in — keep it out of persisted
+state entirely, or make the retained value non-invertible without something the
+state does not contain. The candidate test at `RpRegistryTest.kt:248` inspects
+only token strings and never the secret needed to reverse them, which is why it
+passed; the test must attempt the reconstruction the reviewer performed.
+
+**2. BLOCKING — recovery serves a canon-invalid future-dated chain.** Canon
+requires `issued_at` to be monotonic **and no more than five minutes in the
+future** (`baseline/test-profiles/onboarding-synthetic-v1.yaml:2305`).
+`CanonicalProfile.kt:99` enters the chain section but never parses or binds
+`issued_at_rule`, and recovery at `Registry.kt:271` checks only duration and
+decreasing timestamps. Proved by execution: a head persisted at 13:00, restart
+with the clock at 12:30, and `/current` returned that future head at HTTP 200.
+The monotonicity half of the rule was implemented and the freshness half was
+never read — the parsed-but-not-binding class in its starkest form, where the
+canonical rule is not parsed at all.
+
+**3. BLOCKING — lifecycle idempotency replay state never expires or prunes.**
+`Model.kt:129` gives idempotency entries no expiry and `Registry.kt:338` prunes
+only the approval and lookup replay maps. Proved by execution: two lifecycle
+proofs published, the clock advanced past their proof window, pruning triggered —
+approval replay entries gone, both idempotency entries still persisted. This
+breaks the retention limit set when fault 1 was first ruled on: derived values
+are kept only as long as replay protection requires. The candidate test at
+`RpRegistryTest.kt:266` never advances the lifecycle clock and then asserts
+expiry at `:276`, so it claims a property it does not exercise.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
