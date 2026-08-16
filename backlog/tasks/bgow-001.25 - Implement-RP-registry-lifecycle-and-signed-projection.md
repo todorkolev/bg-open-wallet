@@ -322,6 +322,69 @@ touched the secret, an expiry test that never advanced the clock. The code has
 been closer to correct than the evidence for it. Every new assertion must drive
 the condition it names, and where a limit exists the test must reach it.
 
+
+## Faults from review 4, and a manager assessment of the pattern
+
+Review 4 found the **fifth** distinct cross-RP observable-influence form, plus
+three related faults. All were proved by execution.
+
+**1. BLOCKING — one RP can permanently poison an instance serving the other.**
+Replay partitions are fields inside a single `PersistedRegistry` aggregate
+(`Model.kt:188`), every lookup replaces the whole aggregate (`Registry.kt:290`),
+and CAS requires full expected-state equality (`Model.kt:231`). A conflict sets a
+permanent flag (`Registry.kt:516`) after which every operation refuses (`:522`).
+Executed: one RP1 lookup forced a previously-live RP2 instance to return
+persistent 503, including its current-head route and scheduled heartbeat.
+
+**2. BLOCKING — lazy per-RP bucket creation is itself an activity graph.**
+`ReplayBucket` persists `useCaseId` and `expiresAt` (`Model.kt:149`) and a bucket
+is created only after activity in that RP (`Registry.kt:457`). After one RP1
+request exactly one bucket named RP1 existed; after RP2 activity both names
+appeared, each with a caller-driven five-minute window. Fixed cardinality hides
+the count inside a bucket, not whether an RP was active or when.
+
+**3. BLOCKING — crossing the per-RP decoy capacity exposes within-RP activity.**
+`Registry.kt:460` throws when all 128 decoys are consumed. Executed: requests
+1–128 succeeded, request 129 returned `500 INTERNAL_FAILURE`. The committed
+control stops exactly at capacity (`RpRegistryTest.kt:386`) and never crosses the
+limit it claims to make private. The same finite mechanism applies to the
+lifecycle approval and idempotency buckets.
+
+**4. BLOCKING — canonical origin and TLS values are parsed but bind nothing.**
+The parser asserts canonical origins (`CanonicalProfile.kt:266`) and TLS 1.3 with
+hostname validation (`:291`), while the application routes on path alone
+(`Main.kt:47`) with no scheme or authority binding, and retrievals are served
+over plain `http://127.0.0.1`.
+
+## Manager assessment: the approach, not the patches, is what needs revisiting
+
+The cross-RP join has now been found five times, each in the mitigation added for
+the previous one: the raw `jti`; the secret stored beside its tokens; the
+caller-signed `exp`; the shared decoy pool; and now the shared persisted
+aggregate. Findings 2 and 3 show the same thing again — a per-RP bucket that
+exists only when an RP is active, and a finite pool whose exhaustion is
+observable.
+
+That is not five unlucky bugs. It is one structural fact: **a mutable, shared,
+persisted replay store cannot satisfy AC #3's no-activity-graph requirement by
+local patching.** Every fix so far has preserved the store and hidden one of its
+observable dimensions, and each time a different dimension remained — existence,
+cardinality, timing, capacity, failure propagation.
+
+The next attempt should not be another patch. It should establish, from canon,
+what replay protection this component actually owes and over what horizon, and
+then choose a structure whose observable surface is independent of caller
+activity by construction — for example a fixed-shape, fully pre-materialised
+per-RP structure that exists identically whether or not an RP is ever used, sized
+and rotated on component-controlled time alone, with capacity behaviour that
+cannot differ between an active and an idle RP. If canon's replay obligation and
+its unlinkability obligation cannot both be met, that conflict must be reported
+rather than resolved by choosing one silently.
+
+Finding 4 is independent of that and should be fixed directly: bind the parsed
+origin and transport values to the routes, and re-check every parser assertion
+against actual route enforcement rather than only the chain section.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
