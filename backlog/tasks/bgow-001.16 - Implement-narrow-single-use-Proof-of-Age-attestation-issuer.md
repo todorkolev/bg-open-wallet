@@ -157,8 +157,8 @@ Build the narrow attestation issuer as a new first-party component registered in
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-16-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-16-attempt-3
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
