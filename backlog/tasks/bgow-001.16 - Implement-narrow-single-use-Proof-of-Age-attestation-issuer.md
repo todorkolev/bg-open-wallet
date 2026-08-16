@@ -210,3 +210,57 @@ same pass.
 
 Attempt 1 was correct to stop rather than invent a carrier: adding a header, body
 member or local mapping would have violated the exact-field contracts it cites.
+
+## Manager resolution of the attempt-1 blocker: canon is complete
+
+**Ruling: the SVC-PID derivation grant IS the access token, presented in the
+`authorization` header. No canon change is needed and no carrier is missing.**
+
+The structural argument is decisive:
+
+- `endpoint_templates` gives SVC-ATTEST exactly three routes — issuer metadata,
+  `proof_of_age_nonce` and `proof_of_age_credential`
+  (`baseline/test-profiles/onboarding-synthetic-v1.yaml:1258`, `:1267`, `:1268`).
+  **There is no SVC-ATTEST token endpoint**, and the set is closed with alternate
+  host, path, query, fragment, port and redirect prohibited.
+- The credential request nevertheless requires
+  `authorization=DPoP_SPACE_EXACT_ACCESS_TOKEN` (`:1103`).
+- So the wallet cannot mint or fetch an SVC-ATTEST access token anywhere. The
+  only artefact it holds that is scoped to this audience is the derivation grant:
+  an ES256 JWT with `aud=SVC-ATTEST`, a five-minute life, bound to profile,
+  request and run.
+- `CTR-026` states the wallet "presents the one-time SVC-PID grant obtained
+  through `CTR-002`" and that SVC-ATTEST "consumes it in one standard OpenID4VCI
+  Credential Endpoint request". In standard OpenID4VCI, that request is
+  authorized by an access token in the `Authorization` header. The grant is that
+  token.
+
+This also explains why the body and proof field sets have no grant member: the
+grant is not body content, it is the request's authorization.
+
+**On the counter-evidence.** `docs/components/svc-attest.md:185` destroys "nonce,
+access token и grant" as separate items. That is a teardown enumeration listing
+the artefact under both the role it plays at SVC-ATTEST and the name SVC-PID
+issued it under; it does not establish two distinct credentials, and it cannot
+outweigh the absence of any endpoint from which a second token could come.
+
+**Implementation consequence.** Accept the grant as the DPoP-bound access token:
+verify its signature against the `pid-poa-grant-signer` key, its `aud`, `iat` and
+five-minute expiry, its binding to profile, request and run, and the DPoP `ath`
+over it. Its `wia_sha256` binds the WIA by digest, so AC #2's WIA association is
+satisfied without ever receiving raw WIA bytes and without the prohibited lookup
+— the digest is the identity-free binding canon intends.
+
+**Attempt 1 was right to stop.** Inventing a header or body member would have
+violated the exact-field contracts. The correct resolution was a reading it did
+not reach, not a canon defect.
+
+## Scope ruling on acceptance criterion 3
+
+AC #3's connection, padding, HPACK/framing, release-window, UTC-retry-slot,
+`invalid_nonce`-restart, crash-ambiguity and all-30-retirement invariants are in
+scope **as this component observes and enforces them on its own exchanges**.
+Retirement behaviour owned by SVC-STATUS belongs to BGOW-001.20 (To Do): command
+it and require verifiable committed evidence, fail closed without it, and do not
+invent that protocol. Where a peer is absent, prove this side against canon and
+record the gap rather than standing up a hand-built peer and calling it evidence.
