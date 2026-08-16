@@ -142,6 +142,97 @@ producer.
 Extend the accepted PID provider rather than rebuilding it. Keep an ordinary successor pending with its predecessor untouched until one atomic commit cuts over the pair, the status decision and the lineage together, and admit no credential overlap on lost-unit replacement. Give the proof-of-age refresh family its own DPoP key distinct from the ordinary PID key, bind it through consent, PAR, code and token, and rotate atomically into one-time privacy-safe true grants carrying a random one-time derivation reference. Make a false or unknown predicate store a fixed padded no-grant result, revoke the family, command complete WIA and KA cleanup, and replay byte-identically only for the identical binding. Fail closed on expiry, conflict, key substitution, ambiguous commit and teardown without emitting identity-bearing grant, token or status data and without resurrecting a credential. Own the semantic status decision and its outbox record; leave list publication and index allocation to BGOW-001.20 and the attestation issuer to BGOW-001.16. Prove each guard with a negative control over HTTP.
 <!-- SECTION:PLAN:END -->
 
+## Faults from review 1
+
+Review 1 confirmed the candidate boundary, the gate at exit 0 with 37 tests, and
+reproduced two negative controls with its own mutations (a 15-byte derivation
+reference and a one-character change to `PREDICATE_NOT_SATISFIED`), both 0/1/0.
+It proved by execution that the no-grant response is exactly 16,384 bytes and
+carries only `issuance_request_id` and `outcome`, and by reading that same-binding
+replay returns the stored result without re-evaluation while a different binding
+refuses. The upstream comparison found no invented standard element. All four
+acceptance criteria are nevertheless unmet.
+
+Seven faults. One is narrowed by the manager; the rest stand.
+
+**1. BLOCKING — the running component substitutes agreeing stubs for its two
+hardest decisions.** `PidIssuanceService.kt:278` defaults every predicate to
+`TRUE`, and `:282` returns a committed cleanup receipt without commanding
+SVC-WP. `Main.kt:65` leaves both defaults in the deployed composition. So the
+service can never produce a genuine false or unknown outcome, and can report a
+no-grant result as cleaned up while the WIA and every KA remain valid. The suite
+passes because the stub agrees with it.
+
+This is the defect class that cost BGOW-001.14 its first three attempts, at
+composition level rather than in a test: a self-contained simulation that is
+never wired into the running service. The predicate decision and the cleanup
+acknowledgement must come from outside this component and must be verifiable;
+where the counterpart is unavailable, the component fails closed rather than
+manufacturing the answer it wants.
+
+**2. BLOCKING — the runtime can never initiate a reissuance.** `Main.kt:61`
+always returns a canonical decision with no predecessor, so every issuance is
+`INITIAL`. Ordinary and lost-unit reissuance exist only through injected test
+fixtures, and no deployed path can supply lineage or a lost-unit status-commit
+reference. AC #1 is therefore unreachable in the service as composed.
+
+Scope: this task must make the component *accept* lineage from its configured
+canonical source rather than hardcoding absence. It need not implement the
+upstream approval trigger that decides a reissuance is due.
+
+**3. BLOCKING — lost-unit admission treats a PID-pair status decision as proof of
+complete unit invalidation.** `PidIssuanceService.kt:353` checks only predecessor
+state, pair status and a single status-decision reference, and `:858` records
+only the PID semantic and outbox decision without proving that the WIA, every KA
+and the associated PoA material were invalidated. A replacement can be admitted
+while credentials from the lost unit remain valid, which is exactly the overlap
+AC #1 forbids. The oracle repeats the producer: `PidProviderTest.kt:2198` uses
+that same incomplete operation as its expected prerequisite.
+
+**4. BLOCKING — the PoA family is issued without a bound consent decision.**
+`Api.kt:121` accepts only `client_id` and `request_uri`, and
+`PidIssuanceService.kt:316` immediately mints an authorization code, while PAR
+already requires the PoA scope at `:296`. CTR-002
+(`docs/architecture/interfaces.md:151`) requires the family to be created "with
+consented `proof_of_age_replenishment`" and states that "Consent/PAR/code bind
+both JKTs and accepted PAR-proof digest". The digest binding was fixed on
+BGOW-001.14; the consent decision it is supposed to bind alongside does not
+exist.
+
+**5. BLOCKING, NARROWED BY THE MANAGER — the predicate outcome is distinguishable
+by timing.** Successful refresh, true-grant and no-grant responses return
+directly through `blocking` at `Api.kt:152` and `:172`, while only protocol
+failures are delayed at `:323`. A fixed 16,384-byte padded response that arrives
+in a different amount of time leaks exactly what the padding exists to hide.
+
+The narrowing: review 1 cited a 5000–5100 ms release window. That figure appears
+once in `interfaces.md` and belongs to **CTR-026**, which is SVC-ATTEST's
+credential response and owned by BGOW-001.16. CTR-002 requires "exact
+padding/headers/framing/timing" for the PoA grant without fixing that number. Do
+not import CTR-026's window. Make success and no-grant indistinguishable in
+release timing under the rule CTR-002 actually states, and cite the canon line
+for whatever window you adopt.
+
+**6. BLOCKING — teardown refuses new work but does not erase the family.**
+`PidIssuanceService.kt:430` throws `EXPIRED` at teardown without clearing refresh
+and access tokens, rotation responses, grants, or WIA and KA material, and no
+teardown worker exists in the runtime composition. Identity-bearing family data
+committed before teardown remains recoverable afterwards, which AC #4 forbids.
+
+**7. BLOCKING — the exact-header guard is a partial presence check.**
+`Api.kt:312` validates selected cover headers and rejects only cookies and
+transfer encoding. It does not reject unrecognised identity, tracing or
+connection-pool headers, so a request carrying one reaches refresh or grant
+issuance instead of failing closed. Note the contrast with the credential
+endpoint, where canon requires unrecognised *body* members to be ignored: that
+rule is about the request body, not about headers on this exchange.
+
+**Unconfirmed, not a fault.** Review 1 could not confirm the supplementary
+PostgreSQL runs reported by the attempt, since those tests sit outside the sealed
+default gate and need external database environment variables. They remain
+inspection-only from the reviewer's position. That is a limit on the evidence,
+not a defect in the candidate.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
