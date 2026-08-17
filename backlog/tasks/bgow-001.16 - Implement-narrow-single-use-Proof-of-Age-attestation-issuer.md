@@ -302,6 +302,49 @@ evidence (status association, retirement) is a guard class the current controls
 never exercise because the test doubles always sign correctly — every such double
 needs a corrupt-signature variant.
 
+
+## Faults from review 4
+
+The status-URI binding for the PoA credential, the corrupt-signature variants and
+the per-guard sweep across 20+ guards all hold. Re-running the sweep and probing
+validation, the reviewer found three more — two are real production defects, one a
+remaining test gap.
+
+**1. BLOCKING (test gap) — the exact-batch control survives deletion of its
+30-key cardinality guard.** `AttestationService.kt:240` rejects non-30
+`attested_keys`, but `AttestationProviderTest.kt:413` has no SIGNED 29/31-key
+negative case, so removing that guard left `exact-batch-over-http2` at exit 0. Add
+a signed, grant-bound 29-key and 31-key request, each required to reject, so the
+cardinality guard is covered like every other.
+
+**2. BLOCKING (production) — secondary attested keys are not validated as P-256
+points.** `Crypto.kt:84` checks only coordinate lengths; `AttestationService.kt:233`
+converts only key 0 to a real public key, while keys 1–29 pass through `:241` and
+are embedded directly at `MdocIssuer.kt:114`. A signed, grant-bound `x=0,y=0` for
+key 1 was accepted and issued instead of `wrong_key`. This is the byte-length-only
+validation class that also appeared on the PID document signer: convert EVERY one
+of the 30 attested keys to a real P-256 point and reject any that is not on the
+curve, with a negative case per key position class (first, middle, last).
+
+**3. BLOCKING (production) — WIA and KA status URIs are prefix-bound, not
+template-bound.** Attempt 9 bound the PoA credential status URI to its exact
+template but left the WIA and KA URIs on `startsWith`: `AttestationService.kt:270`
+and `:393`. Reviewer WIA and KA values ending `/list-1/extra` were accepted and
+reached persistence at `StateStore.kt:216`, contrary to the exact templates at
+`baseline/test-profiles/onboarding-synthetic-v1.yaml:4820`. Bind WIA and KA status
+URIs to their exact canonical templates exactly as the PoA URI now is, with
+extra-segment, wrong-list and wrong-run negative cases for each.
+
+## The pattern across findings 2 and 3
+
+Both are the same class already fixed once elsewhere on this component, reappearing
+on a DIFFERENT field: the PoA credential URI was template-bound, WIA/KA were not;
+key 0 was point-validated, keys 1–29 were not. When a binding or validation rule is
+fixed for one field or one element, apply it to EVERY field and element of the same
+kind in one pass, and add the negative case for each. The next attempt should
+enumerate every URL the component accepts and every key it embeds, and confirm each
+is bound and validated identically.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
