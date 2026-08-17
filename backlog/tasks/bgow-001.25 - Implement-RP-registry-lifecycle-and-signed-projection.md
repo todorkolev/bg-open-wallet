@@ -540,8 +540,8 @@ more permissive side, never the stricter.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 9
-Worker branch: codex/bgow-001-25-attempt-9
+Attempt: 10
+Worker branch: codex/bgow-001-25-attempt-10
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
