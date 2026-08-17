@@ -497,6 +497,46 @@ scheduling error, not a defect in the candidate. The next attempt must re-run th
 declared gate on an otherwise quiet machine and report the result; if it times out
 again with nothing else running, the timeout is real and belongs to the component.
 
+
+## Faults from review 8, and the canon clause that resolves the series
+
+**1. BLOCKING — the audit evidence reintroduced the cross-RP join, and canon
+already says where the audit belongs.** `Registry.kt:174`-`:179` persists the
+exact request and both compact approvals, and `Model.kt:148` places them in the
+same `PersistedRegistry` aggregate as RP status and projections.
+`Crypto.kt:147` accepts caller-selected JTIs subject only to length and
+per-transition maker/checker inequality. Proved by execution: the same legitimate
+maker and checker JTIs were accepted for transitions on both RPs, and decoding
+the persisted compact approvals produced an exact cross-RP join — while the
+public projection stayed clean.
+
+This is the sixth form, and it appeared because attempt 9 solved audit-field
+authentication by retaining the payloads themselves. **The resolution is in canon
+and the series should have gone here earlier:**
+`docs/architecture/security-and-privacy.md:166` requires security audit to live in
+a **separate protected store without payload**.
+
+So the audit record must not sit in the registry aggregate and must not retain
+request or approval payloads. Keep only what authenticates a row — digests bound
+to the signed projection, computed over values a caller cannot select — in a
+store separate from RP status and projections. That satisfies the authentication
+fault from review 7 and the unlinkability requirement together, which retaining
+payloads never could.
+
+**2. BLOCKING — the live write path can commit state that recovery rejects.**
+`Registry.kt:138` checks only request-ID syntax and retry lookup is exclusively by
+idempotency key (`:145`), while recovery requires every request ID to be globally
+unique (`:373`). Proved: two independently valid signed transitions sharing a
+request ID but with distinct idempotency keys both returned HTTP 200 and
+persisted; restart then failed with `RECOVERY_CHAIN_INVALID`.
+
+A legitimate privileged request can therefore render the registry unrecoverable —
+a self-inflicted denial of service, and the write-versus-recovery divergence class:
+two implementations of one contract that disagree. Enforce the same uniqueness at
+write time that recovery demands, and check every other invariant recovery
+enforces for the same asymmetry. Where the two must differ, recovery must be the
+more permissive side, never the stricter.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
