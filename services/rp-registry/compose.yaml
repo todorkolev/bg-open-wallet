@@ -1,8 +1,6 @@
-# Repository-owned BGOW scaffold Compose profile for SVC-RPREG.
-# Bounded skeleton over the empty component skeleton: it declares the future
-# inner image build binding only. It is not DOD-011 deployable runtime
-# evidence, it does not require the component Dockerfile or inner image to
-# exist yet, and it implements no transport, network or admission plane.
+# Repository-owned scaffold for the active RP-registry component only. Disabled
+# registration-certificate, provider-registry, catalogue and provider-notification
+# boundaries intentionally have no service, image, credential, cache, queue or state.
 name: bgow-svc-rpreg
 services:
   svc-rpreg:

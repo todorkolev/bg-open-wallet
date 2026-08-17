@@ -53,3 +53,6 @@ project(":svc-wp").projectDir = file("services/wallet-provider")
 
 include(":svc-pid")
 project(":svc-pid").projectDir = file("services/pid-provider")
+
+include(":svc-rpreg")
+project(":svc-rpreg").projectDir = file("services/rp-registry")
