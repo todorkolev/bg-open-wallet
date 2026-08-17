@@ -449,8 +449,8 @@ must still pass, in both the main repository layout and a worktree.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 11
-Worker branch: codex/bgow-001-16-attempt-11
+Attempt: 12
+Worker branch: codex/bgow-001-16-attempt-12
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
