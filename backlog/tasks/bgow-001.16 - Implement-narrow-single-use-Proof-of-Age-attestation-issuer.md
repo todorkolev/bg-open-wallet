@@ -590,8 +590,8 @@ Do **not** attempt any `build/` fixture, and do not modify `scripts/build/`.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 13
-Worker branch: codex/bgow-001-16-attempt-13
+Attempt: 14
+Worker branch: codex/bgow-001-16-attempt-14
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
