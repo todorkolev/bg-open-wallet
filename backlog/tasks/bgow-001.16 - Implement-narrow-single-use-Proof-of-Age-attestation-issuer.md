@@ -345,6 +345,42 @@ kind in one pass, and add the negative case for each. The next attempt should
 enumerate every URL the component accepts and every key it embeds, and confirm each
 is bound and validated identically.
 
+
+## Faults from review 5
+
+The URL and P-256 key enumerations from review 4 hold. Two faults.
+
+**1. BLOCKING — the run ID is not validated to its canonical shape.** `Main.kt:21`
+accepts any nonblank `BGOW_RUN_ID`, and `Profile.kt:89` substitutes it directly
+into release-bound endpoints. Proved: `runId="x"` issued all 30 mdocs and
+committed the batch under `/openid4vci/x/...`. Canon fixes
+`run_id_path_segment: BASE64URL_NO_PADDING_EXACTLY_22_ASCII_CHARACTERS_DECODING_TO_16_OCTETS`
+(`baseline/test-profiles/onboarding-synthetic-v1.yaml:1051`). Validate the run ID
+to exactly 22 base64url no-padding characters decoding to 16 octets at startup and
+fail closed before serving or issuing under an invalid one. Add a negative case
+for a short, a long, a non-base64url and a wrong-length-decode run ID.
+
+**2. BLOCKING (reclassified from the reviewer's MINOR) — the candidate drops the
+Done `:svc-rpreg` component from the build.** `settings.gradle.kts:57`-`:58`
+REPLACES the parent's `:svc-rpreg` registration with `:svc-attest` instead of
+adding it. The gate still passes only because an unregistered component's tests
+simply do not run — so BGOW-001.25's rp-registry is silently no longer built or
+checked. This is a repository regression against a completed task and blocks
+regardless of BGOW-001.16's own acceptance criteria.
+
+`settings.gradle.kts` must contain BOTH `:svc-rpreg` (services/rp-registry) AND
+`:svc-attest` (services/attestation-provider). Confirm by grepping the file for
+both after the change, and confirm the gate builds and checks rp-registry.
+
+## Cause note
+
+Finding 2 came from a stale-file restore: an earlier attempt's `settings.gradle.kts`
+predated the `:svc-rpreg` registration, and restoring that whole file over the
+current base reintroduced the omission. When reusing prior work, take
+`settings.gradle.kts` from the BASE and re-apply only the one new `include`, rather
+than restoring the whole file from an old candidate. The attempt-11 worktree has
+already been prepared this way, with both registrations present.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
