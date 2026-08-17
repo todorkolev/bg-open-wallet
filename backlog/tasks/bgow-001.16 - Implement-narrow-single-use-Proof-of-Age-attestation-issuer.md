@@ -381,6 +381,71 @@ current base reintroduced the omission. When reusing prior work, take
 than restoring the whole file from an old candidate. The attempt-11 worktree has
 already been prepared this way, with both registrations present.
 
+## Faults from review 6
+
+Review 6 confirmed the attempt-11 work: the candidate carries all four
+registrations, its unmodified gate executed `Task :svc-rpreg:check` and
+`PROOF rp-registry tests=21`, `git diff --check` exited 0, and the run-ID guard is
+load-bearing — neutralising `Application.kt:42` made `run-id-startup-shape` exit 1
+with `invalid run ID reached startup: short`, and restoring it exited 0. The
+suite re-exercised artifact separation, signed-evidence corruption, URL and key
+bindings, exact 30-document issuance, durable association, TLS/HTTP2 timing,
+nonce restart, retirement and disabled-route controls with no further fault.
+
+One blocking fault.
+
+**1. BLOCKING — nothing detects deletion of a component registration.** This is
+the mechanism that let attempt 10 silently drop `:svc-rpreg`, and it is still
+unguarded. Review 6 proved it by deleting only `settings.gradle.kts:57`-`:58` in a
+probe copy:
+
+```text
+Component registry OK: 38 manifests (29 active/9 inactive), 53 fixed rows, 3 native locks.
+$ ./scripts/build/run-target.sh verify
+BUILD SUCCESSFUL in 19m 15s          # no Task :svc-rpreg:check, no PROOF rp-registry
+```
+
+An explicit request for the deleted project did fail
+(`Cannot locate tasks that match ':svc-rpreg:check' as project 'svc-rpreg' not
+found`), but the declared gate does not request it by name, so removal is
+invisible. `scripts/build/component_registry.py` validates the 38 `COMPONENT.yaml`
+manifests, the common schema and the native locks, and never consults
+`settings.gradle.kts`; there is no other check.
+
+**Manager adjudication on scope.** The reviewer located the fix in
+`scripts/build/container-entrypoint.sh`, which is outside this task's declared
+`modified_files`, and the build foundation is BGOW-001.02's (Done). The fault is
+nevertheless this task's to fix, because it is closable entirely within the
+declared path `settings.gradle.kts`, and it is the exact regression this task
+produced. Do not touch `scripts/build/`, `component_registry.py` or any build
+foundation file.
+
+**Required fix — assert the invariant in `settings.gradle.kts` itself.** Every
+directory that contains a `build.gradle.kts` must be a registered Gradle project.
+The invariant is currently exact, with no exceptions: nine project directories and
+nine registrations, plus this task's tenth.
+
+- Scan only the first-party source roots that exist — `services/`, `adapters/`,
+  `infra/`, `integration/`, `apps/`, `packages/` — recursively, so the nested
+  `adapters/authentic-sources/gradle-project-root-proof` is found. Do not walk the
+  repository root, which would descend into `.worktrees/`, `upstream/`,
+  `node_modules/` and `build/`.
+- Compare that set against the registered `projectDir`s by canonical path and
+  fail settings evaluation with a message naming the unregistered directories.
+- Exclude the root project and `build-logic` (an `includeBuild`, not a project).
+
+Failing during settings evaluation is deliberate: it breaks every Gradle
+invocation, including the declared gate, rather than a single named task.
+
+**Negative control required.** Delete the two `:svc-rpreg` lines exactly as the
+reviewer did, then run the declared gate and show it now exits nonzero naming
+`services/rp-registry`. Restore and show it exits 0. Do the same for
+`:svc-attest`. A control that only fails when a task is requested by name does not
+satisfy this — the whole point is that the gate never names it.
+
+Also confirm the guard does not fire in a clean tree: the unmodified candidate
+must still pass, in both the main repository layout and a worktree.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
