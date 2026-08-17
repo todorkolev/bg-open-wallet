@@ -154,6 +154,29 @@ single-use batch, the derivation grant and run scoping are BGOW-specific.
 Build the narrow attestation issuer as a new first-party component registered in the root build. Accept exactly the BGOW-001.15 grant, issue a fresh five-minute c_nonce, require one one-process WIA and one nonce-bound 30-key KA with a single exact proof, and return exactly 30 ordered single-use eu.europa.ec.av.1 mdocs carrying only boolean age_over_18. Make the identity-free WIA plus KA to ordered-30 status association durable before any credential is released, with fresh key, randomness and status binding per credential and no subject or source lookup, and reject any association carrying a person identifier, PID credential reference or derivation reference. Enforce the exact transport: connection and padding profile, HPACK and framing shape, the canonical 5000-5100ms release window parsed from canon, UTC retry slots, the single invalid_nonce restart, crash ambiguity handling and all-30 retirement. Reject every generic EAA, PuB-EAA, QEAA, ZKP, representation, catalogue, matching and external issuer route before any call, queue, state or qualification claim. Prove each guard with a negative control over HTTP against the deployed composition.
 <!-- SECTION:PLAN:END -->
 
+
+## The carrier gap is resolved — canon corrected in 98bd1d01
+
+The blocker that stopped attempt 1 and invalidated attempt 3's authorization model
+is fixed in canon, not worked around.
+
+`baseline/test-profiles/onboarding-synthetic-v1.yaml` credential_request is now
+configuration-specific. PID configurations keep exactly
+`credential_configuration_id` and `proofs`; `synthetic_proof_of_age_mdoc_v1`
+carries exactly `credential_configuration_id`, `proof_of_age_derivation_grant` and
+`proofs`, where the new member is the byte-identical compact
+`CONTROL_PROOF_OF_AGE_DERIVATION_GRANT` JWS from the immediately preceding
+successful SVC-PID grant exchange.
+
+**So the earlier manager ruling is withdrawn in full.** The grant is NOT the
+access token. They are two distinct artefacts: a 15-minute DPoP access token
+signed by `pid-provider-realm-signer` carrying `scope`, `cnf.jkt` and `epoch_id`
+(`:660`), and the five-minute grant signed by `pid-poa-grant-signer` (`:2705`).
+`Authorization: DPoP <access token>` carries the token with `ath` over it; the new
+body member carries the grant. Verify both, independently, and do not conflate
+them — attempt 3 rejected canonical access tokens because it treated
+`Authorization` as the grant.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
