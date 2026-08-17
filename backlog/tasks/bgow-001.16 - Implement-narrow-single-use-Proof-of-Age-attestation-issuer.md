@@ -518,6 +518,75 @@ and review 7 proved its deletion is caught today.
 Both new cases must be proved through the declared gate, and cases 1–3 re-run
 afterwards to show the pruning did not blind the guard.
 
+## Manager adjudication: review 7's fault is DOWNGRADED and my case 4 is WITHDRAWN
+
+Attempt 13's worker refused to implement case 4 and reported a contradiction
+instead. It is right, and the fault is mine. This is the fourth time on this task
+that a worker's refusal was correct.
+
+**Case 4 was impossible.** I required
+`services/attestation-provider/build/generated-probe/build.gradle.kts` to be
+present while the declared gate exits 0. The sealed gate cannot succeed with any
+`build/` directory in the source tree, for reasons that have nothing to do with
+the registration guard:
+
+- `scripts/build/run-target.sh:124` mounts the repository read-only:
+  `--mount "type=bind,src=$repository_root,dst=/workspace,readonly"`.
+- `scripts/build/container-entrypoint.sh:128`-`:136` mirrors each Gradle module by
+  symlinking **every** top-level entry of the source project into the writable
+  work root. A source `build/` therefore becomes a symlink into the read-only
+  mount, and Gradle fails creating `build/classes`.
+
+Independent corroboration: attempt 11's gate already failed this way, when an
+earlier focused Gradle run had left `services/attestation-provider/build` and
+`build-logic/build` behind. Removing those directories was what made the gate
+green. Fixing the staging would require changing `scripts/build/`, which this task
+prohibits and which belongs to the build foundation.
+
+**Consequence for review 7's blocking finding.** Its demonstration — plant a
+`build.gradle.kts` under `build/`, observe the gate exit 1 — shows a tree state in
+which the gate exits nonzero *either way*. The guard did not introduce a failure
+there; it changed which error appears, and made it arrive in 18s instead of after
+a later write error. So the finding is **not blocking**: it is unreachable in any
+tree the gate can build.
+
+**What remains genuinely worth fixing.** The unpruned walk also descends into
+`node_modules` and dot-directories, which the gate *can* stage, and BGOW-001.28
+(Android wallet shell) and BGOW-001.31 (iOS wallet shell) will add nested Gradle
+module directories under `apps/` that are not root-registered projects. Pruning
+strictly reduces false positives and cannot reduce detection, so it is worth doing
+now rather than after those tasks trip over it.
+
+## Attempt 14 assignment
+
+Apply the same pruning, with an achievable proof set. A directory is a candidate
+Gradle project root only if it contains `build.gradle.kts` and no segment of its
+path below the source root is `build`, `node_modules` or `.gradle`, and no segment
+begins with `.`. Change nothing else: the detection semantics, both-layout
+canonicalization and failure at settings evaluation are all confirmed working by
+review 7 and must not regress.
+
+**Negative controls, all through the declared gate
+`./scripts/build/run-target.sh verify`, never a named task:**
+
+1. Delete the `:svc-rpreg` registration → gate exits nonzero naming
+   `services/rp-registry`; restore → 0. Must not regress.
+2. Delete the nested `:gradle-project-root-proof` registration → exits nonzero
+   naming its directory; restore → 0. Must not regress.
+3. Clean tree → gate exits 0. Must not regress.
+4. **Replaces the withdrawn `build/` case.** Plant
+   `services/attestation-provider/node_modules/probe/build.gradle.kts` → the gate
+   must exit 0. Nothing writes into `node_modules` during a Gradle build, so this
+   fixture is stageable; if it nevertheless fails for a staging reason rather than
+   the guard, report that instead of working around it.
+5. Plant `services/attestation-provider/.probe-fixture/build.gradle.kts` → the
+   gate must exit 0. Use exactly that directory name; do not use `.gradle`, which
+   Gradle itself writes to.
+
+Run 4 and 5 first, then re-run 1–3 to prove the pruning did not blind the guard.
+
+Do **not** attempt any `build/` fixture, and do not modify `scripts/build/`.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
