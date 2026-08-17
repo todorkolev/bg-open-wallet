@@ -71,6 +71,51 @@ risk_ids: R-11; R-18; R-21–R-28
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
+
+## Manager assessment before dispatch: this task must be split
+
+BGOW-001.23 as written carries six acceptance criteria spanning at least four
+independent deliverables. Dispatching it whole would repeat the pattern that made
+BGOW-001.25 cost eleven attempts: a scope large enough that each review finds a
+new class in newly written code, with no attempt ever converging.
+
+The separable pieces, in dependency order:
+
+**A. The evidence runtime proper — AC #1, #2, #3.** Public and protected
+namespaces with typed digests and rejection of raw or identity-bearing classes;
+per-object AES-256-GCM DEKs wrapped through typed OPS-KEYS custody with
+run/digest/purpose-bound SPIFFE mTLS, constant not-found behaviour and
+no-store responses; and the deletion plus crypto-erasure schedule with immutable
+receipts. These three are one coherent component and share one threat model.
+
+**B. Generic evidence batch rules — AC #4, first half.** Signature, supersession,
+lineage and retention for generic batches. Adjacent to A but a distinct contract.
+
+**C. Pre-RC schema tooling — AC #4 second half, and AC #5.** Validation of the G1
+final-reviewer-trust-set and `FINAL_REVIEW_VERDICT_DSSE_V1` schemas, and the
+producer/validator tooling that detects missing, extra, duplicate, stale,
+superseded, mutated and wrong-binding inputs without fabricating success. This is
+offline tooling with no runtime, no run scope and no OPS-KEYS use — explicitly the
+opposite of A's requirements, which is a strong signal it does not belong in the
+same task.
+
+**D. The `final-review-keyholder-challenge-proof-v1` offline verifier — AC #6.**
+Canon itself frames this as "used by BGOW-001.50", so it is a dependency of
+another task rather than part of this component. It is also the densest single
+criterion here: three ordered PASS proofs, caller-pinned trust-set binding,
+32-byte one-use nonces, interval containment, atomic nonce consumption and
+ordering constraints against proof expiry.
+
+**Recommended:** keep BGOW-001.23 as **A** only, and create three sibling tasks
+for **B**, **C** and **D**, with **D** declared a dependency of BGOW-001.50. Each
+new task needs its own `modified_files`, and any new component needs
+`settings.gradle.kts` plus the pinned Gradle entries — the omission already found
+on BGOW-001.16 and BGOW-001.25. The release-candidate gate task must gain each new
+ID as a dependency, as BGOW-001.64 did.
+
+This split is a ledger change and has not been made. It should be executed
+deliberately, not folded into an implementation attempt.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
