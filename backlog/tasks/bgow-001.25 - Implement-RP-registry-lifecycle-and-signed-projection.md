@@ -463,6 +463,40 @@ extra, reordered or mismatched rows, not merely agree about the endpoint. Prove 
 by deleting, duplicating, reordering and altering a row in turn and showing
 recovery refuses in each case.
 
+
+## Faults from review 7
+
+Review 7 confirmed the delta-reconciliation fix for the compensating-pair case and
+found no regression in the properties six earlier reviews accepted. Two faults.
+
+**1. BLOCKING — audit-only fields are unauthenticated against the signed
+projection.** `Registry.kt:371` validates `requestId`, `idempotencyKey`, the body
+digest and the approval digests only for uniqueness or syntax, never against the
+signed projection. Proved by execution: replacing a committed row's idempotency
+key with another valid key survives recovery, after which the retry path at
+`Registry.kt:145` cannot find the original committed binding and silently loses
+its idempotency semantics.
+
+The delta reconciliation added in attempt 8 anchors every field the projection
+correlates — and these are precisely the fields it does not. The committed tamper
+control at `RpRegistryTest.kt:358` alters only the projection-correlated
+`targetStatus`, so it cannot see this. Bind the audit-only fields to the signed
+projection so an altered row is detectable, and extend the tamper control to
+mutate each audit-only field in turn, not just the correlated one.
+
+**2. BLOCKING BY THE LETTER OF THE GATE, LIKELY ENVIRONMENTAL — the required
+verification did not succeed on this run.** A request at `RpRegistryTest.kt:439`
+timed out through `TestSupport.kt:206`, giving exit 1. The reviewer judged
+concurrent review load the likely cause and correctly declined to assume it,
+recording the completion condition as unproved for that exact run rather than
+waving it through.
+
+The manager's note: several sealed builds and reviews were running concurrently on
+this machine, and this repository's verification is resource-heavy. That is my
+scheduling error, not a defect in the candidate. The next attempt must re-run the
+declared gate on an otherwise quiet machine and report the result; if it times out
+again with nothing else running, the timeout is real and belongs to the component.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
