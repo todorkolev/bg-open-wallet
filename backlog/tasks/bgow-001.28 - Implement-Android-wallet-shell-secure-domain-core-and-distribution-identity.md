@@ -34,6 +34,9 @@ references:
   - docs/requirements/wallet.md
 modified_files:
   - apps/android-wallet
+  - settings.gradle.kts
+  - gradle/libs.versions.toml
+  - gradle/verification-metadata.xml
 parent_task_id: BGOW-001
 type: task
 ordinal: 28000
@@ -72,6 +75,56 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 - [ ] #2 Independent review passes for the exact candidate commit
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
+
+
+## Manager scoping notes, settled before dispatch
+
+**Build wiring is missing from the declared paths.** `apps/android-wallet` does
+not exist. A new module must register in the root build and pin any dependency,
+so `modified_files` is widened to include `settings.gradle.kts`,
+`gradle/libs.versions.toml` and `gradle/verification-metadata.xml`. This omission
+has now appeared on three consecutive new-component tasks — BGOW-001.16, BGOW-001.25
+and here — so check it on BGOW-001.31 (iOS wallet shell) too.
+
+**There is no Android compilation lane in the sealed build, and one open
+question follows.** `scripts/build/` contains a `mobile-static-assessment` lane
+built on a pinned MobSF image, with `mobsf-offline-assess.py` and JCS-pinned
+command, config and policy contracts, plus `generate-mobile-static-inputs.py`.
+That is *static assessment of an artefact*, not a compiler. Nothing in
+`scripts/build/` or the Makefile provisions an Android SDK.
+
+Canon nevertheless requires an exact synthetic-signed APK verified, installed and
+upgraded by `adb` with `.test` manifest policy
+(`docs/architecture/implementation-technology-stack.md:1707`, the APP-AND row),
+and CTR-002 requires app-link verification through
+`adb shell pm verify-app-links`.
+
+**The question to settle before writing code:** what does this task actually owe
+inside the sealed offline gate? Three readings are possible and canon must
+decide, not the implementer:
+
+1. The component is source plus manifests and policy, and the sealed gate proves
+   only what MobSF's static assessment can prove over a supplied artefact.
+2. The gate is expected to build the APK, in which case an Android SDK lane is
+   missing from the build image — a repository gap of the same kind as the three
+   recorded canon gaps, and it must be reported rather than worked around.
+3. The APK is produced outside the sealed gate by the manager's physical lane, and
+   this task owes the source, the signing inputs and the assessment wiring only.
+
+Whoever takes this task must answer that from canon first and cite the lines,
+exactly as BGOW-001.25 attempt 11 was required to settle its three questions
+before implementing. If canon does not decide, report the gap.
+
+**The upstream reference is populated and canon calls this a fork.**
+`docs/architecture/implementation-technology-stack.md:1707` says "fork на EUDI
+Android UI + EUDI Android wallet/rQES dependencies". Read, read-only, in the MAIN
+tree — absent from worker worktrees:
+`upstream/eu-digital-identity-wallet/eudi-app-android-wallet-ui/`,
+`eudi-lib-android-wallet-core/`, `eudi-lib-android-wallet-document-manager/`,
+`eudi-lib-android-iso18013-data-transfer/`, `eudi-lib-android-rqes-core/`,
+`eudi-lib-android-rqes-ui/`. Member-state implementations of the same app exist
+under `upstream/member-states/` for Sweden, Latvia, Greece and Italy. Canon wins
+where any of them disagree.
 
 ## Implementation Plan
 
