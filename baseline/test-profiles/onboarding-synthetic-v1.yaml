@@ -1547,6 +1547,18 @@ protocols:
         exact_fields:
           - credential_configuration_id
           - proofs
+        exact_fields_by_credential_configuration:
+          pid_mdoc_v1:
+            - credential_configuration_id
+            - proofs
+          pid_sd_jwt_vc_v1:
+            - credential_configuration_id
+            - proofs
+          synthetic_proof_of_age_mdoc_v1:
+            - credential_configuration_id
+            - proof_of_age_derivation_grant
+            - proofs
+        proof_of_age_derivation_grant: EXACT_BYTE_IDENTICAL_COMPACT_CONTROL_PROOF_OF_AGE_DERIVATION_GRANT_JWS_FROM_THE_IMMEDIATELY_PRECEDING_SUCCESSFUL_SVC_PID_GRANT_EXCHANGE
         proofs_exact_fields:
           - jwt
         proofs_jwt: JSON_ARRAY_WITH_EXACTLY_ONE_COMPACT_JWT
