@@ -603,8 +603,8 @@ that discipline.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 10
-Worker branch: codex/bgow-001-25-attempt-10
+Attempt: 11
+Worker branch: codex/bgow-001-25-attempt-11
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
