@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.25
 title: Implement RP registry lifecycle and signed projection
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-07-27 17:33'
@@ -57,18 +57,18 @@ risk_ids: R-04; R-14; R-17; R-19; R-24
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Materialize exactly RP-SYN-EGOV-LOGIN and RP-SYN-AGE-CHECK with channel-discriminated schemas, purpose, allowed attributes and REGISTERED/SUSPENDED/CANCELLED lifecycle
-- [ ] #2 Publish immediate content successors and unchanged heartbeats within 15 minutes, each valid at most 24 hours and strictly chained by digest with fail-closed recovery
-- [ ] #3 Bind access-leaf SPKI, RP, purpose and attribute policy; provide explicitly authorized TS7/TS8 lookups without a per-use lookup, activity graph or stable cross-RP join key
-- [ ] #4 Registration-certificate CA, provider registry, catalogue runtime/source worker and provider notifications have no process, image, endpoint, credential, cache, queue or state and are proven no-route
-- [ ] #5 Each RP projection carries identity_required, its registered attributes and predicates, and a separately sourced synthetic lawful-basis marker, and admission enforces requested-intersect-registered with raw-versus-derived rules; an identity, pseudonym or excess-attribute request outside the exact approved or alternative path is rejected, and a lawful-basis marker sourced from the request itself fails
+- [x] #1 Materialize exactly RP-SYN-EGOV-LOGIN and RP-SYN-AGE-CHECK with channel-discriminated schemas, purpose, allowed attributes and REGISTERED/SUSPENDED/CANCELLED lifecycle
+- [x] #2 Publish immediate content successors and unchanged heartbeats within 15 minutes, each valid at most 24 hours and strictly chained by digest with fail-closed recovery
+- [x] #3 Bind access-leaf SPKI, RP, purpose and attribute policy; provide explicitly authorized TS7/TS8 lookups without a per-use lookup, activity graph or stable cross-RP join key
+- [x] #4 Registration-certificate CA, provider registry, catalogue runtime/source worker and provider notifications have no process, image, endpoint, credential, cache, queue or state and are proven no-route
+- [x] #5 Each RP projection carries identity_required, its registered attributes and predicates, and a separately sourced synthetic lawful-basis marker, and admission enforces requested-intersect-registered with raw-versus-derived rules; an identity, pseudonym or excess-attribute request outside the exact approved or alternative path is rejected, and a lawful-basis marker sourced from the request itself fails
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Authorities and scope, settled before dispatch
@@ -611,4 +611,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 11
+Assigned base: ff509a223e1554b4fb4543ec191afcc1b8541212
+Candidate commit: b4fb820842c041c8b5af69ef20e3a11f2a2e3412
+Reviewed candidate: b4fb820842c041c8b5af69ef20e3a11f2a2e3412
+Review verdict: PASS
+Verification result: PASS
+Integration commit: b4fb820842c041c8b5af69ef20e3a11f2a2e3412
 <!-- SECTION:SUMMARY:END -->
