@@ -521,8 +521,8 @@ afterwards to show the pruning did not blind the guard.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 12
-Worker branch: codex/bgow-001-16-attempt-12
+Attempt: 13
+Worker branch: codex/bgow-001-16-attempt-13
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
