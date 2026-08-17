@@ -256,6 +256,52 @@ believed contradicted canon was correct — the first two produced the carrier
 canon correction. The refusal is worth more than compliance and is the reason
 this was caught before a wrong change landed.
 
+
+## Faults from review 3
+
+The three per-claim authorization cases are correct and the fix to fault 2 holds.
+But the reviewer re-ran the guard sweep with its own guard deletions and found
+three controls that survive — attempt 8's sweep deleted only ONE guard per
+control, and each of these controls guards more than one thing. One is also a real
+production binding gap.
+
+**1. BLOCKING — the canonical status URI template is parsed but not binding.**
+`Profile.kt:74` parses `proof_of_age_mdoc`, but `AttestationService.kt:339`
+ignores it and accepts any URI carrying the hard-coded prefix. The reviewer's
+counterpart returned `.../{run_id}/list-1/extra-segment` and it was persisted and
+embedded in issued mdocs, though `baseline/test-profiles/onboarding-synthetic-v1.yaml:4819`
+fixes the exact template. `exact-batch-over-http2` exited 0. This is the
+parsed-but-not-binding class in production, not just a test gap. Bind the status
+URI to the exact canonical template and add a negative case with an
+extra-segment, wrong-list and wrong-run URI each rejected.
+
+**2. BLOCKING — the durable-association control never tests a corrupt status
+signature.** The scripted counterpart at `AttestationProviderTest.kt:195` always
+signs correctly, and the control at `:373` has no corrupt-signature case.
+Neutralising the verifier at `AttestationService.kt:413` left it at exit 0 still
+printing `status_evidence=verified`. A regression accepting forged CTR-010 commit
+evidence escapes this AC #2 control.
+
+**3. BLOCKING — the all-30-retirement control never tests a corrupt retirement
+signature.** The retirement double at `AttestationProviderTest.kt:202` always
+signs correctly and `:438` never corrupts it. Neutralising the verifier at
+`AttestationService.kt:142` left the control at exit 0 still printing
+`evidence=signature-verified`. Forged retirement evidence escapes this AC #3
+control.
+
+## The lesson for the sweep
+
+Attempt 8's delete-the-guard sweep passed 9/9 because it deleted one representative
+guard per control. A control's name often implies SEVERAL guards — output
+correctness AND URI binding AND signature verification. The sweep must delete
+EVERY distinct guard a control is responsible for, not one. For the next attempt:
+enumerate, per control, the complete list of production checks it is meant to
+prove, and delete each in turn. A control that survives deletion of ANY of its
+guards is incomplete for that guard. Signature verification of externally supplied
+evidence (status association, retirement) is a guard class the current controls
+never exercise because the test doubles always sign correctly — every such double
+needs a corrupt-signature variant.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
