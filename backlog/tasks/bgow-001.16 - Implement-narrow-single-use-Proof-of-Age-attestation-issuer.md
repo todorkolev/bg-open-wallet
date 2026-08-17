@@ -446,6 +446,78 @@ satisfy this — the whole point is that the gate never names it.
 Also confirm the guard does not fire in a clean tree: the unmodified candidate
 must still pass, in both the main repository layout and a worktree.
 
+## Faults from review 7
+
+Review 7 confirmed the guard does its job. Deleting the `:svc-rpreg` registration
+failed the declared gate at settings evaluation with
+`Unregistered Gradle project directories: services/rp-registry`, in **both** the
+linked-worktree and independent-clone layouts. Deleting the unrelated nested
+`:gradle-project-root-proof` also failed, naming its exact directory — so the
+guard is general, not fitted to the two services under discussion. Non-vacuity was
+established directly: ten first-party Gradle directories, ten registrations, and
+the deletion probes prove the discovered set is live. Clean gates passed in both
+layouts (21m and 20m 52s), each running `Task :svc-rpreg:check` and
+`PROOF rp-registry tests=21`. `services/attestation-provider` is byte-identical to
+attempt 11, so attempt 12's production change really is confined to one file. The
+run-ID guard was independently re-mutated and holds.
+
+One blocking fault.
+
+**1. BLOCKING — the guard misfires on generated build output.**
+`settings.gradle.kts:97` walks the first-party source roots with an unpruned
+`walkTopDown()`, so it descends into Gradle's own `build/` output, and `:117`
+then rejects what it finds. In an otherwise exact candidate clone, adding only
+`services/attestation-provider/build/generated-probe/build.gradle.kts`:
+
+```text
+$ ./scripts/build/run-target.sh verify
+Unregistered Gradle project directories: services/attestation-provider/build/generated-probe
+BUILD FAILED in 18s
+exit 1
+```
+
+A generated build script is not a component registration.
+
+**Why this is blocking rather than cosmetic**, beyond the reviewer's planted
+probe. `build/` directories genuinely appear in this tree — review 5's attempt
+already failed a gate because an earlier focused Gradle run had left
+`services/attestation-provider/build` and `build-logic/build` behind. And the walk
+also descends into `node_modules`, which exists under a repository that runs
+`npm ci` at its root and already has `apps/` and `packages/` directories. The next
+two tasks, BGOW-001.28 (Android wallet shell) and BGOW-001.31 (iOS wallet shell),
+will place Android/React-Native projects under `apps/`; those ship nested
+`build.gradle.kts` files in module directories and inside `node_modules`, none of
+which are separately registered root projects. As written this guard would fail
+the gate for those tasks and invite someone to weaken or delete it — the worst
+outcome for a control that exists to stop silent regressions.
+
+**Required fix — prune the walk, do not weaken the assertion.** Treat a directory
+as a candidate Gradle project root only if it contains `build.gradle.kts` and no
+segment of its path below the source root is `build`, `node_modules` or `.gradle`,
+and no segment begins with `.`. Keep everything else exactly as it is: the
+detection semantics, the both-layout canonicalization and the failure at settings
+evaluation are all confirmed working and must not regress.
+
+Do not stop descending at a registered project root — the nested
+`adapters/authentic-sources/gradle-project-root-proof` must still be discovered,
+and review 7 proved its deletion is caught today.
+
+**Negative controls required.** Keep the three that already pass and add two:
+
+1. Delete the `:svc-rpreg` registration → declared gate exits nonzero naming
+   `services/rp-registry`; restore → exits 0. (Confirmed; must not regress.)
+2. Delete the nested `:gradle-project-root-proof` registration → exits nonzero
+   naming its directory; restore → 0. (Confirmed; must not regress.)
+3. Clean tree → declared gate exits 0 in both the linked-worktree and
+   independent-clone layouts. (Confirmed; must not regress.)
+4. **New:** plant `services/attestation-provider/build/generated-probe/build.gradle.kts`
+   exactly as review 7 did → the declared gate must now exit 0.
+5. **New:** plant a `build.gradle.kts` inside a `node_modules` directory under one
+   of the scanned roots → the declared gate must exit 0.
+
+Both new cases must be proved through the declared gate, and cases 1–3 re-run
+afterwards to show the pruning did not blind the guard.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
