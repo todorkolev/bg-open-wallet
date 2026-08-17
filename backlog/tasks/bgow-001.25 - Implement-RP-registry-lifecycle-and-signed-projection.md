@@ -537,6 +537,69 @@ write time that recovery demands, and check every other invariant recovery
 enforces for the same asymmetry. Where the two must differ, recovery must be the
 more permissive side, never the stricter.
 
+
+## Faults from review 9 — all three predicted risks materialised
+
+The review was directed at the three risks this design creates rather than only at
+the fix. All three were real.
+
+**1. BLOCKING — seventh correlation form: a pre-authentication collision oracle.**
+`Registry.kt:157` resolves idempotency digests and `:168` checks request-ID
+digests globally **before** either approval is validated at `:171`. Proved by
+execution: an invalidly signed request carrying a marker committed for the *other*
+RP returns `409 IDEMPOTENCY_CONFLICT`, while the same invalid request with an
+unused marker returns `403 INVALID_APPROVAL`. HMAC secrecy does not prevent
+probing whether caller-chosen material was previously used — the response code
+answers the question. This is also a decision taken before its authentication
+premises hold: nothing should be looked up, still less answered about, until the
+request is authenticated.
+
+**2. BLOCKING — the "separate protected store" is separate only in the type
+system.** `Model.kt:186` recombines all three contracts into `RegistryStores`;
+`InMemoryRegistryStores` (`:188`) holds registry and audit state in one object and
+assigns them sequentially at `:215`-`:217`; the deployed test composition passes
+that same instance as registry, audit and committer (`TestSupport.kt:150`).
+Separate data classes and interfaces are not a protection or storage boundary,
+which is what `security-and-privacy.md:166` requires. The concurrency control
+proves one synchronized in-memory winner and the persistence-failure control
+throws before entering the committer, so neither exercises a failure *between* two
+stores. The reviewer explicitly retracted a narrower concern about concurrent
+readers, which the synchronized single object does prevent.
+
+**3. BLOCKING — non-persisted key material makes restart recovery and post-expiry
+retry unproved.** `AuditDigestKey` (`Crypto.kt:76`) only copies supplied bytes
+into process memory, while recovery re-authenticates every row with that material
+(`Registry.kt:423`) and retry recomputes its idempotency digest (`:153`). Proved:
+restarting the composition over the persisted aggregates with fresh key material
+fails with `RECOVERY_CHAIN_INVALID`. No derivation, external custody or
+re-provisioning mechanism exists. The committed "restart" control reuses one
+`TestEnvironment` including its original key, so it never tested a restart at all.
+
+## Manager assessment before attempt 11
+
+Ten attempts and nine reviews. The correlation channel has now been found seven
+times, and findings 2 and 3 show the same shape as the earlier rounds: a property
+asserted structurally (separate stores, unlinkable digests) without the mechanism
+that would make it true (a real boundary, restart-stable key custody).
+
+The next attempt must settle three questions from canon **before writing code**,
+and report the citations:
+
+- Where does key material for the audit digests live across a restart? Canon
+  fixes typed key custody elsewhere in this system; find what it says for this
+  component. If nothing does, say so — that is a canon gap of the same kind
+  BGOW-001.16 is blocked on, and it should be recorded, not invented around.
+- What does "separate protected store" require concretely here — a distinct
+  persistence contract, a distinct backing store, distinct credentials? Implement
+  what canon states, not a type-level analogue of it.
+- Must a lookup that answers *anything* about prior state happen only after
+  authentication? Finding 1 says yes on privacy grounds; confirm canon agrees and
+  order every check accordingly.
+
+If any of the three has no canonical answer, report the gap rather than choosing
+one silently. Two canon gaps have already been found in this campaign by exactly
+that discipline.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
