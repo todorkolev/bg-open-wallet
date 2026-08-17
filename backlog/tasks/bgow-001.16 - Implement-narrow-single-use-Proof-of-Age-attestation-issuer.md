@@ -224,8 +224,8 @@ if deleting the guard leaves the control green, the control is not evidence.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 6
-Worker branch: codex/bgow-001-16-attempt-6
+Attempt: 7
+Worker branch: codex/bgow-001-16-attempt-7
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
