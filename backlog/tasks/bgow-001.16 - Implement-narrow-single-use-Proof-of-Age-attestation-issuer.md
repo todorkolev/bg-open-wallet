@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.16
 title: Implement narrow single-use Proof-of-Age attestation issuer
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
 updated_date: '2026-07-27 17:33'
@@ -180,8 +180,8 @@ them — attempt 3 rejected canonical access tokens because it treated
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 5
-Worker branch: codex/bgow-001-16-attempt-5
+Attempt: 6
+Worker branch: codex/bgow-001-16-attempt-6
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
