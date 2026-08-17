@@ -221,6 +221,41 @@ its own negative case that mutates that exact claim and fails, and apply the sam
 delete-the-guard sweep to every other control that prints a "verified" claim —
 if deleting the guard leaves the control green, the control is not evidence.
 
+
+## Manager adjudication: review 2 fault 1 is WITHDRAWN
+
+Attempt 7 stopped rather than implement fault 1, reporting that it contradicts
+canon. The worker is right and my characterisation was wrong.
+
+Canon fixes the server state order as `PREPARED` exact
+credential/**status**/padded-response bytes → durably committed `CTR-010` status
+association → one atomic commit (`docs/architecture/interfaces.md:314`-`:318`,
+`docs/components/svc-attest.md:200`). PREPARED must therefore already contain the
+exact PoA status references, and those references exist only after `SVC-STATUS`
+allocates them through its CSPRNG/CAS allocator
+(`docs/architecture/interfaces.md:159`, `docs/requirements/services.md:31`,
+`baseline/test-profiles/onboarding-synthetic-v1.yaml:4805`) — allocation this task
+must NOT implement locally. My instruction to write PREPARED "before any external
+status call" is impossible: PREPARED cannot contain references that do not yet
+exist.
+
+The crash semantics I read as a defect are in fact canon-conforming. The wallet
+lifecycle is `AVAILABLE → RESERVED → CONSUMING → CONSUMED`; `CONSUMING` commits
+before the first response byte, and **only failures before `CONSUMING` return
+`AVAILABLE`** (`docs/components/svc-attest.md:102`-`:106`). A crash after
+allocation but before PREPARED is pre-`CONSUMING`, so returning to a clean empty
+state is exactly what canon requires. Any status slots the allocator burned are
+SVC-STATUS's concern (BGOW-001.20), not this component's.
+
+Fault 1 is withdrawn. The candidate's existing PREPARED ordering and crash test
+are correct and must not change. Only review 2 fault 2 (the authorization control
+that overclaims coverage) remains, and it stands.
+
+This is the third time on this task that a worker refusing an instruction it
+believed contradicted canon was correct — the first two produced the carrier
+canon correction. The refusal is worth more than compliance and is the reason
+this was caught before a wrong change landed.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
