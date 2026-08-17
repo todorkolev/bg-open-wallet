@@ -500,8 +500,8 @@ again with nothing else running, the timeout is real and belongs to the componen
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 8
-Worker branch: codex/bgow-001-25-attempt-8
+Attempt: 9
+Worker branch: codex/bgow-001-25-attempt-9
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
