@@ -177,6 +177,50 @@ body member carries the grant. Verify both, independently, and do not conflate
 them — attempt 3 rejected canonical access tokens because it treated
 `Authorization` as the grant.
 
+
+## Faults from review 2 (post-canon-correction)
+
+The carrier correction worked. Review 2 confirmed by execution: the access token
+and grant are verified independently in both directions (canonical token + body
+grant succeeds; every bad-token and every bad-grant combination fails; grant in
+`Authorization` and wrong `ath` fail); TLS 1.3 over HTTP/2; exactly 30 ordered
+`eu.europa.ec.av.1` mdocs each carrying only boolean `age_over_18`; both WIA and
+KA status URI/index/expiry present with all three prohibited identity fields
+independently rejected; one `invalid_nonce` restart per epoch; and all eight
+generic route families 404 before any call, queue, state or qualification claim.
+Gate exit 0. Two faults block.
+
+**1. BLOCKING — `PREPARED` durability is written after external status effects,
+not before.** `AttestationService.kt:102` calls the external status counterpart
+for WIA resolution, allocation and association preparation before constructing
+and persisting `BatchPhase.PREPARED` at `:116`-`:121`. A crash after allocation
+leaves only an allocation intent, not the exact credential/status/padded-response
+recovery record canon requires. Proved: a tightened probe required `PREPARED`
+when allocation began and failed with "no local PREPARED batch existed when
+external allocation began". The committed test at `AttestationProviderTest.kt:471`
+explicitly accepts an empty batch state after that crash — the same "state
+committed after external effects" class review 1 raised, still open.
+
+Write the durable `PREPARED` record — the exact bytes canon specifies — BEFORE
+any external status call, so a crash between them is recoverable from the local
+record rather than from an intent. Then strengthen the crash test to REQUIRE
+`PREPARED` at the moment external allocation begins, rather than accepting empty
+state.
+
+**2. BLOCKING — the authorization control overclaims coverage.**
+`AttestationProviderTest.kt:461` prints `scope,cnf.jkt,epoch_id=verified` but
+never mutates those claims. Deleting the production scope check at
+`AttestationService.kt:176` left the named control green at exit 0, still printing
+the same claim. The production guard is correct — the reviewer's independent
+wrong-scope probe rejected — but the committed evidence violates the requirement
+that each asserted guard have a discriminating negative control.
+
+This is the class that has produced most findings across this campaign: a control
+asserting more than it exercises. Give each of `scope`, `cnf.jkt` and `epoch_id`
+its own negative case that mutates that exact claim and fails, and apply the same
+delete-the-guard sweep to every other control that prints a "verified" claim —
+if deleting the guard leaves the control green, the control is not evidence.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
