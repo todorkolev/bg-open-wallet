@@ -759,6 +759,91 @@ Apply the source-root fix above. Negative controls, all through the declared gat
 
 Run 1 first, then the rest.
 
+## Faults from review 10 (partial — the review was terminated mid-run)
+
+Review 10 was killed by the Codex provider's security classifier before it issued
+a verdict. That is a tooling failure caused by the manager's brief wording, not a
+property of the candidate: the brief was phrased as "attack this / try to find a
+file that switches the guard off", which reads as offensive tooling. Future review
+briefs for this task must be phrased as integrity verification of our own
+first-party control. The review must be repeated regardless.
+
+Results it did establish by execution before terminating:
+
+- Clean independent-clone gate: `BUILD SUCCESSFUL in 20m 54s`, exit 0, with both
+  attestation and RP-registry checks running.
+- The attempt-16 reordering holds against the **symlink** variant of the previous
+  bypass: replacing the planted `services/settings.gradle.kts` with a symlink to
+  the root settings file still produced
+  `Unregistered Gradle project directories: services/rp-registry`, exit 1.
+- An unreadable **entire source root** fails closed before Gradle: the component
+  registry reports `Permission denied` on tracked manifests and exits 1.
+
+One blocking fault.
+
+**1. BLOCKING — an unreadable project directory is silently skipped.** A planted
+first-party directory containing a real `build.gradle.kts` but no tracked
+manifest, made unreadable, was passed over without comment: the declared gate ran
+`PROOF rp-registry tests=21`, reported `BUILD SUCCESSFUL in 20m 56s` and exited 0.
+
+Kotlin's `FileTreeWalk` swallows directories it cannot read unless an `onFail`
+handler is installed, so discovery silently under-reports and the difference check
+passes on incomplete data. This breaks the invariant the guard states — *every
+directory containing `build.gradle.kts` must be registered* — without anyone
+learning that the scan was incomplete.
+
+**This is a different class from the accepted per-component residual and is not
+covered by it.** The residual concerns a deliberate `settings.gradle.kts` that
+declares "this subtree is another build" — an explicit, greppable statement. This
+one is a *silent* failure: the scan cannot see part of the tree and says nothing.
+For a control whose entire purpose is to notice something missing, silence is the
+one outcome that must never be possible.
+
+**Required fix.** Install an `onFail` handler on the walk that fails settings
+evaluation, naming the unreadable path and the underlying exception. Fail closed;
+do not skip, do not warn-and-continue. Change nothing else.
+
+## Attempt 17 assignment
+
+Add the `onFail` fail-closed handler. Negative controls, all through the declared
+gate `./scripts/build/run-target.sh verify`, never a named task:
+
+1. **New.** Plant a first-party project directory containing `build.gradle.kts`,
+   make it unreadable, run the gate → must exit **nonzero** naming that path.
+   Restore permissions and remove it → 0.
+2. **New — load-bearing.** With that fixture present, remove only the `onFail`
+   handler → the gate must return to exiting 0 while silently skipping it.
+   Restore → nonzero.
+3. Plant `services/settings.gradle.kts` and delete the `:svc-rpreg` registration →
+   nonzero naming `services/rp-registry`; restore → 0. Must not regress.
+4. Delete `:svc-rpreg` with nothing planted → nonzero naming
+   `services/rp-registry`; restore → 0. Both layouts. Must not regress.
+5. Delete the nested `:gradle-project-root-proof` registration → nonzero naming
+   its directory; restore → 0. Must not regress.
+6. Clean tree → 0 in both linked-worktree and independent-clone layouts. Must not
+   regress.
+7. `node_modules` and `.probe-fixture` fixtures → 0; realistic Android independent
+   build → 0; bare `apps/android-wallet/app/build.gradle.kts` → nonzero naming it.
+   Must not regress.
+
+Run 1 and 2 first, then the rest.
+
+## Guard scope is capped after attempt 17
+
+This is the fifth consecutive finding about the registration guard rather than
+about the proof-of-age issuer, which has been stable and re-confirmed since review
+6. After attempt 17 the guard's required behaviour is fixed as: it fails closed on
+an unregistered first-party project directory, on a route that would hide one, and
+on any part of the tree it cannot read; it does not misfire on generated output,
+vendored trees, hidden directories or genuine independent builds; and it carries
+one documented residual, a deliberate `settings.gradle.kts` inside a component
+directory.
+
+Further hardening of this guard belongs to the build foundation and its owner, not
+to BGOW-001.16. Reviewers: additional guard-hardening ideas beyond the behaviour
+listed above are non-blocking observations for that owner, not blocking findings
+against this task.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
