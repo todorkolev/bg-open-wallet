@@ -666,8 +666,8 @@ sealed runner mounts the source read-only and cannot stage one.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 14
-Worker branch: codex/bgow-001-16-attempt-14
+Attempt: 15
+Worker branch: codex/bgow-001-16-attempt-15
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
