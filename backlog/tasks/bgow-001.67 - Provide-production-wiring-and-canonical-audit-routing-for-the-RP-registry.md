@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.67
 title: Provide production wiring and canonical audit routing for the RP registry
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-18 23:28'
 labels:
@@ -136,6 +136,9 @@ Demonstrate the missing production wiring first by starting the application with
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-67-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
