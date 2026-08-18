@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.16
 title: Implement narrow single-use Proof-of-Age attestation issuer
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:01'
 updated_date: '2026-07-27 17:33'
@@ -62,17 +62,17 @@ risk_ids: R-04; R-17; R-19; R-21–R-26
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Fresh nonce, one process WIA, one 30-key nonce-bound KA and one exact proof produce exactly 30 ordered single-use eu.europa.ec.av.1 mdocs containing only boolean age_over_18
-- [ ] #2 Identity-free WIA plus KA to ordered 30 status references is durable before release and every credential has fresh key/random/status binding with no subject or source lookup, and the stored association contains no person identifier, PID credential reference or derivation reference; presence of any of the three fails
-- [ ] #3 Exact 5/6 connection, padding, HPACK/framing, 5000–5100ms release, UTC retry slots, invalid_nonce restart, crash ambiguity and all-30 retirement invariants pass
-- [ ] #4 Generic EAA/PuB-EAA/QEAA, ZKP, representation, catalogue, matching and external issuer routes reject before call, queue, state or qualification claim
+- [x] #1 Fresh nonce, one process WIA, one 30-key nonce-bound KA and one exact proof produce exactly 30 ordered single-use eu.europa.ec.av.1 mdocs containing only boolean age_over_18
+- [x] #2 Identity-free WIA plus KA to ordered 30 status references is durable before release and every credential has fresh key/random/status binding with no subject or source lookup, and the stored association contains no person identifier, PID credential reference or derivation reference; presence of any of the three fails
+- [x] #3 Exact 5/6 connection, padding, HPACK/framing, 5000–5100ms release, UTC retry slots, invalid_nonce restart, crash ambiguity and all-30 retirement invariants pass
+- [x] #4 Generic EAA/PuB-EAA/QEAA, ZKP, representation, catalogue, matching and external issuer routes reject before call, queue, state or qualification claim
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Authorities and scope, settled before dispatch
@@ -855,6 +855,13 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 17
+Assigned base: be4ed547895fe0ac10e88237d58b6eb395c7ff9d
+Candidate commit: 1efac2e6eded810a47522bff0c89b711f5b3d21b
+Reviewed candidate: 1efac2e6eded810a47522bff0c89b711f5b3d21b
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 1efac2e6eded810a47522bff0c89b711f5b3d21b
 <!-- SECTION:SUMMARY:END -->
 
 ## Blocker from attempt 1, pending manager resolution
