@@ -587,6 +587,82 @@ Run 4 and 5 first, then re-run 1–3 to prove the pruning did not blind the guar
 
 Do **not** attempt any `build/` fixture, and do not modify `scripts/build/`.
 
+## Manager adjudication: review 8's finding is UPHELD as a task-text defect, and my prescription was incomplete
+
+Review 8 planted `apps/android-wallet/app/build.gradle.kts` and the declared gate
+failed with `Unregistered Gradle project directories: apps/android-wallet/app`. It
+then made the sharper point: **the task contradicts itself.** The adjudication
+before attempt 14 justified pruning partly by the nested Android/React-Native
+module directories BGOW-001.28 and BGOW-001.31 will add under `apps/`, but the
+prescription that followed excluded only `build`, `node_modules`, `.gradle` and
+dot-segments — which does nothing for a nested module. The candidate implements
+the prescription faithfully and still misses the stated goal.
+
+That is my error, and it is the third instruction-level error on this task: I
+justified a change by a case my own prescription did not cover.
+
+**No current instance exists.** Verified directly: there is no `build.gradle.kts`
+and no `settings.gradle.kts` anywhere under `apps/`, `packages/`, or nested inside
+the scanned roots. Review 8's probe models a future state, and BGOW-001.28's build
+lane is still an open question — the sealed build has no Android compilation lane
+today, only `mobile-static-assessment`. So this blocks nothing that exists.
+
+**It is nevertheless worth fixing now, on correctness grounds rather than
+forecasting.** Recording the ledger adjudication moves campaign `HEAD` and costs
+an attempt cycle regardless, so that cycle should buy the correct rule rather than
+a re-commit of identical bytes.
+
+## Attempt 15 assignment
+
+Keep everything confirmed by reviews 7 and 8 — detection semantics, both-layout
+canonicalization, failure at settings evaluation, and the existing
+`build`/`node_modules`/`.gradle`/dot-segment pruning, all of which are proven
+load-bearing. Add exactly one rule:
+
+**A directory containing its own `settings.gradle.kts` is the root of an
+independent Gradle build. Exclude that directory and its entire subtree from
+discovery.** Its internal modules belong to that build, not to this one, and this
+repository's root settings has no authority over them.
+
+This is Gradle's own semantics, not a heuristic. It is also why the rule is safe:
+it cannot hide anything this build is responsible for.
+
+**A bare nested `build.gradle.kts` with no enclosing `settings.gradle.kts` must
+still be flagged.** That is correct behaviour, not a false positive: such a
+directory is part of no build. Review 8's probe planted exactly that, so **that
+probe must still fail** after this change. Do not make it pass.
+
+**Negative controls, all through the declared gate
+`./scripts/build/run-target.sh verify`, never a named task:**
+
+1. Delete the `:svc-rpreg` registration → nonzero, naming `services/rp-registry`;
+   restore → 0. Must not regress.
+2. Delete the nested `:gradle-project-root-proof` registration → nonzero, naming
+   its directory; restore → 0. Must not regress.
+3. Clean tree → 0, in both linked-worktree and independent-clone layouts. Must not
+   regress.
+4. `services/attestation-provider/node_modules/probe/build.gradle.kts` → 0. Must
+   not regress.
+5. `services/attestation-provider/.probe-fixture/build.gradle.kts` → 0. Must not
+   regress.
+6. **New — realistic independent build.** Plant both
+   `apps/android-wallet/settings.gradle.kts` and
+   `apps/android-wallet/app/build.gradle.kts`, with a `build.gradle.kts` at
+   `apps/android-wallet/` too if that is what a real layout carries → the gate
+   must exit **0**, because the whole subtree belongs to an independent build.
+7. **New — the bare case must still be caught.** Plant only
+   `apps/android-wallet/app/build.gradle.kts`, with no `settings.gradle.kts`
+   anywhere above it under `apps/` → the gate must exit **nonzero** naming that
+   directory.
+8. **Load-bearing proof for the new rule.** With fixture 6 in place, remove only
+   the new independent-build exclusion → the gate must fail naming the Android
+   module. Restore → 0.
+
+Run 6, 7 and 8 first, then re-run 1–5 to prove nothing was blinded.
+
+Do not modify `scripts/build/`, and do not attempt any `build/` fixture — the
+sealed runner mounts the source read-only and cannot stage one.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
