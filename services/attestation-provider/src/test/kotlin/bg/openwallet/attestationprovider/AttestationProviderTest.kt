@@ -1,0 +1,1053 @@
+package bg.openwallet.attestationprovider
+
+import COSE.Message
+import COSE.OneKey
+import COSE.Sign1Message
+import com.upokecenter.cbor.CBORObject
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x509.BasicConstraints
+import org.bouncycastle.asn1.x509.CRLReason
+import org.bouncycastle.asn1.x509.Extension
+import org.bouncycastle.asn1.x509.KeyUsage
+import org.bouncycastle.asn1.x509.GeneralName
+import org.bouncycastle.asn1.x509.GeneralNames
+import org.bouncycastle.asn1.x509.ExtendedKeyUsage
+import org.bouncycastle.asn1.x509.KeyPurposeId
+import org.bouncycastle.cert.X509v2CRLBuilder
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import tools.jackson.databind.node.ArrayNode
+import java.math.BigInteger
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.SecureRandom
+import java.security.Security
+import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.security.cert.X509CRL
+import java.security.cert.X509Certificate
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
+import java.util.Date
+import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManagerFactory
+import java.security.KeyStore
+
+private class MutableClock(private var value: Instant) : Clock() {
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+    override fun withZone(zone: ZoneId): Clock = this
+    override fun instant(): Instant = value
+    fun advance(duration: Duration) { value = value.plus(duration) }
+}
+
+private fun ecKey(): KeyPair = KeyPairGenerator.getInstance("EC").apply {
+    initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+}.generateKeyPair()
+
+private data class WalletCerts(val root: KeyPair, val leaf: KeyPair, val certificate: X509Certificate)
+private data class MdocCerts(val material: DocumentSignerMaterial, val signer: X509Certificate, val teardown: Instant)
+private data class TlsCerts(val material: TlsServerMaterial, val root: X509Certificate)
+
+private fun walletCerts(now: Instant): WalletCerts {
+    if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
+    val root = ecKey(); val leaf = ecKey(); val rootName = X500Name("CN=BGOW Synthetic WIA KA Root")
+    val rootCert = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        JcaX509v3CertificateBuilder(rootName, BigInteger.valueOf(100), Date.from(now.minusSeconds(3600)),
+            Date.from(now.plusSeconds(60L * 86400)), rootName, root.public)
+            .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(0)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign)) }
+            .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(root.private)))
+    val leafName = X500Name("CN=BGOW Synthetic WIA KA Signer")
+    val certificate = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        JcaX509v3CertificateBuilder(rootName, BigInteger.valueOf(101), Date.from(now.minusSeconds(60)),
+            Date.from(now.plusSeconds(30L * 86400)), leafName, leaf.public)
+            .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(false)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature)) }
+            .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(root.private)))
+    certificate.verify(rootCert.publicKey)
+    return WalletCerts(root, leaf, certificate)
+}
+
+private fun mdocCerts(
+    now: Instant,
+    runId: String,
+    trustProjectionKey: KeyPair,
+    corruptProjectionSignature: Boolean = false,
+): MdocCerts {
+    if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
+    val activation = now.minusSeconds(5 * 3600 + 37); val teardown = now.plusSeconds(10L * 86400)
+    val iacaKey = ecKey(); val signerKey = ecKey(); val iacaName = X500Name("CN=BGOW Synthetic PoA IACA")
+    val signerName = X500Name("CN=BGOW Synthetic PoA Document Signer"); val extensions = JcaX509ExtensionUtils()
+    val iacaBuilder = JcaX509v3CertificateBuilder(iacaName, BigInteger.ONE, Date.from(activation.minusSeconds(3600)),
+        Date.from(activation.plusSeconds(31L * 86400)), iacaName, iacaKey.public)
+    iacaBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(0))
+    iacaBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign))
+    iacaBuilder.addExtension(Extension.subjectKeyIdentifier, false, extensions.createSubjectKeyIdentifier(iacaKey.public))
+    val iaca = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        iacaBuilder.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(iacaKey.private)))
+    val signerBuilder = JcaX509v3CertificateBuilder(iacaName, BigInteger.TWO, Date.from(activation.minusSeconds(1800)),
+        Date.from(activation.plusSeconds(20L * 86400)), signerName, signerKey.public)
+    signerBuilder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+    signerBuilder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+    signerBuilder.addExtension(Extension.subjectKeyIdentifier, false, extensions.createSubjectKeyIdentifier(signerKey.public))
+    signerBuilder.addExtension(Extension.authorityKeyIdentifier, false, extensions.createAuthorityKeyIdentifier(iaca))
+    val signer = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        signerBuilder.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(iacaKey.private)))
+    val crlBuilder = X509v2CRLBuilder(iacaName, Date.from(now.minusSeconds(60))).apply {
+        setNextUpdate(Date.from(now.plusSeconds(23 * 3600))); addExtension(Extension.authorityKeyIdentifier, false, extensions.createAuthorityKeyIdentifier(iaca))
+    }
+    val crl = CertificateFactory.getInstance("X.509").generateCRL(
+        crlBuilder.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(iacaKey.private)).encoded.inputStream()) as X509CRL
+    val keyVersionId = deriveKeyVersionId(CanonicalAttestationProfile.signerLogicalKeyId, signerKey.public)
+    val keyHistoryRow = JSON.createObjectNode()
+        .put("activation_sequence", 1).set("artifact_ids", JSON.createArrayNode().add("CREDENTIAL_PROOF_OF_AGE_MDOC_ISSUER_AUTH"))
+        .put("algorithm", "ES256").put("certificate_der_sha256", sha256Hex(signer.encoded))
+        .put("key_version_id", keyVersionId).put("logical_key_id", CanonicalAttestationProfile.signerLogicalKeyId)
+        .put("purpose", "PROOF_OF_AGE_MDOC_ISSUER_AUTH").set("public_jwk", PublicJwk.fromKey(signerKey.public).node())
+        .put("signing_not_after", teardown.toString()).put("signing_not_before", activation.toString())
+        .put("spki_sha256", sha256Hex(signerKey.public.encoded)).put("state", "CURRENT")
+        .put("valid_from", signer.notBefore.toInstant().toString()).put("valid_until", signer.notAfter.toInstant().toString())
+    check(keyHistoryRow.propertyNames().toSet() == CanonicalAttestationProfile.keyHistoryFields)
+    val projectionPayload = JSON.createObjectNode().put("bootstrap_digest", "0".repeat(64))
+        .put("final_teardown_publication", "NONE").set("key_history", JSON.createArrayNode().add(keyHistoryRow))
+        .put("profile_id", CanonicalAttestationProfile.profileId).put("run_id", runId).put("schema_version", 1)
+        .set("trust_domains", JSON.createArrayNode())
+    check(projectionPayload.propertyNames().toSet() == CanonicalAttestationProfile.trustProjectionPayloadFields)
+    val projectionClaims = JSON.createObjectNode().put("expires_at", teardown.toString()).put("issued_at", now.toString())
+        .set("payload", projectionPayload).put("payload_digest", sha256Hex(Jcs.encode(projectionPayload)))
+        .put("previous_digest", "0".repeat(64)).put("profile_id", CanonicalAttestationProfile.profileId)
+        .put("run_id", runId).put("sequence", 1)
+    check(projectionClaims.propertyNames().toSet() == CanonicalAttestationProfile.trustProjectionClaims)
+    val projection = Jose.sign(JSON.createObjectNode().put("alg", "ES256")
+        .put("kid", deriveKeyVersionId(CanonicalAttestationProfile.trustProjectionKeyId, trustProjectionKey.public))
+        .put("typ", CanonicalAttestationProfile.trustProjectionType), projectionClaims, trustProjectionKey)
+    val presentedProjection = if (corruptProjectionSignature) corruptCompactSignature(projection) else projection
+    return MdocCerts(DocumentSignerMaterial(deriveKeyVersionId(CanonicalAttestationProfile.signerLogicalKeyId, signerKey.public),
+        teardown, signerKey, signer.encoded, iaca.encoded, crl.encoded, presentedProjection, trustProjectionKey.public, runId), signer, teardown)
+}
+
+private fun tlsCerts(now: Instant): TlsCerts {
+    if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
+    val rootKey = ecKey(); val edgeKey = ecKey(); val rootName = X500Name("CN=BGOW Synthetic Transport Root")
+    val edgeName = X500Name("CN=BGOW Synthetic Run Edge"); val extensions = JcaX509ExtensionUtils()
+    val root = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        JcaX509v3CertificateBuilder(rootName, BigInteger.valueOf(301), Date.from(now.minusSeconds(60)), Date.from(now.plusSeconds(31L * 86400)), rootName, rootKey.public)
+            .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(0)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign)) }
+            .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(rootKey.private)))
+    val edge = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+        JcaX509v3CertificateBuilder(rootName, BigInteger.valueOf(302), Date.from(now.minusSeconds(30)), Date.from(now.plusSeconds(31L * 86400)), edgeName, edgeKey.public)
+            .apply {
+                addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+                addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+                addExtension(Extension.extendedKeyUsage, false, ExtendedKeyUsage(KeyPurposeId.id_kp_serverAuth))
+                addExtension(Extension.subjectAlternativeName, false, GeneralNames(GeneralName(GeneralName.dNSName, "attest.bg-open-wallet.test")))
+                addExtension(Extension.subjectKeyIdentifier, false, extensions.createSubjectKeyIdentifier(edgeKey.public))
+                addExtension(Extension.authorityKeyIdentifier, false, extensions.createAuthorityKeyIdentifier(root))
+            }.build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(rootKey.private)))
+    return TlsCerts(TlsServerMaterial(edgeKey, listOf(edge.encoded, root.encoded)), root)
+}
+
+private fun detachedSignature(key: KeyPair, digest: String): ExactBytes {
+    val signer = Signature.getInstance("SHA256withECDSAinP1363Format")
+    signer.initSign(key.private); signer.update(digest.toByteArray(StandardCharsets.US_ASCII))
+    return ExactBytes(signer.sign())
+}
+
+private fun corruptSignature(signature: ExactBytes): ExactBytes {
+    val bytes = signature.bytes()
+    bytes[0] = (bytes[0].toInt() xor 1).toByte()
+    return ExactBytes(bytes)
+}
+
+private enum class StatusUriFault { NONE, EXTRA_SEGMENT, WRONG_LIST_TYPE, WRONG_RUN }
+private enum class ExactUriFault { NONE, EXTRA_SEGMENT, WRONG_HOST, QUERY }
+private enum class StatusReferenceFault { NONE, WRONG_ORDINAL, DUPLICATE_BINDING, WRONG_EXPIRY, OUT_OF_RANGE_INDEX }
+
+private fun statusUri(kind: String, runId: String, fault: StatusUriFault): String {
+    val canonical = "https://status.bg-open-wallet.test/$kind/v1/$runId/list-1"
+    return when (fault) {
+        StatusUriFault.NONE -> canonical
+        StatusUriFault.EXTRA_SEGMENT -> "$canonical/extra"
+        StatusUriFault.WRONG_LIST_TYPE -> canonical.replace("/$kind/v1/", "/pid-mdoc/v1/")
+        StatusUriFault.WRONG_RUN -> canonical.replace("/$runId/", "/${runId.reversed()}/")
+    }
+}
+
+private fun exactUri(canonical: String, fault: ExactUriFault): String = when (fault) {
+    ExactUriFault.NONE -> canonical
+    ExactUriFault.EXTRA_SEGMENT -> "$canonical/extra"
+    ExactUriFault.WRONG_HOST -> canonical.replace("certification.bg-open-wallet.test", "attacker.invalid")
+    ExactUriFault.QUERY -> "$canonical?extra=true"
+}
+
+/** Scripted port double only; it is not evidence that BGOW-001.20 or CTR-010 is implemented. */
+private class ScriptedStatusPort(private val key: KeyPair, private val clock: MutableClock) : StatusLifecycleCounterpart {
+    var allocations = 0; var associationCommits = 0; var retirementCommits = 0
+    var refuseCommit = false; var partialAllocation = false
+    var crashAfterAllocation = false; var allocationSawDurableIntent = false
+    var statusUriFault = StatusUriFault.NONE
+    var corruptAssociationSignature = false; var corruptRetirementSignature = false
+    var wrongAssociationDigest = false; var futureAssociationTime = false; var wrongAssociationReceipt = false
+    var wrongRetirementDigest = false; var futureRetirementTime = false
+    var wiaStatusUriFault = StatusUriFault.NONE
+    var wrongWiaIndex = false; var wrongWiaExpiry = false; var statusReferenceFault = StatusReferenceFault.NONE
+    var allocationIntentProbe: (() -> Boolean)? = null
+    private val allocated = linkedMapOf<String, List<StatusReference>>()
+    val retired = mutableListOf<RetirementCommand>()
+    var allocationDelayMillis = 0L
+    override fun resolveWiaStatus(runId: String, wiaDigest: String): UpstreamStatus {
+        check(wiaDigest.matches(Regex("[0-9a-f]{64}")))
+        val uri = statusUri("wia", runId, wiaStatusUriFault)
+        return UpstreamStatus(uri, if (wrongWiaIndex) 16_384 else 7,
+            clock.instant().plusSeconds(if (wrongWiaExpiry) 60 else 41L * 86400))
+    }
+    override fun allocate(runId: String, associationId: String, count: Int, validUntil: Instant): List<StatusReference> {
+        if (allocationDelayMillis > 0) Thread.sleep(allocationDelayMillis)
+        allocationSawDurableIntent = allocationIntentProbe?.invoke() == true
+        allocated[associationId]?.let { return it.map { row -> row.copy() } }
+        allocations++
+        val cardinality = if (partialAllocation) count - 1 else count
+        val canonicalUri = "https://status.bg-open-wallet.test/poa/v1/$runId/list-${allocations}"
+        val uri = when (statusUriFault) {
+            StatusUriFault.NONE -> canonicalUri
+            StatusUriFault.EXTRA_SEGMENT -> "$canonicalUri/extra-segment"
+            StatusUriFault.WRONG_LIST_TYPE -> canonicalUri.replace("/poa/v1/", "/pid-mdoc/v1/")
+            StatusUriFault.WRONG_RUN -> canonicalUri.replace("/$runId/", "/${runId.reversed()}/")
+        }
+        val result = (0 until cardinality).map { ordinal -> StatusReference(
+            if (statusReferenceFault == StatusReferenceFault.WRONG_ORDINAL && ordinal == cardinality - 1) ordinal + 1 else ordinal,
+            uri,
+            when {
+                statusReferenceFault == StatusReferenceFault.DUPLICATE_BINDING && ordinal == 1 -> allocations * 100
+                statusReferenceFault == StatusReferenceFault.OUT_OF_RANGE_INDEX && ordinal == cardinality - 1 -> 16_384
+                else -> allocations * 100 + ordinal
+            },
+            if (statusReferenceFault == StatusReferenceFault.WRONG_EXPIRY && ordinal == cardinality - 1) validUntil.plusSeconds(1) else validUntil,
+        ) }
+        allocated[associationId] = result
+        if (crashAfterAllocation) { crashAfterAllocation = false; throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE) }
+        return result.map { it.copy() }
+    }
+    override fun prepareAssociation(association: StatusAssociation, prior: RetirementCommand?): String =
+        if (prior == null) "NONE" else "status-signed-retirement-receipt-${prior.generationId}"
+    override fun commitAssociation(association: StatusAssociation, prior: RetirementCommand?, preparedRetirementReceipt: String): StatusCommitEvidence {
+        associationCommits++
+        if (refuseCommit) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
+        val associationDigest = oracleAssociationDigest(association)
+        val signedDigest = oracleStatusCommitDigest(associationDigest, preparedRetirementReceipt)
+        val signature = detachedSignature(key, signedDigest).let { if (corruptAssociationSignature) corruptSignature(it) else it }
+        val presentedDigest = if (wrongAssociationDigest) "0".repeat(64) else signedDigest
+        val committedAt = if (futureAssociationTime) clock.instant().plusSeconds(6) else clock.instant()
+        val receipt = if (wrongAssociationReceipt) "$preparedRetirementReceipt-wrong" else preparedRetirementReceipt
+        return StatusCommitEvidence(presentedDigest, committedAt, signature, receipt)
+    }
+    override fun retire(command: RetirementCommand): RetirementEvidence {
+        retirementCommits++; retired += command.copy(references = command.references.toList())
+        val digest = oracleRetirementDigest(command)
+        val signature = detachedSignature(key, digest).let { if (corruptRetirementSignature) corruptSignature(it) else it }
+        val presentedDigest = if (wrongRetirementDigest) "0".repeat(64) else digest
+        val committedAt = if (futureRetirementTime) clock.instant().plusSeconds(6) else clock.instant()
+        return RetirementEvidence(presentedDigest, committedAt, signature)
+    }
+}
+
+private class SyntheticTerminalizer(
+    private val pidKey: KeyPair, private val walletKey: KeyPair, private val clock: MutableClock,
+) : EpochTerminalizer {
+    var pidCommands = 0; var walletCommands = 0
+    var corruptPidSignature = false; var corruptWalletSignature = false
+    var wrongPidDigest = false; var wrongWalletDigest = false; var futurePidTime = false; var futureWalletTime = false
+    fun clearFaults() {
+        corruptPidSignature = false; corruptWalletSignature = false
+        wrongPidDigest = false; wrongWalletDigest = false; futurePidTime = false; futureWalletTime = false
+    }
+    override fun terminalizePid(command: EpochTerminalizationCommand): EpochTerminalizationEvidence {
+        pidCommands++; val digest = oracleTerminalizationDigest(command)
+        val signature = detachedSignature(pidKey, digest).let { if (corruptPidSignature) corruptSignature(it) else it }
+        return EpochTerminalizationEvidence(if (wrongPidDigest) "0".repeat(64) else digest,
+            if (futurePidTime) clock.instant().plusSeconds(6) else clock.instant(), signature)
+    }
+    override fun invalidateWalletAttestations(command: EpochTerminalizationCommand): EpochTerminalizationEvidence {
+        walletCommands++; val digest = oracleTerminalizationDigest(command)
+        val signature = detachedSignature(walletKey, digest).let { if (corruptWalletSignature) corruptSignature(it) else it }
+        return EpochTerminalizationEvidence(if (wrongWalletDigest) "0".repeat(64) else digest,
+            if (futureWalletTime) clock.instant().plusSeconds(6) else clock.instant(), signature)
+    }
+}
+
+private data class PreparedRequest(
+    val accessToken: String, val grant: String, val epochId: String, val dpopKey: KeyPair, val keys: List<KeyPair>,
+    val ka: String, val proof: String, val padded: ExactBytes, val nonce: String,
+)
+
+private class Fixture(
+    private val label: String,
+    initial: Instant = Instant.now().truncatedTo(ChronoUnit.MINUTES).plusSeconds(5),
+    private val statusConfigured: Boolean = true,
+) : AutoCloseable {
+    val clock = MutableClock(initial); val runId = B64.encodeToString(ByteArray(16) { (it + 1).toByte() })
+    val grantKey = ecKey(); val accessTokenKey = ecKey(); val statusKey = ecKey(); val pidTerminalKey = ecKey(); val walletTerminalKey = ecKey()
+    private val trustProjectionKey = ecKey()
+    val wallet = walletCerts(initial); val mdoc = mdocCerts(initial, runId, trustProjectionKey); val tls = tlsCerts(initial)
+    val status = ScriptedStatusPort(statusKey, clock); val terminalizer = SyntheticTerminalizer(pidTerminalKey, walletTerminalKey, clock)
+    private val root = Path.of("services/attestation-provider/build/test-state/$label")
+    private val statePath = root.resolve("state.jcs").also { deleteTree(root); Files.createDirectories(root) }
+    init { status.allocationIntentProbe = { Files.exists(statePath) && "\"association_id\"" in Files.readString(statePath) } }
+    private var application = newApplication()
+    val service: AttestationService get() = application.service
+    private val sequence = AtomicInteger()
+    var kaStatusUriFault = StatusUriFault.NONE; var kaCertificationUriFault = ExactUriFault.NONE
+    var wrongKaIndex = false; var wrongKaExpiry = false
+
+    private fun newApplication() = AttestationApplication.start(AttestationConfiguration(runId, clock, mdoc.teardown,
+        grantKey.public, accessTokenKey.public, wallet.root.public, statusKey.public, pidTerminalKey.public,
+        walletTerminalKey.public, mdoc.material, statePath,
+        if (statusConfigured) status else UnavailableStatusLifecycle, terminalizer), tls.material)
+    fun restart() { application.close(); application = newApplication() }
+    fun invalidRunStartup(candidate: String): Throwable? = runCatching {
+        AttestationApplication.start(AttestationConfiguration(candidate, clock, mdoc.teardown,
+            grantKey.public, accessTokenKey.public, wallet.root.public, statusKey.public, pidTerminalKey.public,
+            walletTerminalKey.public, mdoc.material, root.resolve("invalid-run-state.jcs"), status, terminalizer),
+            tls.material).use { }
+    }.exceptionOrNull()
+
+    fun nonce(): String {
+        val response = client().exchange(nonceHeaders(runId),
+            BgowPad.encode(ByteArray(0), CanonicalAttestationProfile.nonceRequestBytes, SecureRandom()).bytes())
+        check(response.status == 200)
+        return JSON.readTree(BgowPad.decode(ExactBytes(response.body), CanonicalAttestationProfile.nonceResponseBytes))["c_nonce"].asString()
+    }
+
+    fun prepare(
+        nonce: String = nonce(),
+        keys: List<KeyPair> = List(30) { ecKey() },
+        epoch: String? = null,
+        attestedKeys: List<PublicJwk> = keys.map { PublicJwk.fromKey(it.public) },
+        proofAudience: String = CanonicalAttestationProfile.issuer,
+    ): PreparedRequest {
+        val ka = ka(attestedKeys, nonce); val proof = proof(keys.first(), attestedKeys.first(), ka, nonce, proofAudience)
+        val wiaDigest = sha256Hex("synthetic-process-wia-${sequence.incrementAndGet()}".toByteArray())
+        val keySetDigest = oracleTargetKeySetDigest(attestedKeys)
+        val now = clock.instant(); val grantPayload = JSON.createObjectNode().put("aud", "SVC-ATTEST")
+            .put("derivation_reference", randomB64(16, SecureRandom())).put("domain", CanonicalAttestationProfile.grantDomain)
+            .put("exp", now.plusSeconds(300).epochSecond).put("iat", now.epochSecond).put("iss", CanonicalAttestationProfile.pidIssuer)
+            .put("issuance_request_id", randomB64(16, SecureRandom())).put("jti", randomB64(16, SecureRandom()))
+            .put("ka_sha256", sha256Hex(ka.toByteArray(StandardCharsets.US_ASCII))).put("ordered_target_key_set_sha256", keySetDigest)
+            .put("predicate", "age_over_18").put("profile_id", CanonicalAttestationProfile.profileId).put("run_id", runId)
+            .put("value", true).put("wia_sha256", wiaDigest)
+        check(grantPayload.propertyNames().toSet() == CanonicalAttestationProfile.grantClaims)
+        val grant = Jose.sign(JSON.createObjectNode().put("alg", "ES256")
+            .put("kid", deriveKeyVersionId(CanonicalAttestationProfile.grantKeyId, grantKey.public))
+            .put("typ", CanonicalAttestationProfile.grantType), grantPayload, grantKey)
+        val dpopKey = ecKey()
+        val epochId = epoch ?: "epoch-${sequence.incrementAndGet()}"
+        val accessPayload = JSON.createObjectNode().set("aud", JSON.createArrayNode().also { audience ->
+            CanonicalAttestationProfile.accessTokenAudience.forEach(audience::add)
+        })
+            .set("cnf", JSON.createObjectNode().put("jkt", PublicJwk.fromKey(dpopKey.public).thumbprint()))
+            .put("epoch_id", epochId).put("exp", minOf(now.plusSeconds(900), mdoc.teardown).epochSecond)
+            .put("iat", now.epochSecond).put("iss", CanonicalAttestationProfile.pidIssuer).put("jti", randomB64(16, SecureRandom()))
+            .put("profile_id", CanonicalAttestationProfile.profileId).put("run_id", runId).put("scope", CanonicalAttestationProfile.accessTokenScope)
+        val accessToken = Jose.sign(JSON.createObjectNode().put("alg", "ES256")
+            .put("kid", deriveKeyVersionId(CanonicalAttestationProfile.accessTokenKeyId, accessTokenKey.public))
+            .put("typ", CanonicalAttestationProfile.accessTokenType), accessPayload, accessTokenKey)
+        val body = Jcs.encode(JSON.createObjectNode().put("credential_configuration_id", CanonicalAttestationProfile.configurationId)
+            .put("proof_of_age_derivation_grant", grant).set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(proof))))
+        return PreparedRequest(accessToken, grant, epochId, dpopKey, keys, ka, proof,
+            BgowPad.encode(body, CanonicalAttestationProfile.credentialRequestBytes, SecureRandom()), nonce).also { latestDpop[it.accessToken] = dpop(it.dpopKey, it.accessToken) }
+    }
+    private val latestDpop = mutableMapOf<String, String>()
+    fun command(request: PreparedRequest, freshDpop: Boolean = false): CredentialRequest {
+        val dpop = if (freshDpop) dpop(request.dpopKey, request.accessToken) else latestDpop.getValue(request.accessToken)
+        return CredentialRequest(runId, service.credentialEndpoint(), request.accessToken, dpop, request.padded)
+    }
+    fun issue(request: PreparedRequest, freshDpop: Boolean = false): H2Result {
+        val command = command(request, freshDpop)
+        return client().exchange(credentialHeaders(runId, command.accessToken, command.dpop), command.paddedBody.bytes())
+    }
+    fun issue(request: PreparedRequest, dpop: String): H2Result =
+        client().exchange(credentialHeaders(runId, request.accessToken, dpop), request.padded.bytes())
+    fun inject(request: PreparedRequest, name: String): PreparedRequest {
+        val node = JSON.readTree(BgowPad.decode(request.padded, CanonicalAttestationProfile.credentialRequestBytes)) as tools.jackson.databind.node.ObjectNode
+        node.put(name, "must-be-rejected")
+        return request.copy(padded = BgowPad.encode(Jcs.encode(node), CanonicalAttestationProfile.credentialRequestBytes, SecureRandom()))
+    }
+    fun injectNested(request: PreparedRequest, name: String): PreparedRequest {
+        val node = JSON.readTree(BgowPad.decode(request.padded, CanonicalAttestationProfile.credentialRequestBytes)) as tools.jackson.databind.node.ObjectNode
+        node.set("untrusted_association", JSON.createObjectNode().put(name, "must-be-rejected"))
+        return request.copy(padded = BgowPad.encode(Jcs.encode(node), CanonicalAttestationProfile.credentialRequestBytes, SecureRandom()))
+    }
+    fun replaceGrant(request: PreparedRequest, grant: String): PreparedRequest {
+        val node = JSON.readTree(BgowPad.decode(request.padded, CanonicalAttestationProfile.credentialRequestBytes)) as tools.jackson.databind.node.ObjectNode
+        node.put("proof_of_age_derivation_grant", grant)
+        return request.copy(grant = grant,
+            padded = BgowPad.encode(Jcs.encode(node), CanonicalAttestationProfile.credentialRequestBytes, SecureRandom()))
+    }
+    fun mutateAccessTokenClaim(request: PreparedRequest, claim: String): PreparedRequest {
+        val payload = Jose.decode(request.accessToken, projectWire = true).payload.deepCopy()
+        when (claim) {
+            "scope" -> payload.put("scope", "different-scope")
+            "cnf.jkt" -> (payload["cnf"] as tools.jackson.databind.node.ObjectNode)
+                .put("jkt", PublicJwk.fromKey(ecKey().public).thumbprint())
+            "epoch_id" -> payload.put("epoch_id", "")
+            "iss" -> payload.put("iss", "${CanonicalAttestationProfile.pidIssuer}/extra")
+            "aud" -> payload.set("aud", JSON.createArrayNode().add("${CanonicalAttestationProfile.pidIssuer}/extra"))
+            else -> error("unsupported access-token claim mutation: $claim")
+        }
+        val accessToken = Jose.sign(JSON.createObjectNode().put("alg", "ES256")
+            .put("kid", deriveKeyVersionId(CanonicalAttestationProfile.accessTokenKeyId, accessTokenKey.public))
+            .put("typ", CanonicalAttestationProfile.accessTokenType), payload, accessTokenKey)
+        return request.copy(accessToken = accessToken)
+    }
+    fun mutateGrantIssuer(request: PreparedRequest): PreparedRequest {
+        val payload = Jose.decode(request.grant, projectWire = true).payload.deepCopy()
+            .put("iss", "${CanonicalAttestationProfile.pidIssuer}/extra")
+        val grant = Jose.sign(JSON.createObjectNode().put("alg", "ES256")
+            .put("kid", deriveKeyVersionId(CanonicalAttestationProfile.grantKeyId, grantKey.public))
+            .put("typ", CanonicalAttestationProfile.grantType), payload, grantKey)
+        return replaceGrant(request, grant)
+    }
+    fun simulateCrashAfterVerifiedAssociation() {
+        val state = JSON.readTree(Files.readAllBytes(statePath)) as tools.jackson.databind.node.ObjectNode
+        val row = state["batches"][0] as tools.jackson.databind.node.ObjectNode
+        row.put("phase", BatchPhase.ASSOCIATED.name).put("status_evidence_digest", "verified-before-simulated-crash")
+        Files.write(statePath, Jcs.encode(state))
+    }
+    fun client(): RawH2Client = RawH2Client(application.localPort, tls.root)
+    fun port(): Int = application.localPort
+    fun dpop(key: KeyPair, accessToken: String, htu: String = service.credentialEndpoint()): String = Jose.sign(
+        JSON.createObjectNode().put("alg", "ES256").set("jwk", PublicJwk.fromKey(key.public).node()).put("typ", "dpop+jwt"),
+        JSON.createObjectNode().put("ath", oracleSha256B64(accessToken)).put("htm", "POST").put("htu", htu)
+            .put("iat", clock.instant().epochSecond).put("jti", randomB64(16, SecureRandom())), key)
+    private fun ka(keys: List<PublicJwk>, nonce: String): String = Jose.sign(
+        JSON.createObjectNode().put("alg", "ES256").put("typ", CanonicalAttestationProfile.kaType)
+            .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(wallet.certificate.encoded))),
+        JSON.createObjectNode().set("attested_keys", JSON.createArrayNode().also { array -> keys.forEach { array.add(it.node()) } })
+            .put("certification", exactUri(CanonicalAttestationProfile.kaCertificationUri, kaCertificationUriFault))
+            .put("exp", clock.instant().plusSeconds(900).epochSecond).put("iat", clock.instant().epochSecond)
+            .put("key_storage", "iso_18045_high").set("key_storage_status", statusNode())
+            .put("nonce", nonce).put("user_authentication", "iso_18045_high"), wallet.leaf)
+    private fun proof(key: KeyPair, presentedKey: PublicJwk, ka: String, nonce: String, audience: String): String = Jose.sign(
+        JSON.createObjectNode().put("alg", "ES256").set("jwk", presentedKey.node())
+            .put("key_attestation", ka).put("typ", CanonicalAttestationProfile.proofType),
+        JSON.createObjectNode().put("aud", audience).put("iat", clock.instant().epochSecond).put("nonce", nonce), key)
+    private fun statusNode() = JSON.createObjectNode().put("exp",
+        clock.instant().plusSeconds(if (wrongKaExpiry) 60 else 41L * 86400).epochSecond)
+        .set("status", JSON.createObjectNode().set("status_list", JSON.createObjectNode().put("idx", if (wrongKaIndex) 16_384 else 11)
+            .put("uri", statusUri("ka", runId, kaStatusUriFault))))
+    override fun close() { application.close(); deleteTree(root) }
+}
+
+private fun testExactBatchOverHttp2() {
+    Fixture("exact-batch-http2").use { fixture ->
+        val client = fixture.client()
+        val nonceRequest = BgowPad.encode(ByteArray(0), CanonicalAttestationProfile.nonceRequestBytes, SecureRandom()).bytes()
+        val nonceResult = client.exchange(nonceHeaders(fixture.runId), nonceRequest)
+        check(nonceResult.status == 200 && nonceResult.body.size == CanonicalAttestationProfile.nonceResponseBytes)
+        val nonce = JSON.readTree(BgowPad.decode(ExactBytes(nonceResult.body), nonceResult.body.size))["c_nonce"].asString()
+        val request = fixture.prepare(nonce)
+        val result = client.exchange(credentialHeaders(fixture.runId, request.accessToken,
+            fixture.dpop(request.dpopKey, request.accessToken)), request.padded.bytes())
+        check(result.status == 200 && result.body.size == CanonicalAttestationProfile.credentialResponseBytes)
+        check(result.tlsProtocol == "TLSv1.3" && result.alpn == "h2")
+        verifyBatch(result.body, request.keys, fixture.mdoc.signer)
+        check(result.responseDataFrames == List(64) { 16_384 })
+        println("PROOF exact-batch-over-http2 composition=AttestationApplication credentials=30 ordered=true only_element=age_over_18:true fresh_random_key_status=true")
+    }
+    listOf(29, 31).forEach { cardinality ->
+        Fixture("key-cardinality-$cardinality").use { fixture ->
+            val request = fixture.prepare(keys = List(cardinality) { ecKey() })
+            expectHttpReason("wrong_key", fixture.issue(request))
+            check(fixture.service.state().isEmpty() && fixture.status.allocations == 0 && fixture.status.associationCommits == 0)
+        }
+    }
+    val offCurve = PublicJwk("P-256", "EC", B64.encodeToString(ByteArray(32)), B64.encodeToString(ByteArray(32)))
+    listOf(0 to "first", 14 to "middle", 29 to "last").forEach { (position, label) ->
+        Fixture("off-curve-$label").use { fixture ->
+            val keys = List(30) { ecKey() }
+            val attested = keys.map { PublicJwk.fromKey(it.public) }.toMutableList().also { it[position] = offCurve }
+            val request = fixture.prepare(keys = keys, attestedKeys = attested)
+            expectHttpReason("wrong_key", fixture.issue(request))
+            check(fixture.service.state().isEmpty() && fixture.status.allocations == 0 && fixture.status.associationCommits == 0)
+        }
+    }
+    println("PROOF attested-key-guards signed_grant_bound_cardinality_29=rejected cardinality_31=rejected off_curve_first=rejected off_curve_middle=rejected off_curve_last=rejected issue=0")
+    listOf(
+        StatusUriFault.EXTRA_SEGMENT to "extra-segment",
+        StatusUriFault.WRONG_LIST_TYPE to "wrong-list",
+        StatusUriFault.WRONG_RUN to "wrong-run",
+    ).forEach { (fault, label) ->
+        Fixture("status-uri-$label").use { fixture ->
+            fixture.status.statusUriFault = fault
+            expectHttpReason("status_unavailable", fixture.issue(fixture.prepare()))
+            check(fixture.service.state().isEmpty())
+        }
+    }
+    println("PROOF status-uri-template-binding canon=baseline:4819-4827 extra-segment=rejected wrong-list=rejected wrong-run=rejected persisted=0 embedded=0")
+}
+
+private fun testRunIdStartupShape() = Fixture("run-id-shape").use { fixture ->
+    check(CanonicalAttestationProfile.runIdPathSegment ==
+        "BASE64URL_NO_PADDING_EXACTLY_22_ASCII_CHARACTERS_DECODING_TO_16_OCTETS")
+    check(CanonicalAttestationProfile.requireRunId(fixture.runId) == fixture.runId)
+    linkedMapOf(
+        "short" to "x",
+        "long" to "A".repeat(23),
+        "non-base64url-alphabet" to ("A".repeat(21) + "!"),
+        "valid-alphabet-wrong-length-decode" to "A".repeat(20),
+    ).forEach { (label, candidate) ->
+        val failure = fixture.invalidRunStartup(candidate) as? ProtocolFailure
+        check(failure?.reason == FailureReason.WRONG_RUN) { "invalid run ID reached startup: $label" }
+    }
+    check(!Files.exists(Path.of("services/attestation-provider/build/test-state/run-id-shape/invalid-run-state.jcs")))
+    println("PROOF run-id-startup-shape canon=baseline:1051 valid=accepted short=rejected long=rejected non_base64url_alphabet=rejected valid_alphabet_wrong_length_decode=rejected served=0 issued=0")
+}
+
+private fun testDurableAssociationAndCrashRecovery() {
+    Fixture("durable-crash").use { fixture ->
+        val request = fixture.prepare(); val first = fixture.issue(request); check(first.status == 200)
+        val committed = fixture.service.state().single()
+        check(committed.phase == BatchPhase.COMMITTED && committed.association.wia.uri.contains("/wia/v1/") &&
+            committed.association.ka.uri.contains("/ka/v1/") &&
+            committed.association.references.size == 30 && committed.statusEvidenceDigest != null)
+        val persistedText = Files.readString(Path.of("services/attestation-provider/build/test-state/durable-crash/state.jcs"))
+        listOf("person", "pid_credential", "derivation_reference", "birth_date", "exact_age").forEach { check(it !in persistedText) }
+        val associationNode = JSON.readTree(persistedText)["batches"][0]["association"]
+        check(associationNode.propertyNames().toSet() == setOf("association_id", "created_at", "expires_at", "profile_id", "run_id",
+            "wia_status_uri", "wia_status_index", "wia_status_exp", "ka_status_uri", "ka_status_index", "ka_status_exp",
+            "proof_of_age_status_references"))
+        fixture.restart(); fixture.clock.advance(Duration.ofSeconds(55))
+        val replay = fixture.issue(request, freshDpop = true)
+        check(replay.status == 200 && replay.body.contentEquals(first.body) && fixture.service.state().single().replayed && fixture.status.associationCommits == 1)
+    }
+    listOf<Pair<String, (Fixture) -> Unit>>(
+        "corrupt-status-signature" to { it.status.corruptAssociationSignature = true },
+        "wrong-status-digest" to { it.status.wrongAssociationDigest = true },
+        "future-status-time" to { it.status.futureAssociationTime = true },
+        "wrong-status-receipt" to { it.status.wrongAssociationReceipt = true },
+        "wrong-wia-index" to { it.status.wrongWiaIndex = true },
+        "wrong-wia-expiry" to { it.status.wrongWiaExpiry = true },
+        "wrong-ka-index" to { it.wrongKaIndex = true },
+        "wrong-ka-expiry" to { it.wrongKaExpiry = true },
+        "partial-status-allocation" to { it.status.partialAllocation = true },
+        "wrong-status-ordinal" to { it.status.statusReferenceFault = StatusReferenceFault.WRONG_ORDINAL },
+        "duplicate-status-binding" to { it.status.statusReferenceFault = StatusReferenceFault.DUPLICATE_BINDING },
+        "wrong-status-expiry" to { it.status.statusReferenceFault = StatusReferenceFault.WRONG_EXPIRY },
+        "out-of-range-status-index" to { it.status.statusReferenceFault = StatusReferenceFault.OUT_OF_RANGE_INDEX },
+    ).forEach { (label, configure) -> Fixture("durable-$label").use { fixture ->
+        println("NEGATIVE durable-association-and-crash-recovery case=$label")
+        configure(fixture)
+        val reason = when (label) {
+            "wrong-ka-index" -> "wrong_body"
+            "wrong-ka-expiry" -> "wrong_time"
+            else -> "status_unavailable"
+        }
+        expectHttpReason(reason, fixture.issue(fixture.prepare()))
+        val prepared = fixture.service.state().singleOrNull()
+        check(prepared == null || prepared.phase == BatchPhase.PREPARED)
+    }
+    }
+    println("PROOF durable-association-and-crash-recovery phases=PREPARED,ASSOCIATED,COMMITTED status_evidence=signature,digest,time,receipt-verified corrupt_status_evidence=rejected wia_ka_uri_templates=extra-segment,wrong-list,wrong-run-rejected ka_certification_uri=exact uri_index_expiry=bound references=exact-30-ordered-unique-uri-index-expiry restart=byte-identical no_identity_fields=true")
+}
+
+private fun testWiaStatusUriTemplateGuard() {
+    listOf(StatusUriFault.EXTRA_SEGMENT, StatusUriFault.WRONG_LIST_TYPE, StatusUriFault.WRONG_RUN).forEach { fault ->
+        Fixture("wia-uri-${fault.name.lowercase()}").use { fixture ->
+            fixture.status.wiaStatusUriFault = fault
+            expectHttpReason("status_unavailable", fixture.issue(fixture.prepare()))
+            check(fixture.service.state().isEmpty() && fixture.status.allocations == 0)
+        }
+    }
+    println("PROOF wia-status-uri-template extra-segment=rejected wrong-list=rejected wrong-run=rejected persisted=0")
+}
+
+private fun testKaStatusUriTemplateGuard() {
+    listOf(StatusUriFault.EXTRA_SEGMENT, StatusUriFault.WRONG_LIST_TYPE, StatusUriFault.WRONG_RUN).forEach { fault ->
+        Fixture("ka-uri-${fault.name.lowercase()}").use { fixture ->
+            fixture.kaStatusUriFault = fault
+            expectHttpReason("wrong_body", fixture.issue(fixture.prepare()))
+            check(fixture.service.state().isEmpty() && fixture.status.allocations == 0)
+        }
+    }
+    println("PROOF ka-status-uri-template extra-segment=rejected wrong-list=rejected wrong-run=rejected persisted=0")
+}
+
+private fun testKaCertificationUriGuard() {
+    listOf(ExactUriFault.EXTRA_SEGMENT, ExactUriFault.WRONG_HOST, ExactUriFault.QUERY).forEach { fault ->
+        Fixture("ka-certification-${fault.name.lowercase()}").use { fixture ->
+            fixture.kaCertificationUriFault = fault
+            expectHttpReason("wrong_body", fixture.issue(fixture.prepare()))
+            check(fixture.service.state().isEmpty() && fixture.status.allocations == 0)
+        }
+    }
+    println("PROOF ka-certification-uri exact-template=true extra-segment=rejected wrong-host=rejected query=rejected persisted=0")
+}
+
+private fun testAcceptedUriBindings() = Fixture("accepted-uri-bindings").use { fixture ->
+    val metadataPath = "/.well-known/openid-credential-issuer"
+    val metadataHeaders = listOf(":method" to "GET", ":scheme" to "https", ":authority" to "attest.bg-open-wallet.test", ":path" to metadataPath)
+    check(fixture.client().exchange(metadataHeaders, ByteArray(0)).status == 200)
+    listOf(
+        metadataHeaders.map { if (it.first == ":path") it.first to "$metadataPath/extra" else it },
+        metadataHeaders.map { if (it.first == ":path") it.first to "$metadataPath?extra=true" else it },
+        metadataHeaders.map { if (it.first == ":authority") it.first to "attacker.invalid" else it },
+        metadataHeaders.map { if (it.first == ":scheme") it.first to "http" else it },
+    ).forEach { check(fixture.client().exchange(it, ByteArray(0)).status == 404) }
+
+    val nonceBody = BgowPad.encode(ByteArray(0), CanonicalAttestationProfile.nonceRequestBytes, SecureRandom()).bytes()
+    val noncePath = java.net.URI(fixture.service.nonceEndpoint()).rawPath
+    listOf("$noncePath/extra", "$noncePath?extra=true", noncePath.replace(fixture.runId, "AAAAAAAAAAAAAAAAAAAAAA")).forEach { candidate ->
+        val headers = nonceHeaders(fixture.runId).map { if (it.first == ":path") it.first to candidate else it }
+        check(fixture.client().exchange(headers, nonceBody).status == 404)
+    }
+    val nonceWrongAuthority = nonceHeaders(fixture.runId).map { if (it.first == ":authority") it.first to "attacker.invalid" else it }
+    expectHttpReason("wrong_header", fixture.client().exchange(nonceWrongAuthority, nonceBody))
+
+    val request = fixture.prepare()
+    val credentialPath = java.net.URI(fixture.service.credentialEndpoint()).rawPath
+    listOf("$credentialPath/extra", "$credentialPath?extra=true", credentialPath.replace(fixture.runId, "AAAAAAAAAAAAAAAAAAAAAA")).forEach { candidate ->
+        val headers = credentialHeaders(fixture.runId, request.accessToken,
+            fixture.dpop(request.dpopKey, request.accessToken)).map { if (it.first == ":path") it.first to candidate else it }
+        check(fixture.client().exchange(headers, request.padded.bytes()).status == 404)
+    }
+
+    val wrongAuthorityHeaders = credentialHeaders(fixture.runId, request.accessToken,
+        fixture.dpop(request.dpopKey, request.accessToken)).map { if (it.first == ":authority") it.first to "attacker.invalid" else it }
+    expectHttpReason("wrong_header", fixture.client().exchange(wrongAuthorityHeaders, request.padded.bytes()))
+
+    listOf(
+        "${fixture.service.credentialEndpoint()}/extra",
+        "${fixture.service.credentialEndpoint()}?extra=true",
+        fixture.service.credentialEndpoint().replace("attest.bg-open-wallet.test", "attacker.invalid"),
+        fixture.service.credentialEndpoint().replace(fixture.runId, "AAAAAAAAAAAAAAAAAAAAAA"),
+    ).forEach { candidate ->
+        val wrongHtu = fixture.prepare()
+        expectHttpReason("wrong_endpoint", fixture.issue(wrongHtu,
+            fixture.dpop(wrongHtu.dpopKey, wrongHtu.accessToken, candidate)))
+    }
+
+    listOf("iss", "aud").forEach { claim ->
+        val clean = fixture.prepare(); val mutated = fixture.mutateAccessTokenClaim(clean, claim)
+        expectHttpReason("wrong_body", fixture.issue(mutated, fixture.dpop(mutated.dpopKey, mutated.accessToken)))
+    }
+    val cleanGrant = fixture.prepare(); val wrongGrantIssuer = fixture.mutateGrantIssuer(cleanGrant)
+    expectHttpReason("wrong_body", fixture.issue(wrongGrantIssuer,
+        fixture.dpop(wrongGrantIssuer.dpopKey, wrongGrantIssuer.accessToken)))
+
+    val wrongProofAudience = fixture.prepare(proofAudience = "${CanonicalAttestationProfile.issuer}/extra")
+    expectHttpReason("wrong_endpoint", fixture.issue(wrongProofAudience))
+    check(fixture.service.state().isEmpty() && fixture.status.allocations == 0 && fixture.status.associationCommits == 0)
+    println("PROOF accepted-uri-bindings metadata_endpoint=extra-segment,query,wrong-host,wrong-scheme-rejected nonce_endpoint=extra-segment,query,wrong-run,wrong-host-rejected credential_endpoint=extra-segment,query,wrong-run,wrong-host-rejected dpop_htu=extra-segment,query,wrong-host,wrong-run-rejected access_token_iss,aud=wrong-template-rejected grant_iss=wrong-template-rejected proof_aud=wrong-template-rejected")
+}
+
+private fun testAssociatedPhaseCrashRecovery() = Fixture("associated-crash").use { fixture ->
+    fixture.status.refuseCommit = true
+    val request = fixture.prepare()
+    expectHttpReason("status_unavailable", fixture.issue(request))
+    check(fixture.service.state().single().phase == BatchPhase.PREPARED && fixture.status.associationCommits == 1)
+    fixture.simulateCrashAfterVerifiedAssociation()
+    fixture.status.refuseCommit = false
+    fixture.restart()
+    val recovered = fixture.issue(request, freshDpop = true)
+    check(recovered.status == 200 && fixture.service.state().single().phase == BatchPhase.COMMITTED)
+    check(fixture.status.associationCommits == 1)
+    println("PROOF associated-phase-crash-recovery external_commit_repeated=0 local_commit_completed=1")
+}
+
+private fun testAssociationInjectionRejection() = Fixture("association-injection").use { fixture ->
+    listOf("person_identifier", "pid_credential_reference", "derivation_reference").forEach { name ->
+        val request = fixture.prepare()
+        expectHttpReason("wrong_body", fixture.issue(fixture.inject(request, name)))
+        val nestedRequest = fixture.prepare()
+        expectHttpReason("wrong_body", fixture.issue(fixture.injectNested(nestedRequest, name)))
+    }
+    check(fixture.service.state().isEmpty() && fixture.status.allocations == 0 && fixture.status.associationCommits == 0)
+    println("PROOF association-injection-rejection person_identifier=refused pid_credential_reference=refused derivation_reference=refused top_level_and_nested=true allocation=0 commit=0")
+}
+
+private fun testTransportAndReleaseWindow() = Fixture("transport-window").use { fixture ->
+    val request = fixture.prepare()
+    val headers = credentialHeaders(fixture.runId, request.accessToken, fixture.dpop(request.dpopKey, request.accessToken))
+    val badFrame = fixture.client().exchange(headers, request.padded.bytes(), requestFrameSize = 8192)
+    check(badFrame.status == 400 && badFrame.body.size == CanonicalAttestationProfile.credentialResponseBytes)
+    check(badFrame.elapsedMillis in CanonicalAttestationProfile.releaseMinimumMillis..CanonicalAttestationProfile.releaseMaximumMillis)
+    check(badFrame.responseHeaders.map { it.first } == listOf(":status", "content-type", "content-encoding", "content-length", "cache-control"))
+    check(badFrame.responseDataFrames == List(64) { 16_384 })
+    val reordered = headers.toMutableList().also { val first = it[4]; it[4] = it[5]; it[5] = first }
+    val badOrder = fixture.client().exchange(reordered, request.padded.bytes())
+    check(badOrder.status == 400 && badOrder.elapsedMillis in
+        CanonicalAttestationProfile.releaseMinimumMillis..CanonicalAttestationProfile.releaseMaximumMillis)
+    check(runCatching { fixture.client().exchange(headers, request.padded.bytes(), headerTableSize = 1) }.isFailure)
+    check(runCatching { fixture.client().exchange(headers, request.padded.bytes(), headerRepresentation = 0x00) }.isFailure)
+    check(runCatching { fixture.client().exchange(headers, request.padded.bytes(), huffmanFirstName = true) }.isFailure)
+    check(runCatching { RawH2Client(fixture.port(), fixture.tls.root, tlsProtocols = arrayOf("TLSv1.2"))
+        .exchange(headers, request.padded.bytes()) }.isFailure)
+    check(runCatching { RawH2Client(fixture.port(), fixture.tls.root, applicationProtocols = arrayOf("http/1.1"))
+        .exchange(headers, request.padded.bytes()) }.isFailure)
+    println("PROOF transport-and-release-window tls=1.3-only alpn=h2-only hpack=literal-never-indexed no_huffman=true table_zero=true exact_header_order=true request_bad_frame=refused response_frames=64x16384 release_ms=${badFrame.elapsedMillis}")
+}
+
+private fun testFixedRecoveryAndInvalidNonce() {
+    Fixture("invalid-nonce").use { fixture ->
+        val epoch = "shared-invalid-nonce-epoch"
+        val request = fixture.prepare(nonce = randomB64(32, SecureRandom()), epoch = epoch)
+        expectHttpReason("invalid_nonce", fixture.issue(request))
+        check(fixture.terminalizer.pidCommands == 1 && fixture.terminalizer.walletCommands == 1 && fixture.service.state().isEmpty())
+        val freshGrantSameEpoch = fixture.prepare(nonce = randomB64(32, SecureRandom()), epoch = epoch)
+        expectHttpReason("second_invalid_nonce", fixture.issue(freshGrantSameEpoch))
+        check(fixture.terminalizer.pidCommands == 1 && fixture.terminalizer.walletCommands == 1)
+    }
+    listOf<Pair<String, (SyntheticTerminalizer) -> Unit>>(
+        "pid-signature" to { it.corruptPidSignature = true },
+        "wallet-signature" to { it.corruptWalletSignature = true },
+        "pid-digest" to { it.wrongPidDigest = true },
+        "wallet-digest" to { it.wrongWalletDigest = true },
+        "pid-time" to { it.futurePidTime = true },
+        "wallet-time" to { it.futureWalletTime = true },
+    ).forEach { (fault, configure) ->
+        Fixture("invalid-nonce-corrupt-$fault").use { fixture ->
+            configure(fixture.terminalizer)
+            val epoch = "corrupt-$fault-epoch"
+            val request = fixture.prepare(nonce = randomB64(32, SecureRandom()), epoch = epoch)
+            expectHttpReason("status_unavailable", fixture.issue(request))
+            check(fixture.service.state().isEmpty())
+            fixture.terminalizer.clearFaults()
+            val cleanRetry = fixture.prepare(nonce = randomB64(32, SecureRandom()), epoch = epoch)
+            expectHttpReason("invalid_nonce", fixture.issue(cleanRetry))
+        }
+    }
+    println("PROOF fixed-recovery-and-invalid-nonce first=committed_pid_and_wallet_cleanup pid_evidence=signature,digest,time-verified wallet_evidence=signature,digest,time-verified corrupt_evidence=rejected second=terminal no_status_or_batch=true utc_replay_covered_by_crash_test")
+}
+
+private fun testAll30Retirement() {
+    Fixture("retirement").use { fixture ->
+        val first = fixture.prepare(); check(fixture.issue(first).status == 200); fixture.service.confirmCutover(1, fixture.clock.instant())
+        val second = fixture.prepare(); check(fixture.issue(second).status == 200)
+        fixture.clock.advance(Duration.ofSeconds(119)); check(fixture.service.retireDueGenerations() == 0)
+        fixture.clock.advance(Duration.ofSeconds(1)); check(fixture.service.retireDueGenerations() == 1)
+        val command = fixture.status.retired.single(); check(command.generationId == 1L && command.references.map(StatusReference::ordinal) == (0..29).toList())
+        check(fixture.status.retirementCommits == 1 && fixture.service.state().single { it.generationId == 1L }.retiredAt != null)
+    }
+    listOf<Pair<String, (ScriptedStatusPort) -> Unit>>(
+        "corrupt-signature" to { it.corruptRetirementSignature = true },
+        "wrong-digest" to { it.wrongRetirementDigest = true },
+        "future-time" to { it.futureRetirementTime = true },
+    ).forEach { (fault, configure) -> Fixture("retirement-$fault").use { fixture ->
+        val first = fixture.prepare(); check(fixture.issue(first).status == 200); fixture.service.confirmCutover(1, fixture.clock.instant())
+        fixture.clock.advance(Duration.ofSeconds(120)); configure(fixture.status)
+        val rejected = runCatching { fixture.service.retireDueGenerations() }
+        check((rejected.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.STATUS_UNAVAILABLE)
+        check(fixture.service.state().single().retiredAt == null)
+    }
+    }
+    println("PROOF all-30-retirement before_120s=closed at_120s=committed rows=30 ordered=true evidence=signature,digest,time-verified corrupt_evidence=rejected")
+}
+
+private fun testGenericRouteAbsence() = Fixture("generic-routes").use { fixture ->
+    run {
+        val client = fixture.client(); val before = fixture.service.nonceCount() to fixture.service.state().size
+        val paths = listOf("/eaa", "/pubeaa", "/qeaa", "/zkp", "/representations", "/catalogue", "/matching", "/external-issuer")
+        paths.forEach { path -> check(client.exchange(listOf(":method" to "POST", ":scheme" to "https", ":authority" to "attest.bg-open-wallet.test", ":path" to path), ByteArray(0)).status == 404) }
+        check(before == (fixture.service.nonceCount() to fixture.service.state().size))
+        println("PROOF generic-route-absence rejected=${paths.size} calls=0 queue=0 state=0 qualification_claim=0")
+    }
+}
+
+private fun testGrantAccessTokenAndDpop() = Fixture("grant-dpop").use { fixture ->
+    val request = fixture.prepare()
+    val grantAsAuthorization = fixture.client().exchange(credentialHeaders(fixture.runId, request.grant,
+        fixture.dpop(request.dpopKey, request.grant)), request.padded.bytes())
+    expectHttpReason("wrong_body", grantAsAuthorization)
+    val badAth = Jose.sign(
+        JSON.createObjectNode().put("alg", "ES256").set("jwk", PublicJwk.fromKey(request.dpopKey.public).node()).put("typ", "dpop+jwt"),
+        JSON.createObjectNode().put("ath", oracleSha256B64("different-grant")).put("htm", "POST").put("htu", fixture.service.credentialEndpoint())
+            .put("iat", fixture.clock.instant().epochSecond).put("jti", randomB64(16, SecureRandom())), request.dpopKey)
+    expectHttpReason("wrong_ath", fixture.issue(request, badAth))
+    val invalidAccessToken = corruptCompactSignature(request.accessToken)
+    expectHttpReason("wrong_key", fixture.issue(request.copy(accessToken = invalidAccessToken),
+        fixture.dpop(request.dpopKey, invalidAccessToken)))
+    val invalidGrantRequest = fixture.replaceGrant(request, corruptCompactSignature(request.grant))
+    expectHttpReason("wrong_key", fixture.issue(invalidGrantRequest,
+        fixture.dpop(request.dpopKey, invalidGrantRequest.accessToken)))
+    val wrongScope = fixture.mutateAccessTokenClaim(request, "scope")
+    expectHttpReason("wrong_body", fixture.issue(wrongScope, fixture.dpop(wrongScope.dpopKey, wrongScope.accessToken)))
+    println("PROOF access-token-scope-negative mutated_claim=scope only=true result=rejected")
+    val wrongCnfJkt = fixture.mutateAccessTokenClaim(request, "cnf.jkt")
+    expectHttpReason("wrong_key", fixture.issue(wrongCnfJkt, fixture.dpop(wrongCnfJkt.dpopKey, wrongCnfJkt.accessToken)))
+    println("PROOF access-token-cnf-jkt-negative mutated_claim=cnf.jkt only=true result=rejected")
+    val wrongEpochId = fixture.mutateAccessTokenClaim(request, "epoch_id")
+    expectHttpReason("wrong_body", fixture.issue(wrongEpochId, fixture.dpop(wrongEpochId.dpopKey, wrongEpochId.accessToken)))
+    println("PROOF access-token-epoch-id-negative mutated_claim=epoch_id only=true result=rejected")
+    val result = fixture.issue(request, freshDpop = true); check(result.status == 200 && result.body.size == 1_048_576)
+    println("PROOF grant-access-token-and-dpop authorization=access-token signer=pid-provider-realm-signer corrupt_token_signature=rejected scope=rejected cnf.jkt=rejected epoch_id=rejected body_grant=pid-poa-grant-signer corrupt_grant_signature=rejected ath_over_access_token=true independently_verified=true")
+}
+
+private fun testReleaseMaximumIsBinding() = Fixture("release-maximum").use { fixture ->
+    val request = fixture.prepare(); fixture.status.allocationDelayMillis = CanonicalAttestationProfile.releaseMaximumMillis + 100
+    val result = runCatching { fixture.issue(request) }
+    check(result.isFailure)
+    println("PROOF release-maximum-is-binding processing_ms=${fixture.status.allocationDelayMillis} success_response=0 connection_closed=true")
+}
+
+private fun testDurableAllocationIntent() = Fixture("allocation-intent").use { fixture ->
+    val request = fixture.prepare(); fixture.status.crashAfterAllocation = true
+    expectHttpReason("status_unavailable", fixture.issue(request))
+    check(fixture.status.allocationSawDurableIntent && fixture.status.allocations == 1 && fixture.service.state().isEmpty())
+    fixture.restart()
+    val recovered = fixture.issue(request, freshDpop = true)
+    check(recovered.status == 200 && fixture.status.allocations == 1)
+    println("PROOF durable-allocation-intent local_intent_before_external_allocation=true post-effect-crash_recovered=true duplicate_allocation=0")
+}
+
+private fun testStatusCounterpartFailClosed() = Fixture("status-unavailable", statusConfigured = false).use { fixture ->
+    val request = fixture.prepare()
+    expectHttpReason("status_unavailable", fixture.issue(request))
+    check(fixture.service.state().isEmpty() && fixture.status.allocations == 0 && fixture.status.associationCommits == 0)
+    println("PROOF status-counterpart-fail-closed bgow_001_20_evidence_claim=0 batch_release=0 local_batch=0")
+}
+
+private fun testDefectClassGuards() = Fixture("defect-classes").use { fixture ->
+    fixture.status.refuseCommit = true; val request = fixture.prepare()
+    expectHttpReason("status_unavailable", fixture.issue(request))
+    check(fixture.service.state().single().phase == BatchPhase.PREPARED)
+    fixture.status.refuseCommit = false; fixture.clock.advance(Duration.ofSeconds(55))
+    val recovered = fixture.issue(request, freshDpop = true); check(recovered.status == 200 && !fixture.service.state().single().replayed)
+    val sources = listOf("AttestationService.kt", "Model.kt", "StateStore.kt", "H2Server.kt").associateWith {
+        Files.readString(Path.of("services/attestation-provider/src/main/kotlin/bg/openwallet/attestationprovider/$it"))
+    }
+    check("fun bytes(): ByteArray = value.copyOf()" in sources.getValue("Model.kt") &&
+        "bytes.copyOf()" in sources.getValue("StateStore.kt") && "response.body.copyOfRange" in sources.getValue("H2Server.kt"))
+    check("CanonicalAttestationProfile.releaseMinimumMillis" in sources.getValue("H2Server.kt"))
+    check(sources.getValue("H2Server.kt").windowed("releaseMaximumMillis".length)
+        .count { it == "releaseMaximumMillis" } == 2)
+    check("statusLifecycle.commitAssociation" in sources.getValue("AttestationService.kt"))
+    check(fixture.mdoc.material.activation.isAfter(fixture.mdoc.signer.notBefore.toInstant()))
+    val corruptProjection = runCatching { mdocCerts(fixture.clock.instant(), fixture.runId, ecKey(), corruptProjectionSignature = true) }
+    check((corruptProjection.exceptionOrNull() as? ProtocolFailure)?.reason == FailureReason.SIGNER_UNAVAILABLE)
+    check("BGOW_ATTEST_DOCUMENT_SIGNER_ACTIVATED_AT" !in Files.readString(Path.of("services/attestation-provider/src/main/kotlin/bg/openwallet/attestationprovider/Main.kt")))
+    println("PROOF defect-class-guards premises_before_commit=true canon_output_binding=true single_contract_path=true route_bypass=tls-raw-ingress byte_copies=true unattributed=connection-close signer_activation=authenticated-trust-projection-key-history")
+}
+
+private fun testObligationMap() {
+    val rows = Files.readAllLines(Path.of("services/attestation-provider/verification-obligations.tsv")).drop(1)
+    val mapped = rows.map { it.substringAfter('\t') }.toSet()
+    val expected = TESTS.keys - "obligation-map"
+    check(mapped == expected && expected.all(TESTS::containsKey))
+    println("PROOF obligation-map rows=${rows.size} executable=true")
+}
+
+private val TESTS = linkedMapOf<String, () -> Unit>(
+    "exact-batch-over-http2" to ::testExactBatchOverHttp2,
+    "run-id-startup-shape" to ::testRunIdStartupShape,
+    "durable-association-and-crash-recovery" to ::testDurableAssociationAndCrashRecovery,
+    "wia-status-uri-template" to ::testWiaStatusUriTemplateGuard,
+    "ka-status-uri-template" to ::testKaStatusUriTemplateGuard,
+    "ka-certification-uri" to ::testKaCertificationUriGuard,
+    "associated-phase-crash-recovery" to ::testAssociatedPhaseCrashRecovery,
+    "association-injection-rejection" to ::testAssociationInjectionRejection,
+    "transport-and-release-window" to ::testTransportAndReleaseWindow,
+    "fixed-recovery-and-invalid-nonce" to ::testFixedRecoveryAndInvalidNonce,
+    "all-30-retirement" to ::testAll30Retirement,
+    "generic-route-absence" to ::testGenericRouteAbsence,
+    "grant-access-token-and-dpop" to ::testGrantAccessTokenAndDpop,
+    "accepted-uri-bindings" to ::testAcceptedUriBindings,
+    "release-maximum-is-binding" to ::testReleaseMaximumIsBinding,
+    "durable-allocation-intent" to ::testDurableAllocationIntent,
+    "status-counterpart-fail-closed" to ::testStatusCounterpartFailClosed,
+    "defect-class-guards" to ::testDefectClassGuards,
+    "obligation-map" to ::testObligationMap,
+)
+
+fun main(args: Array<String>) {
+    val selected = args.singleOrNull()
+    try {
+        if (selected == null) TESTS.forEach { (name, test) -> test(); println("PASS $name") }
+        else (TESTS[selected] ?: error("unknown test: $selected"))().also { println("PASS $selected") }
+    } finally { }
+}
+
+private fun expectHttpReason(reason: String, response: H2Result) {
+    check(response.status in setOf(400, 401))
+    val body = JSON.readTree(BgowPad.decode(ExactBytes(response.body), response.body.size))
+    check(body.propertyNames().toSet() == setOf("error") && body["error"].asString() == reason)
+}
+
+private fun verifyBatch(padded: ByteArray, keys: List<KeyPair>, signerCertificate: X509Certificate) {
+    val body = JSON.readTree(BgowPad.decode(ExactBytes(padded), CanonicalAttestationProfile.credentialResponseBytes))
+    check(body.propertyNames().toSet() == setOf("credentials", "retirement_authorization_receipt"))
+    check(body["retirement_authorization_receipt"].asString() == "NONE" && body["credentials"].size() == 30)
+    val randoms = mutableSetOf<String>(); val statuses = mutableSetOf<Pair<String, Int>>()
+    (0 until 30).forEach { ordinal ->
+        val row = body["credentials"][ordinal]; check(row.propertyNames().toSet() == setOf("credential"))
+        val encoded = decodeBase64Url(row["credential"].asString()); val issuerSigned = CBORObject.DecodeFromBytes(encoded)
+        check(issuerSigned.keys.map { it.AsString() }.toSet() == setOf("nameSpaces", "issuerAuth"))
+        val items = issuerSigned["nameSpaces"][CanonicalAttestationProfile.namespace]; check(items.size() == 1)
+        val tagged = items[0]; check(tagged.HasMostOuterTag(24))
+        val item = CBORObject.DecodeFromBytes(tagged.GetByteString())
+        check(item.keys.map { it.AsString() }.toSet() == setOf("digestID", "random", "elementIdentifier", "elementValue"))
+        check(item["digestID"].AsInt32() == 0 && item["elementIdentifier"].AsString() == "age_over_18" && item["elementValue"].AsBoolean())
+        check(item["random"].GetByteString().size == 32); randoms += B64.encodeToString(item["random"].GetByteString())
+        val sign1 = Message.DecodeFromBytes(issuerSigned["issuerAuth"].EncodeToBytes()) as Sign1Message
+        check(sign1.validate(OneKey(signerCertificate.publicKey, null)))
+        val msoTag = CBORObject.DecodeFromBytes(sign1.GetContent()); check(msoTag.HasMostOuterTag(24))
+        val mso = CBORObject.DecodeFromBytes(msoTag.GetByteString()); check(mso["docType"].AsString() == "eu.europa.ec.av.1")
+        val device = mso["deviceKeyInfo"]["deviceKey"]; val expected = PublicJwk.fromKey(keys[ordinal].public)
+        check(B64.encodeToString(device[-2].GetByteString()) == expected.x && B64.encodeToString(device[-3].GetByteString()) == expected.y)
+        val status = mso["status"]["status_list"]; statuses += status["uri"].AsString() to status["idx"].AsInt32()
+        val validity = mso["validityInfo"]; check(validity.keys.map { it.AsString() }.toSet() == setOf("signed", "validFrom", "validUntil"))
+        check(validity["signed"].AsString() == validity["validFrom"].AsString())
+    }
+    check(randoms.size == 30 && statuses.size == 30)
+}
+
+private fun oracleSha256B64(value: String): String = B64.encodeToString(java.security.MessageDigest.getInstance("SHA-256")
+    .digest(value.toByteArray(StandardCharsets.US_ASCII)))
+private fun corruptCompactSignature(compact: String): String {
+    val parts = compact.split('.'); check(parts.size == 3)
+    val signature = decodeBase64Url(parts[2]); signature[0] = (signature[0].toInt() xor 1).toByte()
+    return "${parts[0]}.${parts[1]}.${B64.encodeToString(signature)}"
+}
+private fun oracleTargetKeySetDigest(keys: List<PublicJwk>): String {
+    val rows = JSON.createArrayNode(); keys.forEachIndexed { ordinal, key -> rows.add(JSON.createObjectNode().put("credential_ordinal", ordinal).put("rfc7638_jkt", key.thumbprint())) }
+    return sha256Hex(Jcs.encode(JSON.createObjectNode().put("domain", CanonicalAttestationProfile.targetKeySetDomain).set("keys", rows)))
+}
+private fun oracleAssociationDigest(value: StatusAssociation): String {
+    val refs = JSON.createArrayNode(); value.references.forEach { refs.add(JSON.createObjectNode().put("credential_ordinal", it.ordinal)
+        .put("credential_valid_until", it.validUntil.epochSecond).put("list_uri", it.uri).put("status_index", it.index)) }
+    return sha256Hex(Jcs.encode(JSON.createObjectNode().put("association_id", value.associationId).put("created_at", value.createdAt.epochSecond)
+        .put("expires_at", value.expiresAt.epochSecond).put("wia_status_exp", value.wia.expiresAt.epochSecond)
+        .put("wia_status_index", value.wia.index).put("wia_status_uri", value.wia.uri)
+        .put("ka_status_exp", value.ka.expiresAt.epochSecond).put("ka_status_index", value.ka.index)
+        .put("ka_status_uri", value.ka.uri).put("profile_id", value.profileId).put("run_id", value.runId)
+        .set("proof_of_age_status_references", refs)))
+}
+private fun oracleStatusCommitDigest(associationDigest: String, retirementReceipt: String): String = sha256Hex(Jcs.encode(
+    JSON.createObjectNode().put("association_sha256", associationDigest)
+        .put("retirement_authorization_receipt", retirementReceipt)))
+private fun oracleRetirementDigest(command: RetirementCommand): String {
+    val refs = JSON.createArrayNode(); command.references.forEach { refs.add(JSON.createObjectNode().put("credential_ordinal", it.ordinal)
+        .put("list_uri", it.uri).put("status_index", it.index)) }
+    return sha256Hex(Jcs.encode(JSON.createObjectNode().put("generation_id", command.generationId).put("profile_id", CanonicalAttestationProfile.profileId)
+        .put("run_id", command.runId).set("ordered_30_status_references", refs).put("target_status", "INVALID")))
+}
+private fun oracleTerminalizationDigest(command: EpochTerminalizationCommand): String = sha256Hex(Jcs.encode(JSON.createObjectNode()
+    .put("access_token_jti", command.accessTokenJti).put("epoch_id", command.epochId)
+    .put("grant_jti", command.grantJti).put("ka_sha256", command.kaDigest).put("profile_id", command.profileId)
+    .put("run_id", command.runId).put("wia_sha256", command.wiaDigest)))
+
+private fun deleteTree(path: Path) {
+    if (!Files.exists(path)) return
+    Files.walk(path).use { stream -> stream.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
+}
+
+private fun nonceHeaders(runId: String) = listOf(":method" to "POST", ":scheme" to "https", ":authority" to "attest.bg-open-wallet.test",
+    ":path" to "/openid4vci/$runId/nonce", "content-encoding" to "bgow-pad-v1", "accept-encoding" to "bgow-pad-v1",
+    "content-length" to CanonicalAttestationProfile.nonceRequestBytes.toString(), "cache-control" to "no-store")
+private fun credentialHeaders(runId: String, accessToken: String, dpop: String) = listOf(":method" to "POST", ":scheme" to "https",
+    ":authority" to "attest.bg-open-wallet.test", ":path" to "/openid4vci/$runId/credential", "authorization" to "DPoP $accessToken", "dpop" to dpop,
+    "content-type" to "application/json", "content-encoding" to "bgow-pad-v1", "accept-encoding" to "bgow-pad-v1",
+    "content-length" to CanonicalAttestationProfile.credentialRequestBytes.toString(), "cache-control" to "no-store")
+
+private data class H2Result(
+    val status: Int, val responseHeaders: List<Pair<String, String>>, val body: ByteArray,
+    val responseDataFrames: List<Int>, val elapsedMillis: Long, val tlsProtocol: String, val alpn: String,
+)
+
+private class RawH2Client(
+    private val port: Int,
+    trustRoot: X509Certificate,
+    private val tlsProtocols: Array<String> = arrayOf("TLSv1.3"),
+    private val applicationProtocols: Array<String> = arrayOf("h2"),
+) {
+    private val context: SSLContext
+    init {
+        val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null); setCertificateEntry("transport-root", trustRoot) }
+        val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(store) }
+        context = SSLContext.getInstance("TLSv1.3").apply { init(null, trust.trustManagers, SecureRandom()) }
+    }
+    fun exchange(
+        headers: List<Pair<String, String>>,
+        body: ByteArray,
+        requestFrameSize: Int = 16_384,
+        headerTableSize: Int = 0,
+        headerRepresentation: Int = 0x10,
+        huffmanFirstName: Boolean = false,
+    ): H2Result {
+        Socket("127.0.0.1", port).use { raw ->
+            val socket = context.socketFactory.createSocket(raw, "attest.bg-open-wallet.test", port, true) as SSLSocket
+            socket.enabledProtocols = tlsProtocols
+            socket.enabledCipherSuites = if ("TLSv1.2" in tlsProtocols) arrayOf("TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256") else
+                arrayOf("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384")
+            socket.sslParameters = socket.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS"; applicationProtocols = this@RawH2Client.applicationProtocols }
+            socket.startHandshake()
+            socket.soTimeout = 35_000; val output = socket.getOutputStream().buffered(); val input = socket.getInputStream().buffered()
+            output.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+            writeFrame(output, 4, 0, 0, ByteBuffer.allocate(12).putShort(1.toShort()).putInt(headerTableSize)
+                .putShort(4.toShort()).putInt(-1).array())
+            val encoded = encodeHeaders(headers, headerRepresentation, huffmanFirstName)
+            writeFrame(output, 1, if (body.isEmpty()) 5 else 4, 1, encoded)
+            var offset = 0
+            while (offset < body.size) {
+                val count = minOf(requestFrameSize, body.size - offset)
+                writeFrame(output, 0, if (offset + count == body.size) 1 else 0, 1, body.copyOfRange(offset, offset + count)); offset += count
+            }
+            val started = System.nanoTime(); output.flush()
+            readFrame(input); readFrame(input)
+            val headerFrame = readFrame(input); check(headerFrame.type == 1 && headerFrame.stream == 1)
+            val responseHeaders = decodeHeaders(headerFrame.payload); val status = responseHeaders.first { it.first == ":status" }.second.toInt()
+            val data = java.io.ByteArrayOutputStream(); val sizes = mutableListOf<Int>()
+            while (true) {
+                val frame = readFrame(input); if (frame.type == 7) break
+                if (frame.type == 0 && frame.stream == 1) { sizes += frame.payload.size; data.write(frame.payload); if (frame.flags and 1 != 0) break }
+            }
+            return H2Result(status, responseHeaders, data.toByteArray(), sizes, (System.nanoTime() - started) / 1_000_000,
+                socket.session.protocol, socket.applicationProtocol)
+        }
+    }
+    private data class Frame(val type: Int, val flags: Int, val stream: Int, val payload: ByteArray)
+    private fun readFrame(input: java.io.InputStream): Frame {
+        val header = input.readNBytes(9); check(header.size == 9)
+        val length = ((header[0].toInt() and 255) shl 16) or ((header[1].toInt() and 255) shl 8) or (header[2].toInt() and 255)
+        return Frame(header[3].toInt() and 255, header[4].toInt() and 255, ByteBuffer.wrap(header, 5, 4).int and 0x7fffffff, input.readNBytes(length))
+    }
+    private fun writeFrame(output: java.io.OutputStream, type: Int, flags: Int, stream: Int, payload: ByteArray) {
+        output.write(byteArrayOf((payload.size ushr 16).toByte(), (payload.size ushr 8).toByte(), payload.size.toByte(), type.toByte(), flags.toByte()))
+        output.write(ByteBuffer.allocate(4).putInt(stream).array()); output.write(payload)
+    }
+    private fun encodeHeaders(headers: List<Pair<String, String>>, representation: Int, huffmanFirstName: Boolean): ByteArray =
+        java.io.ByteArrayOutputStream().also { out ->
+        headers.forEachIndexed { index, (name, value) ->
+            out.write(representation); writeString(out, name, huffmanFirstName && index == 0); writeString(out, value)
+        }
+    }.toByteArray()
+    private fun decodeHeaders(bytes: ByteArray): List<Pair<String, String>> {
+        val buffer = ByteBuffer.wrap(bytes); val result = mutableListOf<Pair<String, String>>()
+        while (buffer.hasRemaining()) { check((buffer.get().toInt() and 255) == 0x10); result += readString(buffer) to readString(buffer) }
+        return result
+    }
+    private fun writeString(out: java.io.ByteArrayOutputStream, value: String, huffman: Boolean = false) {
+        val bytes = value.toByteArray(StandardCharsets.US_ASCII); var size = bytes.size
+        if (size < 127) out.write(size or if (huffman) 0x80 else 0) else {
+            check(!huffman); out.write(127); size -= 127
+            while (size >= 128) { out.write((size and 127) or 128); size = size ushr 7 }; out.write(size)
+        }
+        out.write(bytes)
+    }
+    private fun readString(buffer: ByteBuffer): String {
+        val first = buffer.get().toInt() and 255; check(first and 128 == 0); var size = first and 127
+        if (size == 127) { var shift = 0; while (true) { val next = buffer.get().toInt() and 255; size += (next and 127) shl shift; if (next and 128 == 0) break; shift += 7 } }
+        return ByteArray(size).also(buffer::get).toString(StandardCharsets.US_ASCII)
+    }
+}

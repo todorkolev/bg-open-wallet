@@ -56,3 +56,78 @@ project(":svc-pid").projectDir = file("services/pid-provider")
 
 include(":svc-rpreg")
 project(":svc-rpreg").projectDir = file("services/rp-registry")
+
+include(":svc-attest")
+project(":svc-attest").projectDir = file("services/attestation-provider")
+
+val pendingProjectDescriptors = java.util.ArrayDeque(rootProject.children)
+val registeredProjectDescriptors = mutableListOf<org.gradle.api.initialization.ProjectDescriptor>()
+while (pendingProjectDescriptors.isNotEmpty()) {
+    val descriptor = pendingProjectDescriptors.removeFirst()
+    registeredProjectDescriptors += descriptor
+    pendingProjectDescriptors.addAll(descriptor.children)
+}
+
+val registeredGradleProjectDirectories =
+    registeredProjectDescriptors
+        .map { descriptor -> descriptor.projectDir.resolve("build.gradle.kts").canonicalFile.parentFile }
+        .toSet()
+
+val repositoryRoots =
+    buildSet {
+        add(rootDir.canonicalFile)
+        registeredProjectDescriptors.forEach { descriptor ->
+            val relativeProjectPath = descriptor.projectDir.relativeTo(rootDir).toPath()
+            var canonicalRepositoryRoot =
+                descriptor.projectDir.resolve("build.gradle.kts").canonicalFile.parentFile
+            repeat(relativeProjectPath.nameCount) {
+                canonicalRepositoryRoot = canonicalRepositoryRoot.parentFile
+            }
+            add(canonicalRepositoryRoot)
+        }
+    }
+
+val firstPartyGradleProjectDirectories =
+    repositoryRoots
+        .flatMap { repositoryRoot ->
+            listOf("services", "adapters", "infra", "integration", "apps", "packages")
+                .map(repositoryRoot::resolve)
+                .filter(File::isDirectory)
+                .flatMap { sourceRoot ->
+                    sourceRoot.walkTopDown()
+                        .onFail { path, exception ->
+                            throw GradleException(
+                                "Failed to inspect first-party Gradle project path ${path.invariantSeparatorsPath}: $exception",
+                                exception,
+                            )
+                        }
+                        .onEnter { directory ->
+                            directory == sourceRoot ||
+                                (!directory.resolve("settings.gradle.kts").isFile &&
+                                    directory.name.let { segment ->
+                                        segment !in setOf("build", "node_modules", ".gradle") &&
+                                            !segment.startsWith(".")
+                                    })
+                        }
+                        .filter { candidate -> candidate.isFile && candidate.name == "build.gradle.kts" }
+                        .map { buildFile -> buildFile.canonicalFile.parentFile }
+                        .toList()
+                }
+        }
+        .toSet()
+
+val unregisteredGradleProjectDirectories =
+    (firstPartyGradleProjectDirectories - registeredGradleProjectDirectories)
+        .map { projectDirectory ->
+            repositoryRoots
+                .mapNotNull { repositoryRoot ->
+                    projectDirectory.toPath().takeIf { it.startsWith(repositoryRoot.toPath()) }
+                        ?.let { projectDirectory.relativeTo(repositoryRoot).invariantSeparatorsPath }
+                }
+                .minBy(String::length)
+        }
+        .sorted()
+
+check(unregisteredGradleProjectDirectories.isEmpty()) {
+    "Unregistered Gradle project directories: ${unregisteredGradleProjectDirectories.joinToString(", ")}"
+}
