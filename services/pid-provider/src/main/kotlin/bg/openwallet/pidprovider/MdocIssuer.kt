@@ -16,6 +16,7 @@ import java.security.cert.CertificateException
 import java.security.cert.CRLException
 import java.security.cert.X509CRL
 import java.security.cert.X509Certificate
+import java.time.Clock
 import java.time.Instant
 import java.util.Date
 
@@ -47,11 +48,15 @@ class DocumentSignerMaterial(
         CertificateFactory.getInstance("X.509").generateCRL(value.copyOf().inputStream()) as X509CRL
 }
 
-class MdocIssuer(private val material: DocumentSignerMaterial, private val random: SecureRandom = SecureRandom()) {
+class MdocIssuer(
+    private val material: DocumentSignerMaterial,
+    private val clock: Clock,
+    private val random: SecureRandom = SecureRandom(),
+) {
     private val signerFingerprint = sha256Hex(material.documentSignerDer())
 
     init {
-        validateSigner(Instant.now())
+        validateSigner(clock.instant())
     }
 
     fun issue(

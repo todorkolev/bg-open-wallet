@@ -374,7 +374,7 @@ private class Fixture(
     val service = if (deployedComposition) {
         PidProviderApplication().composePidIssuanceService(
             clock, runId, walletAuthority.public, receiptKey, poaGrantKey, poaTokenKey,
-            MdocIssuer(certs.material), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
+            MdocIssuer(certs.material, clock), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
                 sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), stateStore,
             AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri,
                 BaselineOracle.keyCertificationUri, canonicalStatusUri(BaselineOracle.wiaStatusTemplate, runId),
@@ -391,7 +391,7 @@ private class Fixture(
                     reissuanceKinds[issuanceId] ?: if (predecessors[issuanceId] == null) ReissuanceKind.INITIAL else ReissuanceKind.ORDINARY_REISSUANCE,
                     lostStatusCommits[issuanceId], lostInvalidationProofs[issuanceId])
             },
-            MdocIssuer(certs.material), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
+            MdocIssuer(certs.material, clock), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
                 sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), receiptKey, clock, stateStore,
             AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri,
                 BaselineOracle.keyCertificationUri, canonicalStatusUri(BaselineOracle.wiaStatusTemplate, runId),
@@ -483,7 +483,7 @@ private class Fixture(
                 reissuanceKinds[issuanceId] ?: if (predecessors[issuanceId] == null) ReissuanceKind.INITIAL else ReissuanceKind.ORDINARY_REISSUANCE,
                 lostStatusCommits[issuanceId], lostInvalidationProofs[issuanceId])
         },
-        MdocIssuer(certs.material), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
+        MdocIssuer(certs.material, clock), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
             sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), receiptKey, clock, stateStore,
         AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri,
             BaselineOracle.keyCertificationUri, canonicalStatusUri(BaselineOracle.wiaStatusTemplate, runId),
@@ -758,7 +758,7 @@ private fun testSigningMaterialBinding() {
     expectReason(FailureReason.SIGNER_UNAVAILABLE) { MdocIssuer(DocumentSignerMaterial(
         deriveKeyVersionId(CanonicalPidProfile.mdocSignerLogicalKeyId, mismatchedKey.public),
         f.certs.activation, f.certs.teardown, mismatchedKey,
-        f.certs.ds.encoded, f.certs.iaca.encoded, f.certs.crl.encoded)) }
+        f.certs.ds.encoded, f.certs.iaca.encoded, f.certs.crl.encoded), f.clock) }
 
     val sdKey = ecKey()
     expectReason(FailureReason.SIGNER_UNAVAILABLE) { SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
@@ -778,6 +778,17 @@ private fun testSigningMaterialBinding() {
     val receipt = Jose.decodeProjectWire(f.activation(flow, mdoc, sd).second.receipt)
     check(receipt.header["kid"].asString() == deriveKeyVersionId(BaselineOracle.activationReceiptKeyId, f.receiptKey.public))
     println("PROOF signing-material-binding mdoc_x5chain=true mdoc_key_version_id=true sd_jwt_x5chain=true sd_jwt_key_version_id=true receipt_key_version_id=true key_pair_private_public=true fail_closed=true formula=${BaselineOracle.keyVersionIdFormula}")
+}
+
+private fun testInjectedClockSignerValidation() {
+    val fixtureInstant = Instant.parse("2040-06-30T23:59:30Z")
+    check(fixtureInstant.isAfter(Clock.systemUTC().instant().plusSeconds(365L * 24 * 3600)))
+    val fixture = Fixture(initialNow = fixtureInstant)
+    check(fixture.certs.iaca.notBefore.toInstant().isBefore(fixtureInstant))
+    check(fixture.certs.iaca.notAfter.toInstant().isAfter(fixtureInstant))
+    check(fixture.certs.ds.notBefore.toInstant().isBefore(fixtureInstant))
+    check(fixture.certs.ds.notAfter.toInstant().isAfter(fixtureInstant))
+    println("PROOF injected-clock-signer-validation fixture=$fixtureInstant constructor=accepted certificate_window=fixture_clock")
 }
 
 private fun testRfc8785Jcs() {
@@ -1497,7 +1508,8 @@ private fun postgresStore(migrate: Boolean): PidStateStore {
     val password = checkNotNull(System.getenv("BGOW_PID_TEST_DB_PASSWORD")) { "BGOW_PID_TEST_DB_PASSWORD is required" }
     if (migrate) Flyway.configure().dataSource(jdbcUrl, username, password).locations("classpath:db/migration").load().migrate()
     val connections = ConnectionFactories.get(r2dbcUrl)
-    return PidStateStore(R2dbcPidPersistence(DatabaseClient.create(connections), TransactionalOperator.create(R2dbcTransactionManager(connections))))
+    return PidStateStore(R2dbcPidPersistence(DatabaseClient.create(connections),
+        TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC()))
 }
 
 private fun testR2dbcPersistenceOutcomeEquivalence() {
@@ -1508,7 +1520,7 @@ private fun testR2dbcPersistenceOutcomeEquivalence() {
     Flyway.configure().dataSource(jdbcUrl, username, password).locations("classpath:db/migration").load().migrate()
     val connections = ConnectionFactories.get(r2dbcUrl)
     val database = DatabaseClient.create(connections)
-    val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)))
+    val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC())
     fun reset() {
         listOf("pid_activation_receipt", "pid_pair_status_outbox", "pid_status_index_allocation", "pid_used_issuance_artifact", "pid_issuer_nonce",
             "pid_wia_admission", "pid_issuance_saga", "pid_dpop_replay").forEach { table ->
@@ -1948,7 +1960,7 @@ private fun testSignerInfrastructureFailure() {
     val mdocFailure = runCatching { MdocIssuer(DocumentSignerMaterial(
         deriveKeyVersionId(CanonicalPidProfile.mdocSignerLogicalKeyId, mdocUnavailable.public),
         f.certs.activation, f.certs.teardown, mdocUnavailable,
-        f.certs.ds.encoded, f.certs.iaca.encoded, f.certs.crl.encoded)) }.exceptionOrNull()
+        f.certs.ds.encoded, f.certs.iaca.encoded, f.certs.crl.encoded), f.clock) }.exceptionOrNull()
     check(listOf(receiptFailure, sdFailure, mdocFailure).all { it != null && it !is ProtocolFailure })
     println("PROOF signer-infrastructure-failure receipt_probe=unattributed sd_probe=unattributed mdoc_probe=unattributed not_protocol_refusal=true")
 }
@@ -2115,9 +2127,9 @@ private fun testMdocContract() {
     val second = decodeMdoc(f.issue(f.begin("same-signer"), PidConfiguration.MDOC, ecKey()).encoded.bytes())
     check(msoInstant(second.mso, "signed") == msoInstant(mso, "signed"))
     check(msoInstant(second.mso, "validFrom") == msoInstant(mso, "validFrom"))
-    expectReason(FailureReason.SIGNER_UNAVAILABLE) { MdocIssuer(certificates(f.now, revoked = true).material) }
-    expectReason(FailureReason.SIGNER_UNAVAILABLE) { MdocIssuer(certificates(f.now, staleCrl = true).material) }
-    val issuer = MdocIssuer(f.certs.material)
+    expectReason(FailureReason.SIGNER_UNAVAILABLE) { MdocIssuer(certificates(f.now, revoked = true).material, f.clock) }
+    expectReason(FailureReason.SIGNER_UNAVAILABLE) { MdocIssuer(certificates(f.now, staleCrl = true).material, f.clock) }
+    val issuer = MdocIssuer(f.certs.material, f.clock)
     expectReason(FailureReason.SIGNER_UNAVAILABLE) { issuer.issue(canonicalRecord("expired-signer", f.now), jwk(ecKey()),
         StatusReference(1, canonicalStatusUri(BaselineOracle.mdocStatusTemplate, f.runId)), f.certs.ds.notAfter.toInstant().plusSeconds(1)) }
     check(MdocIssuer::class.java.methods.none { it.name.contains("replace", ignoreCase = true) })
@@ -2692,7 +2704,8 @@ private fun testTeardownR2dbcReadback() {
     val tables = listOf("pid_activation_receipt", "pid_pair_status_outbox", "pid_status_index_allocation",
         "pid_used_issuance_artifact", "pid_issuer_nonce", "pid_wia_admission", "pid_issuance_saga", "pid_dpop_replay")
     tables.forEach { table -> database.sql("DELETE FROM $table").fetch().rowsUpdated().block() }
-    val store = PidStateStore(R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections))))
+    val store = PidStateStore(R2dbcPidPersistence(database,
+        TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC()))
     val fixture = Fixture(store)
     val epoch = activePoaEpoch(fixture)
     fixture.http.poaGrant(poaGrantRequest(fixture, epoch).first)
@@ -2752,6 +2765,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "persistence-outcome-equivalence" to ::testMemoryPersistenceOutcomeEquivalence,
     "snapshot-cas" to ::testSnapshotCompareAndSet,
     "atomic-commit-premises" to ::testAtomicCommitPremises,
+    "injected-clock-signer-validation" to ::testInjectedClockSignerValidation,
     "signing-material-binding" to ::testSigningMaterialBinding,
     "rfc8785-jcs" to ::testRfc8785Jcs,
     "negative-premise-reservations" to ::testNegativePremiseReservations,

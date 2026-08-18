@@ -26,6 +26,9 @@ import java.util.Base64
 @EnableScheduling
 class PidProviderApplication {
     @Bean
+    fun clock(): Clock = Clock.systemUTC()
+
+    @Bean
     fun connectionFactory(): ConnectionFactory = ConnectionFactories.get(required("BGOW_PID_R2DBC_URL"))
 
     @Bean(initMethod = "migrate")
@@ -33,14 +36,13 @@ class PidProviderApplication {
         required("BGOW_PID_DATABASE_PASSWORD")).locations("classpath:db/migration").load()
 
     @Bean
-    fun pidStateStore(connectionFactory: ConnectionFactory): PidStateStore {
+    fun pidStateStore(connectionFactory: ConnectionFactory, clock: Clock): PidStateStore {
         val database = DatabaseClient.create(connectionFactory)
-        return PidStateStore(R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connectionFactory))))
+        return PidStateStore(R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connectionFactory)), clock))
     }
 
     @Bean
-    fun pidIssuanceService(connectionFactory: ConnectionFactory, store: PidStateStore): PidIssuanceService {
-        val clock = Clock.systemUTC()
+    fun pidIssuanceService(connectionFactory: ConnectionFactory, store: PidStateStore, clock: Clock): PidIssuanceService {
         val runId = required("BGOW_RUN_ID")
         val walletRoot = publicKey(required("BGOW_PID_WALLET_ROOT_PUBLIC_KEY_X509"))
         val receiptKey = keyPair("BGOW_PID_RECEIPT")
@@ -63,7 +65,7 @@ class PidProviderApplication {
         val statusExpiry = Instant.parse(required("BGOW_PID_ATTESTATION_STATUS_EXPIRES_AT"))
         val lineage = configuredCanonicalLineage(System.getenv())
         return composePidIssuanceService(
-            clock, runId, walletRoot, receiptKey, poaGrantKey, poaAccessTokenKey, MdocIssuer(material), SdJwtIssuer(sdMaterial),
+            clock, runId, walletRoot, receiptKey, poaGrantKey, poaAccessTokenKey, MdocIssuer(material, clock), SdJwtIssuer(sdMaterial),
             store, AttestationProfile(required("BGOW_WALLET_VERSION"), CanonicalPidProfile.walletCertificationUri,
                 CanonicalPidProfile.keyCertificationUri,
                 CanonicalPidProfile.statusUri(CanonicalPidProfile.wiaStatusTemplate, runId, "list-1"),

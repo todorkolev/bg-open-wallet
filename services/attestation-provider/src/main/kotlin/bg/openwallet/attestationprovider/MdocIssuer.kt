@@ -18,6 +18,7 @@ import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509CRL
 import java.security.cert.X509Certificate
+import java.time.Clock
 import java.time.Instant
 import java.util.Date
 
@@ -93,9 +94,13 @@ class DocumentSignerMaterial(
     }
 }
 
-class ProofOfAgeMdocIssuer(private val material: DocumentSignerMaterial, private val random: SecureRandom = SecureRandom()) {
+class ProofOfAgeMdocIssuer(
+    private val material: DocumentSignerMaterial,
+    private val clock: Clock,
+    private val random: SecureRandom = SecureRandom(),
+) {
     private val signerFingerprint = sha256Hex(material.signerDer())
-    init { validate(Instant.now()) }
+    init { validate(clock.instant()) }
 
     fun issue(targetKey: PublicJwk, status: StatusReference, now: Instant): ExactBytes {
         validate(now)

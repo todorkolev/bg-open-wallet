@@ -3,6 +3,7 @@ package bg.openwallet.pidprovider
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.transaction.reactive.TransactionalOperator
 import reactor.core.publisher.Mono
+import java.time.Clock
 import java.time.Instant
 
 data class StoredReceipt(
@@ -383,6 +384,7 @@ internal class MemoryPidPersistence : PidPersistence {
 internal class R2dbcPidPersistence(
     private val database: DatabaseClient,
     private val transactions: TransactionalOperator,
+    private val clock: Clock,
 ) : PidPersistence {
     private class IdentifiedConstraint(val outcome: PersistenceOutcome) : RuntimeException(outcome.name)
 
@@ -393,7 +395,7 @@ internal class R2dbcPidPersistence(
     override fun createWithWia(transaction: Transaction, premises: CommitPremises): PersistenceOutcome = identifiedTransaction {
         insertSaga(transaction).requireOne(PersistenceOutcome.ISSUANCE_EXISTS).then(
             database.sql("INSERT INTO pid_wia_admission(wia_digest,issuance_id,admitted_at) VALUES(:digest,:id,:at) ON CONFLICT (wia_digest) DO NOTHING")
-                .bind("digest", transaction.wiaDigest).bind("id", transaction.issuanceId).bind("at", Instant.now())
+                .bind("digest", transaction.wiaDigest).bind("id", transaction.issuanceId).bind("at", clock.instant())
                 .fetch().rowsUpdated().requireOne(PersistenceOutcome.WIA_EXISTS),
         ).then(guardPremises(premises)).then(insertReplays(premises.replayReservations)).then(guardCurrentTime(premises))
     }
@@ -484,7 +486,7 @@ internal class R2dbcPidPersistence(
             } }
         val inserts = artifactDigests.sorted().fold(Mono.empty<Void>()) { chain, digest ->
             chain.then(database.sql("INSERT INTO pid_used_issuance_artifact(artifact_digest,issuance_id,committed_at) VALUES(:digest,:id,:at) ON CONFLICT (artifact_digest) DO NOTHING")
-                .bind("digest", digest).bind("id", transaction.issuanceId).bind("at", Instant.now())
+                .bind("digest", digest).bind("id", transaction.issuanceId).bind("at", clock.instant())
                 .fetch().rowsUpdated().requireOne(PersistenceOutcome.ARTIFACT_EXISTS))
         }
         lockSnapshot(transaction, PersistenceOutcome.ISSUANCE_MISSING)
@@ -493,7 +495,7 @@ internal class R2dbcPidPersistence(
             .then(guardPremises(premises))
             .let { chain -> if (statusIndex == null) chain else chain.then(database.sql("INSERT INTO pid_status_index_allocation(run_id,status_index,issuance_id,configuration,assigned_at) VALUES(:run,:index,:id,:configuration,:at) ON CONFLICT (run_id,status_index) DO NOTHING")
                 .bind("run", statusIndex.runId).bind("index", statusIndex.index).bind("id", statusIndex.issuanceId)
-                .bind("configuration", statusIndex.configuration.name).bind("at", Instant.now()).fetch().rowsUpdated()
+                .bind("configuration", statusIndex.configuration.name).bind("at", clock.instant()).fetch().rowsUpdated()
                 .requireOne(PersistenceOutcome.STATUS_INDEX_EXISTS)) }
             .then(insertReplays(premises.replayReservations)).then(inserts)
             .then(database.sql("UPDATE pid_issuer_nonce SET used=true WHERE nonce=:nonce AND used=false AND expires_at > clock_timestamp()")
@@ -599,14 +601,14 @@ internal class R2dbcPidPersistence(
         "INSERT INTO pid_issuance_saga(issuance_id,profile_id,run_id,state,revision,canonical_request_digest,encrypted_saga,updated_at) VALUES(:id,:profile,:run,:state,:revision,:digest,:saga,:updated) ON CONFLICT (issuance_id) DO NOTHING",
     ).bind("id", transaction.issuanceId).bind("profile", CanonicalPidProfile.profileId).bind("run", transaction.runId)
         .bind("state", transaction.state.name).bind("revision", transaction.revision).bind("digest", transaction.wiaDigest).bind("saga", SagaCodec.encode(transaction))
-        .bind("updated", Instant.now()).fetch().rowsUpdated()
+        .bind("updated", clock.instant()).fetch().rowsUpdated()
 
     private fun updateSaga(transaction: Transaction, premises: CommitPremises? = null): Mono<Long> {
         val expiryPredicate = if (premises?.validUntil == null) "" else " AND clock_timestamp() < :validUntil"
         var statement = database.sql(
             "UPDATE pid_issuance_saga SET state=:state,revision=:next,encrypted_saga=:saga,updated_at=:updated WHERE issuance_id=:id AND revision=:expected$expiryPredicate",
         ).bind("state", transaction.state.name).bind("next", transaction.revision + 1)
-            .bind("saga", SagaCodec.encode(transaction.deepCopy().also { it.revision = transaction.revision + 1 })).bind("updated", Instant.now())
+            .bind("saga", SagaCodec.encode(transaction.deepCopy().also { it.revision = transaction.revision + 1 })).bind("updated", clock.instant())
             .bind("id", transaction.issuanceId).bind("expected", transaction.revision)
         if (premises?.validUntil != null) statement = statement.bind("validUntil", premises.validUntil)
         return statement.fetch().rowsUpdated()
@@ -680,7 +682,7 @@ internal class R2dbcPidPersistence(
                     if (present) Mono.error(IdentifiedConstraint(PersistenceOutcome.ARTIFACT_EXISTS)) else Mono.empty()
                 })
         }
-        val evaluatedAt = premises?.evaluatedAt ?: Instant.now()
+        val evaluatedAt = premises?.evaluatedAt ?: clock.instant()
         chain = chain.then(database.sql("SELECT used,expires_at FROM pid_issuer_nonce WHERE nonce=:nonce FOR UPDATE")
             .bind("nonce", invalid.nonce).map { row, _ ->
                 (row.get("used") as Boolean) to row.get("expires_at", Instant::class.java)!!
