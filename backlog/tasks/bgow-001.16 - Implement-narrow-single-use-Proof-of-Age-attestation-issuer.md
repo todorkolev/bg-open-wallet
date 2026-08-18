@@ -762,8 +762,8 @@ Run 1 first, then the rest.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 15
-Worker branch: codex/bgow-001-16-attempt-15
+Attempt: 16
+Worker branch: codex/bgow-001-16-attempt-16
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
