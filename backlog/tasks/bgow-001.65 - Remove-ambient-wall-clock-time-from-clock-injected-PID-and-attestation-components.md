@@ -3,7 +3,7 @@ id: BGOW-001.65
 title: >-
   Remove ambient wall-clock time from clock-injected PID and attestation
   components
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-18 20:48'
 labels:
@@ -42,17 +42,17 @@ component_ids: SVC-PID; SVC-ATTEST
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Signer material validation at construction uses the component's injected time source, not ambient wall time, in both services/pid-provider and services/attestation-provider, while still failing closed on invalid material
-- [ ] #2 Durable StateStore timestamps and evaluatedAt derive from the injected clock, or each retained wall-clock use is justified by a canon citation
-- [ ] #3 No Instant.now, LocalDate.now, System.currentTimeMillis or argless Date remains in either component's src/main, proven by grep in the evidence table
-- [ ] #4 A controlled reproduction fails before the fix and passes after, using certificate material whose validity window brackets a fixture instant far from real wall time
+- [x] #1 Signer material validation at construction uses the component's injected time source, not ambient wall time, in both services/pid-provider and services/attestation-provider, while still failing closed on invalid material
+- [x] #2 Durable StateStore timestamps and evaluatedAt derive from the injected clock, or each retained wall-clock use is justified by a canon citation
+- [x] #3 No Instant.now, LocalDate.now, System.currentTimeMillis or argless Date remains in either component's src/main, proven by grep in the evidence table
+- [x] #4 A controlled reproduction fails before the fix and passes after, using certificate material whose validity window brackets a fixture instant far from real wall time
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Why this task exists
@@ -168,4 +168,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 1
+Assigned base: b8af3ccebaacb71712e4f5bce81477a6b4bf1c1e
+Candidate commit: 63b02dc38f7bec47023b79bac4ba995dc3e160a8
+Reviewed candidate: 63b02dc38f7bec47023b79bac4ba995dc3e160a8
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 63b02dc38f7bec47023b79bac4ba995dc3e160a8
 <!-- SECTION:SUMMARY:END -->
