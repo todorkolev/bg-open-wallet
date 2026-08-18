@@ -16,6 +16,7 @@ dependencies:
   - BGOW-001.36
   - BGOW-001.39
   - BGOW-001.43
+  - BGOW-001.66
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml

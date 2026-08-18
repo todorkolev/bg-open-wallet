@@ -43,7 +43,7 @@ ordinal: 8500
 Work package: WP-90
 Blocking decisions: none
 
-Outcome: deliver OPS-EVIDENCE as a typed public digest-evidence producer, exactly two narrow encrypted protected-object classes, immutable superseding batch store and pre-RC validator for both run evidence and external final-review verdicts, without creating the later canonical INDEX artefacts.
+Outcome: deliver OPS-EVIDENCE as a typed public digest-evidence producer, exactly two narrow encrypted protected-object classes and an immutable superseding batch store with exact signature, supersession, lineage and retention rules, without creating the later canonical INDEX artefacts. Offline final-review verification tooling is BGOW-001.66.
 requirement_ids: DAT-001; DAT-003; GOV-004; SRV-012; SRV-028; SRV-030; SRV-032; SRV-033
 control_ids: DAT-001-C07; DAT-003-C01–C05; SRV-012-C01–C04; SRV-028-C01–C03; SRV-030-C03–C05; SRV-032-C01–C04; SRV-033-C01–C05
 acceptance_ids: ACC-013–ACC-014; ACC-019; ACC-026; ACC-032–ACC-033; ACC-035; ACC-038; ACC-040–ACC-043; ACC-050; ACC-057–ACC-058; ACC-061–ACC-065; ACC-068–ACC-070
@@ -59,9 +59,7 @@ risk_ids: R-11; R-18; R-21–R-28
 - [ ] #1 Public evidence accepts only schema-allowed SHA-256 digests, typed outcomes and non-identity metadata and rejects raw credentials, presentations, documents, tokens, identity indexes and secrets. A separate protected namespace accepts exactly two classes: the physical iOS IPA and the Apple trust-review workforce identity mapping; every other raw or identity-bearing class rejects.
 - [ ] #2 Each protected object uses a fresh AES-256-GCM DEK wrapped through typed OPS-KEYS custody, exact run/digest/purpose-bound runner or reviewer SPIFFE mTLS, constant public not-found behavior and private,no-store responses. Plaintext/private values never enter logs, public object paths, archive, cache, temp, backup, export or hold, and restart/restore cannot recreate them.
 - [ ] #3 Physical IPA deletion plus crypto-erasure occurs at the exact later of teardown+31d and last manifest expiry; the reviewer mapping expires and crypto-erases at 180 days. Immutable receipts prove object/ciphertext/wrapped-DEK deletion without retaining the protected value, and early/late/partial deletion, stale capability, cross-purpose access and recovery all fail closed.
-- [ ] #4 Generic evidence batches retain exact signature, supersession, lineage and retention rules. Separately, pre-RC tooling validates the G1 final-reviewer-trust-set and FINAL_REVIEW_VERDICT_DSSE_V1 schemas: exactly three scope-specific pairwise-distinct caller-pinned out-of-run Ed25519 identities/keys, exactly one signature per envelope, exact request/candidate/scope binding and no runtime, run, OPS-KEYS or evidence-dsse-signer use.
-- [ ] #5 Producer and validator tooling detects missing, extra, duplicate, stale, superseded, mutated, wrong-profile/run/candidate/scope/key/interval/pin and unaccepted lineage without fabricating success. It can later supply inputs for INDEX, release binding and FINAL handoff but writes none of the controlled derived canonical artefacts.
-- [ ] #6 Implement the final-review-keyholder-challenge-proof-v1 offline verifier used by .50: verify the duplicate-free exact JCS signed projection with distinct reserved_run_start, reserved_expires_at and five-minute proof expires_at; require the reserved horizon to equal the later bootstrap/context, caller-pinned trust-set/run/scope/reviewer/key binding, matching-row direct Ed25519 signature, 32-byte one-use nonce, proof interval wholly inside row validity, exactly three ordered PASS proofs and verification, bootstrap signing, immutable trigger installation, atomic nonce consumption, activation and context-lock write strictly before every proof expires_at. Reject replay, changed horizon, stale/superseded proof, shared/cross-scope/runtime/run/OPS-KEYS key, wrong pin/identity/interval/order/outcome and private-key import.
+- [ ] #4 Generic evidence batches retain exact signature, supersession, lineage and retention rules
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,52 +70,46 @@ risk_ids: R-11; R-18; R-21–R-28
 <!-- DOD:END -->
 
 
-## Manager assessment before dispatch: this task must be split
+## Manager decision: this task was split, and how
 
-BGOW-001.23 as written carries six acceptance criteria spanning at least four
-independent deliverables. Dispatching it whole would repeat the pattern that made
-BGOW-001.25 cost eleven attempts: a scope large enough that each review finds a
-new class in newly written code, with no attempt ever converging.
+BGOW-001.23 as written carried six acceptance criteria spanning independent
+deliverables. Dispatching it whole risked repeating BGOW-001.25, which took eleven
+attempts because each review found a new class in newly written code.
 
-The separable pieces, in dependency order:
+**Executed 2026-08-18: two tasks, not four.** An earlier note here recommended a
+four-way split (runtime / batch rules / schema tooling / keyholder verifier). That
+was revised on two findings:
 
-**A. The evidence runtime proper — AC #1, #2, #3.** Public and protected
-namespaces with typed digests and rejection of raw or identity-bearing classes;
-per-object AES-256-GCM DEKs wrapped through typed OPS-KEYS custody with
-run/digest/purpose-bound SPIFFE mTLS, constant not-found behaviour and
-no-store responses; and the deletion plus crypto-erasure schedule with immutable
-receipts. These three are one coherent component and share one threat model.
+- **`docs/delivery/work-packages.md` names `.23` by ID**, twice (`:161`, `:203`).
+  Every deliverable moved to a new ID makes a canon sentence false, so the number
+  of new IDs is not free. The `:203` sentence is corrected in the same commit that
+  created BGOW-001.66; `:161` still correctly describes the per-object protected
+  store, which stays here.
+- **The generic batch rules are not separable in practice.** They operate on the
+  same store, the same component and the same threat model as the runtime;
+  splitting them off would produce a task that cannot be verified without standing
+  up this runtime first.
 
-**B. Generic evidence batch rules — AC #4, first half.** Signature, supersession,
-lineage and retention for generic batches. Adjacent to A but a distinct contract.
+**The seam that was used:** this task has keys, state and run scope; BGOW-001.66
+has none of the three. Canon states it directly — the criteria moved there require
+"no runtime, run, OPS-KEYS or evidence-dsse-signer use", the literal opposite of
+this component's requirements.
 
-**C. Pre-RC schema tooling — AC #4 second half, and AC #5.** Validation of the G1
-final-reviewer-trust-set and `FINAL_REVIEW_VERDICT_DSSE_V1` schemas, and the
-producer/validator tooling that detects missing, extra, duplicate, stale,
-superseded, mutated and wrong-binding inputs without fabricating success. This is
-offline tooling with no runtime, no run scope and no OPS-KEYS use — explicitly the
-opposite of A's requirements, which is a strong signal it does not belong in the
-same task.
+**What moved to BGOW-001.66:** the second half of the original AC #4 (G1
+final-reviewer-trust-set and `FINAL_REVIEW_VERDICT_DSSE_V1` schema validation), the
+original AC #5 (producer/validator detection tooling) and the original AC #6 (the
+`final-review-keyholder-challenge-proof-v1` offline verifier). BGOW-001.66 is a
+declared dependency of BGOW-001.50, which consumes that verifier, and of the
+release-candidate gate.
 
-**D. The `final-review-keyholder-challenge-proof-v1` offline verifier — AC #6.**
-Canon itself frames this as "used by BGOW-001.50", so it is a dependency of
-another task rather than part of this component. It is also the densest single
-criterion here: three ordered PASS proofs, caller-pinned trust-set binding,
-32-byte one-use nonces, interval containment, atomic nonce consumption and
-ordering constraints against proof expiry.
+**What stayed here:** AC #1–#3 unchanged, and AC #4 narrowed to the generic
+evidence batch rules alone.
 
-**Recommended:** keep BGOW-001.23 as **A** only, and create three sibling tasks
-for **B**, **C** and **D**, with **D** declared a dependency of BGOW-001.50. Each
-new task needs its own `modified_files`, and any new component needs
-`settings.gradle.kts` plus the pinned Gradle entries — the omission already found
-on BGOW-001.16 and BGOW-001.25. The release-candidate gate task must gain each new
-ID as a dependency, as BGOW-001.64 did.
-
-This split is a ledger change and has not been made. It should be executed
-deliberately, not folded into an implementation attempt.
+Any new component still needs `settings.gradle.kts` plus the pinned Gradle
+entries — the omission already found on BGOW-001.16 and BGOW-001.25.
 
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Implement typed public-evidence schemas and Kotlin producer/validator services, immutable superseding batches and retention reconciliation. Add the isolated two-class protected store with per-object authenticated encryption, typed wrapping, purpose-bound mTLS, constant no-oracle public behavior, exact deletion/crypto-erasure receipts and restart/restore/leakage negatives. Implement offline final-review trust-set, exact one-use keyholder-challenge proof and FINAL_REVIEW_VERDICT_DSSE_V1 verification over caller-pinned external Ed25519 keys, exact run/candidate/request/scope lineage, validity and supersession; treat reserved_run_start and reserved_expires_at as signed horizon fields distinct from proof expires_at, require equality to bootstrap/context and require the complete activation transaction before all proof expiries. Explicitly reject every run/runtime signer. Exercise mutation, changed-horizon, stale-lineage, replay, cross-class, cache/temp/backup/export/hold and key-reuse negatives in Docker; leave INDEX and FINAL files absent.
+Implement typed public-evidence schemas and Kotlin producer/validator services, immutable superseding batches and retention reconciliation. Add the isolated two-class protected store with per-object authenticated encryption, typed wrapping, purpose-bound mTLS, constant no-oracle public behavior, exact deletion/crypto-erasure receipts and restart/restore/leakage negatives. Retain exact signature, supersession, lineage and retention rules for generic evidence batches. Exercise mutation, stale-lineage, cross-class, cache/temp/backup/export/hold and key-reuse negatives in Docker; leave INDEX and FINAL files absent. The offline final-review trust-set, FINAL_REVIEW_VERDICT_DSSE_V1 and keyholder-challenge verification tooling is not implemented here; it is BGOW-001.66.
 <!-- SECTION:PLAN:END -->
