@@ -663,6 +663,102 @@ Run 6, 7 and 8 first, then re-run 1–5 to prove nothing was blinded.
 Do not modify `scripts/build/`, and do not attempt any `build/` fixture — the
 sealed runner mounts the source read-only and cannot stage one.
 
+## Faults from review 9
+
+Review 9 confirmed the attempt-15 rule works as intended for legitimate builds:
+standalone and nested independent-build fixtures pass the full gate, removing the
+exclusion makes them fail naming both the pruned root's own build file and its
+children, a bare unregistered module is still caught
+(`apps/android-wallet/app`), the clean gate passes with `Task :svc-rpreg:check`
+and `PROOF rp-registry tests=21`, and the run-ID guard remains load-bearing.
+Candidate shape is exact and `services/attestation-provider` is byte-identical to
+attempt 14.
+
+One blocking fault — the one predicted when attempt 15 was dispatched, now
+demonstrated.
+
+**1. BLOCKING — the new exclusion can blind the guard entirely.**
+`settings.gradle.kts:99` applies the `settings.gradle.kts` exclusion to the
+scanned source root itself. Planting `services/settings.gradle.kts` removes the
+whole `services/` subtree from discovery, so the difference check passes
+vacuously and an omitted registration is never seen. Executed in an independent
+clone with that file planted and the `:svc-rpreg` registration deleted:
+
+```text
+$ make provision-jvm-dependencies && ./scripts/build/run-target.sh verify
+BUILD SUCCESSFUL in 19m 15s
+attack_svc_rpreg_task_count=0
+attack_rp_registry_proof_count=0
+```
+
+Without the planted file, the identical deletion is caught in both layouts:
+
+```text
+Unregistered Gradle project directories: services/rp-registry
+BUILD FAILED in 17s
+```
+
+A control that a single added file switches off is the "guard another route walks
+around" class — introduced, ironically, by the fix for review 8's finding.
+
+**Required fix.** A scanned source root is **always** entered. Apply both the
+`settings.gradle.kts` exclusion and the name pruning only strictly *below* a
+source root:
+
+```kotlin
+directory == sourceRoot ||
+    (!directory.resolve("settings.gradle.kts").isFile &&
+        directory.name.let { segment ->
+            segment !in setOf("build", "node_modules", ".gradle") && !segment.startsWith(".")
+        })
+```
+
+Change nothing else. Everything reviews 7–9 proved must survive unchanged.
+
+**Prefer a loud false positive to a silent blind spot.** If one of the six source
+roots ever genuinely becomes an independent build, this guard will fail loudly and
+someone will decide deliberately. That is the correct failure direction for a
+control whose entire purpose is catching a silent omission.
+
+## Residual limitation — accepted, recorded, not to be re-raised
+
+Planting `settings.gradle.kts` *inside a specific component directory* would still
+exclude that one component from discovery. This is inherent to the rule: the rule
+means "a directory carrying its own settings file belongs to another build", and
+any such rule can be invoked by creating the file.
+
+It is accepted because the threat model is an **accidental** regression — a
+candidate that silently drops an `include` line, which is exactly what happened in
+attempt 10 — not an adversary. An accidental omission does not also create a
+`settings.gradle.kts`. The source-root case is different in kind and must be fixed:
+one file there disables the guard for every component at once, and a source root
+containing a settings file is not a thing this repository has any reason to have.
+
+Reviewers: do not re-file the per-component residual as a blocking finding. If you
+believe the threat model is wrong, argue that with citations.
+
+## Attempt 16 assignment
+
+Apply the source-root fix above. Negative controls, all through the declared gate
+`./scripts/build/run-target.sh verify`, never a named task:
+
+1. **New — the blinding attack must now fail.** Plant `services/settings.gradle.kts`,
+   delete the `:svc-rpreg` registration → gate must exit **nonzero** naming
+   `services/rp-registry`. Remove the planted file, restore the registration → 0.
+2. Delete `:svc-rpreg` with no planted file → nonzero naming `services/rp-registry`;
+   restore → 0. Both layouts. Must not regress.
+3. Delete the nested `:gradle-project-root-proof` registration → nonzero naming its
+   directory; restore → 0. Must not regress.
+4. Clean tree → 0 in both linked-worktree and independent-clone layouts. Must not
+   regress.
+5. `node_modules` and `.probe-fixture` fixtures → 0. Must not regress.
+6. Realistic independent build (`apps/android-wallet/settings.gradle.kts` plus
+   `apps/android-wallet/app/build.gradle.kts`) → 0. Must not regress.
+7. Bare `apps/android-wallet/app/build.gradle.kts` with no settings file above it →
+   nonzero naming that directory. Must not regress.
+
+Run 1 first, then the rest.
+
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
