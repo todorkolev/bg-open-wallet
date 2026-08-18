@@ -3,7 +3,7 @@ id: BGOW-001.65
 title: >-
   Remove ambient wall-clock time from clock-injected PID and attestation
   components
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-18 20:48'
 labels:
@@ -160,6 +160,9 @@ Reproduce first: add a test constructing the PID issuer with certificate materia
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-65-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
