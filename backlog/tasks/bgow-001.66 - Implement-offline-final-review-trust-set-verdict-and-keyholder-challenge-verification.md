@@ -26,7 +26,7 @@ references:
   - docs/governance/decisions/DEC-017.md
   - docs/requirements/cross-cutting.md
 modified_files:
-  - integration/final-review
+  - integration/control-plane/final-review
   - settings.gradle.kts
 type: task
 parent_task_id: BGOW-001
@@ -129,6 +129,55 @@ demonstrably not an exhaustive path registry: `infra/platform/release/` is named
 in three canon documents and appears in no WP ownership column. That reasoning
 holds. Either name `integration/final-review` in canon, or re-home the module to
 `integration/control-plane/final-review` before attempt 2.
+
+## Manager decision on the canon gap: re-home, do not edit canon
+
+Attempt 1 asked for a ruling and stated the two options exactly. **The module
+moves to `integration/control-plane/final-review`.** Canon is not edited.
+
+The reasoning attempt 1 gave — that WP-90's ownership column is not an exhaustive
+path registry, since `infra/platform/release/` is named in canon yet appears in no
+ownership column — is accepted as far as it goes. It establishes that implementing
+at `integration/final-review` was not a *violation*. It does not establish that the
+path is *preferable*, and two facts settle that the other way:
+
+- `integration/final-review` appears nowhere in `docs/`, `baseline/` or
+  `packages/`, while `integration/control-plane/` is named directly in WP-90's
+  ownership column, and canon assigns this task to WP-90 by ID.
+- `integration/control-plane/observability-evidence/` already exists, so a
+  component living as a named subdirectory of the control plane is the established
+  layout rather than a new convention.
+
+Cost decides the rest. Re-homing is a directory move plus two string edits.
+Naming a new path in canon changes the whole-set canonical descriptor and forces
+the regeneration and consumer-pin cascade across every derived artefact, for a
+purely cosmetic gain.
+
+## What attempt 2 must change, and nothing else
+
+The candidate `3cb9396a` is complete work and its content is not in question.
+Attempt 2 re-commits that tree at the new home on the post-BGOW-001.71 base:
+
+1. Move `integration/final-review/` to `integration/control-plane/final-review/`,
+   preserving history with `git mv`. The Kotlin package stays
+   `bg.openwallet.integration.finalreview`; a package need not mirror its
+   directory, and renaming it would touch all 4462 lines for no benefit.
+2. In `settings.gradle.kts`, change the registered project directory to
+   `integration/control-plane/final-review`. Keep the project name `:final-review`.
+3. Update the literal string asserted at
+   `src/test/kotlin/bg/openwallet/integration/finalreview/StructureTest.kt:144`,
+   which pins the exact `settings.gradle.kts` registration line and will otherwise
+   fail against the old path. This is the only in-module reference to the module's
+   own location; `build.gradle.kts` uses `projectDir` and `Canon.kt` resolves
+   `/workspace`, so both are unaffected by the move.
+
+Nothing in `src/main` requires a change. If anything else turns out to need one,
+report it rather than widening the change.
+
+The registration guard verifies the move rather than merely tolerating it: the
+walk in `settings.gradle.kts` descends `integration/` into `control-plane/` and
+finds the relocated `build.gradle.kts`, so a move without a matching registration
+edit fails the build with `Unregistered Gradle project directories`.
 
 ## Implementation Plan
 
