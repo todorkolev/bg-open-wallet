@@ -3,7 +3,7 @@ id: BGOW-001.66
 title: >-
   Implement offline final-review trust-set, verdict and keyholder-challenge
   verification
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-08-18 23:23'
 labels:
@@ -78,6 +78,58 @@ image's own kotlin-stdlib with zero external coordinates, and Ed25519, SHA-256 a
 RFC 8785 JCS are JDK-only. If they turn out to be required, stop and report rather
 than widening scope.
 
+## Attempt 1 is parked behind BGOW-001.71, not abandoned
+
+Attempt 1 produced candidate `3cb9396a71b8b5c4e75dbfec6ba492d486aaa238` on parent
+`9fc3a74b`, kept on branch `codex/bgow-001-66-attempt-1`. Its own work is complete:
+`:final-review:compileKotlin`, `:compileTestKotlin`, `:finalReviewTest` and
+`:check` all ran **inside the sealed build**, 17 tests and the obligation-coverage
+check passed, and no `Unregistered Gradle project directories` error appeared — so
+the `settings.gradle.kts` registration added before dispatch is correct.
+
+It cannot demonstrate a green declared verification, because the gate aborts
+earlier at `:ops-keys:opsKeysTest` on a defect this task did not cause and cannot
+reach: four deferrals in `infra/key-management` were orphaned when BGOW-001.23
+completed. The worker proved the failure is not its own by re-running `:ops-keys`
+with its candidate removed — module directory masked, base `settings.gradle.kts`
+mounted over — and obtaining the identical assertion and exit code.
+
+BGOW-001.71 repairs that. This task returns to `To Do` only because the campaign
+runs serially and cannot hold two active implementation tasks; the candidate is
+preserved. Attempt 2 re-commits the same tree on the post-repair base and runs the
+gate that can then reach completion.
+
+**Carry into attempt 2** — attempt 1's own findings, which are not lost:
+
+- Five `internal` factories skipped all validation and were reachable from every
+  main source and, through `-Xfriend-paths`, from the tests. Fixed: every result
+  type now has a private constructor and one factory starting from raw octets, and
+  `StructureTest` fails if an `internal constructor` or `internal companion
+  object` reappears. This is the second entry point BGOW-001.23's reviewer
+  punctured, found here by the same check.
+- A mutation that did not fail: breaking the nonce-reuse check still produced a
+  refusal because the scope-slot check masked it with the same reason. Split into
+  `NONCE_REPLAYED` and `CHALLENGE_SLOT_ALREADY_CONSUMED`; both now fail
+  independently.
+- 40 of 44 rejection reasons are provoked by tests; the other four are declared
+  unreachable with their construction, and a control fails the suite if an
+  unprovokable reason is added.
+
+## Canon gap found by attempt 1, for the manager to close
+
+`integration/final-review` appears nowhere in `docs/`, `baseline/` or `packages/`.
+`docs/delivery/work-packages.md` names this task as the implementer under WP-90,
+but WP-90's ownership column lists exactly one `integration/` root,
+`integration/control-plane/`.
+
+The worker implemented at the declared path, which is correct — a candidate
+outside its declared paths is rejected outright. It judged this a coverage gap
+rather than a contradiction, on the evidence that the ownership column is
+demonstrably not an exhaustive path registry: `infra/platform/release/` is named
+in three canon documents and appears in no WP ownership column. That reasoning
+holds. Either name `integration/final-review` in canon, or re-home the module to
+`integration/control-plane/final-review` before attempt 2.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -104,14 +156,6 @@ verified without standing up that runtime first.
 `docs/delivery/work-packages.md` is corrected in the same commit to name this task
 as the implementer of the caller-pinned external reviewer trust-set and
 `FINAL_REVIEW_VERDICT_DSSE_V1` verifier, so canon and the ledger agree.
-
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-66-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
