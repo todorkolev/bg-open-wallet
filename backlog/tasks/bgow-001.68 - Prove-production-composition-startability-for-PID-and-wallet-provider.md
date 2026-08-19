@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.68
 title: Prove production composition startability for PID and wallet provider
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-19 02:25'
 labels:
@@ -37,16 +37,16 @@ component_ids: SVC-PID; SVC-WP
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every proof line naming a deployed composition is emitted only by a test that actually starts that composition; no evidence string names a class the test merely instantiates or does not use
-- [ ] #2 The PID provider production composition is started by at least one test over HTTP, and a reproduction shows that test failing when a production bean producer is removed
-- [ ] #3 The wallet provider production entrypoint is proven startable from its own main with inputs supplied only by production configuration
+- [x] #1 Every proof line naming a deployed composition is emitted only by a test that actually starts that composition; no evidence string names a class the test merely instantiates or does not use
+- [x] #2 The PID provider production composition is started by at least one test over HTTP, and a reproduction shows that test failing when a production bean producer is removed
+- [x] #3 The wallet provider production entrypoint is proven startable from its own main with inputs supplied only by production configuration
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Why this task exists
@@ -247,4 +247,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 2
+Assigned base: 8645da4ce59cdb709fdd8328cf1c9556a7f00729
+Candidate commit: 523b4b7a1f0b47776eb9248d95b94885734e0810
+Reviewed candidate: 523b4b7a1f0b47776eb9248d95b94885734e0810
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 523b4b7a1f0b47776eb9248d95b94885734e0810
 <!-- SECTION:SUMMARY:END -->
