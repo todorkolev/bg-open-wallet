@@ -27,6 +27,7 @@ references:
   - docs/requirements/cross-cutting.md
 modified_files:
   - integration/final-review
+  - settings.gradle.kts
 type: task
 parent_task_id: BGOW-001
 ordinal: 66000
@@ -57,6 +58,25 @@ component_ids: OPS-EVIDENCE
 - [ ] #2 Independent review passes for the exact candidate commit
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
+
+## Pre-dispatch correction: `settings.gradle.kts` is declared
+
+BGOW-001.23 attempt 1 proved by control/mutant that no file under a component
+directory can execute without a `settings.gradle.kts` registration: adding the
+minimum possible module, `plugins { base }`, failed the gate at
+`settings.gradle.kts` line 131 with `Unregistered Gradle project directories`.
+`scripts/build/container-entrypoint.sh`'s `stage_gradle_projects` is the sole route
+by which anything under a component directory reaches the sealed build, and it is
+driven exclusively by the `include(...)` lines there.
+
+This task declared only `integration/final-review`, the same omission. Fixed before
+dispatch rather than after a wasted attempt.
+
+`gradle/libs.versions.toml` and `gradle/verification-metadata.xml` should not be
+needed: `infra/evidence` and `infra/key-management` both compile against the build
+image's own kotlin-stdlib with zero external coordinates, and Ed25519, SHA-256 and
+RFC 8785 JCS are JDK-only. If they turn out to be required, stop and report rather
+than widening scope.
 
 ## Implementation Plan
 
