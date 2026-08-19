@@ -1,23 +1,24 @@
 ---
 id: BGOW-001.71
 title: Reassign the deferral owners orphaned by BGOW-001.23
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-19 21:06'
+updated_date: '2026-08-19 23:22'
 labels:
   - feature
   - implementation
+milestone: m-0
 dependencies:
   - BGOW-001.22
   - BGOW-001.23
-milestone: m-0
 references:
   - docs/components/ops-keys.md
   - docs/requirements/cross-cutting.md
 modified_files:
   - infra/key-management
-type: task
 parent_task_id: BGOW-001
+type: task
 ordinal: 71000
 ---
 
@@ -34,15 +35,15 @@ component_ids: OPS-KEYS
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every row in infra/key-management/deferrals.tsv names an owner task whose status is neither Done nor Cancelled, and the OpsKeysTest deferral-owner assertion passes
-- [ ] #2 The four REQ-OPS rows name the task that actually owns their settling artefact, independently reviewable crypto-erasure object and restore evidence, rather than a task that completed without settling them
+- [x] #1 Every row in infra/key-management/deferrals.tsv names an owner task whose status is neither Done nor Cancelled, and the OpsKeysTest deferral-owner assertion passes
+- [x] #2 The four REQ-OPS rows name the task that actually owns their settling artefact, independently reviewable crypto-erasure object and restore evidence, rather than a task that completed without settling them
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Why this task exists — and it is urgent
@@ -111,4 +112,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 2
+Assigned base: 090bbe71297d6f4bebef792bddedd7ff10e03ce4
+Candidate commit: bfc4c72b0c880d72908cc2f1308a6432d6285111
+Reviewed candidate: bfc4c72b0c880d72908cc2f1308a6432d6285111
+Review verdict: PASS
+Verification result: PASS
+Integration commit: bfc4c72b0c880d72908cc2f1308a6432d6285111
 <!-- SECTION:SUMMARY:END -->
