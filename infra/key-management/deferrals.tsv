@@ -729,10 +729,10 @@ REQ-SEC-05	BGOW-001.09	accepted composed runtime security-material and provider 
 REQ-SEC-06	BGOW-001.09	accepted composed runtime security-material and provider transcript
 REQ-SEC-09	BGOW-001.09	accepted composed runtime security-material and provider transcript
 REQ-SEC-10	BGOW-001.09	accepted composed runtime security-material and provider transcript
-REQ-OPS-01	BGOW-001.23	independently reviewable crypto-erasure object and restore evidence
-REQ-OPS-02	BGOW-001.23	independently reviewable crypto-erasure object and restore evidence
-REQ-OPS-03	BGOW-001.23	independently reviewable crypto-erasure object and restore evidence
-REQ-OPS-04	BGOW-001.23	independently reviewable crypto-erasure object and restore evidence
+REQ-OPS-01	BGOW-001.70	independently reviewable crypto-erasure object and restore evidence
+REQ-OPS-02	BGOW-001.70	independently reviewable crypto-erasure object and restore evidence
+REQ-OPS-03	BGOW-001.70	independently reviewable crypto-erasure object and restore evidence
+REQ-OPS-04	BGOW-001.70	independently reviewable crypto-erasure object and restore evidence
 REQ-S30-04	BGOW-001.56	external-consumer privileged key-operation transcript
 REQ-S30-05	BGOW-001.56	external-consumer privileged key-operation transcript
 ACC-033-01	BGOW-001.56	external-consumer role-separation and four-eyes transcript
