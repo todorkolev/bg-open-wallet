@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.68
 title: Prove production composition startability for PID and wallet provider
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-19 02:25'
 labels:
@@ -119,6 +119,9 @@ Demonstrate first that removing a production bean producer from PidProviderAppli
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-68-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
