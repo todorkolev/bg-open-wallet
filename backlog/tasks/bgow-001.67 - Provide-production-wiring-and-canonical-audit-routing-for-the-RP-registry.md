@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.67
 title: Provide production wiring and canonical audit routing for the RP registry
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-18 23:28'
 labels:
@@ -40,16 +40,16 @@ component_ids: SVC-RPREG; OPS-OBS
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The rp-registry application starts from its own main entrypoint with every runtime input supplied by production configuration, proven by a controlled reproduction that fails before the change and succeeds after
-- [ ] #2 No type required by a production bean is constructed only in src/test; a repository-wide check enumerates every component's production bean parameter types and fails when any lacks a producer outside the test source set
-- [ ] #3 Privileged lifecycle and policy actions emit audit through the canonical OPS-OBS batch path rather than a component-local keyed digest, and fail closed when that counterpart is unavailable instead of self-acknowledging
+- [x] #1 The rp-registry application starts from its own main entrypoint with every runtime input supplied by production configuration, proven by a controlled reproduction that fails before the change and succeeds after
+- [x] #2 No type required by a production bean is constructed only in src/test; a repository-wide check enumerates every component's production bean parameter types and fails when any lacks a producer outside the test source set
+- [x] #3 Privileged lifecycle and policy actions emit audit through the canonical OPS-OBS batch path rather than a component-local keyed digest, and fail closed when that counterpart is unavailable instead of self-acknowledging
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Why this task exists
@@ -144,4 +144,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 1
+Assigned base: e8c66dcc8b32560dbfa7a7fdf58b6ffe684ddca5
+Candidate commit: a4de018c0989f9e4e49756bd9b7360f2e1962178
+Reviewed candidate: a4de018c0989f9e4e49756bd9b7360f2e1962178
+Review verdict: PASS
+Verification result: PASS
+Integration commit: a4de018c0989f9e4e49756bd9b7360f2e1962178
 <!-- SECTION:SUMMARY:END -->
