@@ -3,18 +3,19 @@ id: BGOW-001.66
 title: >-
   Implement offline final-review trust-set, verdict and keyholder-challenge
   verification
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-18 23:23'
+updated_date: '2026-08-19 23:37'
 labels:
   - feature
   - implementation
   - security
+milestone: m-0
 dependencies:
   - BGOW-001.05
   - BGOW-001.07
   - BGOW-001.22
-milestone: m-0
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
@@ -28,8 +29,8 @@ references:
 modified_files:
   - integration/control-plane/final-review
   - settings.gradle.kts
-type: task
 parent_task_id: BGOW-001
+type: task
 ordinal: 66000
 ---
 
@@ -205,6 +206,14 @@ verified without standing up that runtime first.
 `docs/delivery/work-packages.md` is corrected in the same commit to name this task
 as the implementer of the caller-pinned external reviewer trust-set and
 `FINAL_REVIEW_VERDICT_DSSE_V1` verifier, so canon and the ledger agree.
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-66-attempt-2
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
