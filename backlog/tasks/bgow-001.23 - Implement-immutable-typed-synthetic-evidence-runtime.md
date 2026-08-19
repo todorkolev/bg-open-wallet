@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.23
 title: Implement immutable typed synthetic evidence runtime
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:07'
 updated_date: '2026-07-27 17:33'
@@ -57,15 +57,15 @@ risk_ids: R-11; R-18; R-21–R-28
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 
-- [ ] #1 Public evidence accepts only schema-allowed SHA-256 digests, typed outcomes and non-identity metadata and rejects raw credentials, presentations, documents, tokens, identity indexes and secrets
-- [ ] #2 Generic evidence batches retain exact signature, supersession, lineage and retention rules
+- [x] #1 Public evidence accepts only schema-allowed SHA-256 digests, typed outcomes and non-identity metadata and rejects raw credentials, presentations, documents, tokens, identity indexes and secrets
+- [x] #2 Generic evidence batches retain exact signature, supersession, lineage and retention rules
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 
@@ -215,4 +215,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 3
+Assigned base: e84108b6a70f2385547291bae25a301b947401be
+Candidate commit: 16345e6117d58723b2ac916220c28b65df51c703
+Reviewed candidate: 16345e6117d58723b2ac916220c28b65df51c703
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 16345e6117d58723b2ac916220c28b65df51c703
 <!-- SECTION:SUMMARY:END -->
