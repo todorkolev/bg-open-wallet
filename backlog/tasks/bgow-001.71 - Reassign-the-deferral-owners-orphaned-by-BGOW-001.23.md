@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.71
 title: Reassign the deferral owners orphaned by BGOW-001.23
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-19 21:06'
 labels:
@@ -103,6 +103,9 @@ Reproduce the failure first by running the ops-keys component test at the assign
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-71-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
