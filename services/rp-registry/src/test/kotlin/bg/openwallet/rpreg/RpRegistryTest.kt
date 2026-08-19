@@ -36,6 +36,8 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "request-lawful-basis-marker-rejected-http" to ::requestLawfulBasisMarkerRejectedHttp,
     "authenticated-framework-refusals-http" to ::authenticatedFrameworkRefusalsHttp,
     "internal-failure-is-not-refusal-http" to ::internalFailureIsNotRefusalHttp,
+    "production-entrypoint-wiring" to ::productionEntrypointWiring,
+    "production-bean-closure" to ::productionBeanClosure,
     "obligation-map-completeness" to ::obligationMapCompleteness,
 )
 
@@ -284,8 +286,8 @@ private fun retrievalRestrictionsHttp() {
 }
 
 private fun lifecycleAtomicHttp() {
-    val custody = TestAuditKeyCustody()
-    val environment = TestEnvironment(auditDigestKey = custody.provision())
+    val counterpart = TestAuditCounterpart()
+    val environment = TestEnvironment(auditCounterpart = counterpart)
     lateinit var committed: PreparedLifecycle
     lateinit var committedResponse: ByteArray
     HttpHarness(environment).use { harness ->
@@ -306,6 +308,11 @@ private fun lifecycleAtomicHttp() {
             403,
             RefusalCode.INVALID_APPROVAL,
         )
+        counterpart.failNext = true
+        requireCode(harness.sendLifecycle(committed), 503, RefusalCode.RECOVERY_CHAIN_INVALID)
+        check(harness.current().body().contentEquals(genesis) && environment.persistedAudit()?.lifecycleChanges.orEmpty().isEmpty()) {
+            "unavailable canonical audit counterpart changed registry or audit state"
+        }
         val success = harness.sendLifecycle(committed)
         check(success.statusCode() == 200 && responseJson(success)["sequence"].asLong() == 1L)
         committedResponse = success.body().copyOf()
@@ -351,13 +358,13 @@ private fun lifecycleAtomicHttp() {
         keys = environment.keys,
         registryPersistence = environment.registryPersistence,
         auditStore = environment.auditStore,
-        auditDigestKey = AuditDigestKey(ByteArray(32).also(java.security.SecureRandom()::nextBytes)),
+        auditCounterpart = TestAuditCounterpart(),
         access = environment.access,
     )
     check(runCatching { HttpHarness(wrongKeyRestart).close() }.isFailure) {
-        "restart with unrelated process-local audit key material unexpectedly authenticated persisted rows"
+        "restart with an unrelated audit-dsse-signer unexpectedly authenticated persisted rows"
     }
-    val restarted = wrongKeyRestart.copy(auditDigestKey = custody.provision())
+    val restarted = wrongKeyRestart.copy(auditCounterpart = counterpart)
     HttpHarness(restarted).use { recovered ->
         val retryAfterRestartAndProofExpiry = recovered.sendLifecycle(committed)
         check(retryAfterRestartAndProofExpiry.statusCode() == 200 &&
@@ -366,7 +373,7 @@ private fun lifecycleAtomicHttp() {
             "retry changed the two committed lifecycle records after recovery"
         }
     }
-    println("PROOF four-eyes lifecycle change is accepted by the protected audit boundary before the registry projection commits; a new application composition with an independently provisioned copy of the external logical audit key recovers and retries after proof expiry byte-identically, while unrelated fresh material fails recovery; duplicate idempotency and globally duplicate request IDs reject before persistence; direct cancellation/terminality hold")
+    println("PROOF four-eyes lifecycle change closes through an external audit-dsse-signer CTR-036/037/038 receipt before the registry projection commits; a new application composition with the same independently configured signer recovers and retries after proof expiry byte-identically, while unrelated signer material fails recovery; duplicate idempotency and globally duplicate request IDs reject before persistence; direct cancellation/terminality hold")
 }
 
 private fun postAuthenticationStateOrderingHttp() {
@@ -457,6 +464,12 @@ private fun lifecycleAuditRecoveryTamper() {
         "altered-record-authentication" to audit.copy(
             lifecycleChanges = listOf(first.copy(recordAuthenticationDigest = "f".repeat(64)), second),
         ),
+        "altered-evidence-digest" to audit.copy(
+            lifecycleChanges = listOf(first.copy(auditEvidenceDigest = "0".repeat(64)), second),
+        ),
+        "altered-dsse-envelope" to audit.copy(
+            lifecycleChanges = listOf(first.copy(auditClosureEnvelope = ExactBytes("{}".toByteArray())), second),
+        ),
     )
     tampered.forEach { (name, changedAudit) -> assertRecoveryRefusesAuditTamper(environment, name, stored, changedAudit) }
     println("PROOF compensating REGISTERED->SUSPENDED->REGISTERED deltas require the complete ordered audit; structural, projection-correlated and every audit-only field tamper refuses recovery")
@@ -507,8 +520,12 @@ private fun protectedAuditSeparationUnlinkability() {
         "registry and protected audit resolve to the same backing implementation"
     }
     check(LifecycleChangeRecord::class.java.declaredFields.filterNot { it.isSynthetic }.none {
-        it.type == ExactBytes::class.java || it.name in setOf("requestBody", "makerApproval", "checkerApproval", "requestId", "idempotencyKey")
+        it.name in setOf("requestBody", "makerApproval", "checkerApproval", "requestId", "idempotencyKey")
     }) { "protected audit retained a request/approval payload or caller-selected identifier" }
+    check(LifecycleChangeRecord::class.java.declaredFields.filterNot { it.isSynthetic }
+        .filter { it.type == ExactBytes::class.java }.map { it.name } == listOf("auditClosureEnvelope")) {
+        "only the externally signed canonical audit closure may retain exact bytes"
+    }
     val callerBoundColumns = audit.lifecycleChanges.map { row ->
         setOf(
             row.requestIdDigest, row.idempotencyKeyDigest, row.requestBodyDigest,
@@ -960,6 +977,8 @@ private fun obligationMapCompleteness() {
         "FAULT_CANONICAL_CHAIN_RULES", "FAULT_IDEMPOTENCY_RETENTION", "FAULT_PUBLICATION_COMPARE_AND_SWAP",
         "FAULT_RETRIEVAL_RESTRICTIONS", "FAULT_LIFECYCLE_IDEMPOTENCY_AUDIT",
         "FAULT_PROTECTED_AUDIT_UNLINKABLE", "FAULT_POST_AUTHENTICATION_STATE_ORDERING",
+        "AC67_PRODUCTION_BEAN_CLOSURE",
+        "AC67_PRODUCTION_ENTRYPOINT",
     )
     check(rows.map { it.substringBefore('\t') }.toSet() == required)
     val source = Files.readString(root.resolve("services/rp-registry/src/test/kotlin/bg/openwallet/rpreg/RpRegistryTest.kt"))

@@ -31,13 +31,12 @@ class RpRegistryService(
     artifacts: List<AccessArtifact>,
     private val registryPersistence: RegistryPersistence,
     private val auditStore: ProtectedSecurityAuditStore,
-    auditDigestKey: AuditDigestKey,
+    private val auditRoute: CanonicalAuditRoute,
     private val clock: Clock,
 ) {
     private val proofVerifier = ProofVerifier(authorities, clock)
     private val projectionCodec = ProjectionCodec(profile, signer)
     private val namespace = ProjectionNamespace(profile.projectionArtifactId, context.profileId, context.runId)
-    private val auditDigester = AuditDigester(auditDigestKey, namespace)
     private val accessByUseCase: Map<String, AccessArtifact>
     private var statuses: Map<String, PublicLifecycle>
     private var projections: List<ProjectionHead>
@@ -153,11 +152,11 @@ class RpRegistryService(
         val checker = proofVerifier.lifecycleAuthenticated(checkerCompact, "CHECKER", bodySha256, request, key)
         if (maker.jti == checker.jti) throw RegistryRefusal(RefusalCode.APPROVAL_ROLE_CONFLATION)
         if (useCaseId != pathUseCaseId || useCaseId !in profile.recordByUseCase) throw RegistryRefusal(RefusalCode.WRONG_RP)
-        val requestDigest = auditDigester.requestId(request)
-        val idempotencyDigest = auditDigester.idempotencyKey(key)
-        val bodyDigest = auditDigester.requestBody(input)
-        val makerDigest = auditDigester.approval("MAKER", makerCompact)
-        val checkerDigest = auditDigester.approval("CHECKER", checkerCompact)
+        val requestDigest = auditRoute.requestId(request)
+        val idempotencyDigest = auditRoute.idempotencyKey(key)
+        val bodyDigest = auditRoute.requestBody(input)
+        val makerDigest = auditRoute.approval("MAKER", makerCompact)
+        val checkerDigest = auditRoute.approval("CHECKER", checkerCompact)
         lifecycleChanges.singleOrNull { it.idempotencyKeyDigest == idempotencyDigest }?.let { committed ->
             if (committed.requestIdDigest != requestDigest || committed.requestBodyDigest != bodyDigest || committed.useCaseId != useCaseId ||
                 committed.makerApprovalDigest != makerDigest || committed.checkerApprovalDigest != checkerDigest
@@ -193,9 +192,16 @@ class RpRegistryService(
             requestDigest, idempotencyDigest, bodyDigest, useCaseId, current, target, effectiveAt,
             authorities.maker.keyId, makerDigest, authorities.checker.keyId, checkerDigest,
             next.sequence, sha256Hex(next.compact.bytes()),
-            "",
+            "", "", ExactBytes(byteArrayOf()),
         )
-        val change = unauthenticatedChange.copy(recordAuthenticationDigest = auditDigester.authenticate(unauthenticatedChange))
+        val previousAuditDigest = lifecycleChanges.lastOrNull()?.auditEvidenceDigest ?: profile.emptyChainValue
+        val change = try {
+            auditRoute.close(unauthenticatedChange, previousAuditDigest)
+        } catch (failure: RegistryRefusal) {
+            throw failure
+        } catch (failure: Exception) {
+            throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
+        }
         val nextChanges = lifecycleChanges + change
         persist(nextStatuses, nextHeads, nextChanges)
         statuses = nextStatuses
@@ -422,7 +428,7 @@ class RpRegistryService(
                 listOf(
                     change.requestIdDigest, change.idempotencyKeyDigest, change.requestBodyDigest,
                     change.makerApprovalDigest, change.checkerApprovalDigest, change.compactJwsSha256,
-                    change.recordAuthenticationDigest,
+                    change.recordAuthenticationDigest, change.auditEvidenceDigest,
                 )
                     .any { digest -> !digest.matches(Regex("^[0-9a-f]{64}$")) }
             ) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
@@ -430,10 +436,9 @@ class RpRegistryService(
             if (head.issuedAt != change.effectiveAt || sha256Hex(head.compact.bytes()) != change.compactJwsSha256 ||
                 statusFromDecision(head, change.useCaseId) != change.targetStatus
             ) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-            val withoutAuthentication = change.copy(recordAuthenticationDigest = "")
-            if (change.recordAuthenticationDigest != auditDigester.authenticate(withoutAuthentication)) {
-                throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-            }
+            val previousAuditDigest = audit.lifecycleChanges.getOrNull(changeIndex - 1)?.auditEvidenceDigest
+                ?: profile.emptyChainValue
+            auditRoute.verify(change, previousAuditDigest)
             changeIndex += 1
         }
         if (changeIndex != audit.lifecycleChanges.size) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)

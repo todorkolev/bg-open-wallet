@@ -146,6 +146,8 @@ data class LifecycleChangeRecord(
     val projectionSequence: Long,
     val compactJwsSha256: String,
     val recordAuthenticationDigest: String,
+    val auditEvidenceDigest: String,
+    val auditClosureEnvelope: ExactBytes,
 )
 
 data class PersistedRegistry(

@@ -80,6 +80,10 @@ val rpRegistryTest by tasks.registering(JavaExec::class) {
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Dio.netty.native.workdir=/work/netty")
     systemProperty("bgow.repository.root", repositoryRoot.absolutePath)
     systemProperty("bgow.rp-registry.test-scratch", layout.buildDirectory.dir("synthetic-tls").get().asFile.absolutePath)
+    systemProperty(
+        "bgow.rp-registry.main-classpath",
+        files(mainClasses, mainResources, componentRuntime, opsKeysClasses, accessCaClasses).asPath,
+    )
     providers.gradleProperty("rpRegistryTestName").orNull?.let { args("--test", it) }
 }
 

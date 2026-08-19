@@ -12,9 +12,9 @@ import java.security.PublicKey
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
+import java.util.Base64
 
 private val P256_ORDER = BigInteger("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16)
 private val P256_HALF_ORDER = P256_ORDER.shiftRight(1)
@@ -73,49 +73,157 @@ data class RegistryAuthorities(
 
 data class VerifiedProof(val payload: ObjectNode, val jti: String, val expiresAt: Instant)
 
-/** A copied runtime view only; persistence/re-provisioning belongs to external typed key custody. */
-class AuditDigestKey(bytes: ByteArray) {
-    private val stored = bytes.copyOf()
-    init { require(stored.size == 32) { "audit digest key must be exactly 32 octets" } }
-    internal fun material(): ByteArray = stored.copyOf()
+/**
+ * External closure seam for the canonical CTR-036 -> CTR-037 -> CTR-038 path.
+ * An implementation may transport the event, but it cannot decide whether its
+ * own response is trusted: [CanonicalAuditRoute] verifies the returned DSSE
+ * with the independently configured audit-dsse-signer public key.
+ */
+interface CanonicalAuditCounterpart {
+    fun requireAvailable()
+    fun close(event: ByteArray, previousEventDigest: String): ExactBytes
 }
 
-internal class AuditDigester(key: AuditDigestKey, private val namespace: ProjectionNamespace) {
-    private val material = key.material()
+class CanonicalAuditRoute(
+    private val namespace: ProjectionNamespace,
+    private val counterpart: CanonicalAuditCounterpart,
+    private val auditKeyVersionId: String,
+    private val auditPublicKey: PublicKey,
+) {
+    init {
+        require(auditKeyVersionId.startsWith("audit-dsse-signer.")) { "canonical audit signer key version is required" }
+        val expected = "audit-dsse-signer.${B64.encodeToString(sha256(auditPublicKey.encoded))}"
+        require(auditKeyVersionId == expected) { "audit signer version is not bound to its SPKI" }
+        counterpart.requireAvailable()
+    }
 
     fun requestId(value: String): String = digest("REQUEST_ID", value.toByteArray(StandardCharsets.UTF_8))
     fun idempotencyKey(value: String): String = digest("IDEMPOTENCY_KEY", value.toByteArray(StandardCharsets.UTF_8))
     fun requestBody(value: ByteArray): String = digest("REQUEST_BODY", value.copyOf())
-    fun approval(role: String, value: String): String =
-        digest("${role}_APPROVAL", value.toByteArray(StandardCharsets.US_ASCII))
+    fun approval(role: String, value: String): String = digest("${role}_APPROVAL", value.toByteArray(StandardCharsets.US_ASCII))
 
-    fun authenticate(record: LifecycleChangeRecord): String {
-        val row = JSON.createObjectNode()
-            .put("request_id_digest", record.requestIdDigest)
-            .put("idempotency_key_digest", record.idempotencyKeyDigest)
-            .put("request_body_digest", record.requestBodyDigest)
-            .put("use_case_id", record.useCaseId)
-            .put("prior_status", record.priorStatus.name)
-            .put("target_status", record.targetStatus.name)
-            .put("effective_at", record.effectiveAt.toString())
-            .put("maker_key_id", record.makerKeyId)
-            .put("maker_approval_digest", record.makerApprovalDigest)
-            .put("checker_key_id", record.checkerKeyId)
-            .put("checker_approval_digest", record.checkerApprovalDigest)
-            .put("projection_sequence", record.projectionSequence)
-            .put("compact_jws_sha256", record.compactJwsSha256)
-        return digest("AUTHENTICATED_AUDIT_ROW_BOUND_TO_SIGNED_PROJECTION", Jcs.encode(row))
+    fun close(record: LifecycleChangeRecord, previousEventDigest: String): LifecycleChangeRecord {
+        try {
+            val event = auditEvent(record)
+            val envelope = counterpart.close(Jcs.encode(event), previousEventDigest)
+            val evidenceDigest = verifyEnvelope(envelope, event, previousEventDigest)
+            return record.copy(
+                recordAuthenticationDigest = sha256Hex(envelope.bytes()),
+                auditEvidenceDigest = evidenceDigest,
+                auditClosureEnvelope = ExactBytes(envelope.bytes()),
+            )
+        } catch (failure: RegistryRefusal) {
+            if (failure.code == RefusalCode.RECOVERY_CHAIN_INVALID) throw failure
+            throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
+        } catch (failure: Exception) {
+            throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
+        }
+    }
+
+    fun verify(record: LifecycleChangeRecord, previousEventDigest: String) {
+        try {
+            val evidenceDigest = verifyEnvelope(record.auditClosureEnvelope, auditEvent(record), previousEventDigest)
+            if (record.recordAuthenticationDigest != sha256Hex(record.auditClosureEnvelope.bytes()) ||
+                record.auditEvidenceDigest != evidenceDigest
+            ) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        } catch (failure: RegistryRefusal) {
+            if (failure.code == RefusalCode.RECOVERY_CHAIN_INVALID) throw failure
+            throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
+        } catch (failure: Exception) {
+            throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
+        }
+    }
+
+    private fun auditEvent(record: LifecycleChangeRecord): ObjectNode = JSON.createObjectNode()
+        .put("domain", "BGOW_RPREG_SECURITY_AUDIT_EVENT_V1")
+        .put("profile_id", namespace.profileId)
+        .put("run_id", namespace.runId)
+        .put("source_component", "SVC-RPREG")
+        .put("request_id_digest", record.requestIdDigest)
+        .put("idempotency_key_digest", record.idempotencyKeyDigest)
+        .put("request_body_digest", record.requestBodyDigest)
+        .put("use_case_id", record.useCaseId)
+        .put("prior_status", record.priorStatus.name)
+        .put("target_status", record.targetStatus.name)
+        .put("effective_at", record.effectiveAt.toString())
+        .put("maker_key_id", record.makerKeyId)
+        .put("maker_approval_digest", record.makerApprovalDigest)
+        .put("checker_key_id", record.checkerKeyId)
+        .put("checker_approval_digest", record.checkerApprovalDigest)
+        .put("projection_sequence", record.projectionSequence)
+        .put("compact_jws_sha256", record.compactJwsSha256)
+
+    private fun verifyEnvelope(envelope: ExactBytes, event: ObjectNode, previousEventDigest: String): String {
+        val root = parseExactObject(envelope.bytes(), setOf("payload", "payloadType", "signatures"))
+        if (root["payloadType"]?.asString() != AUDIT_DSSE_PAYLOAD_TYPE) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val payloadBytes = decodeStandardBase64(root["payload"]?.asString())
+        val payload = parseExactObject(payloadBytes, AUDIT_BATCH_FIELDS)
+        val createdAt = runCatching { Instant.parse(payload["created_at"].asString()) }.getOrNull()
+            ?: throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val effectiveAt = Instant.parse(event["effective_at"].asString())
+        val retentionUntil = runCatching { Instant.parse(payload["retention_until"].asString()) }.getOrNull()
+            ?: throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        if (!payloadBytes.contentEquals(Jcs.encode(payload)) || payload["schema_version"].asLong() != 1L ||
+            payload["profile_id"].asString() != namespace.profileId || payload["run_id"].asString() != namespace.runId ||
+            !payload["evidence_id"].asString().matches(Regex("^[A-Za-z0-9_-]{16,128}$")) ||
+            createdAt < effectiveAt || createdAt > effectiveAt.plus(Duration.ofMinutes(5)) ||
+            payload["producer"].asString() != "OPS-OBS" || payload["evidence_type"].asString() != "OPERATIONAL_AUDIT" ||
+            payload["subject_media_type"].asString() != AUDIT_EVENT_MEDIA_TYPE ||
+            payload["subject_digest_input"].asString() != "EXACT_RAW_SUBJECT_OCTETS" ||
+            payload["subject_digest"].asString() != sha256Hex(Jcs.encode(event)) ||
+            payload["outcome"].asString() != "RECORDED" ||
+            !payload["source_commit"].asString().matches(Regex("^(?:[0-9a-f]{40}|[0-9a-f]{64})$")) ||
+            payload["supersedes_digest"].asString() != previousEventDigest ||
+            retentionUntil != createdAt.plus(Duration.ofDays(180)) ||
+            payload["privacy_classification"].asString() != "D2_PROTECTED_SECURITY_AUDIT"
+        ) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val signatures = root["signatures"] as? tools.jackson.databind.node.ArrayNode
+            ?: throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        if (signatures.size() != 1) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val row = signatures[0] as? ObjectNode ?: throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        if (row.propertyNames().toSet() != setOf("keyid", "sig") || row["keyid"].asString() != auditKeyVersionId) {
+            throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        }
+        val signature = decodeStandardBase64(row["sig"].asString())
+        if (signature.size != 64 || highS(signature)) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val verifier = Signature.getInstance("SHA256withECDSAinP1363Format")
+        verifier.initVerify(auditPublicKey)
+        verifier.update(dssePae(AUDIT_DSSE_PAYLOAD_TYPE, payloadBytes))
+        if (!verifier.verify(signature)) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        return sha256Hex(payloadBytes)
     }
 
     private fun digest(domain: String, value: ByteArray): String {
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(material.copyOf(), "HmacSHA256"))
         val prefix = listOf(
-            "BGOW_RPREG_PROTECTED_AUDIT_V1", domain, namespace.artifactId, namespace.profileId, namespace.runId,
+            "BGOW_RPREG_AUDIT_DIGEST_V2", domain, namespace.artifactId, namespace.profileId, namespace.runId,
         ).joinToString("\u0000", postfix = "\u0000").toByteArray(StandardCharsets.UTF_8)
-        mac.update(prefix)
-        return mac.doFinal(value.copyOf()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return sha256Hex(prefix + value.copyOf())
     }
+}
+
+internal const val AUDIT_DSSE_PAYLOAD_TYPE = "application/vnd.bg-open-wallet.operational-audit-batch.v1+jcs"
+internal const val AUDIT_EVENT_MEDIA_TYPE = "application/vnd.bg-open-wallet.rp-registry-security-audit-event.v1+jcs"
+private val AUDIT_BATCH_FIELDS = setOf(
+    "schema_version", "profile_id", "evidence_id", "run_id", "created_at", "producer", "evidence_type",
+    "subject_media_type", "subject_digest_input", "subject_digest", "outcome", "source_commit", "supersedes_digest",
+    "retention_until", "privacy_classification",
+)
+
+internal fun dssePae(payloadType: String, payload: ByteArray): ByteArray {
+    val type = payloadType.toByteArray(StandardCharsets.UTF_8)
+    return "DSSEv1 ${type.size} ".toByteArray(StandardCharsets.US_ASCII) + type +
+        " ${payload.size} ".toByteArray(StandardCharsets.US_ASCII) + payload.copyOf()
+}
+
+internal fun standardBase64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes.copyOf())
+
+internal fun decodeStandardBase64(value: String?): ByteArray {
+    val encoded = value ?: throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+    val decoded = try { Base64.getDecoder().decode(encoded) } catch (failure: IllegalArgumentException) {
+        throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
+    }
+    if (Base64.getEncoder().encodeToString(decoded) != encoded) throw RegistryRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+    return decoded
 }
 
 internal const val PROOF_MAX_LIFETIME_SECONDS = 300L

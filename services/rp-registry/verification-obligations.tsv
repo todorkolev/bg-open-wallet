@@ -27,3 +27,5 @@ FAULT_SINGLE_CONTRACT_IMPLEMENTATION	obligation-map-completeness
 FAULT_ROUTE_BYPASS	disabled-boundaries-no-route
 FAULT_BYTE_ARRAY_COPY	access-spki-binding-and-copies
 FAULT_ATTRIBUTED_FAILURE	authenticated-framework-refusals-http
+AC67_PRODUCTION_BEAN_CLOSURE	production-bean-closure
+AC67_PRODUCTION_ENTRYPOINT	production-entrypoint-wiring

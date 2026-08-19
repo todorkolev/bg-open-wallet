@@ -1,6 +1,7 @@
 package bg.openwallet.rpreg
 
 import org.springframework.boot.autoconfigure.SpringBootApplication
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.runApplication
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -21,7 +22,7 @@ data class RegistryRuntimeInputs(
     val accessArtifacts: List<AccessArtifact>,
     val registryPersistence: RegistryPersistence,
     val auditStore: ProtectedSecurityAuditStore,
-    val auditDigestKey: AuditDigestKey,
+    val auditRoute: CanonicalAuditRoute,
     val clock: Clock,
 )
 
@@ -33,15 +34,19 @@ class RpRegistryApplication
 class RpRegistryConfiguration {
     @Bean fun canonicalRpProfile(): CanonicalRpProfile = CanonicalRpProfile.load()
 
+    @ConditionalOnMissingBean(RegistryRuntimeInputs::class)
+    @Bean fun registryRuntimeInputs(profile: CanonicalRpProfile): RegistryRuntimeInputs =
+        ProductionRegistryRuntime.load(profile, System.getenv())
+
     @Bean fun rpRegistryService(profile: CanonicalRpProfile, inputs: RegistryRuntimeInputs): RpRegistryService = RpRegistryService(
         profile, inputs.context, inputs.signer, inputs.authorities, inputs.accessArtifacts,
-        inputs.registryPersistence, inputs.auditStore, inputs.auditDigestKey, inputs.clock,
+        inputs.registryPersistence, inputs.auditStore, inputs.auditRoute, inputs.clock,
     )
 
-    @Bean fun rpRegistryHttpHandler(service: RpRegistryService, profile: CanonicalRpProfile, inputs: RegistryRuntimeInputs) =
+    @Bean fun rpRegistryHttpHandler(service: RpRegistryService, profile: CanonicalRpProfile, inputs: RegistryRuntimeInputs): RpRegistryHttpHandler =
         RpRegistryHttpHandler(service, profile, inputs.context)
 
-    @Bean fun canonicalTransportBinding(profile: CanonicalRpProfile, environment: Environment) = SmartInitializingSingleton {
+    @Bean fun canonicalTransportBinding(profile: CanonicalRpProfile, environment: Environment): SmartInitializingSingleton = SmartInitializingSingleton {
         require(profile.retrievalOrigin.scheme == "https" && profile.retrievalTransport == "TLS_1_3_NORMAL_HOSTNAME_VALIDATION")
         require(environment.getProperty("server.ssl.enabled") == "true") { "canonical retrieval transport requires TLS" }
         require(environment.getProperty("server.ssl.enabled-protocols") == "TLSv1.3") {

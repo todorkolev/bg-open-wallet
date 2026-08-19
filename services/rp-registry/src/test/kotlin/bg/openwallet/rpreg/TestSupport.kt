@@ -141,10 +141,53 @@ internal data class TestKeys(
     )
 }
 
-/** Non-deployable fixture for an external custody service re-provisioning the same logical key. */
-internal class TestAuditKeyCustody {
-    private val material = ByteArray(32).also(SecureRandom()::nextBytes)
-    fun provision(): AuditDigestKey = AuditDigestKey(material.copyOf())
+/** Non-deployable external OPS-OBS/OPS-KEYS fixture; production never accepts this type. */
+internal class TestAuditCounterpart(private val pair: KeyPair = p256()) : CanonicalAuditCounterpart {
+    val keyVersionId: String = "audit-dsse-signer.${B64.encodeToString(sha256(pair.public.encoded))}"
+    var available: Boolean = true
+    var failNext: Boolean = false
+
+    override fun requireAvailable() {
+        check(available) { "test audit counterpart unavailable" }
+    }
+
+    override fun close(event: ByteArray, previousEventDigest: String): ExactBytes {
+        if (!available || failNext.also { failNext = false }) error("test audit counterpart unavailable")
+        val eventNode = JSON.readTree(event)
+        check(event.contentEquals(Jcs.encode(eventNode)))
+        val createdAt = Instant.parse(eventNode["effective_at"].asString())
+        val payload = JSON.createObjectNode()
+            .put("schema_version", 1)
+            .put("profile_id", eventNode["profile_id"].asString())
+            .put("evidence_id", B64.encodeToString(sha256(event)).take(32))
+            .put("run_id", eventNode["run_id"].asString())
+            .put("created_at", createdAt.toString())
+            .put("producer", "OPS-OBS")
+            .put("evidence_type", "OPERATIONAL_AUDIT")
+            .put("subject_media_type", AUDIT_EVENT_MEDIA_TYPE)
+            .put("subject_digest_input", "EXACT_RAW_SUBJECT_OCTETS")
+            .put("subject_digest", sha256Hex(event))
+            .put("outcome", "RECORDED")
+            .put("source_commit", "1".repeat(40))
+            .put("supersedes_digest", previousEventDigest)
+            .put("retention_until", createdAt.plus(Duration.ofDays(180)).toString())
+            .put("privacy_classification", "D2_PROTECTED_SECURITY_AUDIT")
+        val payloadBytes = Jcs.encode(payload)
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(pair.private)
+        signer.update(dssePae(AUDIT_DSSE_PAYLOAD_TYPE, payloadBytes))
+        val signature = derEcdsaToLowP1363(signer.sign())
+        val envelope = JSON.createObjectNode()
+            .put("payloadType", AUDIT_DSSE_PAYLOAD_TYPE)
+            .put("payload", standardBase64(payloadBytes))
+            .set("signatures", JSON.createArrayNode().add(
+                JSON.createObjectNode().put("keyid", keyVersionId).put("sig", standardBase64(signature)),
+            ))
+        return ExactBytes(Jcs.encode(envelope))
+    }
+
+    fun route(namespace: ProjectionNamespace): CanonicalAuditRoute =
+        CanonicalAuditRoute(namespace, this, keyVersionId, pair.public)
 }
 
 internal data class TestEnvironment(
@@ -155,13 +198,13 @@ internal data class TestEnvironment(
     val keys: TestKeys = TestKeys(),
     val registryPersistence: RegistryPersistence = InMemoryRegistryPersistence(),
     val auditStore: ProtectedSecurityAuditStore = InMemoryProtectedSecurityAuditStore(),
-    val auditDigestKey: AuditDigestKey = AuditDigestKey(ByteArray(32).also(SecureRandom()::nextBytes)),
+    val auditCounterpart: TestAuditCounterpart = TestAuditCounterpart(),
     val access: List<AccessArtifact> = accessArtifacts(oracle, clock),
 ) {
     val context = RunContext(profile.profileId, RUN_ID, RUN_START, TEARDOWN)
     val namespace = ProjectionNamespace(profile.projectionArtifactId, profile.profileId, RUN_ID)
     fun inputs() = RegistryRuntimeInputs(
-        context, signer, keys.authorities, access, registryPersistence, auditStore, auditDigestKey, clock,
+        context, signer, keys.authorities, access, registryPersistence, auditStore, auditCounterpart.route(namespace), clock,
     )
     fun persisted(): PersistedRegistry? = registryPersistence.loadRegistry(namespace)
     fun persistedAudit(): PersistedSecurityAudit? = auditStore.loadAudit(namespace)
@@ -434,8 +477,16 @@ private class FixtureCaBroker(private val pair: KeyPair = p256()) : CaKeyBroker 
     }
 }
 
-internal fun accessArtifacts(oracle: CanonOracle, clock: MutableClock): List<AccessArtifact> {
-    val ca = SyntheticRpAccessCa(RunHorizon("onboarding-synthetic-v1", RUN_ID, RUN_START, TEARDOWN), FixtureCaBroker(), clock::instant)
+internal fun accessArtifacts(
+    oracle: CanonOracle,
+    clock: MutableClock,
+    runId: String = RUN_ID,
+    runStart: Instant = RUN_START,
+    teardown: Instant = TEARDOWN,
+): List<AccessArtifact> {
+    val ca = SyntheticRpAccessCa(
+        RunHorizon("onboarding-synthetic-v1", runId, runStart, teardown), FixtureCaBroker(), clock::instant,
+    )
     val issued = oracle.records.mapIndexed { index, expected ->
         val fields = expected.fields
         val attributeNodes = fields["allowed_attributes"] as ArrayNode
@@ -461,7 +512,7 @@ internal fun accessArtifacts(oracle: CanonOracle, clock: MutableClock): List<Acc
             else -> error("oracle channel is unsupported")
         }
         ca.issue(IssueRequest(
-            "rp-registry-$index", "onboarding-synthetic-v1", RUN_ID, binding, purpose, keyBinding, RUN_START, TEARDOWN,
+            "rp-registry-$index", "onboarding-synthetic-v1", runId, binding, purpose, keyBinding, runStart, teardown,
         )) to fields["use_case_id"].asString()
     }
     val crl = ca.publishedCrl()
