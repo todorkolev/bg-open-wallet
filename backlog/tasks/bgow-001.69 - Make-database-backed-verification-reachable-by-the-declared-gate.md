@@ -30,7 +30,7 @@ ordinal: 69000
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Work package: WP-90
-Blocking decisions: how a database engine may enter the hermetic build
+Blocking decisions: none
 
 Outcome: close the verification hole where database-backed tests exist but the declared gate can never execute them, and complete the composition proof BGOW-001.68 could only partly establish.
 requirement_ids: SRV-030
@@ -107,6 +107,10 @@ Also: `ProductionCompositionTest.kt:115` prints `production_beans_built` from th
 check makes it true; printing `created` makes it derived rather than restated.
 
 ## Decision required before dispatch
+
+This is recorded here rather than in the `Blocking decisions` field, which the
+ledger restricts to `none` or `Q-##` identifiers and which has no entry covering
+build-environment provisioning.
 
 Admitting a database engine into the hermetic build is an environment change of
 the same weight as provisioning an Android SDK for BGOW-001.28. It must be pinned
