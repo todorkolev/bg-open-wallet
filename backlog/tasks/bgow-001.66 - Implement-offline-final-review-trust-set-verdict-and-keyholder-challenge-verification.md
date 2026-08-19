@@ -3,7 +3,7 @@ id: BGOW-001.66
 title: >-
   Implement offline final-review trust-set, verdict and keyholder-challenge
   verification
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-18 23:23'
 labels:
@@ -108,6 +108,9 @@ as the implementer of the caller-pinned external reviewer trust-set and
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-66-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
