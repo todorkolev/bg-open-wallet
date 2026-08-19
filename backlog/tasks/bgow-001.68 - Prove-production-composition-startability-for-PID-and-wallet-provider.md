@@ -239,8 +239,8 @@ candidate owed. Correct it when the task next reaches a planning state.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-68-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-68-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
