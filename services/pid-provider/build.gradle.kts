@@ -74,6 +74,14 @@ val pidProviderTest by tasks.registering(JavaExec::class) {
     classpath = files(testClasses, mainClasses, mainResources, componentRuntime)
     workingDir(rootProject.projectDir)
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Dio.netty.native.workdir=/work/netty")
+    // The production composition probe launches the deployed entrypoint in a separate JVM on
+    // exactly the bootRun classpath below; test classes are deliberately absent from it so no test
+    // double can reach the composition under observation.
+    systemProperty("bgow.pid-provider.main-classpath", files(mainClasses, mainResources, componentRuntime).asPath)
+    systemProperty(
+        "bgow.pid-provider.test-scratch",
+        layout.buildDirectory.dir("production-composition").get().asFile.absolutePath,
+    )
     providers.gradleProperty("pidProviderTestName").orNull?.let { args(it) }
 }
 

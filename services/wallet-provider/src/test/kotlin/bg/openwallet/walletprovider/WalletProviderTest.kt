@@ -1554,6 +1554,7 @@ fun main(args: Array<String>) {
         "wus-no-route" to ::testWusRouteHasNoStatefulFallback,
         "api-defensive-copies" to ::testEveryByteArrayBoundaryDefensivelyCopies,
         "post-terminal-issuance-gate" to ::testTerminalLifecycleRefusesIssuanceBeforeAnyIssuanceMutation,
+        "production-entrypoint" to ::productionEntrypointStartability,
         "condition-ledger-four-step" to {
             val counts = ConditionVerification.run(PathHolder.componentRoot())
             check(counts == LedgerCounts(19, 42))

@@ -69,6 +69,13 @@ val walletProviderTest by tasks.registering(JavaExec::class) {
     mainClass.set("bg.openwallet.walletprovider.WalletProviderTestKt")
     classpath = files(testClasses, mainClasses, componentRuntime)
     workingDir(componentRoot)
+    // The production entrypoint proof launches a separate JVM on main classes only; test classes
+    // are deliberately absent from this classpath so no test double can reach that process.
+    systemProperty("bgow.wallet-provider.main-classpath", files(mainClasses, componentRuntime).asPath)
+    systemProperty(
+        "bgow.wallet-provider.test-scratch",
+        layout.buildDirectory.dir("production-entrypoint").get().asFile.absolutePath,
+    )
     providers.gradleProperty("walletProviderTestName").orNull?.let { args(it) }
 }
 

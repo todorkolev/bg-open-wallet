@@ -22,7 +22,22 @@ import java.time.Clock
 import java.time.Instant
 import java.util.Base64
 
-@SpringBootApplication
+/**
+ * Lite-mode configuration, matching `RpRegistryConfiguration`. Spring requires a non-final
+ * configuration class and non-final bean-producing methods only when it has to CGLIB-subclass the
+ * class to intercept inter-bean calls. Kotlin makes both final by default and no
+ * `allopen`/`kotlin-spring` plugin is applied to any first-party module, so with the
+ * `@Configuration` default of `proxyBeanMethods = true` this class could never be parsed and the
+ * deployed composition could never start on any machine. Declaring lite mode removes that hazard by
+ * construction rather than detecting it: there is no CGLIB subclass to create, so finality is
+ * irrelevant.
+ *
+ * Lite mode is safe here because no bean-producing method below calls another one: every
+ * collaborator arrives as a method parameter, and the remaining helpers (`required`, `keyPair`,
+ * `publicKey`, `certificate`, `crl`, `decode`, `composePidIssuanceService`,
+ * `configuredCanonicalLineage`) produce no beans, so no bean can be built twice.
+ */
+@SpringBootApplication(proxyBeanMethods = false)
 @EnableScheduling
 class PidProviderApplication {
     @Bean
@@ -30,10 +45,6 @@ class PidProviderApplication {
 
     @Bean
     fun connectionFactory(): ConnectionFactory = ConnectionFactories.get(required("BGOW_PID_R2DBC_URL"))
-
-    @Bean(initMethod = "migrate")
-    fun migrations(): Flyway = Flyway.configure().dataSource(required("BGOW_PID_JDBC_URL"), required("BGOW_PID_DATABASE_USER"),
-        required("BGOW_PID_DATABASE_PASSWORD")).locations("classpath:db/migration").load()
 
     @Bean
     fun pidStateStore(connectionFactory: ConnectionFactory, clock: Clock): PidStateStore {
@@ -115,6 +126,20 @@ class PidProviderApplication {
     @Bean fun teardownWorker(service: PidIssuanceService): PidTeardownWorker = PidTeardownWorker(service)
 
     @Bean fun jwks(): Map<String, Any> = mapOf("keys" to emptyList<Any>())
+
+    /**
+     * The schema migration is the only producer in this composition that performs I/O while the
+     * context refreshes, and nothing injects the resulting [Flyway]. It is declared last so the
+     * container builds every other production bean before the database is contacted; the deployed
+     * behaviour is unchanged because the container still creates all singletons and runs the
+     * migration before the HTTP server is started, and Spring gives no ordering contract between
+     * independent bean-producing methods. Declaring it last is what lets a probe distinguish "the whole
+     * production composition was built and only the database was unreachable" from "construction
+     * stopped early", so a removed production producer cannot hide behind the database boundary.
+     */
+    @Bean(initMethod = "migrate")
+    fun migrations(): Flyway = Flyway.configure().dataSource(required("BGOW_PID_JDBC_URL"), required("BGOW_PID_DATABASE_USER"),
+        required("BGOW_PID_DATABASE_PASSWORD")).locations("classpath:db/migration").load()
 
     private fun keyPair(prefix: String): KeyPair = KeyPair(
         publicKey(required("${prefix}_PUBLIC_KEY_X509")),

@@ -884,7 +884,12 @@ private fun testLifecycleAudienceIsAnchoredToWalletProviderRecipient() {
     }
 }
 
-private fun testApiReachabilityAndMainWiring() {
+/**
+ * Exercises the shared `walletProviderMainApplication` module that `main()` installs, over a
+ * running Ktor server. It does not start `main()` itself; that is proven separately by
+ * [productionEntrypointStartability].
+ */
+private fun testApiReachabilityAndMainApplicationModule() {
     val fixture = lifecycleFixture()
     val canon = LifecycleCanon.load()
     val beforeRiskState = fixture.service.unit(fixture.unit)?.state?.name ?: error("unit missing")
@@ -1016,7 +1021,7 @@ internal fun lifecycleTests(): Map<String, () -> Unit> = linkedMapOf(
     "lifecycle-workload-authorization" to ::testWorkloadAuthorizationIsAccountAndUnitBound,
     "lifecycle-late-obligation" to ::testLateObligationsAreRefusedAfterTerminalCommit,
     "lifecycle-recipient-audience" to ::testLifecycleAudienceIsAnchoredToWalletProviderRecipient,
-    "lifecycle-api-reachability" to ::testApiReachabilityAndMainWiring,
+    "lifecycle-api-reachability" to ::testApiReachabilityAndMainApplicationModule,
     "lifecycle-obligation-map" to {
         val mapped = Files.readAllLines(lifecycleComponentRoot().resolve("lifecycle-obligations.tsv"))
             .drop(1).filter(String::isNotBlank).map { it.split('\t') }

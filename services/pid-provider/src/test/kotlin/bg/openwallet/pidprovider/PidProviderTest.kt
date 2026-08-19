@@ -213,9 +213,17 @@ internal object BaselineOracle {
     val poaGrantResponseBytes = scalar(poaPaddedSizes, "SVC_PID_DERIVATION_GRANT_RESPONSE").toInt()
     val poaRefreshRequestHeaderNames = requestHeaderNames("SVC_PID_TOKEN_REFRESH")
     val poaGrantRequestHeaderNames = requestHeaderNames("SVC_PID_DERIVATION_GRANT")
+    private val poaReleaseWindowText = scalar(poaTransport, "error_padding_and_timing")
+
+    /** Citation of the exact canonical line this oracle parsed, so the reference cannot rot. */
+    val poaReleaseWindowCitation = run {
+        val exact = "error_padding_and_timing: $poaReleaseWindowText"
+        check(lines.count { it.trim() == exact } == 1) { "baseline release-window line is not unique" }
+        "baseline/test-profiles/onboarding-synthetic-v1.yaml:${lines.indexOfFirst { it.trim() == exact } + 1}"
+    }
     private val poaReleaseWindow = Regex(
         "^SAME_EXACT_ENCODED_BODY_SIZE_DATA_FRAME_PROFILE_AND_(\\d+)_TO_(\\d+)_MILLISECOND_RELEASE_WINDOW_AS_THE_MESSAGE_CLASS_SUCCESS_RESPONSE$",
-    ).matchEntire(scalar(poaTransport, "error_padding_and_timing"))
+    ).matchEntire(poaReleaseWindowText)
         ?: error("baseline PoA release window is malformed")
     val poaReleaseMinimumMillis = poaReleaseWindow.groupValues[1].toLong()
     val poaReleaseMaximumMillis = poaReleaseWindow.groupValues[2].toLong().also {
@@ -236,7 +244,7 @@ private class MutableClock(private var value: Instant) : Clock() {
     fun advance(duration: Duration) { value = value.plus(duration) }
 }
 
-private data class CertFixture(
+internal data class CertFixture(
     val material: DocumentSignerMaterial,
     val iaca: X509Certificate,
     val ds: X509Certificate,
@@ -245,7 +253,7 @@ private data class CertFixture(
     val teardown: Instant,
 )
 
-private data class AttestationCertFixture(val rootKey: KeyPair, val leafKey: KeyPair, val leaf: X509Certificate)
+internal data class AttestationCertFixture(val rootKey: KeyPair, val leafKey: KeyPair, val leaf: X509Certificate)
 
 private data class Flow(
     val issuanceId: String,
@@ -676,11 +684,11 @@ private class Fixture(
         .set("status", JSON.createObjectNode().set("status_list", JSON.createObjectNode().put("idx", idx).put("uri", uri)))
 }
 
-private fun ecKey(): KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+internal fun ecKey(): KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair()
 
 private fun jwk(key: KeyPair): PublicJwk = PublicJwk.fromKey(key.public)
 
-private fun attestationCertificates(now: Instant): AttestationCertFixture {
+internal fun attestationCertificates(now: Instant): AttestationCertFixture {
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
     val rootKey = ecKey(); val leafKey = ecKey()
     val rootName = X500Name("CN=BGOW Synthetic WIA KA Root")
@@ -697,7 +705,7 @@ private fun attestationCertificates(now: Instant): AttestationCertFixture {
     return AttestationCertFixture(rootKey, leafKey, leaf)
 }
 
-private fun certificates(now: Instant, revoked: Boolean = false, staleCrl: Boolean = false): CertFixture {
+internal fun certificates(now: Instant, revoked: Boolean = false, staleCrl: Boolean = false): CertFixture {
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
     val activationBase = now.minusSeconds(5 * 3600 + 37)
     val activation = if (activationBase.epochSecond % 86400L == 0L) activationBase.minusSeconds(1) else activationBase
@@ -2397,7 +2405,19 @@ private fun testConfiguredCanonicalLineage() {
     println("PROOF configured-canonical-lineage initial=absence ordinary=accepted lost=accepted incomplete=fail-closed predicate_configuration=absent")
 }
 
-private fun testPoaAgeDerivationAndDeployedComposition() {
+/**
+ * Names the composition function this fixture actually calls. It is a callable reference, so the
+ * emitted token cannot survive the function being renamed or removed, and it claims only what the
+ * fixture runs. The earlier source-text guard is gone: it matched a substring of `Main.kt`, so a
+ * behaviour-preserving `val composed = …; return composed` refactor failed it while a comment
+ * containing the searched text made identical code pass. Whether the *deployed* bean composes the
+ * same way is a behavioural question, and `production-composition-startup` answers it by building
+ * that bean in the deployed entrypoint from production configuration alone.
+ */
+private val ISSUANCE_COMPOSITION_SEAM =
+    "${PidProviderApplication::class.java.simpleName}.${PidProviderApplication::composePidIssuanceService.name}"
+
+private fun testPoaAgeDerivationAndDeployedIssuanceComposition() {
     val issuanceInstant = Instant.now().truncatedTo(ChronoUnit.SECONDS)
     val issuanceDate = issuanceInstant.atZone(ZoneOffset.UTC).toLocalDate()
     val boundaries = linkedMapOf(
@@ -2430,10 +2450,23 @@ private fun testPoaAgeDerivationAndDeployedComposition() {
     check(deployedGrant.payload["predicate"].asString() == "age_over_18" && deployedGrant.payload["value"].asBoolean())
     check(deployed.service.storeView(deployedEpoch.flow.issuanceId).poaAgeOver18 == PredicateValue.TRUE)
     check(setOf("birth_date", "exact_age").none(deployedGrant.payload::has))
+    check(deployedResponse.size == BaselineOracle.poaGrantResponseBytes)
 
+    // Every composition fact below is read back from the running Spring context, never asserted as
+    // a literal. `production_spring_context` counts the beans this context built from a
+    // PidProviderApplication `@Bean` factory method: a bean definition names that factory only
+    // after Spring processed the class as a configuration class, and the singleton exists only
+    // after the container instantiated it, so registering a PidProviderApplication instance as a
+    // plain singleton cannot produce either half. This harness boots ContractHttpConfiguration
+    // with hand-registered endpoint beans, so the honest answer here is `not-started`.
+    val productionBeans = deployed.http.productionCompositionBeans
     println("PROOF poa-age-derivation issuance_instant=$issuanceInstant boundary_results=$results " +
         "grant_after_birthday=stored_false source_lookups=$sourceLookupsAtIssuance " +
-        "deployed_composition=PidProviderApplication true_grant=http-16384 no_dob_or_exact_age=true")
+        "issuance_composition=$ISSUANCE_COMPOSITION_SEAM " +
+        "http_composition_root=${deployed.http.bootedCompositionRoot} " +
+        "http_composition=${deployed.http.bootedApplicationClasses.joinToString("+")} " +
+        "production_spring_context=${if (productionBeans.isEmpty()) "not-started" else "started$productionBeans"} " +
+        "true_grant=http-${BaselineOracle.poaGrantResponseBytes} no_dob_or_exact_age=true")
 }
 
 private fun testPoaTrueGrantFamily() {
@@ -2491,7 +2524,7 @@ private fun testPoaTrueGrantFamily() {
     val (conflict, _) = poaGrantRequest(f, epoch)
     expectReason(FailureReason.CONFLICT) { f.http.poaGrant(conflict) }
     check(f.sourceLookups == 1)
-    println("PROOF poa-true-grant-family transport=http predicate=issuance-stored-no-lookup refresh=dedicated-rotating grant=one-time-private replay=byte-identical oracle=baseline-independent")
+    println("PROOF poa-true-grant-family transport=http predicate=issuance-stored-no-lookup refresh=dedicated-rotating grant=one-time-private replay=byte-identical oracle=canonical-profile-values-and-test-recomputed-rfc8785-sha256")
 }
 
 private fun testPoaFalseUnknownCleanup() {
@@ -2624,7 +2657,7 @@ private fun testPoaReleaseTimingAndExactHeaders() {
     check((timings.values + frameworkRejections.values).all { it in releaseWindow }) {
         "CTR-002 release profile diverged: responses=$timings framework=$frameworkRejections"
     }
-    println("PROOF poa-release-timing-and-exact-headers transport=http canon=baseline/test-profiles/onboarding-synthetic-v1.yaml:1167 " +
+    println("PROOF poa-release-timing-and-exact-headers transport=http canon=${BaselineOracle.poaReleaseWindowCitation} " +
         "release_window_ms=$releaseWindow successful_refresh_ms=$refreshMillis true_grant_ms=$grantedMillis " +
         "no_grant_ms=$refusedMillis protocol_error_ms=$invalidMillis canonical_refresh_headers=${BaselineOracle.poaRefreshRequestHeaderNames.sorted()} " +
         "canonical_grant_headers=${BaselineOracle.poaGrantRequestHeaderNames.sorted()} forbidden_header_universe=refused framework_rejections_ms=$frameworkRejections")
@@ -2741,8 +2774,8 @@ private fun testObligationMap() {
         "signing-material-binding", "rfc8785-jcs", "negative-premise-reservations", "second-subflow-compensation",
         "credential-framework-compensation", "credential-request-member-handling", "metadata-jcs", "harness-attribution", "wire-format-boundary", "jose-wire-rules", "signer-infrastructure", "proof-of-age-authorization-proof",
         "unique-status-indices", "pid-reissuance-status-lineage", "configured-canonical-lineage", "poa-true-grant-family",
-        "poa-age-derivation-and-deployed-composition", "poa-false-unknown-cleanup",
-        "poa-release-timing-and-exact-headers", "poa-fail-closed")
+        "poa-age-derivation-and-deployed-issuance-composition", "poa-false-unknown-cleanup",
+        "poa-release-timing-and-exact-headers", "poa-fail-closed", "production-composition-startup")
     check(mapped == required && required.all(TESTS::containsKey))
     println("PROOF obligation-map rows=${rows.size} executable=true")
 }
@@ -2754,7 +2787,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "unique-status-indices" to ::testUniqueStatusIndices,
     "pid-reissuance-status-lineage" to ::testPidReissuanceStatusLineage,
     "configured-canonical-lineage" to ::testConfiguredCanonicalLineage,
-    "poa-age-derivation-and-deployed-composition" to ::testPoaAgeDerivationAndDeployedComposition,
+    "poa-age-derivation-and-deployed-issuance-composition" to ::testPoaAgeDerivationAndDeployedIssuanceComposition,
     "poa-true-grant-family" to ::testPoaTrueGrantFamily,
     "poa-false-unknown-cleanup" to ::testPoaFalseUnknownCleanup,
     "poa-release-timing-and-exact-headers" to ::testPoaReleaseTimingAndExactHeaders,
@@ -2788,6 +2821,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "mdoc-contract" to ::testMdocContract,
     "canonical-round-trip" to ::testCanonicalRoundTrip,
     "defensive-copies" to ::testDefensiveCopies,
+    "production-composition-startup" to ::testProductionCompositionStartup,
     "obligation-map" to ::testObligationMap,
 )
 

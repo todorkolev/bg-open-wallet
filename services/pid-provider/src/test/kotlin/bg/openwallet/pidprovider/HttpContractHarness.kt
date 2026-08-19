@@ -11,6 +11,7 @@ import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.http.ResponseEntity
 import org.springframework.http.HttpHeaders
 import org.springframework.http.server.reactive.ServerHttpRequestDecorator
+import org.springframework.util.ClassUtils
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.WebFilter
@@ -89,6 +90,42 @@ internal class HttpContractHarness(private val service: PidIssuanceService) : Au
             application.beanFactory.registerSingleton("bodyPublisherFailureFilter", BodyPublisherFailureFilter())
             application.beanFactory.registerSingleton("canonicalEndpointHeaderFilter", CanonicalEndpointHeaderFilter())
         }).run()
+
+    /**
+     * The Spring Boot configuration class(es) this context actually booted, read back from the
+     * running context instead of repeated as a literal. A proof line must print this value, so an
+     * evidence string can never name a composition root the harness did not start.
+     */
+    val bootedCompositionRoot: String = context.getBeanNamesForAnnotation(EnableAutoConfiguration::class.java)
+        .mapNotNull { name -> context.beanFactory.getType(name, false) }
+        .map { type -> ClassUtils.getUserClass(type).simpleName }.sorted().joinToString("+")
+
+    /**
+     * Simple names of every application-owned class present in the running context, derived the
+     * same way. Booting the production application would add its own classes here automatically.
+     */
+    val bootedApplicationClasses: List<String> = context.beanFactory
+        .getBeanNamesForType(Any::class.java, true, false)
+        .mapNotNull { name -> context.beanFactory.getType(name, false) }
+        .filter { type -> type.packageName == PidIssuanceService::class.java.packageName }
+        .map { type -> ClassUtils.getUserClass(type).simpleName }.distinct().sorted()
+
+    /**
+     * Bean names this running context built from a [PidProviderApplication] `@Bean` factory method.
+     * A bean definition carries that factory name only after Spring processed the class as a
+     * configuration class, and `containsSingleton` is true only after the container instantiated
+     * the bean, so neither half can be produced by registering a [PidProviderApplication] instance
+     * as a plain singleton. An empty list therefore means the production composition is not started
+     * here, and cannot be made to read otherwise without actually starting it.
+     */
+    val productionCompositionBeans: List<String> = context.beanFactory.beanDefinitionNames
+        .filter { name ->
+            val factory = runCatching { context.beanFactory.getBeanDefinition(name).factoryBeanName }.getOrNull()
+            val factoryType = factory?.let { context.beanFactory.getType(it, false) }
+            factoryType != null && PidProviderApplication::class.java.isAssignableFrom(ClassUtils.getUserClass(factoryType)) &&
+                context.beanFactory.containsSingleton(name)
+        }.sorted()
+
     private val base = URI("http://127.0.0.1:${(context as ReactiveWebServerApplicationContext).webServer!!.port}")
     private val client = sharedClient
     init { running += this }
