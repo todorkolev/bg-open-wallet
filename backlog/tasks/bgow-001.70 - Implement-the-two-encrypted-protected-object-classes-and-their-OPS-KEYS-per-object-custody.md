@@ -47,6 +47,7 @@ component_ids: OPS-EVIDENCE; OPS-KEYS
 - [ ] #1 Each protected object uses a fresh AES-256-GCM DEK wrapped through typed OPS-KEYS custody, exact run/digest/purpose-bound runner or reviewer SPIFFE mTLS, constant public not-found behavior and private,no-store responses. Plaintext/private values never enter logs, public object paths, archive, cache, temp, backup, export or hold, and restart/restore cannot recreate them
 - [ ] #2 Physical IPA deletion plus crypto-erasure occurs at the exact later of teardown+31d and last manifest expiry; the reviewer mapping expires and crypto-erases at 180 days. Immutable receipts prove object/ciphertext/wrapped-DEK deletion without retaining the protected value, and early/late/partial deletion, stale capability, cross-purpose access and recovery all fail closed
 - [ ] #3 The typed OPS-KEYS broker resolves the pattern key syn-evidence-object-{object} and exposes wrap and unwrap with no plaintext key export, refusing reuse and supporting destroy-for-crypto-erasure; a negative control shows each refusal is load-bearing
+- [ ] #4 A separate protected namespace accepts exactly two classes: the physical iOS IPA and the Apple trust-review workforce identity mapping; every other raw or identity-bearing class rejects
 <!-- AC:END -->
 
 ## Definition of Done

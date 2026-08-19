@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.23
 title: Implement immutable typed synthetic evidence runtime
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:07'
 updated_date: '2026-07-27 17:33'
@@ -57,7 +57,7 @@ risk_ids: R-11; R-18; R-21–R-28
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 
-- [ ] #1 Public evidence accepts only schema-allowed SHA-256 digests, typed outcomes and non-identity metadata and rejects raw credentials, presentations, documents, tokens, identity indexes and secrets. A separate protected namespace accepts exactly two classes: the physical iOS IPA and the Apple trust-review workforce identity mapping; every other raw or identity-bearing class rejects.
+- [ ] #1 Public evidence accepts only schema-allowed SHA-256 digests, typed outcomes and non-identity metadata and rejects raw credentials, presentations, documents, tokens, identity indexes and secrets
 - [ ] #2 Generic evidence batches retain exact signature, supersession, lineage and retention rules
 <!-- AC:END -->
 
@@ -175,19 +175,34 @@ Both errors came from checking that a path *existed* rather than that the thing
 was *consumable*. A pre-dispatch counterpart check must name the consuming symbol,
 not the directory.
 
+## Correction before attempt 3: AC #1's protected-namespace sentence moves to BGOW-001.70
+
+Attempt 2 implemented AC #1's first sentence completely and refused its second,
+which read: *"A separate protected namespace accepts exactly two classes: the
+physical iOS IPA and the Apple trust-review workforce identity mapping; every
+other raw or identity-bearing class rejects."*
+
+The refusal was correct. Those are exactly the two objects whose per-object
+custody moved to BGOW-001.70, and
+`baseline/test-profiles/onboarding-synthetic-v1.yaml:6452` requires every
+protected object to be AES-256-GCM encrypted under a per-object DEK wrapped only
+by typed OPS-KEYS. A plaintext protected namespace would be non-conforming, so the
+admission half cannot ship without the custody half.
+
+**This was my error when narrowing the task.** I removed AC #2 and AC #3 and left
+AC #1 whole, without noticing its second sentence belonged to the same deliverable
+I had just moved. The sentence now lives in BGOW-001.70 and AC #1 here is the
+public-evidence surface alone.
+
+Attempt 3 changes no code. Attempt 2's candidate `30b9c873` is re-committed on the
+corrected base so the accepted commit is recorded against criteria it actually
+discharges, rather than against criteria edited afterwards to match it.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement typed public-evidence schemas and Kotlin producer/validator services, immutable superseding batches and retention reconciliation. Add the isolated two-class protected store with per-object authenticated encryption, typed wrapping, purpose-bound mTLS, constant no-oracle public behavior, exact deletion/crypto-erasure receipts and restart/restore/leakage negatives. Retain exact signature, supersession, lineage and retention rules for generic evidence batches. Exercise mutation, stale-lineage, cross-class, cache/temp/backup/export/hold and key-reuse negatives in Docker; leave INDEX and FINAL files absent. The offline final-review trust-set, FINAL_REVIEW_VERDICT_DSSE_V1 and keyholder-challenge verification tooling is not implemented here; it is BGOW-001.66.
 <!-- SECTION:PLAN:END -->
-
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-23-attempt-2
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
