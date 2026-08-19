@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.23
 title: Implement immutable typed synthetic evidence runtime
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:07'
 updated_date: '2026-07-27 17:33'
@@ -203,6 +203,14 @@ discharges, rather than against criteria edited afterwards to match it.
 <!-- SECTION:PLAN:BEGIN -->
 Implement typed public-evidence schemas and Kotlin producer/validator services, immutable superseding batches and retention reconciliation. Add the isolated two-class protected store with per-object authenticated encryption, typed wrapping, purpose-bound mTLS, constant no-oracle public behavior, exact deletion/crypto-erasure receipts and restart/restore/leakage negatives. Retain exact signature, supersession, lineage and retention rules for generic evidence batches. Exercise mutation, stale-lineage, cross-class, cache/temp/backup/export/hold and key-reuse negatives in Docker; leave INDEX and FINAL files absent. The offline final-review trust-set, FINAL_REVIEW_VERDICT_DSSE_V1 and keyholder-challenge verification tooling is not implemented here; it is BGOW-001.66.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 3
+Worker branch: codex/bgow-001-23-attempt-3
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
