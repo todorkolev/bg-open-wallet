@@ -99,6 +99,78 @@ that way, because AC #1 names constant public not-found behaviour and
 `private,no-store` as the mechanism — implement those as stated rather than
 substituting a different mechanism.
 
+## Carried in from BGOW-001.23's review — this task owns `infra/evidence`
+
+BGOW-001.23 passed with no blocking findings, but its reviewer demonstrated one
+escape and four smaller gaps. None was blocking there because `:ops-evidence` has
+no consumer and no deserializer, so every `StoredEvidence` reachable outside the
+module came from `submit`. **This task adds per-object persistence, which is
+exactly what makes them live.** Fix them here.
+
+**1. `restore()` performs none of the validation `submit()` does.**
+`infra/evidence/src/main/kotlin/bg/openwallet/infra/evidence/EvidenceBatchStore.kt:197-214`
+— no batch-class check, no `admit()`, no signature verification, no
+content-address recomputation, and `successors[...]` is assigned without the
+`PREDECESSOR_ALREADY_SUPERSEDED` check. Demonstrated through the public API alone:
+`composition.store(OPERATIONAL_AUDIT).restore(listOf(genuineSyntheticObject))`
+leaves an `OPERATIONAL_AUDIT` store holding a `SYNTHETIC_RESULT` object, returned
+by `current()`. With friend access the reviewer also forged a `StoredEvidence`
+whose address is not the SHA-256 of its payload and whose `supersedes_digest`
+equals its own address, making raw octets retrievable via `record()`.
+
+This contradicts `infra/evidence/README.md:46-49` — "There is no check, because
+there is no reachable state to check" — and punctures the SHA-256 fixed-point
+argument at `README.md:42-45` as a *construction* argument. Once a deserializer
+exists the argument fails outright. Either make `restore` enforce what `submit`
+enforces, or make the unvalidated path unrepresentable; then correct both README
+claims to what is actually true.
+
+**2. A test comment promises more than its body verifies.**
+`OpsEvidenceTest.kt:780-788` says "There is no mutation surface at all"; the body
+only filters `declaredMethods` by name prefix, and `restore`, `submit` and
+`reconcileRetention` all mutate. The narrower conclusion the body does prove — no
+*overwrite* — is true. Correct the comment to the claim actually made.
+
+**3. `SUB_SECOND_TIMESTAMP` is a live but untested guard.** Declared
+`PublicEvidence.kt:34`, thrown at `:70-72`, unreachable through `admit` because the
+RFC 3339 grammar rejects fractional seconds first with `MALFORMED_TIMESTAMP`. It
+fires only on the typed surface, which no test exercises. The reviewer confirmed it
+works. Add the missing control.
+
+**4. `Dsse.verify` never binds the keyid's version component to the SPKI.**
+`Dsse.kt:93` checks only the logical-key prefix; the *test* does the exact binding
+at `OpsEvidenceTest.kt:635-638`, so the property is asserted for produced envelopes
+but not enforced by the verifier. No consequence at the present call shape, since
+DSSE v1 leaves `keyid` unauthenticated and the SPKI arrives out of band — but if
+this task introduces any path where the envelope's own keyid selects the key, the
+verifier must bind it.
+
+**5. Assert the payload ceiling is unreachable, mechanically.**
+`MAXIMUM_PAYLOAD_BYTES = 4096` is repository-owned; the maximum conforming payload
+is **834 octets**, independently re-derived by the reviewer from the grammars in
+`TypedValues.kt`. Nothing asserts `834 < 4096` in a test, so a future grammar
+widening could silently make conforming evidence refusable. Build the
+maximal-grammar payload and assert its length is under the bound. Note the figure
+hinges on `DISABLED_GATE_PASS` (18) being the longest outcome.
+
+## Two canon gaps to record, not to invent around
+
+Both were narrowed correctly by BGOW-001.23 — each admits strictly *less* than its
+criterion allows, which is the safe direction — and both remain gaps:
+
+- **`evidence_type` has no canonical vocabulary or grammar.** Canon names it only
+  as a payload member (`onboarding-synthetic-v1.yaml:3649`, `:3699`).
+  BGOW-001.23 chose `[A-Z][A-Z0-9_]{2,63}`, matching canon's house style. **Sharp
+  detail worth acting on:** canon already contains a 64-character token,
+  `CONTROL_PROOF_OF_AGE_GENERATION_RETIREMENT_AUTHORIZATION_RECEIPT`, which exactly
+  saturates that grammar with **zero headroom**. If any evidence type is ever
+  derived from an artefact ID, the grammar breaks on the first longer one.
+- **`privacy_classification` has no canonical value for this artefact.**
+  BGOW-001.23 admits only `D0`/`D1` and refuses `D2`, because D2's own rule at
+  `docs/architecture/security-and-privacy.md:151` — "encryption, strict RBAC,
+  limited retention" — cannot be satisfied by an unauthenticated cache-forever
+  public object.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
