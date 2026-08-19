@@ -1,0 +1,128 @@
+---
+id: BGOW-001.72
+title: Give the OPS-KEYS deferral-owner invariant a terminal state
+status: To Do
+assignee: []
+created_date: '2026-08-19 23:29'
+labels:
+  - feature
+  - implementation
+milestone: m-0
+references:
+  - docs/components/ops-keys.md
+  - docs/requirements/services.md
+modified_files:
+  - infra/key-management
+dependencies:
+  - BGOW-001.22
+parent_task_id: BGOW-001
+ordinal: 69500
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-90
+Blocking decisions: none
+
+Outcome: the OPS-KEYS deferral ledger can reach a green state once its owner tasks complete, without weakening the control that catches an obligation abandoned by a completed owner.
+requirement_ids: SRV-030
+component_ids: OPS-KEYS
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 The deferral invariant admits a row whose owner has completed, on gate-observable evidence that the settling artefact exists, and never on a candidate-authored marker, reason or boolean that the candidate could simply assert
+- [ ] #2 Every row of infra/key-management/deferrals.tsv satisfies the invariant, and the assertion still fails when a row names a nonexistent owner, names its own task, or names a completed owner whose settling artefact is absent; each of the three refusals is shown load-bearing by removing it and showing the named test fails
+- [ ] #3 The terminal state is demonstrated by execution: with every one of the seven owner tasks treated as completed, the ops-keys component test passes when their artefacts are present and fails when one is absent
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Why this task exists
+
+`infra/key-management/src/test/kotlin/bg/openwallet/infra/keys/OpsKeysTest.kt:274`
+asserts that every deferral row names an owner whose status is neither `Done` nor
+`Cancelled`:
+
+```kotlin
+checkThat(status !in setOf("Done", "Cancelled"), "deferral owner is open: $owner")
+```
+
+**This invariant has no terminal state, and the campaign cannot finish while it
+stands.** Three facts, each verified against the current tree:
+
+1. All 763 rows are owned by exactly seven tasks, every one still open:
+   `BGOW-001.44` (476 rows), `.09` (220), `.52` (33), `.08` (18), `.56` (6),
+   `.47` (6), `.70` (4). Every one must reach `Done` for the campaign to
+   complete, and each completion reddens the whole declared gate.
+2. **Only `BGOW-001.70` declares `infra/key-management` in `modified_files`.**
+   The other six owners cannot repoint or settle their own rows without
+   violating the worker path rule in `AGENTS.md`. Once `.70` is `Done`, no task
+   in the ledger can edit this file at all.
+3. `BGOW-001.71` already paid this cost once: `.23` completed, four rows
+   orphaned, and the entire declared gate went red until a dedicated task
+   repointed them. Repointing is not available a second time, because at the end
+   there is no open task left to point at.
+
+Rows cannot simply be deleted as they settle. `OpsKeysTest.kt:242` pins
+`condition-ledger.tsv` at 763 unique obligations with a per-source count map, and
+`:263` pins `deferrals.tsv` at 763 with an ID set **identical** to the ledger's.
+Settlement therefore has to be expressible in place.
+
+## The constraint that makes this non-trivial
+
+`infra/key-management/README.md:51` states the rule that must survive:
+
+> The 36 G1 schema mutation checks are regression tests, not settlement evidence;
+> no candidate-authored evidence marker or reason is used to promote a row.
+
+So a `settled` boolean, a free-text reason, or any column the candidate simply
+fills in is exactly what this ledger was built to refuse. Settlement must be
+**observed at the gate**, not declared. A row whose owner is `Done` and whose
+settling artefact genuinely exists is a correct end state; a row whose owner is
+`Done` and whose artefact is absent is the orphan the current check is really
+aiming at, and that is the distinction the current check cannot draw.
+
+One workable shape, offered as a starting point and not a mandate: name the
+settling artefact's repository path in the row and have the assertion observe
+that path, so the candidate supplies a locator while the gate supplies the truth.
+Any design that keeps observation on the gate side is acceptable. Settle the
+design in the implementation plan before writing code.
+
+## What is deliberately not in scope
+
+The other three deferral ledgers are **conformant and must not be changed**.
+`services/wallet-provider/deferrals.tsv`,
+`adapters/authentic-sources/condition-catalog.json` and
+`adapters/identity-proofing/condition-catalog.json` declare a different, weaker
+predicate — the JSON rows carry it literally as
+`"predicate": "deferred; owner must name an existing non-self backlog task"` —
+and their checkers implement exactly that predicate, with no status rule. Rows
+there naming completed owners satisfy their stated contract. Widening those
+ledgers is separate work and is not authorised here.
+
+Do not weaken `OpsKeysTest.kt:274` by deleting the status rule outright. That
+would restore the exact hole `BGOW-001.71` was created to close: an obligation
+whose owner completed without producing the artefact would again pass unnoticed.
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Reproduce the terminal failure first, before changing anything: in a scratch copy set all seven owner tasks to Done and run the ops-keys component test, capturing the assertion and exit code, so the defect is demonstrated rather than argued. Then choose a settlement representation that keeps observation on the gate side, recording the choice and the rejected alternatives in this plan, and add it to deferrals.tsv without changing the 763-row count or the identifier set that OpsKeysTest pins at lines 242 and 263. Extend the deferral assertion so a row passes when its owner is open, or when its owner has completed and the gate can observe the named settling artefact, and fails when the owner is absent, names this task, or has completed with the artefact missing. Populate the settlement locator for every row whose artefact already exists, leaving rows whose owner is still open unchanged. Prove each of the three refusals load-bearing by removing it individually and showing the named test fails, then restoring. Finally re-run the scratch all-owners-Done experiment and show the test now passes, and that deleting one named artefact turns it red again. Run the declared verification to completion and report its exit code.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->
