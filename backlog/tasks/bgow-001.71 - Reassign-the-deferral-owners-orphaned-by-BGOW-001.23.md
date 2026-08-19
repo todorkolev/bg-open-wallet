@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.71
 title: Reassign the deferral owners orphaned by BGOW-001.23
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-08-19 21:06'
 labels:
@@ -99,14 +99,6 @@ and show the test fails again.
 <!-- SECTION:PLAN:BEGIN -->
 Reproduce the failure first by running the ops-keys component test at the assigned base and capturing the deferral owner assertion for BGOW-001.23. Then change only the owner cell of rows REQ-OPS-01 through REQ-OPS-04 in infra/key-management/deferrals.tsv from BGOW-001.23 to BGOW-001.70, which is open and owns their settling artefact, leaving the identifier and settling artefact columns untouched and every other row unchanged. Re-run the component test and show it passes. Prove the assertion remains load-bearing by pointing one row at a completed task in a scratch copy and showing the test fails again with the same message, then restore. Run the declared verification to completion and report its exit code, confirming the gate reaches the stages that previously never ran because the Gradle check aborted.
 <!-- SECTION:PLAN:END -->
-
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-71-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
