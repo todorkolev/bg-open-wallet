@@ -1,5 +1,9 @@
 package bg.openwallet.infra.keys
 
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
+import org.yaml.snakeyaml.error.YAMLException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -12,6 +16,7 @@ import java.security.cert.X509Certificate
 import java.security.spec.X509EncodedKeySpec
 import java.time.Duration
 import java.time.Instant
+import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -32,6 +37,17 @@ private fun expectFailure(label: String, operation: () -> Unit) {
     } catch (_: IllegalStateException) {
         // expected
     }
+}
+
+private fun expectAssertionFailure(label: String, expectedDiagnostic: String, operation: () -> Unit) {
+    val failure = try {
+        operation()
+        null
+    } catch (caught: AssertionError) {
+        caught
+    }
+    val observed = failure ?: throw AssertionError(label)
+    checkThat(observed.message?.contains(expectedDiagnostic) == true, "$label diagnostic")
 }
 
 private fun assertBrokerRefusal(expected: KeyBrokerRefusalReason, operation: () -> Unit) {
@@ -237,6 +253,365 @@ private fun schemaProofs(): List<SchemaProof> {
     return proofs
 }
 
+private data class DeferralRow(
+    val identifier: String,
+    val ownerTask: String,
+    val settlingArtefact: String,
+)
+
+private data class BacklogTask(
+    val id: String,
+    val status: String,
+    val modifiedFiles: List<String>,
+    val summaryFields: Map<String, String?>,
+    val managerDischargeRecorded: Boolean,
+) {
+    val hasDeclaredScope: Boolean = modifiedFiles.isNotEmpty()
+}
+
+private val dischargeFieldLabels = listOf(
+    "Attempt",
+    "Assigned base",
+    "Candidate commit",
+    "Reviewed candidate",
+    "Review verdict",
+    "Verification result",
+    "Integration commit",
+)
+
+private fun parseConformingFrontMatter(frontMatter: String): Map<String, Any?> {
+    val options = LoaderOptions().apply {
+        setAllowDuplicateKeys(false)
+        setAllowRecursiveKeys(false)
+        setMaxAliasesForCollections(0)
+    }
+    val loaded = try {
+        Yaml(SafeConstructor(options)).load<Any?>(frontMatter)
+    } catch (caught: YAMLException) {
+        throw AssertionError("backlog task front matter resolves unambiguously", caught)
+    }
+    checkThat(loaded is Map<*, *>, "backlog task front matter resolves to a mapping")
+    val fields = linkedMapOf<String, Any?>()
+    for ((rawName, value) in loaded as Map<*, *>) {
+        checkThat(rawName is String, "backlog task front matter keys resolve to strings")
+        fields[rawName as String] = value
+    }
+    return fields
+}
+
+private fun parseBacklogTask(text: String): BacklogTask {
+    val lines = text.lines()
+    checkThat(lines.firstOrNull() == "---", "backlog task front matter starts")
+    val end = lines.withIndex().firstOrNull { (index, line) -> index > 0 && line == "---" }?.index ?: -1
+    checkThat(end > 1, "backlog task front matter ends")
+    val frontMatter = lines.subList(1, end).joinToString("\n")
+    val fields = parseConformingFrontMatter(frontMatter)
+    fun scalar(name: String): String {
+        checkThat(name in fields && fields[name] is String, "backlog task has one string $name")
+        return fields[name] as String
+    }
+
+    val modifiedFiles = when (val value = fields["modified_files"]) {
+        null -> emptyList()
+        is List<*> -> {
+            checkThat(value.all { it is String }, "modified_files resolves to a string sequence")
+            @Suppress("UNCHECKED_CAST")
+            value as List<String>
+        }
+        else -> throw AssertionError("modified_files uses a resolvable sequence")
+    }
+    fun section(heading: String): List<String>? {
+        val starts = lines.indices.filter { lines[it] == "## $heading" }
+        if (starts.size != 1) return null
+        val start = starts.single() + 1
+        val next = (start until lines.size).firstOrNull { lines[it].startsWith("## ") } ?: lines.size
+        return lines.subList(start, next)
+    }
+
+    fun allChecked(section: List<String>?): Boolean {
+        if (section == null) return false
+        val itemLines = section.filter { it.startsWith("- [") }
+        val items = itemLines.mapNotNull { Regex("^- \\[([^]]+)\\] #\\d+ .+$").matchEntire(it) }
+        return items.isNotEmpty() && items.size == itemLines.size &&
+            items.all { it.groupValues[1].equals("x", ignoreCase = true) }
+    }
+
+    val summary = section("Final Summary")
+    val summaryFields = dischargeFieldLabels.associateWith { label ->
+        val candidates = summary?.filter { it.startsWith("$label:") }.orEmpty()
+        if (candidates.size != 1) null else candidates.single().removePrefix("$label:").trim().let { raw ->
+            when {
+                raw.startsWith("`") && raw.endsWith("`") && raw.length >= 2 -> raw.substring(1, raw.length - 1)
+                '`' in raw -> null
+                else -> raw
+            }
+        }
+    }
+
+    fun managerDischargeRecorded(): Boolean {
+        if (scalar("status") != "Done") return false
+        if (!allChecked(section("Acceptance Criteria")) || !allChecked(section("Definition of Done"))) return false
+        fun field(label: String, valuePattern: String): String? {
+            val value = summaryFields[label] ?: return null
+            return value.takeIf { Regex(valuePattern).matches(it) }
+        }
+        val attempt = field("Attempt", "[1-9][0-9]*") ?: return false
+        val assignedBase = field("Assigned base", "[0-9a-f]{40}") ?: return false
+        val candidate = field("Candidate commit", "[0-9a-f]{40}") ?: return false
+        val reviewed = field("Reviewed candidate", "[0-9a-f]{40}") ?: return false
+        val review = field("Review verdict", "PASS") ?: return false
+        val verification = field("Verification result", "PASS") ?: return false
+        val integration = field("Integration commit", "[0-9a-f]{40}") ?: return false
+        return attempt.isNotBlank() && assignedBase.isNotBlank() && review == "PASS" && verification == "PASS" &&
+            candidate == reviewed && candidate == integration
+    }
+
+    return BacklogTask(scalar("id"), scalar("status"), modifiedFiles, summaryFields, managerDischargeRecorded())
+}
+
+private fun backlogTaskFixture(
+    id: String,
+    status: String,
+    modifiedFiles: List<String> = listOf("candidate/output"),
+    managerDischarge: Boolean = false,
+    newline: String = "\n",
+): String {
+    val sha = "1".repeat(40)
+    val checks = if (managerDischarge) "x" else " "
+    val lines = mutableListOf(
+        "---",
+        "id: '$id'",
+        "title: Fixture",
+        "status: '$status'",
+        "modified_files:",
+    )
+    lines += modifiedFiles.map { "  - '$it'" }
+    lines += listOf(
+        "---",
+        "",
+        "## Acceptance Criteria",
+        "- [$checks] #1 Fixture acceptance",
+        "",
+        "## Definition of Done",
+        "- [$checks] #1 Fixture done",
+    )
+    if (managerDischarge) {
+        lines += listOf(
+            "",
+            "## Final Summary",
+            "",
+            "Attempt: 2",
+            "Assigned base: $sha",
+            "Candidate commit: $sha",
+            "Reviewed candidate: $sha",
+            "Review verdict: PASS",
+            "Verification result: PASS",
+            "Integration commit: $sha",
+        )
+    }
+    return lines.joinToString(newline)
+}
+
+private fun testYamlEquivalentKeyRefusal(label: String, equivalentStatusKey: String) {
+    val control = backlogTaskFixture("BGOW-001.47", "Done", managerDischarge = true)
+        .replace("status: 'Done'", "status: Done")
+    checkThat(parseBacklogTask(control).managerDischargeRecorded, "$label control declined")
+    println("CONTROL $label canonical status key admitted")
+    val malformed = control.replace("status: Done", "status: Done\n$equivalentStatusKey: Cancelled")
+    expectAssertionFailure("$label accepted", "backlog task front matter resolves unambiguously") {
+        parseBacklogTask(malformed)
+    }
+    println("PROOF $label declined; canonical status key control admitted")
+}
+
+private fun testFoldedModifiedFiles() {
+    val taskPath = Files.list(repositoryRoot.resolve("backlog/tasks")).use { stream ->
+        stream.filter { it.fileName.toString().startsWith("bgow-001.46 ") }.toList().single()
+    }
+    val taskText = Files.readString(taskPath)
+    checkThat(
+        taskText.contains("  - >-\n    docs/evidence/artifacts/synthetic-e2e-v1/"),
+        "BGOW-001.46 folded modified_files scalar exists",
+    )
+    checkThat(
+        parseBacklogTask(taskText).modifiedFiles == listOf(
+            "docs/evidence/artifacts/synthetic-e2e-v1/implementation-evidence-index.json",
+            "docs/evidence/artifacts/synthetic-e2e-v1/implementation-evidence-index.dsse.json",
+            "docs/evidence/artifacts/synthetic-e2e-v1/implementation-evidence-release-binding.dsse.json",
+        ),
+        "BGOW-001.46 folded modified_files values parse",
+    )
+    println("PROOF BGOW-001.46 folded modified_files resolves to all three declared paths")
+}
+
+private fun differentialToken(value: String?): String =
+    value?.let { Base64.getUrlEncoder().withoutPadding().encodeToString(it.toByteArray()) } ?: "-"
+
+private fun differentialFields(task: BacklogTask): String = buildList {
+    add(differentialToken(task.id))
+    add(differentialToken(task.status))
+    add(differentialToken(task.modifiedFiles.joinToString("\u001f")))
+    dischargeFieldLabels.forEach { add(differentialToken(task.summaryFields[it])) }
+}.joinToString("\t")
+
+private fun testCurrentFrontMatterDifferentialCorpus() {
+    val taskFiles = Files.list(repositoryRoot.resolve("backlog/tasks")).use { stream ->
+        stream.filter { Files.isRegularFile(it) && Files.size(it) > 0 }.sorted().toList()
+    }
+    checkThat(taskFiles.size == 74, "74 current backlog tasks form the YAML differential corpus")
+    taskFiles.forEach { path ->
+        val task = parseBacklogTask(Files.readString(path))
+        println("YAML_CURRENT\t${differentialToken(path.fileName.toString())}\t${differentialFields(task)}")
+    }
+    println("PROOF YAML current corpus emitted 74 admitted files and 740 resolved fields")
+}
+
+private data class SyntheticYamlCase(
+    val label: String,
+    val text: String,
+    val expectedModifiedFiles: List<String>? = null,
+)
+
+private fun syntheticYamlCases(): List<SyntheticYamlCase> {
+    val control = backlogTaskFixture("BGOW-001.47", "Done", managerDischarge = true)
+    fun replaceModified(replacement: String): String =
+        control.replace("modified_files:\n  - 'candidate/output'", replacement)
+    return listOf(
+        SyntheticYamlCase("canonical mapping sequence and single quotes", control, listOf("candidate/output")),
+        SyntheticYamlCase("plain scalar sequence item", replaceModified("modified_files:\n  - candidate/output"),
+            listOf("candidate/output")),
+        SyntheticYamlCase("single-quoted doubled quote", replaceModified("modified_files:\n  - 'candidate/manager''s-output'"),
+            listOf("candidate/manager's-output")),
+        SyntheticYamlCase("folded sequence scalar", replaceModified("modified_files:\n  - >-\n    candidate/folded\n    output"),
+            listOf("candidate/folded output")),
+        SyntheticYamlCase("folded mapping scalar", control.replace("title: Fixture", "title: >-\n  Fixture\n  title"),
+            listOf("candidate/output")),
+        SyntheticYamlCase("empty flow sequence", replaceModified("modified_files: []"), emptyList()),
+        SyntheticYamlCase("CRLF document", control.replace("\n", "\r\n"), listOf("candidate/output")),
+        SyntheticYamlCase("double-quoted escape",
+            replaceModified("modified_files:\n  - \"candidate/\\x6futput\""), listOf("candidate/output")),
+        SyntheticYamlCase("simple double quote",
+            replaceModified("modified_files:\n  - \"candidate/output\""), listOf("candidate/output")),
+        SyntheticYamlCase("inline comment",
+            replaceModified("modified_files:\n  - candidate/output # manager comment"), listOf("candidate/output")),
+        SyntheticYamlCase("null sequence item declined", replaceModified("modified_files:\n  - null")),
+        SyntheticYamlCase("boolean sequence item declined", replaceModified("modified_files:\n  - true")),
+        SyntheticYamlCase("numeric sequence item declined", replaceModified("modified_files:\n  - 123")),
+        SyntheticYamlCase("whole-line comment",
+            control.replace("status: 'Done'", "# manager comment\nstatus: 'Done'"), listOf("candidate/output")),
+        SyntheticYamlCase("quoted key",
+            control.replace("status: 'Done'", "'status': Done"), listOf("candidate/output")),
+        SyntheticYamlCase("duplicate key declined",
+            control.replace("status: 'Done'", "status: Done\nstatus: Done")),
+        SyntheticYamlCase("space-before-colon key",
+            control.replace("status: 'Done'", "status : Done"), listOf("candidate/output")),
+        SyntheticYamlCase("alternate sequence indent",
+            replaceModified("modified_files:\n   - candidate/output"), listOf("candidate/output")),
+        SyntheticYamlCase("flow sequence with content",
+            replaceModified("modified_files: [candidate/output]"), listOf("candidate/output")),
+        SyntheticYamlCase("literal block indicator",
+            replaceModified("modified_files:\n  - |-\n    candidate/output"), listOf("candidate/output")),
+        SyntheticYamlCase("non-stripping folded indicator",
+            replaceModified("modified_files:\n  - >\n    candidate/output"), listOf("candidate/output")),
+        SyntheticYamlCase("explicit null id declined", control.replace("id: 'BGOW-001.47'", "id: null")),
+        SyntheticYamlCase("mapping separator in plain scalar declined",
+            replaceModified("modified_files:\n  - candidate: output")),
+        SyntheticYamlCase("malformed single quote declined",
+            replaceModified("modified_files:\n  - 'candidate/output")),
+        SyntheticYamlCase("positive infinity modified_files declined",
+            replaceModified("modified_files:\n  - .inf")),
+        SyntheticYamlCase("negative infinity modified_files declined",
+            replaceModified("modified_files:\n  - -.inf")),
+        SyntheticYamlCase("not-a-number modified_files declined",
+            replaceModified("modified_files:\n  - .nan")),
+        SyntheticYamlCase("positive infinity status declined", control.replace("status: 'Done'", "status: .inf")),
+        SyntheticYamlCase("negative infinity status declined", control.replace("status: 'Done'", "status: -.inf")),
+        SyntheticYamlCase("not-a-number status declined", control.replace("status: 'Done'", "status: .nan")),
+    )
+}
+
+private fun testSyntheticFrontMatterDifferentialCorpus() {
+    val cases = syntheticYamlCases()
+    checkThat(cases.map { it.label }.toSet().size == cases.size, "synthetic YAML labels are unique")
+    cases.forEach { case ->
+        val outcome = try {
+            parseBacklogTask(case.text)
+        } catch (_: AssertionError) {
+            null
+        }
+        val expected = case.expectedModifiedFiles
+        if (expected == null) {
+            checkThat(outcome == null, "synthetic YAML case was not declined: ${case.label}")
+            println("YAML_SYNTHETIC\t${differentialToken(case.label)}\t${differentialToken(case.text)}\tDECLINE")
+        } else {
+            checkThat(outcome != null, "synthetic YAML agreement case declined: ${case.label}")
+            checkThat(outcome?.modifiedFiles == expected, "synthetic YAML value disagreement: ${case.label}")
+            println(
+                "YAML_SYNTHETIC\t${differentialToken(case.label)}\t${differentialToken(case.text)}\tAGREE\t" +
+                    differentialFields(requireNotNull(outcome)),
+            )
+        }
+    }
+    println("PROOF synthetic YAML corpus covered ${cases.size} syntax cases with agreement or explicit decline")
+}
+
+private fun testReviewedScalarAgreement(label: String, replacement: String, expected: String) {
+    val control = backlogTaskFixture("BGOW-001.47", "Done", managerDischarge = true)
+    checkThat(parseBacklogTask(control).modifiedFiles == listOf("candidate/output"), "$label control declined")
+    println("CONTROL $label single-quoted scalar admitted as candidate/output")
+    val resolved = parseBacklogTask(control.replace("  - 'candidate/output'", "  - $replacement"))
+    checkThat(resolved.modifiedFiles == listOf(expected), "$label resolved differently")
+    println("PROOF $label resolved as $expected; single-quoted scalar control admitted")
+}
+
+private fun testReviewedScalarDecline(label: String, replacement: String, diagnostic: String) {
+    val control = backlogTaskFixture("BGOW-001.47", "Done", managerDischarge = true)
+    checkThat(parseBacklogTask(control).modifiedFiles == listOf("candidate/output"), "$label control declined")
+    println("CONTROL $label single-quoted scalar admitted as candidate/output")
+    val malformed = control.replace("  - 'candidate/output'", "  - $replacement")
+    expectAssertionFailure("$label accepted", diagnostic) { parseBacklogTask(malformed) }
+    println("PROOF $label declined; single-quoted scalar control admitted")
+}
+
+private fun testSpecialYamlFloatsDecline() {
+    val control = backlogTaskFixture("BGOW-001.47", "Done", managerDischarge = true)
+    checkThat(parseBacklogTask(control).managerDischargeRecorded, "special float control declined")
+    println("CONTROL special floats string status and modified_files admitted")
+    listOf(".inf", "-.inf", ".nan").forEach { scalar ->
+        val modifiedFilesFloat = control.replace("  - 'candidate/output'", "  - $scalar")
+        expectAssertionFailure("$scalar modified_files accepted", "modified_files resolves to a string sequence") {
+            parseBacklogTask(modifiedFilesFloat)
+        }
+        val statusFloat = control.replace("status: 'Done'", "status: $scalar")
+        expectAssertionFailure("$scalar status accepted", "backlog task has one string status") {
+            parseBacklogTask(statusFloat)
+        }
+        println("PROOF YAML special float $scalar resolves as typed non-string for modified_files and status; both declined")
+    }
+}
+
+private fun validateDeferrals(
+    deferrals: List<DeferralRow>,
+    tasks: List<BacklogTask>,
+    currentTaskId: String = "BGOW-001.22",
+) {
+    for (row in deferrals) {
+        val owner = row.ownerTask
+        checkThat(owner != currentTaskId, "deferral owner is not this task")
+        val matches = tasks.filter { it.id == owner }
+        checkThat(matches.size == 1, "deferral owner exists: $owner")
+        val task = matches.singleOrNull() ?: continue
+        checkThat(task.hasDeclaredScope, "deferral owner has one nonempty modified_files: $owner")
+        when (task.status) {
+            "Done" -> checkThat(task.managerDischargeRecorded, "completed deferral owner discharge is present: $owner")
+            "Cancelled" -> checkThat(false, "cancelled deferral owner cannot settle: $owner")
+            "To Do", "In Progress", "Rework", "Blocked" -> Unit
+            else -> checkThat(false, "deferral owner status is recognised: $owner")
+        }
+        checkThat(row.settlingArtefact.isNotBlank(), "settling artefact is named")
+    }
+}
+
 private fun testConditionLedgerAndDeferrals() {
     val rows = Files.readAllLines(moduleRoot.resolve("condition-ledger.tsv")).drop(1).map { it.split('\t') }
     checkThat(rows.size == 763 && rows.map { it[0] }.toSet().size == 763, "763 unique obligations")
@@ -258,22 +633,128 @@ private fun testConditionLedgerAndDeferrals() {
         checkThat(sourceLines.subList(start - 1, end).any { it.isNotBlank() }, "nonempty canon anchor ${row[0]}")
     }
 
-    val deferrals = Files.readAllLines(moduleRoot.resolve("deferrals.tsv")).drop(1).map { it.split('\t', limit = 3) }
-    val deferralIds = deferrals.map { it[0] }.toSet()
+    val deferrals = Files.readAllLines(moduleRoot.resolve("deferrals.tsv")).drop(1).map { line ->
+        val fields = line.split('\t', limit = 3)
+        DeferralRow(fields[0], fields[1], fields[2])
+    }
+    val deferralIds = deferrals.map { it.identifier }.toSet()
     checkThat(deferrals.size == 763 && deferralIds == rows.map { it[0] }.toSet(), "763 named deferrals")
 
-    val tasks = Files.list(repositoryRoot.resolve("backlog/tasks")).use { stream ->
-        stream.filter { Files.isRegularFile(it) }.map { path -> Files.readString(path) }.toList()
+    val taskFiles = Files.list(repositoryRoot.resolve("backlog/tasks")).use { stream ->
+        stream.filter { Files.isRegularFile(it) && Files.size(it) > 0 }
+            .toList()
     }
-    for (row in deferrals) {
-        val owner = row[1]
-        checkThat(owner != "BGOW-001.22", "deferral owner is not this task")
-        val matches = tasks.filter { text -> text.lineSequence().any { it == "id: $owner" } }
-        checkThat(matches.size == 1, "deferral owner exists: $owner")
-        val status = matches.single().lineSequence().first { it.startsWith("status: ") }.removePrefix("status: ")
-        checkThat(status !in setOf("Done", "Cancelled"), "deferral owner is open: $owner")
-        checkThat(row[2].isNotBlank(), "settling artefact is named")
+    val tasks = taskFiles.map { path -> parseBacklogTask(Files.readString(path)) }
+    checkThat(tasks.size == taskFiles.size, "every nonempty backlog task front matter parses")
+    testFoldedModifiedFiles()
+    validateDeferrals(deferrals, tasks)
+
+    val control = deferrals.first()
+    val openSelf = parseBacklogTask(backlogTaskFixture("BGOW-001.22", "To Do"))
+    expectAssertionFailure("nonexistent owner accepted", "deferral owner exists") {
+        validateDeferrals(listOf(control.copy(ownerTask = "BGOW-999.99")), tasks)
     }
+    expectAssertionFailure("self owner accepted", "deferral owner is not this task") {
+        validateDeferrals(listOf(control.copy(ownerTask = openSelf.id)), tasks.filterNot { it.id == openSelf.id } + openSelf)
+    }
+    val completedWithoutDischarge = parseBacklogTask(backlogTaskFixture(control.ownerTask, "Done"))
+    expectAssertionFailure("completed owner without artefact accepted", "completed deferral owner discharge is present") {
+        validateDeferrals(listOf(control), tasks.filterNot { it.id == control.ownerTask } + completedWithoutDischarge)
+    }
+    val completedWithDischarge = parseBacklogTask(backlogTaskFixture(control.ownerTask, "Done", managerDischarge = true))
+    validateDeferrals(listOf(control), tasks.filterNot { it.id == control.ownerTask } + completedWithDischarge)
+
+    val ownerIds = deferrals.map { it.ownerTask }.toSet()
+    checkThat(ownerIds == setOf(
+        "BGOW-001.08", "BGOW-001.09", "BGOW-001.44", "BGOW-001.47",
+        "BGOW-001.52", "BGOW-001.56", "BGOW-001.70",
+    ), "seven exact deferral owners")
+    val terminalTasks = tasks.filterNot { it.id in ownerIds } + ownerIds.map { owner ->
+        parseBacklogTask(backlogTaskFixture(owner, "Done", managerDischarge = true))
+    }
+    validateDeferrals(deferrals, terminalTasks)
+    val terminalWithoutOne = terminalTasks.filterNot { it.id == "BGOW-001.44" } +
+        parseBacklogTask(backlogTaskFixture("BGOW-001.44", "Done"))
+    expectAssertionFailure("terminal state accepted without one discharge", "completed deferral owner discharge is present") {
+        validateDeferrals(deferrals, terminalWithoutOne)
+    }
+
+    val bgow47Rows = deferrals.filter { it.ownerTask == "BGOW-001.47" }
+    checkThat(bgow47Rows.size == 6, "BGOW-001.47 owns six deferrals")
+    val bgow47TwoByteAttack = parseBacklogTask(backlogTaskFixture(
+        "BGOW-001.47",
+        "Done",
+        listOf(
+            "docs/evidence/artifacts/synthetic-e2e-v1/real-teardown-observation.json",
+            "docs/evidence/artifacts/synthetic-e2e-v1/final-review-request.json",
+        ),
+    ))
+    expectAssertionFailure("BGOW-001.47 x-newline files accepted", "completed deferral owner discharge is present") {
+        validateDeferrals(bgow47Rows, tasks.filterNot { it.id == "BGOW-001.47" } + bgow47TwoByteAttack)
+    }
+    val bgow47Control = parseBacklogTask(backlogTaskFixture("BGOW-001.47", "Done", managerDischarge = true))
+    validateDeferrals(bgow47Rows, tasks.filterNot { it.id == "BGOW-001.47" } + bgow47Control)
+
+    val bgow70Rows = deferrals.filter { it.ownerTask == "BGOW-001.70" }
+    checkThat(bgow70Rows.size == 4, "BGOW-001.70 owns four deferrals")
+    val bgow70TwoByteAttack = parseBacklogTask(backlogTaskFixture(
+        "BGOW-001.70", "Done", listOf("infra/key-management/unrelated-two-byte-file"),
+    ))
+    expectAssertionFailure("BGOW-001.70 unrelated two-byte file accepted", "completed deferral owner discharge is present") {
+        validateDeferrals(bgow70Rows, tasks.filterNot { it.id == "BGOW-001.70" } + bgow70TwoByteAttack)
+    }
+
+    val quotedCrLf = parseBacklogTask(backlogTaskFixture("BGOW-001.47", "Done", managerDischarge = true, newline = "\r\n"))
+    checkThat(quotedCrLf.managerDischargeRecorded, "quoted front matter and CRLF admitted")
+    val parserControl = backlogTaskFixture("BGOW-001.47", "Done", managerDischarge = true)
+    val flowModifiedFiles = parseBacklogTask(parserControl.replace(
+        "modified_files:\n  - 'candidate/output'",
+        "modified_files: ['candidate/output']",
+    ))
+    checkThat(flowModifiedFiles.hasDeclaredScope, "flow modified_files declined")
+    listOf(
+        "duplicate modified_files" to parserControl.replace(
+            "modified_files:\n  - 'candidate/output'",
+            "modified_files:\n  - 'candidate/output'\nmodified_files:\n  - 'missing/output'",
+        ),
+        "duplicate id" to parserControl.replace("id: 'BGOW-001.47'", "id: 'BGOW-001.47'\nid: BGOW-001.47"),
+        "duplicate status" to parserControl.replace("status: 'Done'", "status: 'Done'\nstatus: Done"),
+        "duplicate title" to parserControl.replace("title: Fixture", "title: Fixture\ntitle: Duplicate"),
+        "folded modified_files" to parserControl.replace("modified_files:\n  - 'candidate/output'", "modified_files: >-\n  candidate/output"),
+        "empty modified_files" to parserControl.replace("modified_files:\n  - 'candidate/output'", "modified_files: []"),
+        "missing modified_files" to parserControl.replace("modified_files:\n  - 'candidate/output'\n", ""),
+    ).forEach { (label, malformed) ->
+        expectAssertionFailure("$label accepted", "") {
+            val parsed = parseBacklogTask(malformed)
+            checkThat(parsed.hasDeclaredScope, "$label accepted")
+        }
+    }
+    val dischargeMutants = listOf(
+        "unchecked acceptance" to parserControl.replace("- [x] #1 Fixture acceptance", "- [ ] #1 Fixture acceptance"),
+        "unchecked definition of done" to parserControl.replace("- [x] #1 Fixture done", "- [ ] #1 Fixture done"),
+        "malformed acceptance" to parserControl.replace("- [x] #1 Fixture acceptance", "- [] #1 Fixture acceptance"),
+        "duplicate final summary" to parserControl.replace("## Final Summary", "## Final Summary\n## Final Summary"),
+        "missing attempt" to parserControl.replace("Attempt: 2\n", ""),
+        "invalid assigned base" to parserControl.replace("Assigned base: ${"1".repeat(40)}", "Assigned base: short"),
+        "invalid candidate" to parserControl.replace("Candidate commit: ${"1".repeat(40)}", "Candidate commit: short"),
+        "mismatched reviewed candidate" to parserControl.replace(
+            "Reviewed candidate: ${"1".repeat(40)}",
+            "Reviewed candidate: ${"2".repeat(40)}",
+        ),
+        "failed review" to parserControl.replace("Review verdict: PASS", "Review verdict: FAIL"),
+        "duplicate review" to parserControl.replace("Review verdict: PASS", "Review verdict: PASS\nReview verdict: PASS"),
+        "failed verification" to parserControl.replace("Verification result: PASS", "Verification result: FAIL"),
+        "mismatched integration" to parserControl.replace(
+            "Integration commit: ${"1".repeat(40)}",
+            "Integration commit: ${"2".repeat(40)}",
+        ),
+    )
+    dischargeMutants.forEach { (label, malformed) ->
+        checkThat(!parseBacklogTask(malformed).managerDischargeRecorded, "$label discharge accepted")
+    }
+    println("PROOF parsed ${tasks.size} backlog tasks including BGOW-001.46 folded modified_files scalars")
+    println("PROOF deferrals refuse nonexistent, self, completed-without-discharge and both two-byte-file attacks")
+    println("PROOF all seven manager-discharged owners settle; one absent discharge fails; front matter fails closed")
 }
 
 private fun testProviderSchemaFourStepProofs() {
@@ -874,6 +1355,31 @@ private fun testBootstrapConcurrencyOneHundredRuns() {
 
 private val tests = linkedMapOf<String, () -> Unit>(
     "condition-ledger" to ::testConditionLedgerAndDeferrals,
+    "front-matter-folded-modified-files" to ::testFoldedModifiedFiles,
+    "front-matter-current-yaml-differential" to ::testCurrentFrontMatterDifferentialCorpus,
+    "front-matter-synthetic-yaml-differential" to ::testSyntheticFrontMatterDifferentialCorpus,
+    "front-matter-double-quoted-escape" to {
+        testReviewedScalarAgreement("double-quoted escape", "\"candidate/\\x6futput\"", "candidate/output")
+    },
+    "front-matter-inline-comment" to {
+        testReviewedScalarAgreement("inline comment", "candidate/output # manager comment", "candidate/output")
+    },
+    "front-matter-null-scalar" to {
+        testReviewedScalarDecline("null scalar", "null", "modified_files resolves to a string sequence")
+    },
+    "front-matter-special-floats" to ::testSpecialYamlFloatsDecline,
+    "front-matter-reviewer-single-quoted-key" to {
+        testYamlEquivalentKeyRefusal("reviewer single-quoted duplicate status key", "'status'")
+    },
+    "front-matter-double-quoted-key" to {
+        testYamlEquivalentKeyRefusal("double-quoted duplicate status key", "\"status\"")
+    },
+    "front-matter-space-before-colon-key" to {
+        testYamlEquivalentKeyRefusal("space-before-colon duplicate status key", "status ")
+    },
+    "front-matter-escaped-double-quoted-key" to {
+        testYamlEquivalentKeyRefusal("escaped double-quoted duplicate status key", "\"\\x73tatus\"")
+    },
     "provider-schema-four-step" to ::testProviderSchemaFourStepProofs,
     "provider-lock-materialization-placeholder" to ::testProviderLockMaterializationRejectsPlaceholders,
     "provider-lock-admission-placeholder" to ::testProviderLockAdmissionRejectsPlaceholders,

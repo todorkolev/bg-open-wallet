@@ -44,9 +44,38 @@ The catalogue resource is the exhaustive 45-row static and 29-row pattern
 projection from the active profile, including `supply-chain-tool-signer` in
 `supply-chain-tooling` and the `RELEASE_SUPPLY_CHAIN_TOOL_IMAGE` binding.
 
-The condition ledger contains the manager-pinned 763 identifiers.  None is
-observed at this component gate: no accepted provider lock exists at the
-schema-fixed owner path and no composed runtime publishes the remaining
-artefacts.  Every row names the missing settling artefact and an open successor.
-The 36 G1 schema mutation checks are regression tests, not settlement evidence;
-no candidate-authored evidence marker or reason is used to promote a row.
+The condition ledger contains the manager-pinned 763 identifiers. Every row
+names its settling artefact and a manager-controlled backlog owner. An open
+owner keeps the deferral live. Once that owner is `Done`, the terminal artefact
+observed by this gate is the manager-authored discharge record in the owner's
+backlog task: every acceptance and Definition-of-Done item is checked, and the
+single final summary records matching candidate, reviewed and integrated
+commits plus `PASS` review and verification results. `Cancelled`, nonexistent,
+self and completed-without-discharge owners fail closed; the 763 rows and
+identifiers remain unchanged.
+
+This is intentionally a process assertion, not an inspection of the completed
+owner's output bytes: it proves that the manager recorded independent review,
+verification and integration of one exact candidate, but it does not prove that
+the candidate's artefacts are semantically adequate. Candidate-writable paths,
+including `modified_files`, are never settlement evidence, so arbitrary content
+and symlink layout cannot promote a row. The 36 G1 schema mutation checks are
+regression tests, not settlement evidence; no candidate-authored evidence
+marker, path content or reason is used to promote a row.
+
+Backlog front matter is resolved by the repository-pinned SnakeYAML 2.6 safe
+constructor with duplicate keys rejected. Values consumed as `id`, `status` or
+a `modified_files` item must resolve to strings; YAML nulls, booleans, integers,
+special floats and structured values therefore fail closed instead of being
+reinterpreted as path text. This removes the hand-written-reader hazard rather
+than adding another syntax guard: the nine retained syntax points — mapping
+keys, sequence entries, scalar values, block indicators, comments, null,
+quoting, numeric forms and YAML-equivalent duplicate keys — are all resolved by
+one conforming reader.
+
+The test-only SnakeYAML coordinate and artefact digest were already present in
+the repository's dependency verification metadata and provisioned offline
+repository. The gate differentially checks all current task front matter plus
+the retained syntax-complete synthetic corpus: every admitted result must agree
+with the pinned PyYAML reference, and a value that cannot satisfy the task
+record's string types is explicitly declined.

@@ -12,6 +12,12 @@ val testClasses = layout.buildDirectory.dir("classes/test")
 val mainSources = fileTree(moduleRoot.resolve("src/main/kotlin")) { include("**/*.kt") }
 val testSources = fileTree(moduleRoot.resolve("src/test/kotlin")) { include("**/*.kt") }
 
+val testRuntime by configurations.creating
+
+dependencies {
+    testRuntime("org.yaml:snakeyaml:2.6")
+}
+
 val compileKotlin by tasks.registering(JavaExec::class) {
     group = "build"
     description = "Compiles the typed OPS-KEYS implementation with the pinned build-image compiler"
@@ -47,7 +53,7 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
             "-Werror",
             "-no-stdlib",
             "-no-reflect",
-            "-classpath", files(mainClasses, kotlinRuntime).asPath,
+            "-classpath", files(mainClasses, kotlinRuntime, testRuntime).asPath,
             "-d", testClasses.get().asFile.absolutePath,
             "-Xfriend-paths=${mainClasses.get().asFile.absolutePath}",
             "-jvm-target", "25",
@@ -61,7 +67,7 @@ val opsKeysTest by tasks.registering(JavaExec::class) {
     description = "Runs tests directly against the compiled OPS-KEYS Kotlin implementation"
     dependsOn(compileTestKotlin)
     mainClass.set("bg.openwallet.infra.keys.OpsKeysTestKt")
-    classpath = files(testClasses, mainClasses, kotlinRuntime)
+    classpath = files(testClasses, mainClasses, kotlinRuntime, testRuntime)
     workingDir(moduleRoot)
 }
 
