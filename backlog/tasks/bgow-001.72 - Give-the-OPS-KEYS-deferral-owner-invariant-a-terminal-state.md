@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.72
 title: Give the OPS-KEYS deferral-owner invariant a terminal state
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-19 23:29'
-updated_date: '2026-08-20 12:25'
+updated_date: '2026-08-20 22:34'
 labels:
   - feature
   - implementation
@@ -33,16 +33,16 @@ component_ids: OPS-KEYS
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The deferral invariant admits a row whose owner has completed, on gate-observable evidence that the settling artefact exists, and never on a candidate-authored marker, reason or boolean that the candidate could simply assert
-- [ ] #2 Every row of infra/key-management/deferrals.tsv satisfies the invariant, and the assertion still fails when a row names a nonexistent owner, names its own task, or names a completed owner whose settling artefact is absent; each of the three refusals is shown load-bearing by removing it and showing the named test fails
-- [ ] #3 The terminal state is demonstrated by execution: with every one of the seven owner tasks treated as completed, the ops-keys component test passes when their artefacts are present and fails when one is absent
+- [x] #1 The deferral invariant admits a row whose owner has completed, on gate-observable evidence that the settling artefact exists, and never on a candidate-authored marker, reason or boolean that the candidate could simply assert
+- [x] #2 Every row of infra/key-management/deferrals.tsv satisfies the invariant, and the assertion still fails when a row names a nonexistent owner, names its own task, or names a completed owner whose settling artefact is absent; each of the three refusals is shown load-bearing by removing it and showing the named test fails
+- [x] #3 The terminal state is demonstrated by execution: with every one of the seven owner tasks treated as completed, the ops-keys component test passes when their artefacts are present and fails when one is absent
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Why this task exists
@@ -463,4 +463,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 6
+Assigned base: 560e5b8c734dfaf4f6c3d64c6bcd2e7d0cb6908b
+Candidate commit: 82c12b1c30294e80bb93b66e1ae4f056143ff549
+Reviewed candidate: 82c12b1c30294e80bb93b66e1ae4f056143ff549
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 82c12b1c30294e80bb93b66e1ae4f056143ff549
 <!-- SECTION:SUMMARY:END -->
