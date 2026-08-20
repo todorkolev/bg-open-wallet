@@ -1,17 +1,18 @@
 ---
 id: BGOW-001.69
 title: Make database-backed verification reachable by the declared gate
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-19 07:51'
+updated_date: '2026-08-20 22:36'
 labels:
   - feature
   - implementation
   - security
+milestone: m-0
 dependencies:
   - BGOW-001.02
   - BGOW-001.68
-milestone: m-0
 references:
   - docs/delivery/quality-gates.md
   - docs/delivery/work-packages.md
@@ -21,8 +22,8 @@ modified_files:
   - gradle/verification-metadata.xml
   - scripts/build
   - services/pid-provider
-type: task
 parent_task_id: BGOW-001
+type: task
 ordinal: 69000
 ---
 
@@ -244,6 +245,9 @@ Settle first how a database engine may enter the hermetic build, then pin it in 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-69-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
