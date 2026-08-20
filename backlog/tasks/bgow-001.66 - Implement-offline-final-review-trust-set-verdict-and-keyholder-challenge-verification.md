@@ -547,6 +547,65 @@ is to stop treating the list as given.
 - The committed barrier covers identical nonce batches only. The different-nonce,
   same-slot shape passed when probed separately; add it to the regression.
 
+## Attempt 6 review, and the manager's decision to split
+
+Review 6 returned REWORK with seven blocking findings. **All seven are in the
+structural control; none shows the module violating anything today.** The reviewer
+stated it directly: *"The cryptographic and AC #3 logic remains sound; the exemption
+system is still not self-defending."*
+
+What the same review established positively, by execution:
+
+- **AC #3 passes clause by clause** — exact duplicate-free signed projection and direct
+  Ed25519 verification, horizon distinctness and five-minute bound and equality with the
+  reserved horizon, trust/run/scope/reviewer/key/row-interval bindings, atomic 32-byte
+  one-use nonce consumption, exactly three ordered PASS proofs before expiry, and
+  private-key use unrepresentable — each with enforcing code and a mutation-tested
+  failing test.
+- **AC #1 and AC #2 pass.**
+- Attempts 2-4's defects — retained references, validate-before-copy, live unmodifiable
+  views, nested public constructors, public ledger fields, nonce atomicity — **do not
+  recur**.
+- Declared gate `rc=0`: 20 tests, 749 assertions, `40/44` reasons.
+
+### Why this is split rather than attempted a seventh time
+
+The decision rule was written down **before** this verdict was read, to avoid deciding
+under fatigue:
+
+> If a review returns REWORK on a logic defect, keep iterating. If a **third
+> consecutive** review finds new mechanisms nobody had enumerated, the enumeration
+> approach itself is not working and the task should be split rather than attempted
+> again. Splitting is legitimate; redefining "done" downward is not.
+
+That threshold is met. Attempt 6 enumerated twelve mechanisms and gave a breaking proof
+for each; review 6 then found seven bypasses — several of mechanisms absent from that
+enumeration (Kotlin file facades, companion factories, fully-qualified I/O), plus subtler
+defeats of three the attempt had just fixed (overload collapse, upstream filter, harness
+wrapper wiring). The set of ways a control can stop checking is not closable by listing
+them, which is precisely why **BGOW-001.73 AC #3 requires the checked set to be derived
+mechanically rather than maintained by hand.**
+
+### What is deferred, and to whom
+
+**BGOW-001.73** owns harness self-defence and carries all seven findings with their
+observed mutation output. It is `To Do`, it declares
+`integration/control-plane/final-review`, and the release candidate depends on it, so the
+debt is tracked and cannot be lost — the failure mode BGOW-001.71 and BGOW-001.72 exist
+to prevent.
+
+This is a relocation of real debt to a named open owner, **not a waiver**. The findings
+are genuine: a control that would not catch a future violation is exactly this
+repository's dominant defect class. What it is not, is evidence that this module is
+presently wrong.
+
+### Scope of the final review for this task
+
+The remaining review judges the implementation against AC #1, AC #2 and AC #3, plus scope,
+hygiene and the declared gate. Structural-control self-defence is **out of scope here and
+owned by BGOW-001.73**; a finding of that class is not blocking for BGOW-001.66 and should
+be recorded against BGOW-001.73 instead.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
