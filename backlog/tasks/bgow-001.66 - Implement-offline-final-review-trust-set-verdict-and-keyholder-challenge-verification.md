@@ -382,6 +382,82 @@ has no nested types today; close it before it does.
 provoked it and the unreachability argument at `FinalReviewTest.kt:146-150` is
 sound.
 
+## Attempt 4 review: REWORK — every exemption must carry a checked justification
+
+Attempt 4 closed both earlier defect classes, confirmed independently. The reviewer
+attacked every reachable construction boundary with substituting `List`/`Map`
+implementations (`external=9 aliases=3 private_module_derived=4`) and found all of
+them traverse once and retain what was validated, so attempt 2's retained references
+and attempt 3's validate-before-copy defect are **closed**. AC #1 and AC #2 pass.
+Oracle independence, guard load-bearingness and reason accounting (`40/44`, four
+declared unreachable, three schema-masked branches) all re-confirmed by mutation.
+Declared gate `rc=0`.
+
+Both of attempt 4's corrections to the manager's assessment are **confirmed correct**:
+`RunKeyRegister` had a real, consequential AC #1 gap (a blind classification table
+accepted the forbidden reviewer key), and `Json.kt:111` is load-bearing — removing it
+made the duplicated `key_catalog` catalogue accepted.
+
+Two blocking findings remain.
+
+### B1 — AC #3's "atomic nonce consumption" is not atomic
+
+`ChallengeProof.kt:364` performs **unsynchronized check-then-add** over two
+`LinkedHashSet`s at `:382-397`. The reviewer ran one transaction, one ledger, the
+same three proofs, and eight threads released by a single barrier:
+
+```
+[independent-nonce-concurrency] the same nonce batch was consumed successfully
+by two simultaneous callers in round 1
+```
+
+Two callers activated. AC #3 requires atomic nonce consumption in terms, so this is
+a criterion failure, not a hardening request. `ChallengeTest.kt:198` covers
+sequential replay and failure residue and **cannot fail** for simultaneous
+consumption.
+
+This is a new logic defect, not a recurrence.
+
+Make consumption atomic and prove it with a committed concurrency regression: N
+threads on a barrier against one ledger, asserting exactly one caller activates and
+the losers are refused with their named reason. The test must fail if the
+synchronisation is removed — show that.
+
+### B2 — the exemption is granted by name, so it stops being true without anything failing
+
+**Third consecutive attempt in which the structural control is the defect.** The
+mechanism changes each time; the shape does not.
+
+`StructureTest.kt:337` skips `NonceLedger.consumedNonces` and `consumedSlots` purely
+by qualified name. `:497` verifies only that the exempt names still *exist*. `:530`
+accepts an empty mutable initialiser without checking privacy or accessor exposure.
+The reviewer changed only those two fields from `private val` to public `val`:
+
+```
+entire suite + boundary sweep: rc=0, BUILD SUCCESSFUL, violations=0
+PROOF nonce exemption public_handles=2 replay=accepted consumed=3
+```
+
+A caller then clears the sets and replays the identical proofs. The fields are
+private today; **the control does not preserve that property**, which is the whole
+point of a regression control.
+
+**The rule for attempt 5 — apply it to every exemption in the module, not just this
+one.** An exemption must be earned by a machine-checked justification, never by
+appearing on a list:
+
+> For each field exempted from the immutability property, the control must verify by
+> execution that it is private, that no accessor or getter exposes it, that no other
+> field or returned value aliases it, and that it is module-constructed. If any of
+> those stops holding, the named control must fail.
+
+The same standard applies to the `declared unreachable` and `schema-masked branch`
+lists: those two are currently honest — the reviewer confirmed both fail when
+disturbed — so use them as the model for what a checked justification looks like.
+
+Prove B2 closed by making exactly the reviewer's change: flip both fields to public
+`val` and show the named control fails.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
