@@ -63,6 +63,9 @@ project(":svc-rpreg").projectDir = file("services/rp-registry")
 include(":svc-attest")
 project(":svc-attest").projectDir = file("services/attestation-provider")
 
+include(":final-review")
+project(":final-review").projectDir = file("integration/control-plane/final-review")
+
 val pendingProjectDescriptors = java.util.ArrayDeque(rootProject.children)
 val registeredProjectDescriptors = mutableListOf<org.gradle.api.initialization.ProjectDescriptor>()
 while (pendingProjectDescriptors.isNotEmpty()) {
