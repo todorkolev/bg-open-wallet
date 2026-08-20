@@ -90,10 +90,64 @@ settling artefact genuinely exists is a correct end state; a row whose owner is
 aiming at, and that is the distinction the current check cannot draw.
 
 One workable shape, offered as a starting point and not a mandate: name the
-settling artefact's repository path in the row and have the assertion observe
-that path, so the candidate supplies a locator while the gate supplies the truth.
-Any design that keeps observation on the gate side is acceptable. Settle the
-design in the implementation plan before writing code.
+settling artefact's repository path in the row, and have the assertion require both
+that the path exists **and** that it is declared in the `modified_files` of the row's
+owner task. The second half is what resists self-assertion — a candidate cannot claim
+settlement through a path its owner never declared — and both halves read data the
+test already loads. Any design that keeps observation on the gate side is acceptable.
+Settle the design in the implementation plan before writing code.
+
+**Two facts established before dispatch, so no attempt is spent rediscovering them:**
+
+- **No repository-level deferral aggregator exists.** The only `scripts/` and
+  `automation/` matches for "deferred" are an unrelated domain concept (OpenID4VCI
+  deferred credential issuance). The mechanism must therefore be self-contained in
+  `infra/key-management` and cannot lean on a repo-wide checker, which would be
+  `controlled-change` work outside this task.
+- **That is not a constraint in practice, because the test already reads the whole
+  repository.** `OpsKeysTest.kt:20` resolves `repositoryRoot` as `/workspace`, and the
+  suite already reads `baseline/`, `packages/contracts/generated/`,
+  `packages/testkit/` and every file in `backlog/tasks/`. The sealed container mounts
+  the repository read-only, so any repository path is observable at this gate.
+
+## The constraint that rules out most designs — settle this before writing code
+
+Six of the seven owner tasks **cannot edit `infra/key-management` at all**, and they
+hold 759 of the 763 rows:
+
+| owner | rows | declares `infra/key-management` |
+|---|---|---|
+| BGOW-001.44 | 476 | no |
+| BGOW-001.09 | 220 | no |
+| BGOW-001.52 | 33 | no |
+| BGOW-001.08 | 18 | no |
+| BGOW-001.56 | 6 | no |
+| BGOW-001.47 | 6 | no |
+| BGOW-001.70 | 4 | **yes** |
+
+Under `AGENTS.md` a worker changes only the paths its committed task declares, so when
+BGOW-001.44 reaches `Done` it **cannot** mark its 476 rows settled. AC #3 requires the
+terminal state to hold with all seven treated as completed, so **any design that needs
+a ledger edit at the moment an owner completes cannot satisfy this task.**
+
+That eliminates: a `settled` column written on completion, a per-row locator added by
+the owner, and repointing to another open owner (at the end there is none).
+
+What survives is a check evaluated **at gate time from data that already exists**:
+
+> the row passes when its owner is open, **or** when the owner has completed and the
+> settling evidence for that owner is observable in the tree.
+
+One derivation worth considering, since it needs no guess about where a future artefact
+will live: the owner task's own `modified_files`. Workers never edit `backlog/`, so that
+field is manager-controlled and not candidate-authored — which is exactly the property
+`README.md:51` demands. Whether "the owner's declared paths exist and carry content" is
+strong enough evidence of settlement is the judgement call to make in the plan, and to
+state honestly if it is weaker than ideal.
+
+Do not populate 763 locators by guessing where artefacts that do not yet exist will
+live. A wrong guess fails closed at the worst moment — when an owner completes and
+nobody can edit the file.
 
 ## What is deliberately not in scope
 

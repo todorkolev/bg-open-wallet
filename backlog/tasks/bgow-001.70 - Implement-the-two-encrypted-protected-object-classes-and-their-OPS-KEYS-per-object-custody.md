@@ -12,6 +12,7 @@ labels:
   - security
 dependencies:
   - BGOW-001.22
+  - BGOW-001.72
   - BGOW-001.23
 milestone: m-0
 references:
@@ -170,6 +171,71 @@ criterion allows, which is the safe direction — and both remain gaps:
   `docs/architecture/security-and-privacy.md:151` — "encryption, strict RBAC,
   limited retention" — cannot be satisfied by an unauthenticated cache-forever
   public object.
+
+## Settle the four REQ-OPS deferrals this task owns
+
+`infra/key-management/deferrals.tsv:732-735` assigns REQ-OPS-01..04 to **this task**;
+BGOW-001.71 repointed them here after BGOW-001.23 completed without settling them, and
+`OpsKeysTest.kt:274` fails the whole declared gate when a deferral names a completed
+owner. **The moment this task reaches `Done` those four rows name a completed owner**,
+so settling them is part of finishing, not optional follow-up. This task already
+declares `infra/key-management`, so it is in scope.
+
+Settling is **not** row deletion: `OpsKeysTest.kt:242` and `:263` pin
+`condition-ledger.tsv` and `deferrals.tsv` at 763 rows each with identical identifier
+sets, so a deleted row fails both the count and the set equality. Use the settlement
+mechanism BGOW-001.72 establishes — that task is a declared dependency for exactly
+this reason.
+
+## Carried in from BGOW-001.66: base64 malleability in `infra/evidence`
+
+BGOW-001.66's attempt-7 review found that permissive base64 decoding let several
+distinct byte strings encode the same accepted DSSE envelope — padding stripped from
+`payload`, padding stripped from `sig`, and non-zero unused padding bits with the
+decoded bytes unchanged were all accepted. That breaks exact-encoding requirements and
+undermines content addressing, since a digest over the envelope stops being a digest
+over a unique representation.
+
+**The same shape is present in this task's own component**, found by sweeping every
+first-party decode site:
+
+`infra/evidence/src/main/kotlin/bg/openwallet/infra/evidence/Dsse.kt:120-123`
+
+```kotlin
+private fun decode(value: String): ByteArray = try {
+    Base64.getDecoder().decode(value)
+} catch (_: IllegalArgumentException) {
+    throw DsseRejection(DsseRejectionReason.MALFORMED_BASE64)
+}
+```
+
+No round-trip, no canonical check — while the file's own comment at `:31-33` asserts
+that the signed bytes are "the PAE of the exact **canonical** payload octets". That is
+a documented property the decode path does not enforce, which is this repository's
+dominant defect shape.
+
+**Establish it by execution before changing anything** — static reasoning opens the
+investigation, it does not close it. Feed a valid envelope with its `payload` padding
+stripped and confirm whether it is accepted, then fix and re-run.
+
+**The correct pattern already exists in this repository**, so do not invent one:
+
+`services/rp-registry/src/main/kotlin/bg/openwallet/rpreg/Production.kt:193`
+```kotlin
+Base64.getDecoder().decode(value).also { require(Base64.getEncoder().encodeToString(it) == value) }
+```
+
+Apply the property — decoding accepts exactly the canonical encoding of the bytes it
+returns — to **every** decode site in `infra/evidence`, not only the cited one.
+`TypedValues.kt:49` uses `getUrlDecoder()` and is the same class: padding is not the
+issue there, but non-canonical trailing bits are.
+
+Other components carry the same shape and are **out of scope here** — recorded so the
+sweep is not lost: `services/pid-provider/Crypto.kt:24` and `Main.kt:151`,
+`services/attestation-provider/Crypto.kt:30` and `Main.kt:15`,
+`services/wallet-provider/Crypto.kt:22`, `services/rp-registry/Json.kt:16`,
+`infra/observability/Ledger.kt:75`. Each needs its own evidence before anyone claims a
+defect; none is authorised by this task.
 
 ## Implementation Plan
 

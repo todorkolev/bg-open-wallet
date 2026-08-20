@@ -106,18 +106,55 @@ Also: `ProductionCompositionTest.kt:115` prints `production_beans_built` from th
 `PRODUCTION_BEANS` constant rather than the observed `created` list. The preceding
 check makes it true; printing `created` makes it derived rather than restated.
 
-## Decision required before dispatch
+## Provisioning decision: settled by execution, no rule change needed
 
-This is recorded here rather than in the `Blocking decisions` field, which the
-ledger restricts to `none` or `Q-##` identifiers and which has no entry covering
-build-environment provisioning.
+The owner authorised provisioning and asked whether the hermeticity rules needed
+amending for a real database. **They do not.** A real PostgreSQL **18.4** server runs
+inside the sealed build image unchanged, as an ordinary pinned Maven artefact.
 
-Admitting a database engine into the hermetic build is an environment change of
-the same weight as provisioning an Android SDK for BGOW-001.28. It must be pinned
-and offline-resolvable like every other dependency — see the sealed-build
-principle that no gate may depend on a warm cache or a network fetch. The owner
-should choose between a pinned embedded engine and a controlled relaxation of the
-workload's network posture before this is dispatched.
+Verified by execution on 2026-08-20, not by reading:
+
+- `io.zonky.test.postgres:embedded-postgres-binaries-linux-amd64:18.4.0` is present on
+  Maven Central (15 MB jar containing `postgres-linux-x86_64.txz`); the Java driver is
+  `io.zonky.test:embedded-postgres`. Neither is pinned today — see below.
+- The extracted binary reports `postgres (PostgreSQL) 18.4`, matching
+  `baseline/versions.lock:402`.
+- **Inside `bgow-build-foundation` (Ubuntu 24.04, glibc 2.39) under `--network none`,
+  as uid 1000:** `postgres --version` exit 0; `initdb -D /data/db -U bgow --auth=trust
+  -E UTF8 --locale=C` succeeded; `pg_ctl -w start` reported "server started"; a real
+  client connection from inside the same container (`exec 3<>/dev/tcp/127.0.0.1/5433`)
+  succeeded, and after `pg_ctl stop` the identical connect was **refused**. The
+  negative control matters: it proves the success came from the server rather than
+  anything else holding the port.
+
+**No image package change is needed.** `readelf -d` lists 11 NEEDED libraries with
+`RUNPATH=$ORIGIN/../lib`, and the distribution bundles every non-glibc one —
+`libxml2.so.2`, `libssl.so.1.1`, `libcrypto.so.1.1`, `libz.so.1`, `libicui18n.so.60`,
+`libicuuc.so.60`. Only core glibc comes from the image. An earlier manager note
+claiming `libicuuc.so.74` was missing was wrong: that is a different build; this
+distribution needs ICU **60** and ships it.
+
+**Traps worth knowing before you start:**
+
+- The distribution ships only `initdb`, `pg_ctl` and `postgres`. There is **no `psql`
+  and no `pg_isready`** — tests must connect over JDBC.
+- Resolve pinned artefacts by **group**, not filename. `postgresql-12.11.0.jar` is
+  `org.flywaydb:flyway-database-postgresql` (a dialect; 12.11.0 is Flyway's version).
+  The database-adjacent pins are that dialect, `org.postgresql:postgresql:42.7.8` and
+  `org.postgresql:r2dbc-postgresql` (drivers), and `org.testcontainers:testcontainers-bom`
+  (BOM, no jars). The task's claim that no embeddable engine is pinned is correct.
+- The artefact must still be pinned in `gradle/libs.versions.toml` and
+  `gradle/verification-metadata.xml` like every other dependency. Both are already in
+  this task's declared paths.
+- **Prove the binary starts in the sealed image before building anything on it.**
+
+Note on the Flyway framing above: it remains accurate. BGOW-001.68 landed
+`@SpringBootApplication(proxyBeanMethods = false)` and moved the
+`@Bean(initMethod = "migrate")` **last**, but an `initMethod` bean still runs during
+context refresh and Spring binds the reactive port in `finishRefresh`, after every
+singleton is instantiated. What .68 changed is the **diagnostic** — the whole
+composition is now built before Flyway runs, so a probe can distinguish "composition
+built, database unreachable" from "construction stopped early".
 
 ## Implementation Plan
 
