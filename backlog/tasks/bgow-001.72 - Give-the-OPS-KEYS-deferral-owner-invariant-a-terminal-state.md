@@ -242,8 +242,8 @@ Reproduce the terminal failure first, before changing anything: in a scratch cop
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-72-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-72-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
