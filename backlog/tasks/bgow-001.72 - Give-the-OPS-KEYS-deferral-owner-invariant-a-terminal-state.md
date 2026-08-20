@@ -233,6 +233,58 @@ resolution.
 - Both ledgers remain at 763 unique identifiers with equal identifier sets, and the full
   OPS-KEYS suite passes with its named refusal reasons.
 
+## Attempt 2 review: REWORK — one narrow fail-open, everything else confirmed
+
+The redesign is sound and attempt 1's defect **does not recur**. The predicate now reads
+only manager-controlled `backlog/tasks/` records and performs no `modified_files` or
+settling-artefact path resolution at all. Both of attempt 1's attacks were declined with
+passing controls: BGOW-001.47 `Done` with evidence files containing only `x\n`, and
+BGOW-001.70 `Done` with its implementation absent plus one unrelated two-byte file — each
+failed with the expected missing-discharge reason. AC #2 and AC #3 are load-bearing, both
+ledgers remain at 763 rows with identical identifier sets, and the declared gate is `rc=0`.
+
+Every malformed shape probed failed closed **except one**.
+
+### B1 — YAML-equivalent duplicate keys fail open
+
+Front matter containing
+
+```yaml
+status: Done
+'status': Cancelled
+```
+
+was accepted by the committed suite at `rc=0` when combined with otherwise valid
+completion metadata. Quoted and unquoted `status` are **the same key in YAML**, so this
+record is malformed and duplicated — but the parser matches the literal prefix
+`status: `, never sees `'status':`, and consumes `Done`.
+
+The attempt-2 uniqueness guard compares literal spellings, so it does not fire. This is
+the same class as attempt 1's B2 (duplicate `modified_files` failing open) reached
+through a different spelling — which is exactly why the fix must be a property rather
+than another special case.
+
+**State the property:** the front matter must be **unambiguous under YAML key
+equivalence**, not merely under literal string equality. Any front matter this parser
+cannot resolve to exactly one value per logical key must fail closed. Consider what else
+is YAML-equivalent and therefore in scope: double-quoted keys, single-quoted keys, keys
+with trailing whitespace before the colon, and any other spelling that YAML resolves to
+the same key.
+
+Prove it with the reviewer's exact input, plus at least two further equivalent spellings
+you identify yourself, each declined with a named reason and a passing control alongside.
+
+### Confirmed and to be preserved
+
+- The design is honest about its scope: it proves a manager-recorded
+  completion/review/verification/integration protocol, not semantic observation of the
+  individual obligation. Absent a per-obligation oracle the reviewer accepted this as the
+  strongest available evidence — keep the honest statement in the README.
+- Missing and duplicate summary fields, missing or malformed SHAs, uppercase hex, failed
+  verdicts, SHA mismatches, and unchecked or empty AC/DoD sections all fail closed.
+- No discharge-related repository-path resolution remains, so attempt 1's symlinked-parent
+  escape is inapplicable by construction rather than by patch.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
