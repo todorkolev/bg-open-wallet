@@ -342,6 +342,59 @@ Note the reviewer had to create `.venv` inside its disposable copy using the rep
 pinned PyYAML 6.0.3 hash, because the worktree lacks one. Do the same rather than adding a
 dependency.
 
+## Attempt 4 review: REWORK — same property, now in scalar values
+
+The folded-scalar fix is correct and proven: the differential across all 74 files and 740
+fields shows **zero declines and zero disagreements in the current corpus**, BGOW-001.46
+resolves all three folded paths, and restoring the empty-list behaviour fails the named
+test while the control passes. Every earlier control still holds — both
+candidate-controlled-evidence attacks declined, all four duplicate-key spellings declined,
+the three AC #2 refusals and AC #3's terminal state load-bearing, both ledgers unchanged at
+763 rows with equal identifier sets, all 19 named ops-keys tests passing, declared gate
+`rc=0`. No non-blocking observations.
+
+### B1 — ordinary YAML scalar values are accepted but resolved differently
+
+`OpsKeysTest.kt:338`. Measured against pinned PyYAML 6.0.3:
+
+| input | component reader | conforming reader |
+|---|---|---|
+| `'candidate/output'` (control) | `candidate/output` | `candidate/output` |
+| `"candidate/\x6futput"` | literal `candidate/\x6futput` | `candidate/output` |
+| `candidate/output # manager comment` | includes the comment | `candidate/output` |
+| `null` | the string `"null"` | YAML null |
+
+Consequence at `OpsKeysTest.kt:263`: `["null"]` is treated as a declared path.
+
+**This is not a live defect** — the current corpus has zero disagreements. It is latent, and
+it fires the first time a task file carries a trailing comment, an escape, or a null. A
+trailing comment on a `modified_files` entry is something a manager could plausibly write.
+
+### Stop fixing one layer at a time
+
+Attempt 3 fixed YAML **keys**. Attempt 4 fixed **folded scalars**. This finds **plain scalar
+values**. Each round has closed one syntactic layer and left the next exposed, which is the
+same pattern that cost BGOW-001.66 eight attempts.
+
+**State and apply the property uniformly:**
+
+> Wherever this reader interprets YAML syntax — keys, sequence entries, scalar values,
+> block indicators, comments, null and quoting — it must resolve exactly what a conforming
+> YAML reader resolves, or decline. It may never resolve a value differently and continue.
+
+Enumerate **every** point where the reader interprets syntax, not just the three rows above,
+and apply the rule at each. Report the enumeration.
+
+Declining remains the safe direction and is explicitly permitted for unusual-but-legal
+input — **but nothing in the current 74 files may be declined**, since that would redden the
+gate on data that legitimately exists.
+
+**Prove it by differential, extended.** Re-run the 74-file comparison and show zero declines
+and zero disagreements, then extend it with a corpus of synthetic front matter that exercises
+each syntax point you enumerated, and show the component either agrees with PyYAML or
+declines — never a third outcome. Show the new handling load-bearing by reverting each check
+and failing its named test.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
