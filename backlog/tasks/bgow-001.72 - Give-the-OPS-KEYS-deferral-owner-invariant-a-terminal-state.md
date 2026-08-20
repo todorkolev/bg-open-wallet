@@ -166,6 +166,73 @@ Do not weaken `OpsKeysTest.kt:274` by deleting the status rule outright. That
 would restore the exact hole `BGOW-001.71` was created to close: an obligation
 whose owner completed without producing the artefact would again pass unnoticed.
 
+## Attempt 1 review: REWORK — the manager's suggested design is the defect, and is withdrawn
+
+Attempt 1 implemented the shape this task file suggested: a completed owner's row is
+admitted when the owner's declared `modified_files` paths exist and carry content. **That
+suggestion was wrong, and the worker was right to flag its own evidence as "deliberately
+coarse".** It is worse than coarse — it is candidate-controllable, which AC #1 forbids in
+terms.
+
+### B1 — a candidate can promote rows by writing arbitrary content
+
+`OpsKeysTest.kt:295` and `:304`. Demonstrated twice:
+
+- BGOW-001.70 treated as `Done` while its wrap/unwrap and crypto-erasure implementation
+  was entirely absent: its already-populated directories plus **one unrelated two-byte
+  file** promoted its rows.
+- BGOW-001.47 treated as `Done` with both declared evidence JSON files containing only
+  `x\n`: **all six final-review deferrals passed, rc=0** — no schemas, no bindings, no
+  observations.
+
+AC #1 requires admission "never on a candidate-authored marker, reason or boolean that the
+candidate could simply assert". A file the candidate writes at a path its own task declares
+is precisely such an assertion, with an extra step.
+
+**The sharpened constraint for attempt 2.** A candidate under review can create any file at
+any path its task declares. Therefore **existence or non-emptiness of anything at a
+candidate-writable path is disqualified as settlement evidence**, however the check is
+dressed up. What remains available:
+
+- things only the manager writes — `backlog/tasks/` is never edited by a worker, so its
+  content is outside candidate control;
+- content that must match an **independent canonical source** under `docs/` or `baseline/`,
+  so the candidate cannot satisfy it by writing whatever it likes.
+
+Settle which of these the design uses, and say honestly what it does and does not prove. If
+the honest answer is that a manager-recorded discharge is an assertion rather than an
+observation, say so — an accurate weak control is worth more than a strong-sounding one
+that a two-byte file defeats.
+
+### B2 — duplicate `modified_files` fails open
+
+`OpsKeysTest.kt:275` takes only the first occurrence. A front matter carrying two
+`modified_files` keys — the first listing an existing README, the second a missing path —
+was admitted. Ambiguous front matter must fail closed.
+
+### B3 — a symlinked parent escapes the repository
+
+`OpsKeysTest.kt:293` does a **lexical** containment check before resolution, so
+`infra/key-management/build/.../parent-link/nonempty` with `parent-link` pointing outside
+`/workspace` returned `carriesContent=true`. Absolute paths, `..` traversal and direct
+symlinks are already rejected; resolve the real path and re-check containment after
+resolution.
+
+### What already holds — keep it
+
+- The three refusals are load-bearing: control rc=0; removing the nonexistent-owner check
+  gives `nonexistent owner accepted` rc=1; the self-owner check `self owner accepted` rc=1;
+  the completed/absent check `completed owner without artefact accepted` rc=1.
+- **The hand-written front-matter parser fails CLOSED** on folded scalars (treated as the
+  literal `>-`), flow sequences, empty lists and a missing key. Quoted scalars and CRLF are
+  admitted correctly. So a folded path emitted by the Backlog tooling reddens the gate
+  rather than opening it — the safe direction, and the specific hazard this review was asked
+  to probe.
+- AC #3's mechanical terminal state works: all seven owners `Done` with declared paths
+  present passes rc=0; removing one BGOW-001.44 path fails rc=1 naming that task.
+- Both ledgers remain at 763 unique identifiers with equal identifier sets, and the full
+  OPS-KEYS suite passes with its named refusal reasons.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
