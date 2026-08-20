@@ -1,20 +1,21 @@
 ---
 id: BGOW-001.72
 title: Give the OPS-KEYS deferral-owner invariant a terminal state
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-19 23:29'
+updated_date: '2026-08-20 12:25'
 labels:
   - feature
   - implementation
 milestone: m-0
+dependencies:
+  - BGOW-001.22
 references:
   - docs/components/ops-keys.md
   - docs/requirements/services.md
 modified_files:
   - infra/key-management
-dependencies:
-  - BGOW-001.22
 parent_task_id: BGOW-001
 ordinal: 69500
 ---
@@ -174,6 +175,9 @@ Reproduce the terminal failure first, before changing anything: in a scratch cop
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-72-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
