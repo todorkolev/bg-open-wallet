@@ -285,6 +285,63 @@ you identify yourself, each declined with a named reason and a passing control a
 - No discharge-related repository-path resolution remains, so attempt 1's symlinked-parent
   escape is inapplicable by construction rather than by patch.
 
+## Attempt 3 review: REWORK — one misread, found by differential comparison
+
+The canonical-key rule works. All four duplicate-key regressions and their controls passed,
+attempt 2's YAML-equivalent fail-open does not recur, both of attempt 1's
+candidate-controlled-evidence attacks are declined with passing controls, the three AC #2
+refusals and AC #3's terminal state are all load-bearing, both ledgers hold 763 rows with
+equal identifier sets, and the declared gate is `rc=0`. The reviewer also judged
+independently that the completion record satisfies AC #1.
+
+This review was run as a **differential against a reference reader** rather than as an
+attempt to invent hostile input: every one of the 74 real `backlog/tasks/` files was read
+by both the component's parser and PyYAML 6.0.3, and the results compared field by field.
+That is what found the defect — it is in legitimate existing data, not in anything a
+hostile-input exercise would have produced.
+
+### B1 — folded scalars in `modified_files` are accepted but misread
+
+`OpsKeysTest.kt:307`. The block reader takes every indented line after `modified_files:`,
+and if any non-blank line does not start with `  - ` it returns `emptyList()`.
+
+`backlog/tasks/bgow-001.46` declares three paths, two of them as YAML folded scalars:
+
+```yaml
+modified_files:
+  - docs/evidence/artifacts/synthetic-e2e-v1/implementation-evidence-index.json
+  - >-
+    docs/evidence/artifacts/synthetic-e2e-v1/implementation-evidence-index.dsse.json
+  - >-
+    docs/evidence/artifacts/synthetic-e2e-v1/implementation-evidence-release-binding.dsse.json
+```
+
+The continuation lines begin with four spaces, so the guard fires:
+
+- PyYAML resolves all three declared paths.
+- The component reader resolves `[]`.
+- **Declined files: 0 of 74. Other disagreements: none.**
+
+So the file is not declined — it is **silently misread as having no declared scope**. The
+specification for this reader is that declining is safe and misreading is not; this is the
+unsafe direction. The regression at `OpsKeysTest.kt:474` checks something weaker and does
+not catch it.
+
+**The fix must parse folded scalars, not decline them.** Declining would redden the gate on
+a file that legitimately exists today, which is itself blocking. Match what the Backlog.md
+tooling actually emits: `  - >-` followed by one or more further-indented continuation
+lines, folded into a single scalar. Any shape the reader still cannot resolve must decline
+rather than return a wrong value.
+
+**Prove it by differential, not by example.** Re-run the comparison across all 74 files and
+show the component reader and PyYAML agree on `id`, `status`, `modified_files` and every
+Final Summary field, with zero disagreements and zero declines. Then show the check is
+load-bearing: reintroduce the `emptyList()` behaviour and show the named test fails.
+
+Note the reviewer had to create `.venv` inside its disposable copy using the repository's
+pinned PyYAML 6.0.3 hash, because the worktree lacks one. Do the same rather than adding a
+dependency.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
