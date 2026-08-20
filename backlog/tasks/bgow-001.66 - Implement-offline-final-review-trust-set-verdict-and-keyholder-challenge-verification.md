@@ -606,6 +606,63 @@ hygiene and the declared gate. Structural-control self-defence is **out of scope
 owned by BGOW-001.73**; a finding of that class is not blocking for BGOW-001.66 and should
 be recorded against BGOW-001.73 instead.
 
+## Attempt 7 review: REWORK — base64 is malleable, and the narrowing was right to surface it
+
+The narrowed review did exactly what it was for. Told that structural-harness weakness
+was out of scope, the reviewer attacked the **committed API directly** — and found a real
+implementation defect that six prior reviews, all focused on the harness, had missed.
+
+### B1 — `Base64Standard.decodeOrNull()` accepts non-canonical encodings
+
+`Primitives.kt:161` delegates to Java's permissive decoder and never verifies padding
+or round-trips the decoded bytes back to their unique canonical representation. Starting
+from a **valid three-PASS acceptance**, all three of these were accepted:
+
+- removing the `=` padding from `envelope.payload`;
+- removing the `==` padding from `signature.sig`;
+- setting the signature's unused padding bits to non-zero while preserving the decoded
+  signature bytes.
+
+So several distinct byte strings encode the same accepted envelope. That violates AC #1's
+exact `FINAL_REVIEW_VERDICT_DSSE_V1` encoding requirement and AC #2's requirement to
+detect mutated input without fabricating success. It also undermines content addressing:
+a digest over the envelope is no longer a digest over a unique representation.
+
+The reviewer's own classification, which I accept: *"an implementation parsing defect, not
+a structural self-verification-harness weakness, so it is in scope and is not deferred to
+BGOW-001.73."*
+
+**Fix it as a property, not as three cases.** Decoding must accept exactly the canonical
+encoding of the bytes it returns. Re-encoding the decoded octets and requiring byte
+equality with the input is one way to get all three cases and every variant at once;
+enumerating "reject missing padding, reject non-zero trailing bits" invites the next
+spelling. Apply it at **every** base64 decode site in the module, not only the one cited —
+this repository's most repeated defect is a fix applied to the named instance while its
+siblings stay broken.
+
+### Everything else the reviewer exercised directly held
+
+- **AC #1** rejected missing trust rows, shared keys, caller-pin mismatch, wrong run,
+  non-public and private-key input, forbidden runtime/run/OPS/evidence signer provenance,
+  and cross-scope signatures.
+- **AC #2** rejected missing, duplicate, extra, stale, superseded, wrong-key, FAIL-outcome,
+  orphan-lineage and payload-signature mutations, and the committed implementation
+  contains no artefact-writing path.
+- **AC #3** accepted the conforming proof and rejected duplicate-member and non-JCS proofs,
+  shortened projections, horizon mismatch, invalid intervals, cross-scope signers, and
+  wrong scope, order and outcome.
+- Scope and hygiene passed; declared verification `rc=0`, `BUILD SUCCESSFUL in 21m 46s`,
+  20 tests, 749 assertions.
+- No new BGOW-001.73 observations; the seven recorded bypasses were correctly treated as
+  out of scope and did not influence the verdict.
+
+### Note on the split
+
+The split stands, and this verdict is evidence for it rather than against it: refocusing
+the review on implementation behaviour is what surfaced this defect. But it also corrects
+the manager's assumption that all three acceptance criteria already held — they did not,
+and the reviewer was right not to defer to that framing.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
