@@ -180,6 +180,106 @@ walk in `settings.gradle.kts` descends `integration/` into `control-plane/` and
 finds the relocated `build.gradle.kts`, so a move without a matching registration
 edit fails the build with `Unregistered Gradle project directories`.
 
+## Attempt 2 review: REWORK — fix the property, not the three escapes
+
+Candidate `20fde3e6` passed the declared gate (`rc=0`, `BUILD SUCCESSFUL in 21m 36s`,
+re-run independently by the reviewer), and its oracle independence, guard
+load-bearingness and reason coverage were all confirmed by execution. The
+relocation itself is a pure rename. Two blocking findings stand.
+
+### B1 — a validated object can be broken after validation, through a collection kept by reference
+
+`ChallengeProof.kt:288` — `ActivationTimeline(private val instants: Map<...>)`
+validates in `init` and retains **the caller's map**. `:437-441`/`:485` —
+`PreactivationTransaction.of` validates the caller's `List<KeyholderChallengeProof>`
+and stores **that same reference**. `:383-429` — `ActivatedRunContext.of` re-checks
+only horizon equality, two ordering bounds and the expiry bound; it never re-checks
+the per-proof trust-set pin, the per-proof reserved horizon, the scope set and
+order, or the timeline's step ordering.
+
+Kotlin's `List` and `Map` are **read-only views, not immutable values**. A caller
+that passes a `MutableList`/`MutableMap` keeps a live handle to the validated
+state. The reviewer demonstrated three escapes, each against a control that was
+correctly refused when presented up front:
+
+| probe | presented up front | mutated after validation |
+|---|---|---|
+| foreign trust set | `REFUSED CALLER_PIN_MISMATCH` | **ACCEPTED** |
+| changed horizon | `REFUSED RESERVED_HORIZON_MISMATCH` | **ACCEPTED** |
+| broken step order | `REFUSED ACTIVATION_ORDER` | **ACCEPTED** |
+
+`ChallengeProof.kt:357` calls `ActivatedRunContext` "the whole 'cannot fabricate
+success' property of criterion #3", and `:359-363` claims *"no caller — inside this
+module or outside it — can produce one without every proof, ordering and nonce rule
+having held."* As committed that claim is false, which is why this blocks: AC #3
+requires caller-pinned trust-set/run/scope/reviewer/key binding and rejection of a
+changed horizon.
+
+**Fix the property, not the three named escapes.** This is the third puncture in
+this repository of the same class — a surface yielding a trusted object without its
+validation — and each time it arrived by a *new* mechanism. Fixing only the three
+sites above leaves the class open. Required:
+
+1. No externally-supplied collection or array is retained by reference anywhere in
+   the module. Take a defensive immutable snapshot at every construction boundary.
+   Sweep for the property; do not fix only the cited lines. `Primitives.kt:131`
+   (`ReviewerPublicKey.spkiDer` exposed by reference, so `spkiDer[0]++` desynchronises
+   `keyId` from `sha256(spkiDer)`) is the same class and is in scope.
+2. **Repair the control that failed to catch this.** `StructureTest.kt:95` scans
+   `^class ([A-Za-z]+)`, so `data class`, `enum class` and `object` are invisible to
+   it, and it matches the *strings* `internal constructor` / `internal companion
+   object` — a mechanism-specific test, not a property check. Six of the nine
+   `withoutTrustClaim` exemptions are `data class`es the regex never matched, so the
+   exemption list is partly vestigial. A structural check that a new mechanism walks
+   straight past is why this reached review. Make it a property check that would
+   fail on a retained mutable reference, and prove it by introducing one.
+3. `StructureTest.kt:101-104` exempts `ActivationTimeline` because it is "the
+   timeline whose `init` block is itself the validation". `init` validation does not
+   bind later state; the exemption's stated justification is false and must go.
+
+### B2 — an enforced AC #3 clause has no test that can fail
+
+`ChallengeProof.kt:137-141` enforces that the proof `expires_at` is distinct from
+`reserved_run_start`/`reserved_expires_at`. The rule **works**: a proof with
+`issued_at = run_start - 300s` is `REFUSED PROOF_INTERVAL`. But replacing the
+condition with `true` leaves the whole suite green, obligation-coverage included.
+`ChallengeTest.kt:98-101` is a positive assertion on a fixture built to satisfy the
+rule, so it survives the rule's deletion. Under obligation
+`O-AC3-02-reserved-horizon-is-distinct-from-and-equal-to-the-bootstrap-horizon` the
+*equal-to* half is genuinely covered; the *distinct* half is not. One
+`expectRejection` case closes it. Evidence debt, not a logic defect.
+
+### Non-blocking, fix while you are here
+
+- `Canon.kt:22,25` — `opsEvidence` and `qualityGates` are declared, never read, and
+  being `by lazy` never open their files, yet the README claims values are derived
+  from `docs/delivery/quality-gates.md` and `docs/components/ops-evidence.md`. Either
+  derive from them or stop claiming it.
+- README overstates "exactly one factory, and that factory starts from raw octets":
+  `ReviewerRow.of` takes a parsed `JsonObject` and `ActivatedRunContext.of` takes a
+  transaction. Both still validate fully; correct the claim to what is true.
+- `Verdict.kt:147` `signatures.values.single()` — with the cardinality check at
+  `:142-146` relaxed this throws an unnamed `IllegalArgumentException` instead of a
+  named refusal. Ordering-dependent and not live, but a named refusal is cheap.
+- Module README should state that replay rejection is scoped to the caller-supplied
+  `NonceLedger`: replaying the same three proofs with a fresh ledger is accepted.
+  That follows from "no runtime, no I/O", but BGOW-001.50 inherits an otherwise
+  unstated persistence obligation.
+
+`SUPERSEDED_VERDICT` remains **UNPROVEN** and is accepted as such: the reviewer
+could not provoke it, and the candidate's unreachability argument at
+`FinalReviewTest.kt:146-150` is sound — emptying `live` needs a fixed-point-free
+permutation, i.e. a cycle, and `supersedes_digest` sits inside the signed payload
+whose SHA-256 is the envelope digest.
+
+### Manager note, deliberately out of scope here
+
+Canon's `installed_at_rule` requires trigger installation *strictly before* run
+activation, while `ActivationTimeline` requires only a non-decreasing sequence, so
+`TEARDOWN_TRIGGER_INSTALLED == RUN_ACTIVATED` is accepted. AC #3 does not ask for
+strictness and BGOW-001.36/.50 own the trigger. Recorded as a seam for those tasks,
+not a defect in this one. Do not tighten it here.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
