@@ -280,6 +280,108 @@ activation, while `ActivationTimeline` requires only a non-decreasing sequence, 
 strictness and BGOW-001.36/.50 own the trigger. Recorded as a seam for those tasks,
 not a defect in this one. Do not tighten it here.
 
+## Attempt 3 review: REWORK — validate the snapshot, not the input
+
+Attempt 3 did the sweep properly: 20 retained-mutable-reference sites against the
+4 the review had cited, `frozenList/Set/Map` copy-then-wrap
+(`Collections.unmodifiableList(ArrayList(values))`, a real copy), both array
+properties deleted, deep immutability confirmed by the reviewer
+(`fields=2468 collections=55 violations=0`, every leaf a `String`, `Long`,
+`Boolean`, `Instant`, enum constant or JDK `PublicKey`). The three demonstrated
+escapes are genuinely closed, the structural control was rebuilt as a value walk,
+and every attempt-2 item was re-established by execution. The declared gate passes
+(`rc=0`, `BUILD SUCCESSFUL in 21m 49s`, re-run independently).
+
+One blocking finding remains, **in the same area as attempt 2's B1**.
+
+### B1-repeat — the snapshot is taken after validation, so it is not a snapshot of what was validated
+
+`ChallengeProof.kt` — `PreactivationTransaction.Companion.of` (`:497-521`)
+validates **the caller's list**, then passes that same list to the constructor
+whose property initialiser copies it (`:475`):
+
+```kotlin
+proofs.map { it.scope } == ReviewScope.entries.toList()   // pass 1 - caller's list
+proofs.forEach { proof -> ... pin, horizon ... }          // pass 2 - caller's list
+return PreactivationTransaction(trustSet, horizon, proofs) // pass 3 - copies it
+```
+
+A caller whose `List` returns different elements on a later read has its substitute
+copied in **after every per-proof check has already passed**. The reviewer ran it
+with a read-counting list that swaps on read #10 and obtained an
+`ActivatedRunContext` whose `proofSha256ByScope[PRIVACY]` was never verified
+against the caller-pinned trust set — attempt 2's escape #1 and #2 outcomes,
+reached by a new mechanism.
+
+The comment at `:470-474` describes this exact hazard — *"a caller that presented a
+`MutableList` would otherwise keep a live handle to the validated set and could
+swap in a proof ... after every per-proof check had passed"* — and then the factory
+implements the ordering that permits it. The claim at `:359-363` that *"no caller —
+inside this module or outside it — can produce one without every proof, ordering
+and nonce rule having held"* is still false as committed.
+
+**The module already contains the correct pattern.** `ActivationTimeline` (`:296`)
+initialises `instants = frozenMap(sourceInstants)` **before** its `init` block
+validates, so it validates the copy. The reviewer attacked it the same way and it
+is immune.
+
+### The rule, stated exactly this time
+
+The attempt-2 instruction said "take a defensive immutable snapshot at every
+construction boundary" and did not say *when*. That under-specification is the
+manager's, and the reviewer was right to say so. The rule is:
+
+> **Copy first, validate the copy, retain that same copy.** No externally-supplied
+> collection, map or array is ever read twice: it is snapshotted on first contact,
+> and every subsequent read — validation included — goes to the snapshot.
+
+Apply it as a property across the module, not to the one cited factory. Where a
+type validates in `init`, initialise the frozen property before `init` runs, as
+`ActivationTimeline` does. Where a companion `of` validates, freeze at the top of
+`of` and validate the frozen value.
+
+### Also required — the control that would have caught this
+
+**A true copy, not a view.** `StructureTest.kt:209-218` accepts any
+`java.util.Collections$Unmodifiable*` as immutable, which is also what
+`Collections.unmodifiableMap(callerMap)` returns — a live view over the caller's
+map. The reviewer changed `JsonObject.members` to exactly that, with an inferred
+type so the source rule's regex missed it, and the **whole suite stayed green with
+`violations=0`**. `frozenList/Set/Map` are correct today; nothing stops the next
+edit from dropping the copy. Make the control reject a wrapper it cannot prove is
+detached — using the JDK's genuinely immutable `List.copyOf`/`Set.copyOf`/`Map.copyOf`
+results, which always copy, is one way — and prove the control fails on a bare
+`Collections.unmodifiableMap(callerMap)`.
+
+**Nested types are invisible to the declaration scan.** The scan is `^`-anchored,
+so a nested `class` with a public constructor inside an `object` passes
+(`declarations=35`, `constructible=22` unchanged, suite green). The mutable-state
+property is unaffected — the walk catches nested types when reachable and the
+source rule when not — only the private-constructor half has the hole. The module
+has no nested types today; close it before it does.
+
+### Non-blocking, fix in the same commit
+
+- `Json.kt:111` duplicate-member rejection: deleting it changes nothing, because
+  re-canonicalisation refuses the same input as `NOT_EXACT_JCS`. Unlike attempt 2's
+  B2 this does not admit a bad input, so it is evidence debt on a redundant layer —
+  but AC #3's "duplicate-free" clause has no negative case anywhere. Add one.
+- `ChallengeProof.kt:64-69` challenge-path `WRONG_OUTCOME` is masked by the
+  schema's `const: "PASS"` and is unprovoked, yet is not in
+  `unreachableByConstruction` because the same *reason* is provoked on the verdict
+  path. `reasons=40/44` therefore overstates branch coverage for one AC #3 clause.
+  Either declare it or provoke it.
+- `ChallengeProof.kt:116` `takeIf { it.size == NONCE_OCTETS }` is dead: 43
+  base64url characters always decode to 32 octets. Same shape — declare or remove.
+- `CanonOracleTest.kt:126-131` binds DOD-007 by containment, not equality: deleting
+  `reserved_expires_at` from the DOD-007 clause in
+  `docs/delivery/quality-gates.md` left canon-oracle **passing**. Bind it by
+  equality, as the neighbouring checks do.
+
+`SUPERSEDED_VERDICT` remains **UNPROVEN** and accepted as such; neither reviewer
+provoked it and the unreachability argument at `FinalReviewTest.kt:146-150` is
+sound.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
