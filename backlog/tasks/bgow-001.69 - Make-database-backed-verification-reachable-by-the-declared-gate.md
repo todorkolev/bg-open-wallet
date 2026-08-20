@@ -156,6 +156,85 @@ singleton is instantiated. What .68 changed is the **diagnostic** — the whole
 composition is now built before Flyway runs, so a probe can distinguish "composition
 built, database unreachable" from "construction stopped early".
 
+## Extraction constraint — verified by execution, eliminates the obvious shortcut
+
+The binaries jar ships `postgres-linux-x86_64.txz`, so the tempting minimal approach is to
+pin that one artefact and extract it with `tar`. **That does not work in the sealed image:**
+
+```
+$ docker run --rm --network none bgow-build-foundation sh -c 'tar -xJf postgres-linux-x86_64.txz ./bin/postgres'
+tar (child): xz: Cannot exec: No such file or directory
+tar (child): Error is not recoverable: exiting now
+```
+
+`tar` is present and its help text mentions xz, but the **`xz` binary is absent** and GNU
+tar's `-J` shells out to it. An earlier manager probe did extract the archive successfully
+— **on the host devcontainer, not in the build image.** Do not repeat that conflation; it
+is the same error that has already cost this campaign two wrong conclusions.
+
+Getting the bytes out inside the sealed image therefore needs an in-JVM xz decoder.
+
+### Two viable dependency shapes — choose one and justify it in the plan
+
+**(a) Minimal, hand-driven.** Pin
+`io.zonky.test.postgres:embedded-postgres-binaries-linux-amd64:18.4.0` plus an xz decoder
+(`org.tukaani:xz`). Tar parsing can be hand-rolled — the format is simple and this
+repository already parses stricter formats — or use `org.apache.commons:commons-compress`.
+Drive `initdb` and `pg_ctl` through `ProcessBuilder`. Fewest pinned artefacts, more
+first-party code.
+
+**(b) The wrapper.** Pin `io.zonky.test:embedded-postgres`. Convenient, but its POM pulls
+commons-io, commons-lang3, commons-compress, commons-codec, slf4j-api, xz **and all four
+platform binary jars** — windows-amd64, darwin-amd64, linux-amd64 and linux-amd64-alpine.
+Three of the four are dead weight at roughly 15 MB each, in a build that must pin and
+checksum every one.
+
+Prefer (a) unless you can show (b) is needed.
+
+### The provisioning mechanism, confirmed
+
+`scripts/build/provision_dependencies.py` reads coordinates from `gradle/libs.versions.toml`
+`[libraries]` — exact versions only, no ranges, no duplicate coordinates — and artefacts
+from `gradle/verification-metadata.xml` `<components>`. **An entry present in one half and
+missing from the other fails.** Both files are already in this task's declared paths.
+
+### Standing instruction
+
+Prove extraction **and** startup inside the sealed image before building anything on top of
+them, and show the output. Two plausible approaches have already been eliminated here by
+running them rather than reasoning about them.
+
+## The unreachable verification class, located exactly
+
+`services/pid-provider/src/test/kotlin/bg/openwallet/pidprovider/PidProviderTest.kt:2828`
+declares four database-backed tests:
+
+```kotlin
+private val SPECIAL_TESTS: Map<String, () -> Unit> = mapOf(
+    "durability-seed" to ::testDurabilitySeed,
+    "durability-verify" to ::testDurabilityVerify,
+    "persistence-outcome-equivalence-r2dbc" to ::testR2dbcPersistenceOutcomeEquivalence,
+    "teardown-r2dbc-readback" to ::testTeardownR2dbcReadback,
+)
+```
+
+The selection logic at `:2851-2854` is the mechanism that strands them:
+
+```kotlin
+args.isEmpty() -> TESTS
+else -> linkedMapOf(args.single() to ((TESTS + SPECIAL_TESTS)[args.single()] ?: error(...)))
+```
+
+The declared gate invokes the suite with **no arguments**, so it selects `TESTS` only.
+`SPECIAL_TESTS` is reachable exclusively by explicit name, and nothing passes one. These
+four are the "entire class of verification that never runs" this task exists to close —
+AC #1 is satisfied only when all four execute under `make verify`.
+
+Note two of them are a **pair**: `durability-seed` then `durability-verify`. Whatever
+wiring you choose must preserve their ordering and the state handed between them, or
+`durability-verify` will pass vacuously against state it seeded itself. Show that it fails
+when the seed step is skipped.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
