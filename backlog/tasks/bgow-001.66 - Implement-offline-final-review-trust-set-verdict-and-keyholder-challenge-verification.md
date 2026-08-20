@@ -458,6 +458,95 @@ disturbed — so use them as the model for what a checked justification looks li
 Prove B2 closed by making exactly the reviewer's change: flip both fields to public
 `val` and show the named control fails.
 
+## Attempt 5 review: REWORK — make every exemption self-defending, and enumerate them yourself
+
+Attempt 5 closed both of its findings for real. Removing only `@Synchronized` made the
+committed barrier fail in round 4 with two simultaneous activations while the
+unmodified control passed (64 activations, 960 named `NONCE_REPLAYED`); a separate
+probe showed slot consumption is atomic too; no other admission-relevant shared
+mutable state exists. Attempts 2, 3 and 4's defects — retained references,
+validate-before-copy, live unmodifiable views, nested public constructors, nonce
+atomicity, public ledger fields — all remain closed. Declared gate `rc=0`,
+`BUILD SUCCESSFUL in 21m 35s`.
+
+The reviewer then broke the justification behind every exemption in the module. Five
+hold. Four do not. **That table is the specification for attempt 6.**
+
+| Mechanism | Verdict |
+|---|---|
+| Two ledger fields | **Self-defending.** Making them public fails `no-retained-mutable-state`, naming `getConsumedNonces`/`getConsumedSlots` |
+| Empty mutable initialisers | **Self-defending.** Pre-populating `consumedNonces` fails: two fresh owners not empty/distinct |
+| Detached collection allowance | **Self-defending.** Bare `Collections.unmodifiableMap(source)` fails with `frozenMap aliases its source` |
+| Three schema-masked branches | **Self-defending.** Relaxing outcome, nonce length and signature length each fails named obligation coverage |
+| Nested public-constructor detection | **Self-defending.** A nested public class fails `structural-isolation` |
+| Constructible-type reachability | **FAILS — B1** |
+| Constructor no-claim set | **FAILS — B2** |
+| Four unreachable reasons | **FAILS — B3** |
+| Test-catch allowance | **FAILS — B4** |
+
+### B1 — "unreachable constructible types: zero" can be achieved by narrowing what counts as constructible
+
+`StructureTest.kt:54` recognises declarations by source pattern. The reviewer
+reformatted `Json.kt:64` as *legal multiline Kotlin* and removed the two explicit
+`StrictJson` roots. The named `no-retained-mutable-state` control still passed
+`rc=0`, reporting `fields=2390 collections=36 walked_classes=33 violations=0`,
+`unreachable=0`.
+
+So the zero is not evidence: it is what the scanner chose to look at. A type can drop
+out of the walk through a reformat that changes no behaviour. Direct recurrence of the
+class. Do not fix this by adding the missed spelling — a source-pattern scanner will
+always have another spelling. Derive the constructible set from something that cannot
+be reformatted away, and prove it by reformatting a declaration and showing the
+control still sees the type.
+
+### B2 — the constructor no-claim exemption never checks "no claim"
+
+`StructureTest.kt:175` exempts types from the private-constructor rule on the stated
+ground that they make no authorization claim. The reviewer added
+`fun activationAuthorized(): Boolean = true` to the exempt `NonceLedger` — an explicit
+authorization claim, constructor untouched. Both `structural-isolation` and obligation
+coverage passed, still reporting eight exemptions. Make the "no claim" predicate
+machine-checked, and prove it by adding exactly that method.
+
+### B3 — all four declared-unreachable reasons can become reachable silently
+
+`FinalReviewTest.kt:65` declares `WRONG_PROFILE`, `WRONG_OVERLAY`, `WRONG_SCOPE_SET`
+and `SUPERSEDED_VERDICT` unreachable; `:182-199` check only observed/unobserved **set
+equality**. Four separate mutations each made one of them genuinely reachable —
+relaxing `profile_id`, relaxing `execution_overlay`, adding another valid
+`review_scope`, and making `SUPERSEDED_VERDICT` reachable for an all-zero source
+commit at `Verdict.kt:448`. Every run still reported `reasons=40/44`, `unreachable=4`.
+
+Set equality proves the declaration is *consistent with what ran*, not that the reason
+is unreachable. Give each of the four a checked justification that fails when the
+reason becomes reachable. The three schema-masked branches already do this correctly —
+use them as the model.
+
+### B4 — the test-catch allowance checks the exception type, not the refusal reason
+
+`FinalReviewTest.kt:56` approves catch clauses by exception type. The reviewer weakened
+`Harness.kt:55` from exact refusal-reason matching, and nothing failed. A helper can
+therefore stop enforcing the named reason — the property the whole suite depends on —
+without the allowance noticing.
+
+### The requirement, stated as a property
+
+> **Every exemption, allowance and declared-unreachable claim in this module is
+> self-defending: breaking its stated justification makes a named control fail.**
+
+Do not fix only the four rows above. **Enumerate every such mechanism yourself**,
+including any not in the reviewer's table, and prove each one by breaking its
+justification with the passing control alongside. Report the enumeration. This is the
+fourth consecutive attempt in which the structural control was the defect; the way out
+is to stop treating the list as given.
+
+### Non-blocking
+
+- `NonceLedger.consumedCount` reads outside the synchronised method. Diagnostic and
+  test-only, not part of admission, so not a correctness failure — but tidy it.
+- The committed barrier covers identical nonce batches only. The different-nonce,
+  same-slot shape passed when probed separately; add it to the regression.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
