@@ -395,6 +395,57 @@ each syntax point you enumerated, and show the component either agrees with PyYA
 declines — never a third outcome. Show the new handling load-bearing by reverting each check
 and failing its named test.
 
+## Attempt 5 review: REWORK — and the manager withdraws the no-dependency constraint
+
+Three of the four verified items passed. The 74-file differential shows zero declines and
+zero disagreements, BGOW-001.46 resolves all three folded paths, declines are real declines
+(the enclosing test fails `rc=1` rather than admitting the row), and the declared gate is
+`rc=0`.
+
+### B1 — YAML special floats resolve differently rather than declining
+
+| input | component reader | conforming reader | verdict |
+|---|---|---|---|
+| `.inf` | resolves string `".inf"` and continues | float `inf` | **different value — defect** |
+| `-.inf` | declines: "plain scalar has a supported prefix" | float `-inf` | safe decline |
+| `.nan` | resolves string `".nan"` and continues | float `nan` | **different value — defect** |
+
+Affects both `modified_files` entries and `status`. The asymmetry is the tell: the guard is
+prefix-based, so it caught the negative form and missed the positive ones.
+
+### The manager's constraint was wrong, and is withdrawn
+
+**This is the fifth consecutive review to find this same class through a construct the
+previous fix did not anticipate** — keys, folded scalars, plain scalars, and now special
+floats. Enumeration is not converging, and a sixth hand-written patch would invite a
+seventh.
+
+Attempt 5 considered using a conforming parser and rejected it, correctly citing the
+no-dependency constraint. **That constraint was mine, and I wrote it before establishing the
+facts.** Having since verified them:
+
+- **`org.yaml:snakeyaml:2.6` is already pinned** in `gradle/verification-metadata.xml`, and
+  `scripts/build/provision_dependencies.py` drives its fetch from that XML
+  (`load_metadata` → `fetch_all`). The artefact is already present in the provisioned
+  offline repository. Using it adds nothing to the repository.
+- **No control asserts the zero-external-coordinate property.** The only reference is the
+  comment at `scripts/build/container-entrypoint.sh:56`: *"An absent volume remains valid
+  for targets whose modules declare no external coordinate."* So the property buys the
+  ability to build without the `/dependencies/maven` mount — which the declared gate always
+  provides, because it runs `make provision-jvm-dependencies` first.
+- **Consuming coordinates is ordinary here**: `services/pid-provider` declares 10 dependency
+  lines, `services/rp-registry` 4, `infra/evidence` 1.
+- `infra/key-management/build.gradle.kts` is inside this task's declared paths.
+
+The acceptance bar requires the reader to agree with a conforming YAML reader or decline. A
+conforming reader satisfies that by construction rather than by enumeration.
+
+**To be explicit about the reasoning, because the distinction matters:** the constraint is
+relaxed because the evidence shows it was mistaken, **not** to make a failing attempt pass.
+Attempt 5's work is good — its nine-point enumeration and differential harness are what
+exposed the tenth point and should be retained as the regression that proves the new reader
+behaves.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
