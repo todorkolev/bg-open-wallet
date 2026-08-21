@@ -1,21 +1,22 @@
 ---
 id: BGOW-001.73
 title: Make the final-review structural controls self-defending
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-20 09:58'
+updated_date: '2026-08-21 05:39'
 labels:
   - feature
   - implementation
   - security
 milestone: m-0
+dependencies:
+  - BGOW-001.66
 references:
   - docs/delivery/quality-gates.md
   - docs/requirements/cross-cutting.md
 modified_files:
   - integration/control-plane/final-review
-dependencies:
-  - BGOW-001.66
 parent_task_id: BGOW-001
 ordinal: 73000
 ---
@@ -124,6 +125,9 @@ Start by reproducing all seven demonstrated bypasses against the integrated modu
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-73-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
