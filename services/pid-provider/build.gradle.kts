@@ -15,6 +15,7 @@ val canonicalProfile = rootProject.file("baseline/test-profiles/onboarding-synth
 }
 
 val componentRuntime by configurations.creating
+val databaseTestRuntime by configurations.creating
 
 val processResources by tasks.registering(Sync::class) {
     from(componentRoot.resolve("src/main/resources"))
@@ -35,6 +36,8 @@ dependencies {
     componentRuntime(libs.cose.java)
     componentRuntime(libs.json.canonicalization)
     componentRuntime(libs.bouncycastle.pkix)
+    databaseTestRuntime(libs.embedded.postgres.binaries.linux.amd64)
+    databaseTestRuntime(libs.xz)
 }
 
 val compileKotlin by tasks.registering(JavaExec::class) {
@@ -60,7 +63,7 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
     inputs.files(testSources)
     outputs.dir(testClasses)
     doFirst {
-        args("-Werror", "-java-parameters", "-no-stdlib", "-no-reflect", "-classpath", files(mainClasses, componentRuntime).asPath,
+        args("-Werror", "-java-parameters", "-no-stdlib", "-no-reflect", "-classpath", files(mainClasses, componentRuntime, databaseTestRuntime).asPath,
             "-d", testClasses.get().asFile.absolutePath, "-Xfriend-paths=${mainClasses.get().asFile.absolutePath}",
             "-jvm-target", "25", *testSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray())
     }
@@ -71,7 +74,7 @@ val pidProviderTest by tasks.registering(JavaExec::class) {
     dependsOn(compileTestKotlin)
     mainClass.set("bg.openwallet.pidprovider.PidProviderTestKt")
     dependsOn(processResources)
-    classpath = files(testClasses, mainClasses, mainResources, componentRuntime)
+    classpath = files(testClasses, mainClasses, mainResources, componentRuntime, databaseTestRuntime)
     workingDir(rootProject.projectDir)
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Dio.netty.native.workdir=/work/netty")
     // The production composition probe launches the deployed entrypoint in a separate JVM on

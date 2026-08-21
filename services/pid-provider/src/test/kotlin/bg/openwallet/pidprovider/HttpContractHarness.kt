@@ -84,31 +84,42 @@ internal class HttpContractHarness(private val service: PidIssuanceService) : Au
             "server.forward-headers-strategy" to "framework",
             "spring.autoconfigure.exclude" to "org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration"))
         .initializers(ApplicationContextInitializer<GenericApplicationContext> { application ->
-            application.beanFactory.registerSingleton("pidController", PidController(service, emptyMap()))
-            application.beanFactory.registerSingleton("pidFailureAdvice", PidFailureAdvice())
+            application.beanFactory.registerSingleton("contractHarnessPidController", PidController(service, emptyMap()))
+            application.beanFactory.registerSingleton("contractHarnessPidFailureAdvice", PidFailureAdvice())
             application.beanFactory.registerSingleton("harnessFailureController", HarnessFailureController())
             application.beanFactory.registerSingleton("bodyPublisherFailureFilter", BodyPublisherFailureFilter())
             application.beanFactory.registerSingleton("canonicalEndpointHeaderFilter", CanonicalEndpointHeaderFilter())
+            // A hostile singleton-shaped decoy proves composition tokens ignore manually
+            // registered instances and require Spring-processed bean definitions.
+            application.beanFactory.registerSingleton("manualCompositionDecoy", PidProviderApplication())
         }).run()
+    init { running += this }
 
     /**
      * The Spring Boot configuration class(es) this context actually booted, read back from the
      * running context instead of repeated as a literal. A proof line must print this value, so an
      * evidence string can never name a composition root the harness did not start.
      */
+    private val startedServerPort = (context as ReactiveWebServerApplicationContext).webServer?.port
+        ?.also { check(context.isActive && it > 0) { "the HTTP composition did not start" } }
+        ?: error("the HTTP composition has no started web server")
+
     val bootedCompositionRoot: String = context.getBeanNamesForAnnotation(EnableAutoConfiguration::class.java)
+        .filter { context.beanFactory.containsBeanDefinition(it) && context.beanFactory.containsSingleton(it) }
         .mapNotNull { name -> context.beanFactory.getType(name, false) }
         .map { type -> ClassUtils.getUserClass(type).simpleName }.sorted().joinToString("+")
+        .also { check(it.isNotEmpty() && PidProviderApplication::class.java.simpleName !in it && startedServerPort > 0) }
 
     /**
-     * Simple names of every application-owned class present in the running context, derived the
-     * same way. Booting the production application would add its own classes here automatically.
+     * Simple names of application-owned classes built from processed bean definitions in the
+     * running context. Manually registered singletons are deliberately excluded.
      */
-    val bootedApplicationClasses: List<String> = context.beanFactory
-        .getBeanNamesForType(Any::class.java, true, false)
+    val bootedApplicationClasses: List<String> = context.beanFactory.beanDefinitionNames
+        .filter { context.beanFactory.containsSingleton(it) }
         .mapNotNull { name -> context.beanFactory.getType(name, false) }
         .filter { type -> type.packageName == PidIssuanceService::class.java.packageName }
         .map { type -> ClassUtils.getUserClass(type).simpleName }.distinct().sorted()
+        .also { check(it.isNotEmpty() && PidProviderApplication::class.java.simpleName !in it && startedServerPort > 0) }
 
     /**
      * Bean names this running context built from a [PidProviderApplication] `@Bean` factory method.
@@ -126,9 +137,29 @@ internal class HttpContractHarness(private val service: PidIssuanceService) : Au
                 context.beanFactory.containsSingleton(name)
         }.sorted()
 
-    private val base = URI("http://127.0.0.1:${(context as ReactiveWebServerApplicationContext).webServer!!.port}")
+    /**
+     * Fail if a manually registered singleton can coincidentally supply any bean-name value printed
+     * as production-composition evidence. The composition observation comes from the distinct
+     * main-only child JVM; this cross-check makes exact-name decoys in this contract harness visible
+     * instead of allowing them to coexist with an otherwise truthful proof line.
+     */
+    fun requireNoManualCompositionDecoys(observation: ProductionCompositionObservation) {
+        val printedProductionBeanNames = buildSet {
+            add(observation.compositionRoot)
+            add(observation.issuanceBean)
+            addAll(observation.httpBeans)
+            addAll(observation.productionBeans)
+        }
+        val manuallyRegisteredNames = context.beanFactory.singletonNames
+            .filterNot(context.beanFactory::containsBeanDefinition).toSet()
+        val collisions = manuallyRegisteredNames.intersect(printedProductionBeanNames)
+        check(collisions.isEmpty()) {
+            "manual singletons cannot supply production-composition proof tokens: $collisions"
+        }
+    }
+
+    private val base = URI("http://127.0.0.1:$startedServerPort")
     private val client = sharedClient
-    init { running += this }
 
     fun par(command: ParCommand): ParResult {
         val body = form(linkedMapOf(

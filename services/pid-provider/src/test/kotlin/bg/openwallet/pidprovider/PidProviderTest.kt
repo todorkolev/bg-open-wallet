@@ -44,6 +44,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.Date
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 internal object BaselineOracle {
@@ -2414,9 +2415,6 @@ private fun testConfiguredCanonicalLineage() {
  * same way is a behavioural question, and `production-composition-startup` answers it by building
  * that bean in the deployed entrypoint from production configuration alone.
  */
-private val ISSUANCE_COMPOSITION_SEAM =
-    "${PidProviderApplication::class.java.simpleName}.${PidProviderApplication::composePidIssuanceService.name}"
-
 private fun testPoaAgeDerivationAndDeployedIssuanceComposition() {
     val issuanceInstant = Instant.now().truncatedTo(ChronoUnit.SECONDS)
     val issuanceDate = issuanceInstant.atZone(ZoneOffset.UTC).toLocalDate()
@@ -2434,39 +2432,70 @@ private fun testPoaAgeDerivationAndDeployedIssuanceComposition() {
     val crossingInstant = issuanceDate.atStartOfDay(ZoneOffset.UTC).minusSeconds(30).toInstant()
     val crossing = Fixture(birthDate = issuanceDate.minusYears(18).toString(), initialNow = crossingInstant)
     val crossingEpoch = activePoaEpoch(crossing)
-    check(crossing.service.storeView(crossingEpoch.flow.issuanceId).poaAgeOver18 == PredicateValue.FALSE)
+    val crossingStoredAtIssuance = crossing.service.storeView(crossingEpoch.flow.issuanceId).poaAgeOver18
+    check(crossingStoredAtIssuance == PredicateValue.FALSE)
     val sourceLookupsAtIssuance = crossing.sourceLookups
     crossing.clock.advance(Duration.ofSeconds(31))
     val crossingResponse = crossing.http.poaGrant(poaGrantRequest(crossing, crossingEpoch).first)
     val crossingOutcome = ORACLE_JSON.readTree(oracleUnpad(crossingResponse, BaselineOracle.poaGrantResponseBytes))
     check(crossingOutcome["outcome"].asString() == "PREDICATE_NOT_SATISFIED")
     check(crossing.sourceLookups == sourceLookupsAtIssuance)
+    val crossingStoredAfterBirthday = crossing.service.storeView(crossingEpoch.flow.issuanceId).poaAgeOver18
+    check(crossingStoredAfterBirthday == crossingStoredAtIssuance)
 
     val deployed = Fixture(deployedComposition = true)
     val deployedEpoch = activePoaEpoch(deployed)
     val deployedResponse = deployed.http.poaGrant(poaGrantRequest(deployed, deployedEpoch).first)
     val deployedGrant = Jose.decodeProjectWire(ORACLE_JSON.readTree(
         oracleUnpad(deployedResponse, BaselineOracle.poaGrantResponseBytes))["derivation_grant"].asString())
-    check(deployedGrant.payload["predicate"].asString() == "age_over_18" && deployedGrant.payload["value"].asBoolean())
-    check(deployed.service.storeView(deployedEpoch.flow.issuanceId).poaAgeOver18 == PredicateValue.TRUE)
-    check(setOf("birth_date", "exact_age").none(deployedGrant.payload::has))
+    val trueGrant = deployedGrant.payload["predicate"].asString() == "age_over_18" &&
+        deployedGrant.payload["value"].asBoolean()
+    check(trueGrant)
+    val deployedStoredPredicate = deployed.service.storeView(deployedEpoch.flow.issuanceId).poaAgeOver18
+    check(deployedStoredPredicate == PredicateValue.TRUE)
+    val noDobOrExactAge = setOf("birth_date", "exact_age").none(deployedGrant.payload::has)
+    check(noDobOrExactAge)
     check(deployedResponse.size == BaselineOracle.poaGrantResponseBytes)
 
-    // Every composition fact below is read back from the running Spring context, never asserted as
-    // a literal. `production_spring_context` counts the beans this context built from a
-    // PidProviderApplication `@Bean` factory method: a bean definition names that factory only
-    // after Spring processed the class as a configuration class, and the singleton exists only
-    // after the container instantiated it, so registering a PidProviderApplication instance as a
-    // plain singleton cannot produce either half. This harness boots ContractHttpConfiguration
-    // with hand-registered endpoint beans, so the honest answer here is `not-started`.
-    val productionBeans = deployed.http.productionCompositionBeans
-    println("PROOF poa-age-derivation issuance_instant=$issuanceInstant boundary_results=$results " +
-        "grant_after_birthday=stored_false source_lookups=$sourceLookupsAtIssuance " +
-        "issuance_composition=$ISSUANCE_COMPOSITION_SEAM " +
-        "http_composition_root=${deployed.http.bootedCompositionRoot} " +
-        "http_composition=${deployed.http.bootedApplicationClasses.joinToString("+")} " +
-        "production_spring_context=${if (productionBeans.isEmpty()) "not-started" else "started$productionBeans"} " +
-        "true_grant=http-${BaselineOracle.poaGrantResponseBytes} no_dob_or_exact_age=true")
+    // Every composition token below comes from Spring's creation record for the separate production
+    // JVM after its real WebFlux server answered over HTTP. None comes from this contract harness or
+    // a constant, so manually registering a singleton cannot change any token on the proof line.
+    val production = observedProductionComposition()
+    deployed.http.requireNoManualCompositionDecoys(production)
+    val expectedProofTokens = listOf(
+        "boundary_results" to results,
+        "grant_after_birthday" to crossingStoredAfterBirthday,
+        "source_lookups" to sourceLookupsAtIssuance,
+        "issuance_composition" to production.issuanceBean,
+        "http_composition_root" to production.compositionRoot,
+        "http_composition" to production.httpBeans.joinToString("+"),
+        "production_spring_context" to production.contextState,
+        "production_spring_beans" to production.productionBeans,
+        "http_status" to production.httpStatus,
+        "true_grant" to trueGrant,
+        "true_grant_http_bytes" to deployedResponse.size,
+        "stored_predicate" to deployedStoredPredicate,
+        "no_dob_or_exact_age" to noDobOrExactAge,
+    )
+    printVerifiedProof(
+        "poa-age-derivation",
+        expectedProofTokens,
+        listOf(
+            "boundary_results" to results,
+            "grant_after_birthday" to crossingStoredAfterBirthday,
+            "source_lookups" to sourceLookupsAtIssuance,
+            "issuance_composition" to production.issuanceBean,
+            "http_composition_root" to production.compositionRoot,
+            "http_composition" to production.httpBeans.joinToString("+"),
+            "production_spring_context" to production.contextState,
+            "production_spring_beans" to production.productionBeans,
+            "http_status" to production.httpStatus,
+            "true_grant" to trueGrant,
+            "true_grant_http_bytes" to deployedResponse.size,
+            "stored_predicate" to deployedStoredPredicate,
+            "no_dob_or_exact_age" to noDobOrExactAge,
+        ),
+    )
 }
 
 private fun testPoaTrueGrantFamily() {
@@ -2777,10 +2806,17 @@ private fun testObligationMap() {
         "poa-age-derivation-and-deployed-issuance-composition", "poa-false-unknown-cleanup",
         "poa-release-timing-and-exact-headers", "poa-fail-closed", "production-composition-startup")
     check(mapped == required && required.all(TESTS::containsKey))
+    check(SPECIAL_TESTS.keys.toList() == listOf(
+        "durability-seed",
+        "durability-verify",
+        "persistence-outcome-equivalence-r2dbc",
+        "teardown-r2dbc-readback",
+    )) { "database-backed declared-gate tests or their required order changed: ${SPECIAL_TESTS.keys}" }
     println("PROOF obligation-map rows=${rows.size} executable=true")
 }
 
 private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
+    "production-composition-startup" to ::testProductionCompositionStartup,
     "happy-path" to ::testHappyPath,
     "typed-rejections" to ::testTypedRejections,
     "proof-of-age-authorization-proof" to ::testProofOfAgeAuthorizationProof,
@@ -2821,16 +2857,56 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "mdoc-contract" to ::testMdocContract,
     "canonical-round-trip" to ::testCanonicalRoundTrip,
     "defensive-copies" to ::testDefensiveCopies,
-    "production-composition-startup" to ::testProductionCompositionStartup,
     "obligation-map" to ::testObligationMap,
 )
 
-private val SPECIAL_TESTS: Map<String, () -> Unit> = mapOf(
+private val SPECIAL_TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "durability-seed" to ::testDurabilitySeed,
     "durability-verify" to ::testDurabilityVerify,
     "persistence-outcome-equivalence-r2dbc" to ::testR2dbcPersistenceOutcomeEquivalence,
     "teardown-r2dbc-readback" to ::testTeardownR2dbcReadback,
 )
+
+private fun runDatabaseChild(database: EmbeddedPostgres, name: String, marker: Path, scratch: Path): Pair<Int, String> {
+    Files.createDirectories(scratch)
+    val javaScratch = scratch.resolve("java-tmp")
+    val nettyScratch = scratch.resolve("netty")
+    Files.createDirectories(javaScratch)
+    Files.createDirectories(nettyScratch)
+    val log = scratch.resolve("$name.log")
+    val process = ProcessBuilder(
+        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        "--enable-native-access=ALL-UNNAMED", "-Djava.io.tmpdir=$javaScratch", "-Dio.netty.native.workdir=$nettyScratch",
+        "-cp", System.getProperty("java.class.path"),
+        "bg.openwallet.pidprovider.PidProviderTestKt", name,
+    ).redirectErrorStream(true).redirectOutput(log.toFile()).also { builder ->
+        builder.environment().putAll(database.environment(marker))
+    }.start()
+    check(process.waitFor(180, TimeUnit.SECONDS)) { "$name child JVM did not terminate" }
+    return process.exitValue() to Files.readString(log)
+}
+
+private fun runDatabaseBackedTests(database: EmbeddedPostgres, scratch: Path) {
+    Files.createDirectories(scratch)
+    val marker = scratch.resolve("durability.marker")
+    Flyway.configure().dataSource(database.jdbcUrl, database.user, database.password)
+        .locations("classpath:db/migration").load().migrate()
+    Files.writeString(marker, "seed-was-skipped-predecessor\nseed-was-skipped-successor\n")
+    val (negativeExit, negativeOutput) = runDatabaseChild(database, "durability-verify", marker, scratch)
+    check(negativeExit != 0 && "PASS durability-verify" !in negativeOutput) {
+        "durability verification passed without its seed: $negativeOutput"
+    }
+    val negativeReason = negativeOutput.lineSequence().firstOrNull { "Exception" in it || "null" in it }
+        ?: negativeOutput.lineSequence().lastOrNull().orEmpty()
+    println("NEGATIVE durability-verify seed_skipped=true exit=$negativeExit observed=${negativeReason.trim()}")
+
+    SPECIAL_TESTS.keys.forEach { name ->
+        val (exit, output) = runDatabaseChild(database, name, marker, scratch)
+        print(output)
+        check(exit == 0 && "PASS $name" in output) { "$name child JVM failed with exit $exit" }
+    }
+    println("PROOF database-backed-gate ordered_tests=${SPECIAL_TESTS.keys} child_jvms=${SPECIAL_TESTS.size} seed_skipped_exit=$negativeExit control=passed")
+}
 
 fun main(args: Array<String>) {
     try {
@@ -2852,7 +2928,21 @@ fun main(args: Array<String>) {
             args.isEmpty() -> TESTS
             else -> linkedMapOf(args.single() to ((TESTS + SPECIAL_TESTS)[args.single()] ?: error("unknown test ${args.single()}")))
         }
-        selected.forEach { (name, test) -> test(); println("PASS $name") }
-        println("PID_PROVIDER_TESTS passed=${selected.size}")
+        val directDatabaseChild = args.size == 1 && args.single() in SPECIAL_TESTS &&
+            !System.getenv("BGOW_PID_TEST_R2DBC_URL").isNullOrBlank()
+        val needsDatabase = !mutationMode && !directDatabaseChild && (args.isEmpty() ||
+            args.singleOrNull() in setOf("production-composition-startup", "poa-age-derivation-and-deployed-issuance-composition"))
+        val execute = {
+            selected.forEach { (name, test) -> test(); println("PASS $name") }
+            if (args.isEmpty()) runDatabaseBackedTests(EmbeddedPostgres.current(),
+                Path.of(requireNotNull(System.getProperty("bgow.pid-provider.test-scratch"))).resolveSibling("database-children"))
+            println("PID_PROVIDER_TESTS passed=${selected.size + if (args.isEmpty()) SPECIAL_TESTS.size else 0}")
+        }
+        if (needsDatabase) {
+            val testScratch = Path.of(requireNotNull(System.getProperty("bgow.pid-provider.test-scratch"))).resolveSibling("embedded-postgres")
+            EmbeddedPostgres.withStarted(testScratch) { execute() }
+        } else {
+            execute()
+        }
     } finally { HttpContractHarness.closeAll() }
 }

@@ -20,6 +20,8 @@ postgresqlJdbc = "42.7.8"
 springBoot = "4.1.0"
 r2dbcPostgresql = "1.1.2.RELEASE"
 flyway = "12.11.0"
+embeddedPostgresBinaries = "18.4.0"
+xz = "1.12"
 # Canon does not select an mdoc CBOR/COSE implementation. COSE-JAVA is selected
 # because it decodes and verifies tagged COSE_Sign1 while exposing its real
 # Upokecenter CBOR tree; the producer tests decode issued bytes through it.
@@ -39,5 +41,7 @@ spring-boot-starter-data-r2dbc = { module = "org.springframework.boot:spring-boo
 r2dbc-postgresql = { module = "org.postgresql:r2dbc-postgresql", version.ref = "r2dbcPostgresql" }
 flyway-core = { module = "org.flywaydb:flyway-core", version.ref = "flyway" }
 flyway-postgresql = { module = "org.flywaydb:flyway-database-postgresql", version.ref = "flyway" }
+embedded-postgres-binaries-linux-amd64 = { module = "io.zonky.test.postgres:embedded-postgres-binaries-linux-amd64", version.ref = "embeddedPostgresBinaries" }
+xz = { module = "org.tukaani:xz", version.ref = "xz" }
 cose-java = { module = "com.augustcellars.cose:cose-java", version.ref = "coseJava" }
 json-canonicalization = { module = "io.github.erdtman:java-json-canonicalization", version.ref = "jsonCanonicalization" }

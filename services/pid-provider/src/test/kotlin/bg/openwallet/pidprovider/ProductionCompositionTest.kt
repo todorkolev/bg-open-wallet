@@ -5,6 +5,10 @@ import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyPair
@@ -37,12 +41,10 @@ private const val DATABASE_BEAN = "migrations"
  * bean existed. `Main.kt` now declares lite mode, so there is no subclass to create. This probe
  * fails if that regresses.
  *
- * What this deliberately does **not** prove is an HTTP start. The deployed composition migrates its
- * schema against PostgreSQL while the context refreshes, and the sealed verification workload runs
- * with `--network none` and has no database engine, so the run always stops at the configured JDBC
- * URL and the HTTP port is never bound. Because `migrations` is the last producer declared,
- * reaching that point means every other production bean was already built, and a removed production
- * producer is absent from the container's own creation record and fails this test.
+ * The sealed test runtime starts the pinned PostgreSQL distribution on loopback first. The deployed
+ * composition therefore runs its real migration bean, finishes refresh, binds its real WebFlux
+ * server, and answers a production metadata route. No production bean, profile or initializer is
+ * replaced. A removed producer is absent from Spring's own creation record and fails this test.
  */
 internal fun testProductionCompositionStartup() {
     val mainClasspath = requireNotNull(System.getProperty("bgow.pid-provider.main-classpath")) {
@@ -57,13 +59,17 @@ internal fun testProductionCompositionStartup() {
     deleteTree(scratch)
     Files.createDirectories(scratch)
     val servicePort = ephemeralPort()
-    val databasePort = ephemeralPort()
-    val databaseUrl = "jdbc:postgresql://127.0.0.1:$databasePort/pid_provider"
+    val database = EmbeddedPostgres.current()
     val childLog = scratch.resolve("main.log")
+    val javaScratch = scratch.resolve("java-tmp")
+    val nettyScratch = scratch.resolve("netty")
+    Files.createDirectories(javaScratch)
+    Files.createDirectories(nettyScratch)
     val command = mutableListOf(
         Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        "-Djava.io.tmpdir=$javaScratch",
+        "-Dio.netty.native.workdir=$nettyScratch",
     )
-    System.getProperty("io.netty.native.workdir")?.let { command += "-Dio.netty.native.workdir=$it" }
     command += listOf(
         "-cp", mainClasspath, ENTRYPOINT_CLASS,
         "--server.port=$servicePort",
@@ -72,54 +78,110 @@ internal fun testProductionCompositionStartup() {
         "--logging.level.org.springframework.beans.factory.support.DefaultListableBeanFactory=DEBUG",
     )
     val child = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(childLog.toFile())
-        .also { builder -> builder.environment().apply { clear(); putAll(productionEnvironment(databasePort, databaseUrl)) } }
+        .also { builder -> builder.environment().apply { clear(); putAll(productionEnvironment(database)) } }
         .start()
-    val log = try {
-        check(child.waitFor(180, TimeUnit.SECONDS)) { "production $ENTRYPOINT_CLASS did not terminate" }
-        Files.readString(childLog)
+    try {
+        val deadline = System.nanoTime() + Duration.ofSeconds(180).toNanos()
+        while (!portAccepts(servicePort) && child.isAlive && System.nanoTime() < deadline) Thread.sleep(100)
+        val observedHttpServerStarted = child.isAlive && portAccepts(servicePort)
+        check(observedHttpServerStarted) {
+            "production $ENTRYPOINT_CLASS did not bind HTTP: ${Files.readString(childLog)}"
+        }
+        val response = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build().use { client ->
+            client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$servicePort/.well-known/openid-credential-issuer"))
+                .timeout(Duration.ofSeconds(10)).GET().build(), HttpResponse.BodyHandlers.ofString())
+        }
+        check(response.statusCode() == 200 && "credential_issuer" in response.body()) {
+            "production metadata route was not served: status=${response.statusCode()} body=${response.body()}"
+        }
+        val log = Files.readString(childLog)
+        val observedEntrypoint = listOf(ENTRYPOINT_CLASS, "MainKt").singleOrNull {
+            "Starting $it" in log && "Started $it" in log
+        } ?: error("the production entrypoint did not complete startup: $log")
+        val startedMarker = "Started $observedEntrypoint"
+        val observedStartedMarker = log.lineSequence().first { startedMarker in it }.let { line ->
+            line.substring(line.indexOf(startedMarker), line.indexOf(startedMarker) + startedMarker.length)
+        }
+        val observedContextState = observedStartedMarker.substringBefore(' ').lowercase()
+        check(observedContextState == "started")
+
+        check("may not be final" !in log && "BeanDefinitionParsingException" !in log) {
+            "PidProviderApplication is no longer parseable as a configuration class: $log"
+        }
+
+        val created = createdSingletons(log)
+        val missing = PRODUCTION_BEANS.filterNot(created::contains)
+        check(missing.isEmpty()) { "the production composition never built $missing; built=$created log=$log" }
+        check(DATABASE_BEAN in created) { "the production composition never reached $DATABASE_BEAN; built=$created" }
+        val observedProductionBeans = created.filter { it in PRODUCTION_BEANS || it == DATABASE_BEAN }.distinct()
+        val observedRoot = created.single { it == "pidProviderApplication" }
+        val observedIssuance = created.single { it == "pidIssuanceService" }
+        val observedHttpBeans = created.filter { it == "pidController" || it == "pidFailureAdvice" }
+        val observedDatabaseBean = created.single { it == DATABASE_BEAN }
+        check(observedHttpBeans.size == 2)
+        productionCompositionObservation = ProductionCompositionObservation(
+            observedEntrypoint, observedContextState, observedRoot, observedIssuance, observedHttpBeans,
+            observedProductionBeans, response.statusCode(),
+        )
+
+        val expectedProofTokens = listOf(
+            "entrypoint" to observedEntrypoint,
+            "configuration_root" to observedRoot,
+            "context_state" to observedContextState,
+            "production_beans_built" to observedProductionBeans,
+            "database_bean" to observedDatabaseBean,
+            "http_server_started" to observedHttpServerStarted,
+            "http_status" to response.statusCode(),
+        )
+        printVerifiedProof(
+            "production-composition-startup",
+            expectedProofTokens,
+            listOf(
+                "entrypoint" to observedEntrypoint,
+                "configuration_root" to observedRoot,
+                "context_state" to observedContextState,
+                "production_beans_built" to observedProductionBeans,
+                "database_bean" to observedDatabaseBean,
+                "http_server_started" to observedHttpServerStarted,
+                "http_status" to response.statusCode(),
+            ),
+        )
     } finally {
         if (child.isAlive) {
             child.destroy()
             if (!child.waitFor(5, TimeUnit.SECONDS)) child.destroyForcibly().also { it.waitFor(5, TimeUnit.SECONDS) }
         }
-    }
-    try {
-        check("Starting $ENTRYPOINT_CLASS" in log || "Starting MainKt" in log) { "the production entrypoint never ran: $log" }
-
-        // 1. The removed hazard: bean-definition parsing must complete.
-        check("may not be final" !in log && "BeanDefinitionParsingException" !in log) {
-            "PidProviderApplication is no longer parseable as a configuration class: $log"
-        }
-
-        // 2. Every production producer ran. Spring logs a bean as it starts creating it and the
-        //    refresh aborts on the first failure, so together with check 3 — the run stopped at the
-        //    database producer, which `Main.kt` declares last — a name present here is a producer
-        //    that completed, and a name absent here is a producer that never ran at all.
-        val created = createdSingletons(log)
-        val missing = PRODUCTION_BEANS.filterNot(created::contains)
-        check(missing.isEmpty()) { "the production composition never built $missing; built=$created log=$log" }
-        check(DATABASE_BEAN in created) { "the production composition never reached $DATABASE_BEAN; built=$created" }
-
-        // 3. The run stops at the configured database, and only there.
-        check(databaseUrl in log) { "the failure is not attributable to the configured database: $log" }
-        check("'$DATABASE_BEAN'" in failureSection(log)) { "the failing bean is not $DATABASE_BEAN: $log" }
-
-        // 4. Fail closed: no HTTP surface was ever served and the process exited non-zero.
-        check("Started $ENTRYPOINT_CLASS" !in log && "Started MainKt" !in log) { "the context claimed a successful start: $log" }
-        check(child.exitValue() != 0) { "the production entrypoint exited 0 without a database" }
-        check(!portAccepts(servicePort)) { "the production HTTP port stayed bound after the failed start" }
-
-        println(
-            "PROOF production-composition-startup entrypoint=$ENTRYPOINT_CLASS process=separate-jvm " +
-                "classpath=main-only-no-test-classes inputs=environment-only " +
-                "bean_definition_parsing=passed production_beans_built=${PRODUCTION_BEANS.sorted()} " +
-                "first_database_contact=$DATABASE_BEAN database=unreachable-127.0.0.1:$databasePort " +
-                "http_server_started=false exit=${child.exitValue()} " +
-                "not_proven=http-service-requires-postgresql-absent-from-the-sealed-workload",
-        )
-    } finally {
         deleteTree(scratch)
     }
+}
+
+internal data class ProductionCompositionObservation(
+    val entrypoint: String,
+    val contextState: String,
+    val compositionRoot: String,
+    val issuanceBean: String,
+    val httpBeans: List<String>,
+    val productionBeans: List<String>,
+    val httpStatus: Int,
+)
+
+private var productionCompositionObservation: ProductionCompositionObservation? = null
+
+internal fun observedProductionComposition(): ProductionCompositionObservation =
+    productionCompositionObservation ?: run { testProductionCompositionStartup(); checkNotNull(productionCompositionObservation) }
+
+/**
+ * Keeps a proof line honest after its observations have passed their behavioural checks. The two
+ * lists are deliberately assembled independently: replacing any or every emitted value with a
+ * decoy must fail before false evidence can be printed.
+ */
+internal fun printVerifiedProof(
+    name: String,
+    expected: List<Pair<String, Any?>>,
+    emitted: List<Pair<String, Any?>>,
+) {
+    check(emitted == expected) { "proof line $name does not match its observations: expected=$expected emitted=$emitted" }
+    println("PROOF $name " + emitted.joinToString(" ") { (token, value) -> "$token=$value" })
 }
 
 /** Singleton bean names in the order the container created them, read from Spring's own log. */
@@ -130,17 +192,12 @@ private fun createdSingletons(log: String): List<String> {
 }
 
 /** The part of the log from the first Spring failure report onwards. */
-private fun failureSection(log: String): String {
-    val index = log.indexOf("Application run failed")
-    return if (index >= 0) log.substring(index) else log
-}
-
 /**
  * A complete deployed configuration for the PID provider. Every value is produced here and passed
  * only through the child process environment, so the composition parses its own inputs exactly as
  * it does in production; nothing is injected into the child.
  */
-private fun productionEnvironment(databasePort: Int, databaseUrl: String): Map<String, String> {
+private fun productionEnvironment(database: EmbeddedPostgres): Map<String, String> {
     val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
     val signer = certificates(now)
     val walletRoot = attestationCertificates(now)
@@ -155,10 +212,10 @@ private fun productionEnvironment(databasePort: Int, databaseUrl: String): Map<S
         put("BGOW_RUN_ID", Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16) { (it + 3).toByte() }))
         put("BGOW_WALLET_VERSION", "1.0.0-production-composition")
         put("BGOW_PLANNED_TEARDOWN", signer.teardown.toString())
-        put("BGOW_PID_R2DBC_URL", "r2dbc:postgresql://pid_provider:production-composition@127.0.0.1:$databasePort/pid_provider")
-        put("BGOW_PID_JDBC_URL", databaseUrl)
-        put("BGOW_PID_DATABASE_USER", "pid_provider")
-        put("BGOW_PID_DATABASE_PASSWORD", "production-composition")
+        put("BGOW_PID_R2DBC_URL", database.r2dbcUrl)
+        put("BGOW_PID_JDBC_URL", database.jdbcUrl)
+        put("BGOW_PID_DATABASE_USER", database.user)
+        put("BGOW_PID_DATABASE_PASSWORD", database.password)
         put("BGOW_PID_WALLET_ROOT_PUBLIC_KEY_X509", spki(walletRoot.rootKey))
         putAll(keyMaterial("BGOW_PID_RECEIPT", receipt))
         putAll(keyMaterial("BGOW_PID_POA_GRANT", poaGrant))
