@@ -175,6 +175,68 @@ the boundary.
 Enumerate the filters yourself. The six above are a cross-check, not the universe — that
 mistake has now been made at every level of this control.
 
+## Attempt 2 review: REWORK — manager triage, and the authority was already available
+
+Attempt 2 deleted all seven filter families and closed all six supplied bypasses; each now
+fails its named control at `rc=1` after a passing control. Cryptography, digest and signature
+handling, JCS canonicalisation, trust anchoring, nonce concurrency and acceptance/refusal
+behaviour all passed unchanged. No non-blocking defects. Declared gate `rc=0`.
+
+Two blocking findings remain, and the reviewer escalated rather than deciding:
+*"Both findings repeat attempt 1's blocking filter/classification/sampling area. This is not a
+new requirement area; it requires manager triage under the review procedure."*
+
+### B1 — the declared instance-only residue is not irreducible
+
+`README.md:167` declares three properties checkable only from instances. All three were
+bypassed:
+
+- **Conditional freeze helpers** returned live `Collections.unmodifiable*` views for an input
+  absent from the committed sample; caller mutations then appear in the result.
+- **Both ledger sets** were conditionally pre-populated on a named thread; execution confirmed
+  size 1 there while the two ordinary sampled instances stayed empty.
+- **A synthetic static-final enum array** matched the constants during census, was accepted as
+  a cache, and was mutated immediately afterwards.
+
+The reviewer states plainly these are derivable: *"exact helper implementations, constructor
+control flow/allocation provenance, and exact compiler-cache fields/write sites"* — that is,
+from emitted bytecode rather than from sampled instances.
+
+### B2 — construction discovery omits abstract claim-bearing types
+
+`StructureTest.kt:64`. Adding `internal abstract class AbstractValidatedClaim(val authorized: Boolean)`
+left `structural-isolation` passing at `rc=0`, reporting 36 declarations but still only 34
+checked concrete types. The emitted constructor is JVM-public and friend-module code can
+subclass it.
+
+### Manager triage: finish the move to bytecode; do not split again
+
+This is the third review of this task finding the same class — mechanisms, then filters, now
+the residue those filters left. The temptation is to split again, but this task **is** the
+split from BGOW-001.66, and splitting a second time would defer the problem rather than solve
+it.
+
+There is a convergent answer, and it costs nothing new. **The bytecode authority is already
+available in the exact place this module already reads from:**
+
+- `integration/control-plane/final-review/build.gradle.kts:16-17` already builds its compiler
+  classpath as `fileTree(gradle.gradleHomeDir.resolve("lib")) { include("*.jar") }`.
+- That directory contains **`asm-9.9.jar`, `asm-commons-9.9.jar` and `asm-tree-9.9.jar`**.
+- **`javap` is present** in the build image JDK.
+
+So the module can read emitted bytecode using the same mechanism by which it already obtains
+`kotlin-stdlib`, with **no new pinned coordinate and no change under `gradle/`**.
+
+This is the same discovery that ended BGOW-001.72's five-attempt loop: a conforming authority
+was already present and a manager-imposed assumption had kept it out of reach. **Derive the
+checked set from emitted bytecode — helper implementations, constructor control flow and
+allocation provenance, compiler-cache fields and their write sites, and the full declaration
+set including abstract types — rather than from sampled instances.**
+
+If some property genuinely cannot be derived even from bytecode, say so and defend the gap by
+execution. A declared gap is a claim, and this review has now shown that the previous one was
+not irreducible.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
