@@ -417,6 +417,67 @@ previously-working escapes (`LambdaMetafactory.metafactory`, `InitialContext.loo
 claimed blocked, `Charset.forName` with a custom provider, `Lookup.defineHiddenClass`, and
 directly constructed `CallSite` subclasses. **Re-run those in the next review.**
 
+## Attempt 6 review: REWORK — the allowlist works; one over-rejection to fix
+
+**The inversion succeeded.** Every ordinary API outside the allowlist is refused from main
+sources, with the unmodified candidate passing at `rc=0`:
+
+| main-source item | result |
+|---|---|
+| `NumberFormat.getInstance(Locale.US).format(42)` | refused `rc=1` |
+| `DateTimeFormatter.ISO_INSTANT.format(Instant.EPOCH)` | refused `rc=1` |
+| `UUID.randomUUID().toString()` | refused `rc=1` |
+| `Random().nextInt()` | refused `rc=1` |
+| `Pattern.compile("a").matcher("a").matches()` | refused `rc=1` |
+| `BigDecimal("1.0").scale()` | refused `rc=1` |
+| `CRC32().value` | refused `rc=1` |
+| `Base64.getMimeDecoder()` | refused `rc=1` |
+| `System.getenv("PATH")` | refused `rc=1` |
+| `System.nanoTime()` | refused `rc=1` |
+| main `::class.java`, executed and identity-checked | **permitted** `rc=0` |
+
+No non-blocking findings.
+
+### B1 — a main-source `object : Runnable` is falsely refused
+
+The reviewer added a non-capturing `object : Runnable { override fun run() {} }` to main.
+Membership correctly failed first because `TYPE java/lang/Runnable` was absent; after adding
+that single derived row the allowlist passed at 275 rows, but `structural-isolation` still
+failed:
+
+```
+the compiled module contains named nested types, which are prohibited:
+[bg.openwallet.integration.finalreview.MainRunnableProbeKt$mainRunnableProbe$1]
+```
+
+The **compiler-generated anonymous class** is being classified as an author-written named
+nested declaration. The nested-type prohibition was added in an earlier round to close the
+static-final nested-claim bypass, and it now catches ordinary Kotlin object expressions.
+
+**This is an over-rejection, and it violates an explicitly carried requirement** — attempt 5's
+review recorded the main-source `object : Runnable` as accepted and working, and every
+dispatch since has said it must keep working. It is not a repeat of an earlier blocking
+finding.
+
+### The fix has an authority — derive the distinction, do not name it
+
+An anonymous class is distinguishable from a named nested type in the class file itself: the
+`InnerClasses` attribute carries a **null `inner_name`** for anonymous classes, and Kotlin
+metadata marks object expressions. Derive the classification from that, exactly as the rest of
+this control now derives from emitted bytecode.
+
+**Do not special-case the `$method$N` name pattern.** A name-shape rule is precisely the class
+of filter this task has spent five rounds removing, and it would break on any compiler that
+mangles differently.
+
+**Prove both directions:** an author-written named nested type must still be refused, and an
+ordinary Kotlin object expression in main must be permitted. Show each with its control.
+
+### Direction of travel
+
+This is the first round whose only finding is the boundary being **too tight** rather than too
+loose. That is the safe direction and a much narrower fix than any previous round.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
