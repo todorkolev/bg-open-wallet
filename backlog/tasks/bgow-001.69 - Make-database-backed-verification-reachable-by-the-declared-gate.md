@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.69
 title: Make database-backed verification reachable by the declared gate
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-19 07:51'
-updated_date: '2026-08-20 22:36'
+updated_date: '2026-08-21 05:37'
 labels:
   - feature
   - implementation
@@ -40,16 +40,16 @@ component_ids: SVC-PID
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The declared gate executes the database-backed tests currently held in SPECIAL_TESTS, so no class of verification is unreachable by make verify
-- [ ] #2 The PID production composition is started and served over HTTP from production configuration, completing BGOW-001.68 AC #2, without disabling any production wiring
-- [ ] #3 Every composition token on a proof line derives from something only a started composition can produce, not just the one token previously named
+- [x] #1 The declared gate executes the database-backed tests currently held in SPECIAL_TESTS, so no class of verification is unreachable by make verify
+- [x] #2 The PID production composition is started and served over HTTP from production configuration, completing BGOW-001.68 AC #2, without disabling any production wiring
+- [x] #3 Every composition token on a proof line derives from something only a started composition can produce, not just the one token previously named
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Why this task exists
@@ -373,4 +373,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 3
+Assigned base: 69e0b00fffde3b8396fa6fab1747ebdd080aee22
+Candidate commit: a61a03006d84467026f724da72adfbd7ae926fb1
+Reviewed candidate: a61a03006d84467026f724da72adfbd7ae926fb1
+Review verdict: PASS
+Verification result: PASS
+Integration commit: a61a03006d84467026f724da72adfbd7ae926fb1
 <!-- SECTION:SUMMARY:END -->
