@@ -10,17 +10,20 @@ consumes before it may bootstrap-sign or activate a run.
 
 No runtime, no run scope, no `OPS-KEYS` use.
 
-That is a property of the build graph and of the source, not a convention:
+That is a property of the build graph and emitted main classfiles, not a convention:
 
 - `build.gradle.kts` declares no project dependency at all. The compile
   classpath is exactly the build image's own `kotlin-stdlib`, so `:ops-keys`,
   `:ops-evidence` and every other component are absent from it.
 - The module performs no I/O. Every input is caller-supplied octets and every
-  output is a value. There is no file, stream, socket, process or environment
-  access anywhere in `src/main`, so none of the controlled derived canonical
-  artefacts — the completion-evidence index, either detached DSSE, the release
-  manifest, the teardown observation or the request file — can be written from
-  here.
+  output is a value. The structural control reads the emitted classfiles with
+  ASM 9.9 from the build image's existing Gradle `lib` directory and rejects
+  every reference to file, channel,
+  stream, socket, process, environment or other-component capability. Imports,
+  fully-qualified calls and Kotlin extensions therefore have the same result.
+  None of the controlled derived canonical artefacts — the completion-evidence
+  index, either detached DSSE, the release manifest, the teardown observation
+  or the request file — can be written from here.
 - The only key material that has a representation is a 44-octet RFC 8410
   Ed25519 `SubjectPublicKeyInfo` resolved from the caller-pinned trust set. A
   48-octet PKCS#8 private key fits no parameter, field or factory.
@@ -66,15 +69,45 @@ than a gap:
 - `ActivatedRunContext.of` takes a `PreactivationTransaction`, together with the
   nonce ledger, the timeline and the bootstrap horizon.
 
-`StructureTest` derives the constructible set from the compiler's class files,
+`StructureTest` derives the construction topology from every emitted classfile,
 not from the spelling or line layout of source declarations. It fails if a type
-loses its private constructor, and equally if a public-constructor type is not
-one of eight exact reflected value APIs. Those APIs are the five
-scalar/container JSON values, `SchemaViolation`, `FinalReviewRejection` and
-`NonceLedger`; adding any public field or method invalidates the no-claim
-justification. The ledger's two mutable fields have a separate executable
-justification described below rather than inheriting an exemption from that
-type-level classification.
+loses its private constructor, if any real private constructor acquires a second
+bytecode construction instruction, and equally if a public-constructor type is
+not one of eight exact reflected value APIs. Constructor sites are an ordered
+instruction inventory, not a set of callers: a validating and an unchecked
+branch in one factory count twice. Method equality uses the raw JVM name and
+descriptor with no `$` normalisation, so a `$shadow` method and an overload are
+both additional APIs. Abstract classes are construction-bearing declarations
+too: their emitted constructors are checked even though the class itself cannot
+be instantiated, because friend-module code can subclass a JVM-public or
+protected constructor. Those APIs are
+the five scalar/container JSON values, `SchemaViolation`,
+`FinalReviewRejection` and `NonceLedger`; adding any public field or method,
+including a synthetic one, invalidates the no-claim justification. The ledger's
+two mutable fields have a separate executable justification described below
+rather than inheriting an exemption from that type-level classification.
+
+Synthetic default-constructor bridges are not omitted from this topology. Each
+must end in `DefaultConstructorMarker` and delegate to exactly one emitted real
+constructor. For every Kotlin-metadata type with an enclosing class, the type's
+own `InnerClasses` row supplies the distinction: a null `inner_name` is an
+anonymous object expression, while a non-null value is a named declaration.
+The generated binary name is never inspected. A named nested declaration is
+accepted only when its complete classfile topology is the Kotlin companion
+shape: no real public constructor, one static-final field of that exact nested
+type on its enclosing class, and one construction instruction in that enclosing
+class's `<clinit>`. A public nested claim stored in a static-final field therefore
+cannot masquerade as a companion. The main-source positive probe executes a
+non-capturing `object : Runnable`, returns its exact runtime class and requires
+that class to carry the anonymous classfile classification and no captured
+fields.
+
+The former `SUPERSEDED_VERDICT` backstop was a redundant unreachable branch.
+Within one accepted scope group, unique signed digest edges cannot supersede
+every finite vertex without a SHA-256 cycle; bad lineage is refused before
+selection. The branch and enum member are removed, while the following exact
+`live.size == 1` check remains fail-closed. There is therefore no upstream path
+whose change can make a supposedly unreachable special reason reachable.
 
 ## Copy first, validate the copy, retain that same copy
 
@@ -110,29 +143,151 @@ This is a removed hazard, not a detected one. There is no second read to poison,
 so a substituting collection is a no-op rather than an attack to notice.
 
 The freezing helpers use `List.copyOf`, `Set.copyOf` and `Map.copyOf` rather than
-`Collections.unmodifiable*`, and that difference is what makes the property
-checkable. `Collections.unmodifiableMap(callerMap)` is a live view: read-only
-through the wrapper and fully alive behind it. The JDK `copyOf` factories always
-copy and always return a distinct `java.util.ImmutableCollections` type, so
-`StructureTest` can decide from the *value* whether a collection is detached
-instead of trusting that the line which produced it still contains a copy. The
-price is that a frozen `Set` or `Map` has an unspecified iteration order, so
-nothing depends on one; RFC 8785 member order is produced by sorting in `Jcs`.
+`Collections.unmodifiable*`. `Collections.unmodifiableMap(callerMap)` is a live
+view: read-only through the wrapper and fully alive behind it. The JDK `copyOf`
+factories detach their result. The price is that a frozen `Set` or `Map` has an
+unspecified iteration order, so nothing depends on one; RFC 8785 member order is
+produced by sorting in `Jcs`.
 
-`StructureTest` states the property in three independent forms: a reflective deep
-walk over every field of every object the module can produce and every static
-field of every compiler-discovered type; a source rule over property
-declarations; and a compiler-derived requirement that the module declares no
-named nested type. The constructible census comes from emitted Kotlin type
-metadata, so legal reformatting cannot narrow it. Fixture roots, reflectively
-constructed transient values and compiler-discoverable object/enum instances
-then have to reach every concrete top-level type; there is no name-based
-reachability exemption. The walk accepts only the exact detached JDK collection
-implementations and exact immutable scalar/external leaf types it observes, and
-has negative probes for live unmodifiable views and a mutable opaque `Date`.
+The retained-state census is derived from types, not fixture values. It visits
+every declared field of every emitted main classfile — including file facades,
+companions, synthetic members and enum caches — and classifies the field's
+declared type before any instance exists. Arrays are forbidden. Every field
+whose declared type admits a `Map` or `Collection` is final and has exactly one
+classfile write whose immediate producer must be an emitted module helper. The
+write is also proved to have no jump, switch or exception-handler entry between
+that helper call and the `putfield`/`putstatic`, so a conditional raw-reference
+path cannot merge after the helper and borrow its linear predecessor. The
+helper itself must be straight-line and handler-free, pass its sole argument to
+the matching JDK `List.copyOf`, `Set.copyOf` or `Map.copyOf`, and return that
+exact result. It may not reload the argument, read a field, allocate a wrapper
+or contain a branch. Thus every state admitted by the field type, including a
+caller-supplied map shape absent from all fixtures, goes through a detached-copy
+boundary. The three helpers are also executed against
+mutable callers, while all three `Collections.unmodifiable*` live-view forms
+are simultaneous negative probes.
+
+Module-declared field types are final values or sealed hierarchies whose every
+permitted subtype is emitted in this module, so their fields recursively remain
+inside the same census. External leaves use an exact immutable-type allowlist;
+the mutable opaque `Date` is its negative probe. `PublicKey` is the one opaque
+JDK interface retained: its field has one constructor write, no constructor can
+accept a caller key, and the field is written from the exact
+`KeyFactory.generatePublic(KeySpec):PublicKey` result. The only intervening
+instructions are Kotlin's exact stack-preserving `DUP`, diagnostic string and
+non-null check; there is no local/argument load or branch, switch or handler
+entry between the call and `putfield`, so a caller-supplied key cannot borrow
+an unrelated factory call as its justification. The JDK
+provider object's private internals cannot be enumerated without breaking
+module encapsulation; this is the only state not inspectable from module
+bytecode. Its exact write provenance is derived structurally and the provider
+behavior is exercised by the Ed25519 verification tests. No production field
+coverage, field discovery, allocation, write site or admitted input state
+depends on a sample instance.
+
+Main sources carry an allowlist, not a JDK denylist. `ClassfileInventory` walks
+every emitted main class and derives canonical sorted rows for every external
+type reference, exact method owner/name/descriptor, field opcode/descriptor,
+embedded handle and dynamic bootstrap. The derived set must equal
+`src/test/resources/main-api-allowlist.txt`; an added API, an overload, a field
+write, a handle substitution or a new bootstrap shape therefore fails the
+named `structural-isolation` control. The file is generated from the emitted
+authority rather than transcribed from source tokens, and its sorted/unique/
+newline-canonical form is checked before comparison.
+
+The current complete surface is 275 enumerable rows: 78 types, 155 methods,
+5 field operations, 1 handle and 36 dynamic shapes, with SHA-256
+`c72cab3bc61edeaad90e59ddd74426064a71a4c0a83302063b320873f7b00c4f`.
+It is printed in full by the passing control. This permits only the exact
+`java.*`/`javax.*`/`kotlin.*` APIs the component already emits. `NumberFormat`,
+locale or charset SPI, JNDI, reflection, class definition, direct `CallSite`
+construction, native loading and future JDK registries are outside the set by
+default; none needs to be anticipated or named as forbidden.
+
+The allowance for the control walk is not a source-directory claim: the main
+and test roots are derived from the runtime code-source locations of an emitted
+implementation anchor and an emitted control anchor. Their complete classfile
+inventories must be disjoint and each anchor must occur only in its own output.
+The test inventory is deliberately outside the main allowlist and must retain
+and execute working counterparts for
+`LambdaMetafactory`, `ConstantBootstraps`, direct `StringConcatFactory`,
+`MethodHandleProxies`, var-handle lookup, bean read-method invocation, JNDI
+provider lookup, JAXP provider discovery, locale and charset SPI,
+`Lookup.defineHiddenClass`, and direct `ConstantCallSite`, `MutableCallSite` and
+`VolatileCallSite` construction. A harmless `NumberFormat.getInstance`, a
+Kotlin `::class.java` literal and an `object : Runnable` are also executed in
+test sources; the class literal remains inert, and the runnable carries only its
+supplied behavior. Main sources independently execute a non-capturing
+`object : Runnable` as the positive classfile-classification control above.
+
+Concrete mutable collection fields derive their own classification; no ledger
+field name or owner list decides the boundary. Their bytecode must show one
+argument-free owner constructor with no branch or handler, one distinct no-arg
+allocation immediately written to each private-final field, and no other call
+or field access. That proves fresh empty, unaliased initial state for every
+thread and input. Every enum must likewise expose exactly one synthetic values
+array and one entries cache, with the exact compiler builder, `<clinit>` writes
+and getter reads. An extra synthetic array or any post-write array mutation
+therefore changes the derived topology and fails before a live value is sampled.
 `ChallengeTest.testPostValidationMutation` runs both mutation and substitution
 as six probes, against the transaction, the run-key register and the timeline,
 each with the control that refuses the same input presented up front.
+
+The gating `finalReviewTest` task always clears the diagnostic test filter and
+forces non-mutation mode. A separate `finalReviewMutationTest` task enables one
+named control for load-bearingness proofs; the program rejects a filter outside
+that mode, so an inherited environment variable cannot turn the repository gate
+into a partial run.
+
+The emitted test classfiles must contain exactly one exception handler: the
+exact production `HarnessKt.captureRejection(Function0):CapturedRefusal` wrapper
+catching `FinalReviewRejection`. Untyped JVM catch-all handlers are inventoried
+too. Test executors use daemon threads and explicit successful-path shutdown,
+so compiler cleanup does not create a broader `Throwable` allowance that an
+unrelated refusal test could hide behind.
+
+## Self-defending filter inventory
+
+The controls treat discovery and classification as mechanisms in their own
+right:
+
+- **Discovery.** Inventory inputs must be regular, non-symlink `.class` files;
+  each path must equal the classfile's declared internal name, names must be
+  unique, and the inventory must contain a fixed module anchor. Kotlin metadata
+  may separate real declarations from helpers only after every omitted class is
+  shown to be either a metadata-bearing static facade with no real public
+  constructor, or the one raw-name-pinned inlined JCS comparator with no fields,
+  a sole no-argument constructor and only `Comparator.compare` methods.
+- **Source-set boundary.** Main and test inventories come from two emitted
+  anchors' code-source roots, must be disjoint, and must contain only their own
+  anchor. Only the derived main inventory is compared with the external-API
+  allowlist; the test inventory is required to retain its reflective walk and
+  active capability fixtures.
+- **Normalisation and deduplication.** Public API names remain raw JVM names.
+  Constructor calls remain instruction lists. Obligation and test declarations
+  begin as row lists whose keys must be unique before conversion to lookup maps.
+  The only sets used for coverage encode existential membership, not a count of
+  mechanisms.
+- **Classification.** Public constructors use exact type-to-API rows, including
+  constructors on abstract classes; synthetic
+  bridges use exact marker-and-delegation topology; a Kotlin metadata-bearing
+  nested class is anonymous only when its own `InnerClasses.inner_name` is null,
+  while every named declaration uses the exact companion topology; module field
+  types must be final or closed sealed
+  hierarchies; external leaves use exact types and `PublicKey` proves its
+  construction provenance.
+- **Sampling.** The production retained-state census has no fixture-root or
+  sample-value boundary. It is the full emitted-field/type/write/control-flow
+  census above. Helper execution is a redundant positive/negative behavior
+  check; it decides no production field, input state or allowance.
+- **Skipping and filtering.** The only field skips are the two exact ledger
+  fields discovered by concrete-type allocation provenance and exact compiler
+  enum caches after their field/write/read proof. Exception handlers are not
+  filtered by caught type. Build
+  and settings scans strip comments, and the gate program independently requires
+  the unfiltered/non-mutation environment, so commenting out Gradle assignments
+  fails `gating-task-environment`. A filter is accepted only by the separate
+  mutation task in explicit mutation mode.
 
 ## Replay rejection is scoped to the caller's ledger
 
@@ -151,12 +306,11 @@ requires exactly one activation per round, with every other caller receiving the
 exact replay or consumed-slot refusal appropriate to its batch.
 
 The two owned mutable fields are the only exceptions to the immutable-value walk,
-and their exception is earned before the walk may skip them. The control constructs
-two ledgers and verifies for each field that its backing field is private/final,
-that no method can return a reference, that no other owner field aliases it, and
-that the sole argument-free owner constructor creates a distinct exact empty
-`LinkedHashSet`. The source rule accepts an empty mutable initializer only for
-those exact fields after those checks pass. Changing either Kotlin property from
+and their exception is earned before the walk may skip them. The control derives
+them from every emitted concrete collection field and verifies that the backing
+field is private/final, no method can return a reference, no other field can
+alias it, and the sole argument-free owner constructor performs only the two
+distinct exact empty `LinkedHashSet` allocations and immediate writes. Changing either Kotlin property from
 `private val` to public `val` creates a getter and fails the named
 `no-retained-mutable-state` control.
 

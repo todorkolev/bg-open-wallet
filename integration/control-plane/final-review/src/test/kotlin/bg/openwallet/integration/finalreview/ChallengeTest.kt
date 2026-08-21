@@ -11,6 +11,10 @@ import java.util.concurrent.TimeUnit
 private fun accept(bytes: ByteArray, trustSet: FinalReviewerTrustSet): KeyholderChallengeProof =
     KeyholderChallengeVerifier.verify(bytes, Fixture.challengeSchema(), trustSet, Fixture.horizon())
 
+private fun daemonExecutor(threads: Int) = Executors.newFixedThreadPool(threads) { runnable ->
+    Thread(runnable, "final-review-test-worker").also { it.isDaemon = true }
+}
+
 /**
  * Criterion #3, signature half: the duplicate-free exact JCS signed projection
  * verified by a direct Ed25519 signature from the matching row only.
@@ -237,48 +241,45 @@ internal fun testChallengeNonceOneUse() {
     val concurrentRounds = 64
     var concurrentActivations = 0
     var concurrentRefusals = 0
-    val executor = Executors.newFixedThreadPool(concurrentThreads)
-    try {
-        repeat(concurrentRounds) { round ->
-            val raceLedger = NonceLedger()
-            val barrier = CyclicBarrier(concurrentThreads)
-            val outcomes = (0 until concurrentThreads).map {
-                executor.submit(
-                    Callable<Any> {
-                        barrier.await()
-                        var activated: ActivatedRunContext? = null
-                        val refusal = captureRejection {
-                            activated = transaction.activate(raceLedger, Fixture.timeline(), Fixture.horizon())
-                        }
-                        refusal?.reason ?: requireNotNull(activated)
-                    },
-                )
-            }.map { it.get(30, TimeUnit.SECONDS) }
-            val activated = outcomes.filterIsInstance<ActivatedRunContext>()
-            val declined = outcomes.filterIsInstance<FinalReviewRejectionReason>()
-            checkThat(
-                activated.size == 1,
-                "round $round activated ${activated.size} simultaneous callers instead of exactly one",
+    val executor = daemonExecutor(concurrentThreads)
+    repeat(concurrentRounds) { round ->
+        val raceLedger = NonceLedger()
+        val barrier = CyclicBarrier(concurrentThreads)
+        val outcomes = (0 until concurrentThreads).map {
+            executor.submit(
+                Callable<Any> {
+                    barrier.await()
+                    var activated: ActivatedRunContext? = null
+                    val refusal = captureRejection {
+                        activated = transaction.activate(raceLedger, Fixture.timeline(), Fixture.horizon())
+                    }
+                    refusal?.reason ?: requireNotNull(activated)
+                },
             )
-            checkThat(
-                declined.size == concurrentThreads - 1 &&
-                    declined.all { it == FinalReviewRejectionReason.NONCE_REPLAYED },
-                "round $round declined callers as $declined instead of named NONCE_REPLAYED refusals",
-            )
-            checkThat(
-                raceLedger.consumedCount == proofs.size,
-                "round $round retained ${raceLedger.consumedCount} nonce rows after the collision",
-            )
-            concurrentActivations += activated.size
-            concurrentRefusals += declined.size
-        }
-    } finally {
-        executor.shutdownNow()
+        }.map { it.get(30, TimeUnit.SECONDS) }
+        val activated = outcomes.filterIsInstance<ActivatedRunContext>()
+        val declined = outcomes.filterIsInstance<FinalReviewRejectionReason>()
         checkThat(
-            executor.awaitTermination(30, TimeUnit.SECONDS),
-            "the nonce concurrency executor did not terminate",
+            activated.size == 1,
+            "round $round activated ${activated.size} simultaneous callers instead of exactly one",
         )
+        checkThat(
+            declined.size == concurrentThreads - 1 &&
+                declined.all { it == FinalReviewRejectionReason.NONCE_REPLAYED },
+            "round $round declined callers as $declined instead of named NONCE_REPLAYED refusals",
+        )
+        checkThat(
+            raceLedger.consumedCount == proofs.size,
+            "round $round retained ${raceLedger.consumedCount} nonce rows after the collision",
+        )
+        concurrentActivations += activated.size
+        concurrentRefusals += declined.size
     }
+    executor.shutdownNow()
+    checkThat(
+        executor.awaitTermination(30, TimeUnit.SECONDS),
+        "the nonce concurrency executor did not terminate",
+    )
     val consumeMethod = NonceLedger::class.java.declaredMethods.single { it.name.startsWith("consumeAtomically") }
     checkThat(
         Modifier.isSynchronized(consumeMethod.modifiers),
@@ -358,54 +359,51 @@ internal fun testChallengeNonceOneUse() {
     var slotActivations = 0
     var slotNonceRefusals = 0
     var slotConsumedRefusals = 0
-    val slotExecutor = Executors.newFixedThreadPool(concurrentThreads)
-    try {
-        repeat(slotRounds) { round ->
-            val raceLedger = NonceLedger()
-            val barrier = CyclicBarrier(concurrentThreads)
-            val outcomes = (0 until concurrentThreads).map { caller ->
-                slotExecutor.submit(
-                    Callable<Any> {
-                        barrier.await()
-                        var activated: ActivatedRunContext? = null
-                        val refusal = captureRejection {
-                            val contender = if (caller % 2 == 0) transaction else replacementTransaction
-                            activated = contender.activate(raceLedger, Fixture.timeline(), Fixture.horizon())
-                        }
-                        refusal?.reason ?: requireNotNull(activated)
-                    },
-                )
-            }.map { it.get(30, TimeUnit.SECONDS) }
-            val activated = outcomes.filterIsInstance<ActivatedRunContext>()
-            val declined = outcomes.filterIsInstance<FinalReviewRejectionReason>()
-            val nonceRefusals = declined.count { it == FinalReviewRejectionReason.NONCE_REPLAYED }
-            val consumedRefusals = declined.count {
-                it == FinalReviewRejectionReason.CHALLENGE_SLOT_ALREADY_CONSUMED
-            }
-            checkThat(
-                activated.size == 1,
-                "same-slot round $round activated ${activated.size} callers instead of exactly one",
+    val slotExecutor = daemonExecutor(concurrentThreads)
+    repeat(slotRounds) { round ->
+        val raceLedger = NonceLedger()
+        val barrier = CyclicBarrier(concurrentThreads)
+        val outcomes = (0 until concurrentThreads).map { caller ->
+            slotExecutor.submit(
+                Callable<Any> {
+                    barrier.await()
+                    var activated: ActivatedRunContext? = null
+                    val refusal = captureRejection {
+                        val contender = if (caller % 2 == 0) transaction else replacementTransaction
+                        activated = contender.activate(raceLedger, Fixture.timeline(), Fixture.horizon())
+                    }
+                    refusal?.reason ?: requireNotNull(activated)
+                },
             )
-            checkThat(
-                nonceRefusals == concurrentThreads / 2 - 1 && consumedRefusals == concurrentThreads / 2,
-                "same-slot round $round refused nonce=$nonceRefusals slot=$consumedRefusals; " +
-                    "expected ${concurrentThreads / 2 - 1}/${concurrentThreads / 2}: $declined",
-            )
-            checkThat(
-                raceLedger.consumedCount == proofs.size,
-                "same-slot round $round retained ${raceLedger.consumedCount} nonce rows",
-            )
-            slotActivations += activated.size
-            slotNonceRefusals += nonceRefusals
-            slotConsumedRefusals += consumedRefusals
+        }.map { it.get(30, TimeUnit.SECONDS) }
+        val activated = outcomes.filterIsInstance<ActivatedRunContext>()
+        val declined = outcomes.filterIsInstance<FinalReviewRejectionReason>()
+        val nonceRefusals = declined.count { it == FinalReviewRejectionReason.NONCE_REPLAYED }
+        val consumedRefusals = declined.count {
+            it == FinalReviewRejectionReason.CHALLENGE_SLOT_ALREADY_CONSUMED
         }
-    } finally {
-        slotExecutor.shutdownNow()
         checkThat(
-            slotExecutor.awaitTermination(30, TimeUnit.SECONDS),
-            "the same-slot concurrency executor did not terminate",
+            activated.size == 1,
+            "same-slot round $round activated ${activated.size} callers instead of exactly one",
         )
+        checkThat(
+            nonceRefusals == concurrentThreads / 2 - 1 && consumedRefusals == concurrentThreads / 2,
+            "same-slot round $round refused nonce=$nonceRefusals slot=$consumedRefusals; " +
+                "expected ${concurrentThreads / 2 - 1}/${concurrentThreads / 2}: $declined",
+        )
+        checkThat(
+            raceLedger.consumedCount == proofs.size,
+            "same-slot round $round retained ${raceLedger.consumedCount} nonce rows",
+        )
+        slotActivations += activated.size
+        slotNonceRefusals += nonceRefusals
+        slotConsumedRefusals += consumedRefusals
     }
+    slotExecutor.shutdownNow()
+    checkThat(
+        slotExecutor.awaitTermination(30, TimeUnit.SECONDS),
+        "the same-slot concurrency executor did not terminate",
+    )
     println(
         "PROOF nonce octets=${Canon.nonceOctets} decoded=${decoded.size} " +
             "distinct=${proofs.map { it.nonceSha256 }.toSet().size} consumed=${ledger.consumedCount} " +

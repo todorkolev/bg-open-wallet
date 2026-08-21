@@ -90,32 +90,33 @@ internal fun testRefusalHarnessContract() {
     }
 
     val mismatch = escaped {
-        requireExactRejection(
+        expectRejection(
             FinalReviewRejectionReason.WRONG_RUN,
             "deliberately wrong reason",
-            CapturedRefusal(FinalReviewRejectionReason.WRONG_PROFILE, "self-test"),
-        )
+        ) { throw FinalReviewRejection(FinalReviewRejectionReason.CALLER_PIN_MISMATCH, "self-test") }
     }
     checkThat(
-        mismatch is AssertionError && mismatch.message.orEmpty().contains("expected WRONG_RUN, got WRONG_PROFILE"),
+        mismatch is AssertionError && mismatch.message.orEmpty().contains("expected WRONG_RUN, got CALLER_PIN_MISMATCH"),
         "the harness accepted the wrong refusal reason: ${mismatch?.javaClass?.name}:${mismatch?.message}",
     )
     val absent = escaped {
-        requireExactRejection(FinalReviewRejectionReason.WRONG_RUN, "deliberately absent refusal", null)
+        expectRejection(FinalReviewRejectionReason.WRONG_RUN, "deliberately absent refusal") { }
     }
     checkThat(
         absent is AssertionError && absent.message.orEmpty().contains("got no refusal"),
         "the harness accepted an operation that did not refuse: ${absent?.javaClass?.name}:${absent?.message}",
     )
     val exact = escaped {
-        requireExactRejection(
-            FinalReviewRejectionReason.WRONG_RUN,
-            "exact reason",
-            CapturedRefusal(FinalReviewRejectionReason.WRONG_RUN, "self-test"),
-        )
+        expectRejection(FinalReviewRejectionReason.WRONG_RUN, "exact reason") {
+            throw FinalReviewRejection(FinalReviewRejectionReason.WRONG_RUN, "self-test")
+        }
     }
     checkThat(exact == null, "the harness rejected its exact reason: ${exact?.javaClass?.name}:${exact?.message}")
-    val unrelated = escaped { captureRejection { throw IllegalStateException("must escape") } }
+    val unrelated = escaped {
+        expectRejection(FinalReviewRejectionReason.WRONG_RUN, "unrelated failure") {
+            throw IllegalStateException("must escape")
+        }
+    }
     checkThat(
         unrelated is IllegalStateException && unrelated.message == "must escape",
         "the catch allowance swallowed an unrelated failure: ${unrelated?.javaClass?.name}:${unrelated?.message}",

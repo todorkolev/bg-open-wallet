@@ -16,11 +16,19 @@ val kotlinVersion = "2.3.20"
 val gradleLib = requireNotNull(gradle.gradleHomeDir).resolve("lib")
 val compilerClasspath = files(fileTree(gradleLib) { include("*.jar") })
 val kotlinRuntime = files(gradleLib.resolve("kotlin-stdlib-$kotlinVersion.jar"))
+val bytecodeRuntime = files(fileTree(gradleLib) { include("asm-9.9.jar", "asm-tree-9.9.jar") })
 val moduleRoot = projectDir
 val mainClasses = layout.buildDirectory.dir("classes/main")
 val testClasses = layout.buildDirectory.dir("classes/test")
+val testResourcesOutput = layout.buildDirectory.dir("resources/test")
 val mainSources = fileTree(moduleRoot.resolve("src/main/kotlin")) { include("**/*.kt") }
 val testSources = fileTree(moduleRoot.resolve("src/test/kotlin")) { include("**/*.kt") }
+val testResources = fileTree(moduleRoot.resolve("src/test/resources"))
+
+val processTestResources by tasks.registering(Copy::class) {
+    from(testResources)
+    into(testResourcesOutput)
+}
 
 val compileKotlin by tasks.registering(JavaExec::class) {
     group = "build"
@@ -57,7 +65,7 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
             "-Werror",
             "-no-stdlib",
             "-no-reflect",
-            "-classpath", files(mainClasses, kotlinRuntime).asPath,
+            "-classpath", files(mainClasses, kotlinRuntime, bytecodeRuntime).asPath,
             "-d", testClasses.get().asFile.absolutePath,
             "-Xfriend-paths=${mainClasses.get().asFile.absolutePath}",
             "-jvm-target", "25",
@@ -69,10 +77,24 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
 val finalReviewTest by tasks.registering(JavaExec::class) {
     group = "verification"
     description = "Runs the offline final-review tests against the compiled implementation"
-    dependsOn(compileTestKotlin)
+    dependsOn(compileTestKotlin, processTestResources)
     mainClass.set("bg.openwallet.integration.finalreview.FinalReviewTestKt")
-    classpath = files(testClasses, mainClasses, kotlinRuntime)
+    classpath = files(testClasses, testResourcesOutput, mainClasses, kotlinRuntime, bytecodeRuntime)
     workingDir(moduleRoot)
+    systemProperty("java.locale.providers", "SPI,CLDR")
+    environment("BGOW_FINAL_REVIEW_TEST_FILTER", "")
+    environment("BGOW_FINAL_REVIEW_MUTATION_MODE", "0")
+}
+
+val finalReviewMutationTest by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Runs one explicitly filtered final-review mutation proof"
+    dependsOn(compileTestKotlin, processTestResources)
+    mainClass.set("bg.openwallet.integration.finalreview.FinalReviewTestKt")
+    classpath = files(testClasses, testResourcesOutput, mainClasses, kotlinRuntime, bytecodeRuntime)
+    workingDir(moduleRoot)
+    systemProperty("java.locale.providers", "SPI,CLDR")
+    environment("BGOW_FINAL_REVIEW_MUTATION_MODE", "1")
 }
 
 val finalReviewCheck = tasks.named("check") {

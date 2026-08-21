@@ -447,11 +447,6 @@ object FinalReviewVerdicts {
             )
             val live = group.filter { it.envelopeSha256 !in superseded }
             require(
-                live.isNotEmpty(),
-                FinalReviewRejectionReason.SUPERSEDED_VERDICT,
-                "every presented $scope verdict is superseded",
-            )
-            require(
                 live.size == 1,
                 FinalReviewRejectionReason.EXTRA_VERDICT,
                 "$scope has ${live.size} non-superseded verdicts, canon allows exactly one current",

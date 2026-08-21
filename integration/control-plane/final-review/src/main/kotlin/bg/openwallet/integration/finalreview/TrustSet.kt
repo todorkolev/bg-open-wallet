@@ -382,7 +382,8 @@ internal fun exactJcsObject(bytes: ByteArray, schema: JsonSchema, label: String)
     // being measured, parsed and compared would otherwise be accepted as the
     // canonical form of content it does not hold.
     val octets = snapshotOf(bytes)
-    schema.maximumBytes?.let { maximum ->
+    val maximum = schema.maximumBytes
+    if (maximum != null) {
         require(
             octets.size <= maximum,
             FinalReviewRejectionReason.OVERSIZE_ARTEFACT,
@@ -402,10 +403,15 @@ internal fun exactJcsObject(bytes: ByteArray, schema: JsonSchema, label: String)
         "$label octets are not the RFC 8785 canonical form of their own content",
     )
     val violations = schema.validate(root)
+    val violationSummary = StringBuilder()
+    for (violation in violations) {
+        if (violationSummary.isNotEmpty()) violationSummary.append(", ")
+        violationSummary.append(violation.instancePath).append('@').append(violation.schemaPath)
+    }
     require(
         violations.isEmpty(),
         FinalReviewRejectionReason.SCHEMA_VIOLATION,
-        "$label violates ${violations.joinToString(", ") { "${it.instancePath}@${it.schemaPath}" }}",
+        "$label violates $violationSummary",
     )
     return root
 }

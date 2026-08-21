@@ -175,12 +175,12 @@ internal fun testCanonOracle() {
  * is therefore an oracle with an external author.
  */
 internal fun testJcsAgainstCommittedCanonicalOctets() {
-    val manifests = Files.walk(Canon.root).use { paths ->
-        paths.filter { it.fileName?.toString() == "COMPONENT.yaml" }
-            .filter { !it.toString().contains("/node_modules/") }
-            .sorted()
-            .toList()
-    }
+    val paths = Files.walk(Canon.root)
+    val manifests = paths.filter { it.fileName?.toString() == "COMPONENT.yaml" }
+        .filter { !it.toString().contains("/node_modules/") }
+        .sorted()
+        .toList()
+    paths.close()
     checkThat(manifests.size >= 38, "expected the 38 canonical component manifests, found ${manifests.size}")
     manifests.forEach { path ->
         val bytes = Files.readAllBytes(path)

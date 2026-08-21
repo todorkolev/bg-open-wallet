@@ -374,9 +374,8 @@ internal fun testVerdictLineageAndCardinality() {
     // a two-envelope cycle needs each envelope's SHA-256 to depend on the
     // other's. A supersession chain therefore always has a root among the
     // presented envelopes, or its reference is unaccepted lineage — which is
-    // what the previous case shows. FinalReviewRejectionReason.SUPERSEDED_VERDICT
-    // is kept as a fail-closed backstop and is declared unreachable in
-    // FinalReviewTest.
+    // what the previous case shows. The former unreachable
+    // SUPERSEDED_VERDICT backstop is therefore deliberately absent.
 
     // Stale: created before the request, or outside the row validity.
     val early = Fixture.envelope(
