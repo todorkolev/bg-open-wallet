@@ -426,8 +426,8 @@ Start by reproducing all seven demonstrated bypasses against the integrated modu
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 5
-Worker branch: codex/bgow-001-73-attempt-5
+Attempt: 6
+Worker branch: codex/bgow-001-73-attempt-6
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
