@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.73
 title: Make the final-review structural controls self-defending
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-20 09:58'
-updated_date: '2026-08-21 05:39'
+updated_date: '2026-08-21 23:19'
 labels:
   - feature
   - implementation
@@ -34,16 +34,16 @@ component_ids: OPS-EVIDENCE
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every exemption, allowance, filter and declared-unreachable claim in the module is self-defending: breaking its stated justification makes a named control fail, shown by execution with the passing control alongside
-- [ ] #2 The seven mechanisms demonstrated as bypassable in BGOW-001.66 attempt 6 each fail their named control when the demonstrated bypass is reapplied
-- [ ] #3 The set of such mechanisms is derived mechanically from the module rather than from a maintained list, so a mechanism nobody enumerated cannot silently escape the check
+- [x] #1 Every exemption, allowance, filter and declared-unreachable claim in the module is self-defending: breaking its stated justification makes a named control fail, shown by execution with the passing control alongside
+- [x] #2 The seven mechanisms demonstrated as bypassable in BGOW-001.66 attempt 6 each fail their named control when the demonstrated bypass is reapplied
+- [x] #3 The set of such mechanisms is derived mechanically from the module rather than from a maintained list, so a mechanism nobody enumerated cannot silently escape the check
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Why this task exists — the enumeration approach did not converge
@@ -495,4 +495,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 7
+Assigned base: 87dec450e5ecdefd0a34120a57b20618adc09a6d
+Candidate commit: c494816853fc64e9040ed3c2c5a217242ebb078b
+Reviewed candidate: c494816853fc64e9040ed3c2c5a217242ebb078b
+Review verdict: PASS
+Verification result: PASS
+Integration commit: c494816853fc64e9040ed3c2c5a217242ebb078b
 <!-- SECTION:SUMMARY:END -->
