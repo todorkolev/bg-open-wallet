@@ -172,20 +172,29 @@ criterion allows, which is the safe direction — and both remain gaps:
   limited retention" — cannot be satisfied by an unauthenticated cache-forever
   public object.
 
-## Settle the four REQ-OPS deferrals this task owns
+## The four REQ-OPS deferrals this task owns — no action required, but know why
 
-`infra/key-management/deferrals.tsv:732-735` assigns REQ-OPS-01..04 to **this task**;
+`infra/key-management/deferrals.tsv:732-735` assigns REQ-OPS-01..04 to **this task**.
 BGOW-001.71 repointed them here after BGOW-001.23 completed without settling them, and
-`OpsKeysTest.kt:274` fails the whole declared gate when a deferral names a completed
-owner. **The moment this task reaches `Done` those four rows name a completed owner**,
-so settling them is part of finishing, not optional follow-up. This task already
-declares `infra/key-management`, so it is in scope.
+before BGOW-001.72 the gate would have gone red the moment this task reached `Done`.
 
-Settling is **not** row deletion: `OpsKeysTest.kt:242` and `:263` pin
-`condition-ledger.tsv` and `deferrals.tsv` at 763 rows each with identical identifier
-sets, so a deleted row fails both the count and the set equality. Use the settlement
-mechanism BGOW-001.72 establishes — that task is a declared dependency for exactly
-this reason.
+**BGOW-001.72 has since changed that, and you do not need to touch the ledger.** A
+deferral row whose owner has completed is now admitted when the owner's task file records
+a full campaign completion: status `Done`, every acceptance-criterion and
+Definition-of-Done item checked, and a Final Summary carrying Attempt, Assigned base,
+Candidate commit, Reviewed candidate, Review verdict `PASS`, Verification result `PASS`
+and Integration commit, with well-formed hex identifiers where candidate, reviewed and
+integration agree. The manager writes that record when closing the task; workers never
+edit `backlog/`.
+
+So these four rows discharge automatically when this task completes normally. **Do not
+edit `deferrals.tsv` or `condition-ledger.tsv`** — both are pinned at 763 rows with
+identical identifier sets (`OpsKeysTest.kt:242` and `:263`), so a deletion fails on both
+the count and the set equality, and there is no settlement API for you to call.
+
+This note exists because an earlier version of this task file told a worker to "use the
+settlement mechanism BGOW-001.72 establishes", which was written before that task's design
+was settled and would have sent you looking for something that does not exist.
 
 ## Carried in from BGOW-001.66: base64 malleability in `infra/evidence`
 
