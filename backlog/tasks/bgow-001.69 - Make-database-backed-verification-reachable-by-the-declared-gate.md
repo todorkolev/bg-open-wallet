@@ -236,6 +236,62 @@ wiring you choose must preserve their ordering and the state handed between them
 `durability-verify` will pass vacuously against state it seeded itself. Show that it fails
 when the seed step is skipped.
 
+## Attempt 1 review: REWORK — the sibling tokens still accept decoys
+
+Almost everything passed, by execution:
+
+- **AC #1 met at the gate.** The unmodified no-argument workload ran all four formerly
+  stranded tests in order and reported `PID_PROVIDER_TESTS passed=46`. A forced
+  `durability-seed` failure failed the whole sealed workload, so the gate genuinely depends
+  on them.
+- **The seed/verify pair is honest.** Skipping the seed produced exit 1; the control ran
+  `durability-seed` and `durability-verify` in distinct child JVMs with `fresh_jvm=true` and
+  a durable database read-back.
+- **AC #2 met.** Main-only separate JVM, environment-only configuration, a real `migrations`
+  bean, HTTP server and metadata response at HTTP 200 — and removing the migrations producer
+  fails the named test.
+- **Hermeticity intact.** Both coordinates exactly pinned in the catalogue and the
+  verification metadata; offline verification passed from the read-only Maven volume; the
+  workload ran `--network none`.
+- **Extraction is safe.** Absolute-path, `..`-traversal and outward-symlink entries each
+  **threw and failed** rather than being skipped.
+- **No regressions.** The previous 42 PID tests kept their named proofs; nothing disabled or
+  skipped; PostgreSQL, JVM and Netty scratch state stays under the Gradle build area, not
+  `/tmp`.
+
+### B1 — AC #3 is met for the root token but not for its siblings
+
+`ProductionCompositionTest.kt:104` and its neighbours. The attempt's own decoy registered
+`PidProviderApplication()` and was correctly caught. The reviewer registered **that plus
+manual `clock`, `jwks` and `PidFailureAdvice` instances under their exact production
+names**, ran the affected PoA test in the sealed no-argument task, and got:
+
+```
+REVIEW_FOCUSED_affected_poa_line_exact_decoys_rc=0
+http_composition_root=pidProviderApplication
+http_composition=pidController+pidFailureAdvice
+production_spring_context=started[..., clock, jwks, pidFailureAdvice, ...]
+http_status=200
+PASS poa-age-derivation-and-deployed-issuance-composition
+```
+
+Manually registered exact-name singletons still satisfy several composition tokens, so AC #3
+is not met. The literal `production_configuration=unaltered` at `:122` is a restated constant
+rather than an observed value.
+
+**This is the fifth occurrence of this pattern on this campaign** — after BGOW-001.16's key 0
+versus keys 1-29, its status URL versus the WIA and KA URLs, BGOW-001.68's one composition
+token versus its siblings, and a manager dispatch that named two literals where seven
+existed. The dispatch for this attempt warned about it in terms and it recurred anyway,
+because the attempt's mutation exercised **one** decoy while the criterion covers **every
+token on the line**.
+
+**The requirement, as a property:** every token printed on that proof line derives from
+something a manually registered singleton cannot produce, and every printed value is observed
+rather than restated. **Prove it with all decoys registered simultaneously** — the reviewer's
+exact mutation — not one at a time, and keep the passing control alongside. A mutation that
+registers a single decoy cannot distinguish a derived token from a coincidentally-correct one.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
