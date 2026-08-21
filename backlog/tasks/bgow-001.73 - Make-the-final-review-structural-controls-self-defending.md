@@ -296,6 +296,61 @@ two findings left. Each round the surface shrinks and the findings get more spec
 different from BGOW-001.66, where every round opened new territory, and it does not warrant a
 further split.
 
+## Attempt 4 review: REWORK — two indirect-invocation routes still reach capability
+
+The reflection denylist is nearly complete. A named-construct checklist of fifteen routes
+found **thirteen rejected**, and every one of the six structural checks passed:
+
+- **A — PublicKey confinement holds.** Retaining a caller-supplied key fails
+  `[no-retained-mutable-state]`; the field is no longer recognised as an exact generated-key
+  write.
+- **B — the main/test boundary is genuinely derived.** Copying one actual main-emitted class
+  into the test output failed `[structural-isolation]` because the derived inventories
+  overlapped. It is not a path-name convention or a maintained list.
+- **C — no over-rejection.** The unmodified 20-test suite passes; facades, companions,
+  bridges, synthetic members, real nested types and real catch handlers are not falsely
+  rejected.
+- **D — all ten earlier bypasses remain closed.**
+- **E — cryptography, digests, signatures, JCS canonicalisation, trust anchoring, nonce
+  behaviour and reachable acceptance/refusal behaviour unchanged.**
+- **F — declared verification passes.**
+
+Test-source reflection still works: the combined test batch passed with main reflection
+inventory at zero and test reflection inventory rising from 134 to 149.
+
+### B1 — `LambdaMetafactory.metafactory` is accepted and working
+
+From main sources it produced a `CallSite`; invoking the resulting lambda **wrote to the
+filesystem**.
+
+### B2 — `InitialContext.lookup` is accepted and working
+
+From main sources a configured naming provider was dynamically loaded, returned a
+`Runnable`, and main code executed it — yielding class-loading and filesystem capability.
+
+### The property, stated generally
+
+Both escapes share a shape the denylist does not yet model: **a construct that yields an
+invokable handle, or that resolves and loads a class by name at run time, without naming the
+target class in the emitted constant pool.** `LambdaMetafactory` is an `invokedynamic`
+bootstrap; JNDI is a name-directed loader. Blocking these two by name would leave the class
+open.
+
+Consider at least these further members of the same family, and enumerate the rest yourself:
+other `invokedynamic` bootstraps (`ConstantBootstraps`, `StringConcatFactory`),
+`MethodHandleProxies`, `VarHandle` lookups, `Introspector`/`PropertyDescriptor` read methods,
+and any provider-lookup API that resolves an implementation from a string.
+
+**Not a defect, for the record:** `::class.java` is accepted but **inert** — it yields no
+capability. An accepted-but-inert construct is an observation; only accepted-and-working is a
+defect. Do not over-tighten it and break legitimate Kotlin class references.
+
+### Trajectory
+
+Sixteen mechanisms, then six filters, then three residue properties, then ten bypasses
+closed, then two findings, now two named constructs within one family. The surface keeps
+shrinking and the findings keep getting more specific. This is converging.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
