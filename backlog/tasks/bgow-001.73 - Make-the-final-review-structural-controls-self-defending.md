@@ -237,6 +237,65 @@ If some property genuinely cannot be derived even from bytecode, say so and defe
 execution. A declared gap is a claim, and this review has now shown that the previous one was
 not irreducible.
 
+## Attempt 3 review: REWORK — two tractable findings, and the work is converging
+
+The bytecode derivation works. **All ten supplied bypasses failed after passing unmodified
+controls**: conditional live freeze view, ledger prepopulation on a named thread, extra enum
+array and caller-map retention all caught by `no-retained-mutable-state`; abstract claim,
+eight `$shadow` methods, dual-branch factory and static-final nested claim all caught by
+`structural-isolation`. No non-blocking defects. Declared gate `rc=0`, ASM wired from
+`gradleLib` with nothing under `gradle/` touched.
+
+Two blocking findings remain. Unlike the earlier rounds, both are narrow and have a clear
+answer.
+
+### B1 — the `PublicKey` allowance is broader than the gap it exists for
+
+`StructureTest.kt:926`. The declared gap is legitimate: the JDK provider's opaque
+`PublicKey` internals genuinely cannot be derived from this module's bytecode. But the
+**allowance** is not confined to a key the module generated. It requires only *a*
+`generatePublic` invocation somewhere in the constructor and rejects parameters declared as
+`PublicKey` subtypes — so a mutation retained a caller-supplied key:
+
+```
+MUTATION_CALLER_PUBLIC_KEY_RETAINED=true   entire 20-test gate rc=0
+```
+
+Switching the caller's mutable `EdECPublicKey` delegate then changed later verification
+behaviour. **Tie the field write structurally to the exact `generatePublic` result** —
+allocation provenance, not the presence of a call somewhere in the method.
+
+### B2 — reflection obtains capability without an emitted reference
+
+`ClassfileInventory.kt:69`. A mutation used `Class.forName("java.lang.Runtime")` and
+`Method.invoke` to execute `/usr/bin/touch`. The write really happened, while
+`structural-isolation` passed:
+
+```
+MUTATION_REFLECTIVE_IO_WRITE_SUCCEEDED=true
+prohibited_references=0   prohibited_invocations=0   control rc=0
+```
+
+**This is a limitation of reference-based isolation, not an oversight.** Reflection converts
+a class reference into a *string*, so no emitted reference to a prohibited class exists. Any
+check built on bytecode references alone can be defeated this way, and the AC #2 no-write
+property is exactly what it defeats — the module can obtain working I/O and process
+capability.
+
+The answer is to treat reflective capability acquisition as prohibited in **main** sources:
+`Class.forName`, `ClassLoader.loadClass`, `Method.invoke`, `MethodHandles`, `Lookup`,
+`Constructor.newInstance` and equivalents. Note the module's own **test** sources legitimately
+use reflection for the walk, so the prohibition must distinguish main from test rather than
+banning reflection outright — and that distinction must itself be derived, not asserted.
+
+### Trajectory — this is converging, unlike its predecessor
+
+Attempt 1: sixteen mechanisms defended, six filters undefended. Attempt 2: seven filter
+families deleted, three declared-residue properties bypassed. Attempt 3: ten bypasses closed,
+two findings left. Each round the surface shrinks and the findings get more specific. That is
+different from BGOW-001.66, where every round opened new territory, and it does not warrant a
+further split.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
