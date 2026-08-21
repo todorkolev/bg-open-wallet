@@ -3,18 +3,19 @@ id: BGOW-001.70
 title: >-
   Implement the two encrypted protected-object classes and their OPS-KEYS
   per-object custody
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-19 08:20'
+updated_date: '2026-08-21 23:21'
 labels:
   - feature
   - implementation
   - security
+milestone: m-0
 dependencies:
   - BGOW-001.22
   - BGOW-001.72
   - BGOW-001.23
-milestone: m-0
 references:
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
   - docs/architecture/security-and-privacy.md
@@ -25,8 +26,8 @@ modified_files:
   - infra/evidence
   - infra/key-management
   - settings.gradle.kts
-type: task
 parent_task_id: BGOW-001
+type: task
 ordinal: 70000
 ---
 
@@ -255,6 +256,9 @@ Extend the typed OPS-KEYS broker so it resolves the pattern key syn-evidence-obj
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-70-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
