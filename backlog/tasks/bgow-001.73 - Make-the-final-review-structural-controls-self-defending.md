@@ -351,6 +351,72 @@ Sixteen mechanisms, then six filters, then three residue properties, then ten by
 closed, then two findings, now two named constructs within one family. The surface keeps
 shrinking and the findings keep getting more specific. This is converging.
 
+## Attempt 5 review: REWORK — invert the model, allowlist instead of denylist
+
+Attempt 5's family model works for what it names. Verified rejected from main sources:
+`URLStreamHandlerFactory` and custom handlers, property-configured `LogManager`, `ImageIO`
+SPI lookup, `ResourceBundle.getBundle` with a custom `Control`, and all thirteen constructs
+from the previous pass — `Class.forName`, `MethodHandles.lookup`, `findVirtual`, `findStatic`,
+`System.loadLibrary`, `System.load`, `ClassLoader`, `Method`, `Constructor`,
+`Proxy`/`InvocationHandler`, `ServiceLoader`, `ObjectInputStream`, `Runtime`. Each mutation
+compiled and then failed `structural-isolation` for the claimed emitted boundary, and no
+previously rejected construct reopened.
+
+Correctly **not** defects: `::class.java` is accepted and returns the exact class identity but
+is inert; a Kotlin `object : Runnable` passed to a `Runnable`-accepting function executes but
+yields no capability.
+
+### B1 — locale service providers reach capability
+
+`java.text.NumberFormat.getInstance` with a custom `NumberFormatProvider` is **ACCEPTED and
+working**. The main source contained only:
+
+```kotlin
+NumberFormat.getInstance(Locale.of("zz", ...))
+```
+
+No suspicious reference appears in main at all — the JDK resolves the provider through SPI on
+the caller's behalf.
+
+### This is the sixth time a named family has missed a member
+
+Mechanisms, then filters, then residue, then two indirect routes, then two families, now a
+family member. Attempt 5 enumerated beans, JNDI, JAXP, scripting, JDBC, filesystem providers,
+`ServiceLoader`, `ResourceBundle` and security providers — and locale/text SPI was not among
+them. Adding it leaves `java.util.spi`, `java.nio.charset.spi`, and every future JDK provider
+registry still open.
+
+**A denylist over the JDK cannot converge.** The surface is the whole platform, it grows with
+each release, and the escape needs no suspicious token in main sources.
+
+### The manager's steer: invert it
+
+> **Main sources should carry an allowlist of permitted JDK APIs, not a denylist of forbidden
+> ones.**
+
+The module's main code is a small, closed verification component. Its legitimate JDK surface
+— `java.lang` basics, `java.util` collections, `java.security` and `java.nio.charset` for the
+specific operations it performs, `kotlin.*` — is enumerable and *provably complete*, because
+anything outside it fails. A denylist is complete only if the platform is fully enumerated,
+which it never is.
+
+This mirrors what has already worked repeatedly here: derive from an authority rather than
+enumerate cases (BGOW-001.72's conforming YAML parser); delete an exemption rather than
+justify it; take the checked set from emitted bytecode rather than sampled instances. An
+allowlist is the same move applied to the capability boundary.
+
+**Report the allowlist you derive, and show that adding any API outside it — including one
+that looks harmless, such as `NumberFormat.getInstance` — fails a named control.** If the
+allowlist must be large enough to be unenumerable, say so and explain why; that would be
+evidence the inversion does not fit, and is worth knowing.
+
+### Unverified this round, carry into the next review
+
+The classifier terminated the run before items 1, 2, 3, 9 and 10 were reported: the two
+previously-working escapes (`LambdaMetafactory.metafactory`, `InitialContext.lookup`) now
+claimed blocked, `Charset.forName` with a custom provider, `Lookup.defineHiddenClass`, and
+directly constructed `CallSite` subclasses. **Re-run those in the next review.**
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
