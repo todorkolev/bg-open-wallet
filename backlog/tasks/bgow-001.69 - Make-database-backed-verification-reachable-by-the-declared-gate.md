@@ -292,6 +292,70 @@ rather than restated. **Prove it with all decoys registered simultaneously** —
 exact mutation — not one at a time, and keep the passing control alongside. A mutation that
 registers a single decoy cannot distinguish a derived token from a coincidentally-correct one.
 
+## Attempt 2 review: REWORK — audit EVERY proof line, and mutate every token at once
+
+Attempt 2 fixed what it was asked to fix. `ALL_DECOYS` now returns `rc=1`, rejecting exactly
+`[pidProviderApplication, clock, jwks, pidFailureAdvice]` after the independent production
+child had served HTTP 200, so attempt 1's singleton-decoy escape does **not** recur. All four
+database tests ran in distinct children, each individual forced failure failed the
+no-argument gate, the seed-skipped `durability-verify` exited 1 against a passing seeded
+control, and removing `migrations` failed at `ProductionCompositionTest.kt:115` for the
+intended missing-bean reason.
+
+The reviewer then enumerated the proof lines independently — rather than checking the
+author's table — and found the same class in a place neither the finding nor the fix had
+looked.
+
+### B1 — five startup-line tokens are restated or parent-supplied
+
+`ProductionCompositionTest.kt:128` hardcodes:
+
+- `process=separate-jvm`
+- `classpath=main-only-no-test-classes`
+- `inputs=environment-only`
+- `bean_definition_parsing=passed`
+
+and prints `database=postgresql-${database.port}` from the parent-owned fixture rather than
+from child output. A mutation replacing all five with false decoys — `parent-process`,
+`test-classes-present`, `defaults`, `failed`, `not-postgresql` — **still passed**
+`production-composition-startup`.
+
+### B2 — one PoA-line token is parent-supplied
+
+`PidProviderTest.kt:2419` obtains `issuance_instant` from the parent. Replacing only that
+printed expression with `Instant.EPOCH` passed the named test and the build at `rc=0`,
+emitting `issuance_instant=1970-01-01T00:00:00Z`.
+
+### The reviewer's independent enumeration
+
+- **Startup line, observed:** `entrypoint`, `configuration_root`, `context_state`,
+  `production_beans_built`, `database_bean`, `http_server_started`, `http_status`.
+- **Startup line, not observed:** the five in B1.
+- **PoA line, observed:** `boundary_results`, `grant_after_birthday`, `source_lookups`,
+  `issuance_composition`, `http_composition_root`, `http_composition`,
+  `production_spring_context`, and the rest of the table.
+- **PoA line, not observed:** `issuance_instant`.
+
+### This is the sixth occurrence, and the manager's wording contributed
+
+Attempt 1's dispatch said "derive every composition token on **the affected proof line**" —
+singular. There are **two** proof lines in these tests, and attempt 2 audited the one named.
+The requirement is not "every token on the line"; it is:
+
+> **Every token printed by any proof line in these tests is observed from the running
+> production child — its log output, its HTTP responses, its decoded artefacts or a deployed
+> fixture read. No token is a literal, a parent-process value, or anything true by
+> construction.**
+
+**The proof method matters as much as the property.** A mutation that replaces one token, or
+one line's tokens, cannot distinguish a derived value from a coincidentally-correct one.
+Replace **every token on every proof line simultaneously** with false decoys and show each
+named test fails, with the unmodified control passing alongside. Then enumerate the lines
+yourself — the reviewer's enumeration above is a cross-check, not the specification.
+
+If a token cannot be derived from the child, delete it. A token that is true by construction
+proves nothing regardless of its label.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
