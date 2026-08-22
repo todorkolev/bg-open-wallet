@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.08
 title: Implement binary release transparency and independent witnesses
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
 updated_date: '2026-08-22 03:47'
@@ -37,6 +37,7 @@ modified_files:
   - services/witness-service
   - go.work
   - go.work.sum
+  - scripts/build
 parent_task_id: BGOW-001
 type: task
 ordinal: 9000
@@ -74,19 +75,55 @@ risk_ids: R-11–R-13; R-17; R-21
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
+## Attempt 1 returned BLOCKED, correctly — the declared paths were too narrow
+
+Attempt 1 produced no candidate and reported that neither service can execute under the
+mandatory no-argument gate. **The report is correct, and it was established by execution
+rather than argument.** I verified it independently:
+
+`scripts/build/container-entrypoint.sh:158`
+
+```sh
+run_go() { (cd "$work_root/build-logic/go-foundation" && GOTMPDIR=/work "$@"); }
+```
+
+Every Go invocation in the sealed entrypoint goes through `run_go` — `go list ./...` at
+`:185` and `:228`, `go vet ./...` at `:198` and `:245`, `go test -count=1 ./...` at `:204`
+and `:246`. All of them run **inside `build-logic/go-foundation`**, so `./...` can never
+reach a module under `services/`, whatever `go.work` declares. The worker's bootstrap run
+showed exactly one module: `bg.openwallet/build-foundation`.
+
+### The manager's decision: widen the declared paths to include `scripts/build`
+
+This is the same problem BGOW-001.69 solved — verification that exists but which no declared
+command reaches — and BGOW-001.69 could solve it **because `scripts/build` was among its
+declared paths**. Its omission here is the defect, not the worker's conclusion.
+
+`scripts/build` appears in **no** work-package ownership column, and that column is
+demonstrably not an exhaustive path registry: 42 tasks, including 20 already `Done`, declare
+paths outside their work package. Widening is therefore consistent with established practice
+rather than a boundary crossing.
+
+**Scope of the widening, to be kept minimal:** make the Go stages reach the workspace's
+modules. Do not restructure the entrypoint, and do not alter the JVM, npm or semantic-lab
+stages.
+
+**AC #1 is met only when `go vet` and `go test` actually execute both new services under
+`make verify` with no arguments** — not merely when they pass if invoked directly. That is the
+same standard BGOW-001.69 was held to, and the same defect it existed to remove.
+
+### What attempt 1 established that still stands
+
+- The implementation is feasible **stdlib-only**; the blocker was gate reachability, not a
+  missing dependency.
+- Both target directories remain pure stubs.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement the Go transparency and witness services around pinned Rekor v2/OmniWitness formats, project JWS bindings and typed key-broker operations. Add canonical C2SP parsing, durable quorum/CAS/recovery, equivocation/outage/rotation tests, archive replay and strict identity-event no-call probes.
 <!-- SECTION:PLAN:END -->
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-08-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
