@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.08
 title: Implement binary release transparency and independent witnesses
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
 updated_date: '2026-08-22 10:12'
@@ -424,6 +424,61 @@ task**. But its name promises canon's client-side `KILLED` clause, which belongs
 and must not be implemented here. Rename it to what it proves, and record where the client half
 lives. Do not close this by implementing client behaviour.
 
+## Attempt 6 PASSED review but failed integration — a class the declared gate cannot see
+
+Attempt 6 passed independent review on **all 16 items** with no blocking or non-blocking
+findings. The reviewer independently confirmed the two claims worth doubting: `verifier.go` is
+**byte-identical** to attempt 5, so the evidence-only repair hid no behaviour change; and
+production already enforced the genesis rules at `verifier.go:477`, so "no production change
+needed" was true. All three evidence defects were closed with mutation proofs, and the renamed
+kill-policy case leaves the only `KILLED` occurrence in the tree as a comment assigning that
+behaviour to BGOW-001.28.
+
+I fast-forwarded the campaign branch to `610ea830` and then ran `make verify` in the main tree.
+It failed:
+
+```text
+component compose error: services/transparency-service/compose.yaml:
+unsupported or missing top-level field(s) by name; unknown=['networks', 'volumes'], missing=[]
+```
+
+The branch was rolled back to `fb9993a4`, matching `origin` exactly. Nothing was lost, because
+`make verify` runs **before** the Done commit and push.
+
+### The defect
+
+`scripts/build/component_compose.py:45` fixes the permitted top-level keys of a component Compose
+profile:
+
+```python
+TOP_LEVEL_FIELDS = {"name", "secrets", "services"}
+REQUIRED_TOP_LEVEL_FIELDS = {"name", "services"}
+```
+
+`services/transparency-service/compose.yaml` adds **`networks`** and **`volumes`**;
+`services/witness-service/compose.yaml` adds **`volumes`**. Twenty-nine other active component
+profiles satisfy the constraint, so it is a deliberate structural control rather than an
+over-strict checker. It must be satisfied, not relaxed.
+
+### Root cause is mine, and it is a general lesson
+
+`./scripts/build/run-target.sh verify` does **not** run `component_compose.py`; that check lives
+in `make verify-build-foundation`, outside the sealed workload. This task's declared verification
+was only the sealed gate, so the class was invisible to all six attempts and to three reviewers.
+
+**I widened this task to `scripts/build` at attempt 2 and never widened its verification to
+match**, although `AGENTS.md` requires `make verify` for cross-package changes.
+
+**When a task's declared paths are widened, its declared verification must be widened with
+them.** BGOW-001.69 carries the identical gap — it owns `scripts/build` with only the sealed gate
+declared — and passed only because its changes happened not to touch a `make verify`-only check.
+BGOW-001.31 will inherit the same gap when it is checkpointed and must be given the wider
+verification up front.
+
+I confirmed `make verify-build-foundation` runs correctly **inside a worker worktree**: it needs
+no submodules and reports `Component Compose profiles OK: 29 profiles at active component roots`.
+It is therefore added to this task's declared verification from attempt 7 onward.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -435,13 +490,6 @@ Implement the Go transparency and witness services around pinned Rekor v2/OmniWi
 
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 6
-Worker branch: codex/bgow-001-08-attempt-6
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
