@@ -28,6 +28,7 @@ references:
   - docs/requirements/wallet.md
 modified_files:
   - integration/accessibility
+  - settings.gradle.kts
 parent_task_id: BGOW-001
 ordinal: 53000
 ---

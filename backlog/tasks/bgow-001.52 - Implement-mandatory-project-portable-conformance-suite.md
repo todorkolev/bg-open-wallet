@@ -34,6 +34,8 @@ references:
 modified_files:
   - packages/testkit/conformance
   - integration/presentation/conformance
+  - settings.gradle.kts
+  - package.json
 parent_task_id: BGOW-001
 ordinal: 52000
 ---

@@ -36,6 +36,7 @@ modified_files:
   - infra/platform/local
   - integration/release/run-context
   - .github/workflows/release-run-context.yml
+  - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 43400

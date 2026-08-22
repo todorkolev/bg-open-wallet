@@ -29,6 +29,7 @@ references:
   - docs/requirements/services.md
 modified_files:
   - services/validation-service
+  - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 37000

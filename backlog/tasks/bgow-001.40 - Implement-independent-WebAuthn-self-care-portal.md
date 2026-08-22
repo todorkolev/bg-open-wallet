@@ -33,6 +33,7 @@ references:
 modified_files:
   - apps/selfcare-portal
   - package-lock.json
+  - package.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 40000

@@ -35,6 +35,8 @@ modified_files:
   - services/verifier
   - packages/rp-sdk
   - package-lock.json
+  - settings.gradle.kts
+  - package.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 26000

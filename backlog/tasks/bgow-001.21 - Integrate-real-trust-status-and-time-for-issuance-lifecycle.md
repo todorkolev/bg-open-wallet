@@ -28,6 +28,7 @@ references:
   - docs/requirements/wallet.md
 modified_files:
   - integration/presentation/trust-status
+  - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 22000

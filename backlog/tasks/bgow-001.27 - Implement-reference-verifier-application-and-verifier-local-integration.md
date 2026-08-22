@@ -33,6 +33,7 @@ modified_files:
   - integration/verifier
   - package.json
   - package-lock.json
+  - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 27000

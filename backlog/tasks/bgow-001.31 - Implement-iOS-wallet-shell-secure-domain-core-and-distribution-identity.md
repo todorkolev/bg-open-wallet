@@ -34,6 +34,7 @@ references:
   - docs/requirements/wallet.md
 modified_files:
   - apps/ios-wallet
+  - scripts/build
 parent_task_id: BGOW-001
 type: task
 ordinal: 31000

@@ -32,6 +32,7 @@ references:
   - docs/requirements/wallet.md
 modified_files:
   - integration/qes/device-signing
+  - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 38000

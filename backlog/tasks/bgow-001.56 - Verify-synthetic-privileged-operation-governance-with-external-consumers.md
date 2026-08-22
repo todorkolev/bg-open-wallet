@@ -21,6 +21,7 @@ references:
   - docs/requirements/services.md
 modified_files:
   - infra/iam
+  - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 56000

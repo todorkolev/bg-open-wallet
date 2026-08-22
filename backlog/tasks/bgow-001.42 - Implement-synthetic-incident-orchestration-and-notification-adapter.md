@@ -36,6 +36,7 @@ references:
 modified_files:
   - services/incident-orchestration
   - adapters/incident-notifications
+  - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 42000
