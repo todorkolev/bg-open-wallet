@@ -1,0 +1,419 @@
+package witness
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Observation struct {
+	Head            TreeHead
+	ManifestDigest  string
+	NoteDigest      string
+	Accepted        AcceptedRelease
+	Previous        *TreeHead
+	ConsistencyPath [][32]byte
+}
+
+type Finding struct {
+	Class      string `json:"class"`
+	Origin     string `json:"origin"`
+	TreeSize   uint64 `json:"tree_size"`
+	FirstRoot  string `json:"first_root"`
+	SecondRoot string `json:"second_root"`
+	ObservedAt string `json:"observed_at"`
+}
+
+type archiveRecord struct {
+	Origin          string          `json:"origin"`
+	TreeSize        uint64          `json:"tree_size"`
+	RootHash        string          `json:"root_hash"`
+	ManifestDigest  string          `json:"manifest_digest"`
+	NoteDigest      string          `json:"note_digest"`
+	Accepted        AcceptedRelease `json:"accepted_release"`
+	IntegrityDigest string          `json:"integrity_digest"`
+	PreviousSize    *uint64         `json:"previous_size,omitempty"`
+	PreviousRoot    string          `json:"previous_root,omitempty"`
+	ConsistencyPath []string        `json:"consistency_path"`
+}
+
+type journalRecord struct {
+	Class     string `json:"class"`
+	CreatedAt string `json:"created_at"`
+	Detail    string `json:"detail"`
+}
+
+type Archive struct {
+	root string
+	mu   sync.Mutex
+}
+
+func OpenArchive(root string) (*Archive, error) {
+	if root == "" || !filepath.IsAbs(root) {
+		return nil, errors.New("archive root must be absolute")
+	}
+	for _, directory := range []string{"history", "journal/operational", "journal/security"} {
+		if err := os.MkdirAll(filepath.Join(root, directory), 0o700); err != nil {
+			return nil, err
+		}
+	}
+	return &Archive{root: root}, nil
+}
+
+func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if observation.Head.Origin == "" || strings.ContainsAny(observation.Head.Origin, "\r\n") || observation.Head.Size == 0 || requireDigest(observation.ManifestDigest) != nil || requireDigest(observation.NoteDigest) != nil || validateAcceptedReleaseShape(observation.Accepted) != nil || observation.Accepted.ManifestDigest != observation.ManifestDigest {
+		return errors.New("invalid non-identity observation")
+	}
+	if observation.Previous != nil {
+		if observation.Previous.Origin != observation.Head.Origin {
+			return errors.New("origin changed across archive chain")
+		}
+		if err := VerifyConsistency(observation.Previous.Size, observation.Head.Size, observation.Previous.Root, observation.Head.Root, observation.ConsistencyPath); err != nil {
+			_ = a.writeFindingLocked(Finding{Class: "SPLIT_VIEW", Origin: observation.Head.Origin, TreeSize: observation.Head.Size, FirstRoot: hex.EncodeToString(observation.Previous.Root[:]), SecondRoot: hex.EncodeToString(observation.Head.Root[:]), ObservedAt: observedAt.UTC().Format("2006-01-02T15:04:05Z")})
+			return fmt.Errorf("split view or inconsistent checkpoint: %w", err)
+		}
+	}
+	path := a.historyPath(observation.Head.Origin, observation.Head.Size)
+	if existing, err := os.ReadFile(path); err == nil {
+		var record archiveRecord
+		if decodeExactJCS(existing, &record) != nil || record.RootHash != hex.EncodeToString(observation.Head.Root[:]) || record.ManifestDigest != observation.ManifestDigest || record.NoteDigest != observation.NoteDigest || record.Accepted != observation.Accepted {
+			_ = a.writeFindingLocked(Finding{Class: "SPLIT_VIEW", Origin: observation.Head.Origin, TreeSize: observation.Head.Size, FirstRoot: record.RootHash, SecondRoot: hex.EncodeToString(observation.Head.Root[:]), ObservedAt: observedAt.UTC().Format("2006-01-02T15:04:05Z")})
+			return errors.New("same-size checkpoint fork detected")
+		}
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	record := archiveRecord{Origin: observation.Head.Origin, TreeSize: observation.Head.Size, RootHash: hex.EncodeToString(observation.Head.Root[:]), ManifestDigest: observation.ManifestDigest, NoteDigest: observation.NoteDigest, Accepted: observation.Accepted, ConsistencyPath: encodeHashPath(observation.ConsistencyPath)}
+	if observation.Previous != nil {
+		size := observation.Previous.Size
+		record.PreviousSize = &size
+		record.PreviousRoot = hex.EncodeToString(observation.Previous.Root[:])
+	}
+	integrityDigest, err := archiveIntegrityDigest(record)
+	if err != nil {
+		return err
+	}
+	record.IntegrityDigest = integrityDigest
+	encoded, err := marshalJCS(record)
+	if err != nil {
+		return err
+	}
+	if err := writeImmutable(path, encoded); err != nil {
+		return err
+	}
+	return a.writeJournalLocked("operational", observedAt, "checkpoint archived")
+}
+
+func (a *Archive) Gossip(peer TreeHead, observedAt time.Time) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	path := a.historyPath(peer.Origin, peer.Size)
+	encoded, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errors.New("peer checkpoint is not in immutable archive")
+		}
+		return err
+	}
+	var record archiveRecord
+	if err := decodeExactJCS(encoded, &record); err != nil {
+		return err
+	}
+	peerRoot := hex.EncodeToString(peer.Root[:])
+	if record.RootHash != peerRoot {
+		finding := Finding{Class: "SPLIT_VIEW", Origin: peer.Origin, TreeSize: peer.Size, FirstRoot: record.RootHash, SecondRoot: peerRoot, ObservedAt: observedAt.UTC().Format("2006-01-02T15:04:05Z")}
+		if err := a.writeFindingLocked(finding); err != nil {
+			return err
+		}
+		return errors.New("gossip exposed split view")
+	}
+	return a.writeJournalLocked("operational", observedAt, "gossip view matched archive")
+}
+
+func (a *Archive) Recover(origin string) ([]TreeHead, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	directory := filepath.Dir(a.historyPath(origin, 1))
+	entries, err := os.ReadDir(directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	type item struct {
+		record archiveRecord
+		head   TreeHead
+	}
+	items := make([]item, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || filepath.Ext(entry.Name()) != ".json" {
+			return nil, errors.New("archive contains unexpected filesystem entry")
+		}
+		encoded, err := os.ReadFile(filepath.Join(directory, entry.Name()))
+		if err != nil {
+			return nil, err
+		}
+		var record archiveRecord
+		if err := decodeExactJCS(encoded, &record); err != nil {
+			return nil, errors.New("archive record failed exact recovery validation")
+		}
+		expectedIntegrity, integrityErr := archiveIntegrityDigest(record)
+		if integrityErr != nil || record.IntegrityDigest != expectedIntegrity || requireDigest(record.IntegrityDigest) != nil || record.Origin != origin || requireDigest(record.ManifestDigest) != nil || requireDigest(record.NoteDigest) != nil || requireDigest(record.RootHash) != nil || validateAcceptedReleaseShape(record.Accepted) != nil || record.Accepted.ManifestDigest != record.ManifestDigest {
+			return nil, errors.New("archive record failed exact recovery validation")
+		}
+		rootBytes, _ := hex.DecodeString(record.RootHash)
+		var root [32]byte
+		copy(root[:], rootBytes)
+		items = append(items, item{record: record, head: TreeHead{Origin: origin, Size: record.TreeSize, Root: root}})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].head.Size < items[j].head.Size })
+	for i := 1; i < len(items); i++ {
+		current := items[i]
+		previous := items[i-1]
+		if current.record.PreviousSize == nil || *current.record.PreviousSize != previous.head.Size || current.record.PreviousRoot != hex.EncodeToString(previous.head.Root[:]) {
+			return nil, errors.New("archive recovery found a gap or wrong predecessor")
+		}
+		path, err := decodeHashPath(current.record.ConsistencyPath)
+		if err != nil || VerifyConsistency(previous.head.Size, current.head.Size, previous.head.Root, current.head.Root, path) != nil {
+			return nil, errors.New("archive recovery found a fork or invalid consistency proof")
+		}
+	}
+	if len(items) > 0 {
+		history := make([]AcceptedRelease, len(items))
+		for i := range items {
+			history[i] = items[i].record.Accepted
+		}
+		if _, err := validateAcceptedHistory(history, history[0].ApplicationID, history[0].SignerIdentity); err != nil {
+			return nil, errors.New("archive recovery found invalid accepted release history")
+		}
+	}
+	heads := make([]TreeHead, len(items))
+	for i := range items {
+		heads[i] = items[i].head
+	}
+	return heads, nil
+}
+
+// VerificationPredecessor returns the archived predecessor for an idempotent
+// retry of manifestDigest, or the latest archived head for a new manifest.
+func (a *Archive) VerificationPredecessor(origin, manifestDigest string) (*Predecessor, error) {
+	if requireDigest(manifestDigest) != nil {
+		return nil, errors.New("manifest digest invalid")
+	}
+	heads, err := a.Recover(origin)
+	if err != nil || len(heads) == 0 {
+		return nil, err
+	}
+	latest := heads[len(heads)-1]
+	records := make([]archiveRecord, len(heads))
+	for index, head := range heads {
+		encoded, err := os.ReadFile(a.historyPath(origin, head.Size))
+		if err != nil {
+			return nil, err
+		}
+		if decodeExactJCS(encoded, &records[index]) != nil {
+			return nil, errors.New("archive record invalid")
+		}
+	}
+	record := records[len(records)-1]
+	if record.ManifestDigest != manifestDigest {
+		history := make([]AcceptedRelease, len(records))
+		for i := range records {
+			history[i] = records[i].Accepted
+		}
+		return &Predecessor{Head: latest, ManifestDigest: record.ManifestDigest, AcceptedHistory: history}, nil
+	}
+	if record.PreviousSize == nil {
+		return nil, nil
+	}
+	raw, err := hex.DecodeString(record.PreviousRoot)
+	if err != nil || len(raw) != 32 {
+		return nil, errors.New("archived predecessor invalid")
+	}
+	var root [32]byte
+	copy(root[:], raw)
+	previousRecord := records[len(records)-2]
+	if previousRecord.RootHash != record.PreviousRoot || requireDigest(previousRecord.ManifestDigest) != nil {
+		return nil, errors.New("archived predecessor manifest invalid")
+	}
+	history := make([]AcceptedRelease, len(records)-1)
+	for i := range history {
+		history[i] = records[i].Accepted
+	}
+	return &Predecessor{Head: TreeHead{Origin: origin, Size: *record.PreviousSize, Root: root}, ManifestDigest: previousRecord.ManifestDigest, AcceptedHistory: history}, nil
+}
+
+func (a *Archive) PurgeJournals(now time.Time) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, policy := range []struct {
+		class string
+		age   time.Duration
+	}{{"operational", 30 * 24 * time.Hour}, {"security", 180 * 24 * time.Hour}} {
+		directory := filepath.Join(a.root, "journal", policy.class)
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			path := filepath.Join(directory, entry.Name())
+			encoded, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			var fields map[string]json.RawMessage
+			if err := decodeJCS(encoded, &fields); err != nil {
+				return errors.New("journal recovery rejected malformed record")
+			}
+			timeField := "created_at"
+			if policy.class == "security" {
+				timeField = "observed_at"
+			}
+			var timestamp string
+			if raw, ok := fields[timeField]; !ok || json.Unmarshal(raw, &timestamp) != nil {
+				return errors.New("journal recovery rejected malformed timestamp")
+			}
+			created, err := parseTime(timestamp)
+			if err != nil {
+				return err
+			}
+			if !created.Add(policy.age).After(now) {
+				if err := os.Remove(path); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (a *Archive) historyPath(origin string, size uint64) string {
+	sum := digest([]byte(origin))
+	return filepath.Join(a.root, "history", sum, fmt.Sprintf("%020d.json", size))
+}
+
+func (a *Archive) writeFindingLocked(finding Finding) error {
+	if _, err := parseTime(finding.ObservedAt); err != nil {
+		return err
+	}
+	encoded, err := marshalJCS(finding)
+	if err != nil {
+		return err
+	}
+	name := digest(encoded) + ".json"
+	return writeImmutable(filepath.Join(a.root, "journal", "security", name), encoded)
+}
+
+func (a *Archive) writeJournalLocked(class string, at time.Time, detail string) error {
+	record := journalRecord{Class: class, CreatedAt: at.UTC().Format("2006-01-02T15:04:05Z"), Detail: detail}
+	encoded, err := marshalJCS(record)
+	if err != nil {
+		return err
+	}
+	return writeImmutable(filepath.Join(a.root, "journal", class, digest(encoded)+".json"), encoded)
+}
+
+func marshalJCS(value any) ([]byte, error) {
+	initial, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(initial))
+	decoder.UseNumber()
+	var generic any
+	if err := decoder.Decode(&generic); err != nil {
+		return nil, err
+	}
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(generic); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buffer.Bytes(), []byte{'\n'}), nil
+}
+
+func writeImmutable(path string, value []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if existing, err := os.ReadFile(path); err == nil {
+		if bytes.Equal(existing, value) {
+			return nil
+		}
+		return errors.New("immutable archive object conflict")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	temporary := path + ".new-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	file, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	cleanup := true
+	defer func() {
+		_ = file.Close()
+		if cleanup {
+			_ = os.Remove(temporary)
+		}
+	}()
+	if _, err := file.Write(value); err != nil {
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(temporary, path); err != nil {
+		return err
+	}
+	cleanup = false
+	directory, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	return directory.Sync()
+}
+
+func encodeHashPath(path [][32]byte) []string {
+	result := make([]string, len(path))
+	for i := range path {
+		result[i] = hex.EncodeToString(path[i][:])
+	}
+	return result
+}
+
+func archiveIntegrityDigest(record archiveRecord) (string, error) {
+	projection := struct {
+		Origin          string          `json:"origin"`
+		TreeSize        uint64          `json:"tree_size"`
+		RootHash        string          `json:"root_hash"`
+		ManifestDigest  string          `json:"manifest_digest"`
+		NoteDigest      string          `json:"note_digest"`
+		Accepted        AcceptedRelease `json:"accepted_release"`
+		PreviousSize    *uint64         `json:"previous_size,omitempty"`
+		PreviousRoot    string          `json:"previous_root,omitempty"`
+		ConsistencyPath []string        `json:"consistency_path"`
+	}{record.Origin, record.TreeSize, record.RootHash, record.ManifestDigest, record.NoteDigest, record.Accepted, record.PreviousSize, record.PreviousRoot, record.ConsistencyPath}
+	encoded, err := marshalJCS(projection)
+	if err != nil {
+		return "", err
+	}
+	return digest(encoded), nil
+}

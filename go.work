@@ -2,4 +2,8 @@ go 1.26.0
 
 toolchain go1.26.4
 
-use ./build-logic/go-foundation
+use (
+	./build-logic/go-foundation
+	./services/transparency-service
+	./services/witness-service
+)

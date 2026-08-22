@@ -49,6 +49,11 @@ cp /workspace/scripts/build/provision_dependencies.py "$work_root/scripts/build/
 cp /workspace/scripts/build/workload-isolation-probe.mjs "$work_root/scripts/build/"
 cp /workspace/scripts/build/verify-image-licenses.mjs "$work_root/scripts/build/"
 
+# Stage every Go workspace service owned by this release-transparency slice.
+# build-logic is already copied above and keeps its existing writable location.
+mkdir -p "$work_root/services"
+cp -R /workspace/services/transparency-service /workspace/services/witness-service "$work_root/services/"
+
 # The separately provisioned volume is intentionally mutable outside this
 # sealed run, so its contents cannot be trusted by construction. Verify the
 # complete mounted tree against the repository-pinned manifest before Gradle
@@ -156,6 +161,36 @@ run_gradle() {
 run_npm_ci() { (cd "$work_root" && npm ci --ignore-scripts --include-workspace-root); }
 run_npm_script() { (cd "$work_root" && npm run "$1"); }
 run_go() { (cd "$work_root/build-logic/go-foundation" && GOTMPDIR=/work "$@"); }
+run_go_workspace_command() { (cd "$work_root" && GOTMPDIR=/work "$@"); }
+go_module_dirs() {
+  local module_dir
+  while IFS= read -r module_dir; do
+    [[ "$module_dir" == "$work_root/"* ]] || fail "Go workspace module escaped the staged source root: $module_dir"
+    printf './%s\n' "${module_dir#"$work_root/"}"
+  done < <(run_go_workspace_command go list -m -f '{{if .Main}}{{.Dir}}{{end}}' all)
+}
+go_module_patterns() {
+  local module_dir
+  while IFS= read -r module_dir; do
+    printf '%s/...\n' "$module_dir"
+  done < <(go_module_dirs)
+}
+run_go_workspace() {
+  local -a patterns
+  mapfile -t patterns < <(go_module_patterns)
+  [[ "${#patterns[@]}" -gt 0 ]] || fail "Go workspace contains no modules"
+  printf 'go_workspace_modules=%s\n' "${patterns[*]}"
+  run_go_workspace_command "$@" "${patterns[@]}"
+}
+check_go_format() {
+  local unformatted
+  local -a module_dirs
+  mapfile -t module_dirs < <(go_module_dirs)
+  [[ "${#module_dirs[@]}" -gt 0 ]] || fail "Go workspace contains no modules"
+  printf 'go_format_modules=%s\n' "${module_dirs[*]}"
+  unformatted="$(run_go_workspace_command gofmt -l "${module_dirs[@]}")"
+  [[ -z "$unformatted" ]] || fail "gofmt required for: $unformatted"
+}
 
 
 # The G2 semantic lab runs headlessly here, against exactly the committed bytes
@@ -182,26 +217,25 @@ case "$target" in
   bootstrap)
     run_gradle tasks
     run_npm_ci
-    run_go go list ./...
+    run_go_workspace go list
     ;;
   format-check)
     run_gradle foundationFormatCheck
     run_npm_ci
     run_npm_script format:check
-    unformatted="$(gofmt -l "$work_root/build-logic/go-foundation")"
-    [[ -z "$unformatted" ]] || fail "gofmt required for: $unformatted"
+    check_go_format
     ;;
   lint)
     run_gradle foundationLint
     run_npm_ci
     run_npm_script lint
-    run_go go vet ./...
+    run_go_workspace go vet
     ;;
   unit-test)
     run_gradle foundationUnitTest
     run_npm_ci
     run_npm_script test:unit
-    run_go go test -count=1 ./...
+    run_go_workspace go test -count=1
     ;;
   contract-test)
     run_gradle foundationContractTest
@@ -225,7 +259,7 @@ case "$target" in
   sbom|provenance)
     run_gradle foundationLint
     run_npm_ci
-    run_go go list ./...
+    run_go_workspace go list
     ;;
   verify)
     run_gradle check
@@ -240,9 +274,8 @@ case "$target" in
     BGOW_MANAGER_SECRET=must-not-cross-workload-boundary \
       env -i PATH="$PATH" HOME=/tmp/bgow-home LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC \
       node "$work_root/scripts/build/workload-isolation-probe.mjs"
-    unformatted="$(gofmt -l "$work_root/build-logic/go-foundation")"
-    [[ -z "$unformatted" ]] || fail "gofmt required for: $unformatted"
-    run_go go vet ./...
-    run_go go test -count=1 ./...
+    check_go_format
+    run_go_workspace go vet
+    run_go_workspace go test -count=1
     ;;
 esac

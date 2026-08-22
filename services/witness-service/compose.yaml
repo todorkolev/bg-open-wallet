@@ -1,8 +1,8 @@
 # Repository-owned BGOW scaffold Compose profile for SVC-WIT.
-# Bounded skeleton over the empty component skeleton: it declares the future
-# inner image build binding only. It is not DOD-011 deployable runtime
-# evidence, it does not require the component Dockerfile or inner image to
-# exist yet, and it implements no transport, network or admission plane.
+# This bounded scaffold declares only the component image build binding. It is
+# not DOD-011 deployable runtime evidence and implements no transport, network,
+# admission or durable-state topology. Cross-service topology is owned by
+# BGOW-001.44.
 name: bgow-svc-wit
 services:
   svc-wit:
@@ -13,7 +13,7 @@ services:
       - "scaffold"
     network_mode: "none"
     read_only: true
-    user: "1000:1000"
+    user: "65532:65532"
     cap_drop:
       - "ALL"
     security_opt:
