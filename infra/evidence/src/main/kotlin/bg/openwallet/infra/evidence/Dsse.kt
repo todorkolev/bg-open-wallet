@@ -7,6 +7,7 @@ import bg.openwallet.infra.keys.JsonString
 import bg.openwallet.infra.keys.JsonValue
 import bg.openwallet.infra.keys.StrictJson
 import java.security.KeyFactory
+import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
@@ -90,7 +91,9 @@ object Dsse {
             if (member !in SIGNATURE_MEMBERS) throw DsseRejection(DsseRejectionReason.UNKNOWN_ENVELOPE_MEMBER)
         }
         val keyId = string(signatureRow, "keyid")
-        if (!keyId.startsWith(batchClass.keyId + ".")) {
+        val expectedKeyId = batchClass.keyId + "." + Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(MessageDigest.getInstance("SHA-256").digest(publicKeySpki.clone()))
+        if (keyId != expectedKeyId) {
             throw DsseRejection(DsseRejectionReason.UNRESOLVED_KEY_ID)
         }
         val payload = decode(string(root, "payload"))
@@ -117,7 +120,9 @@ object Dsse {
             ?: throw DsseRejection(DsseRejectionReason.NOT_CANONICAL_ENVELOPE)
 
     private fun decode(value: String): ByteArray = try {
-        Base64.getDecoder().decode(value)
+        Base64.getDecoder().decode(value).also {
+            require(Base64.getEncoder().encodeToString(it) == value)
+        }
     } catch (_: IllegalArgumentException) {
         throw DsseRejection(DsseRejectionReason.MALFORMED_BASE64)
     }

@@ -13,6 +13,10 @@ enum class EvidenceStoreRejectionReason {
     PREDECESSOR_RETENTION_EXPIRED,
     DUPLICATE_CONTENT_ADDRESS,
     SIGNATURE_SELF_CHECK_FAILED,
+    WRONG_BATCH_CLASS,
+    RESTORED_PAYLOAD_INVALID,
+    CONTENT_ADDRESS_MISMATCH,
+    RESTORED_METADATA_MISMATCH,
 }
 
 class EvidenceStoreRejection(val reason: EvidenceStoreRejectionReason) :
@@ -197,19 +201,92 @@ class EvidenceBatchStore(
     fun restore(snapshot: Collection<StoredEvidence>): RestoreOutcome {
         val restored = mutableListOf<String>()
         val refused = mutableListOf<String>()
+        val stagedRecords = LinkedHashMap(records)
+        val stagedSuccessors = LinkedHashMap(successors)
         snapshot.forEach { candidate ->
             when {
                 candidate.contentAddress in deletionJournal -> refused += candidate.contentAddress
-                candidate.contentAddress in records -> Unit
+                candidate.contentAddress in stagedRecords -> {
+                    if (!sameStored(stagedRecords.getValue(candidate.contentAddress), candidate)) {
+                        refuse(EvidenceStoreRejectionReason.RESTORED_METADATA_MISMATCH)
+                    }
+                }
                 else -> {
-                    records[candidate.contentAddress] = candidate
+                    validateRestored(candidate, stagedRecords, stagedSuccessors)
+                    stagedRecords[candidate.contentAddress] = candidate
                     if (candidate.supersedesDigest != EvidenceProfile.NO_SUPERSEDED_OBJECT) {
-                        successors[candidate.supersedesDigest] = candidate.contentAddress
+                        stagedSuccessors[candidate.supersedesDigest] = candidate.contentAddress
                     }
                     restored += candidate.contentAddress
                 }
             }
         }
+        records.clear()
+        records.putAll(stagedRecords)
+        successors.clear()
+        successors.putAll(stagedSuccessors)
         return RestoreOutcome(restored, refused)
     }
+
+    private fun validateRestored(
+        candidate: StoredEvidence,
+        stagedRecords: Map<String, StoredEvidence>,
+        stagedSuccessors: Map<String, String>,
+    ) {
+        if (candidate.batchClass != batchClass) refuse(EvidenceStoreRejectionReason.WRONG_BATCH_CLASS)
+        if (batchClass.requiresCounterpartArtefact) {
+            val declaration = counterparts.declaration(batchClass)
+                ?: refuse(EvidenceStoreRejectionReason.COUNTERPART_DECLARATION_ABSENT)
+            if (!declaration.satisfied) refuse(EvidenceStoreRejectionReason.COUNTERPART_ARTEFACT_UNAVAILABLE)
+        }
+        val admitted = try {
+            PublicEvidencePayload.admit(candidate.payloadBytes)
+        } catch (_: EvidenceRejection) {
+            refuse(EvidenceStoreRejectionReason.RESTORED_PAYLOAD_INVALID)
+        }
+        if (Digests.sha256(candidate.payloadBytes) != candidate.contentAddress) {
+            refuse(EvidenceStoreRejectionReason.CONTENT_ADDRESS_MISMATCH)
+        }
+        val verification = try {
+            Dsse.verify(batchClass, candidate.envelopeBytes, candidate.signerSpki)
+        } catch (_: DsseRejection) {
+            refuse(EvidenceStoreRejectionReason.SIGNATURE_SELF_CHECK_FAILED)
+        }
+        if (
+            !verification.payload.contentEquals(candidate.payloadBytes) ||
+            verification.keyId != candidate.keyVersionId ||
+            admitted.createdAt != candidate.createdAt ||
+            admitted.retentionUntil != candidate.retentionUntil ||
+            admitted.supersedesDigest != candidate.supersedesDigest
+        ) {
+            refuse(EvidenceStoreRejectionReason.RESTORED_METADATA_MISMATCH)
+        }
+        if (candidate.supersedesDigest == EvidenceProfile.NO_SUPERSEDED_OBJECT) {
+            if (candidate.lineageId != candidate.contentAddress) {
+                refuse(EvidenceStoreRejectionReason.RESTORED_METADATA_MISMATCH)
+            }
+            return
+        }
+        val predecessorAddress = candidate.supersedesDigest
+        if (predecessorAddress in deletionJournal) {
+            refuse(EvidenceStoreRejectionReason.PREDECESSOR_RETENTION_EXPIRED)
+        }
+        val predecessor = stagedRecords[predecessorAddress]
+            ?: refuse(EvidenceStoreRejectionReason.UNKNOWN_PREDECESSOR)
+        if (predecessorAddress in stagedSuccessors) {
+            refuse(EvidenceStoreRejectionReason.PREDECESSOR_ALREADY_SUPERSEDED)
+        }
+        if (candidate.lineageId != predecessor.lineageId) {
+            refuse(EvidenceStoreRejectionReason.RESTORED_METADATA_MISMATCH)
+        }
+    }
+
+    private fun sameStored(left: StoredEvidence, right: StoredEvidence): Boolean =
+        left.batchClass == right.batchClass && left.contentAddress == right.contentAddress &&
+            left.lineageId == right.lineageId && left.keyVersionId == right.keyVersionId &&
+            left.createdAt == right.createdAt && left.retentionUntil == right.retentionUntil &&
+            left.supersedesDigest == right.supersedesDigest &&
+            left.payloadBytes.contentEquals(right.payloadBytes) &&
+            left.envelopeBytes.contentEquals(right.envelopeBytes) &&
+            left.signerSpki.contentEquals(right.signerSpki)
 }

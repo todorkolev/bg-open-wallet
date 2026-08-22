@@ -44,6 +44,19 @@ The catalogue resource is the exhaustive 45-row static and 29-row pattern
 projection from the active profile, including `supply-chain-tool-signer` in
 `supply-chain-tooling` and the `RELEASE_SUPPLY_CHAIN_TOOL_IMAGE` binding.
 
+Per-object evidence custody resolves `syn-evidence-object-{object}` through the
+pattern catalogue rather than static provisioning. The first authorised
+`OPS-EVIDENCE` wrap for one logical object atomically materialises one fresh
+`PER_RECORD_AEAD_AES256` custody key and refuses every reuse, including after
+destruction. `wrap` generates a fresh 256-bit DEK and distinct 96-bit object and
+wrapping nonces inside the broker, streams AES-256-GCM encryption with exact
+caller AAD, and returns only ciphertext plus the wrapped DEK. `unwrap` performs
+both authenticated decryptions internally and returns object plaintext, never
+a DEK, `SecretKey`, provider handle or exportable key object. Exact SVID,
+purpose and domain checks apply to wrap, unwrap and crypto-erasure; destruction
+removes the key material and leaves a non-reusable tombstone so stale restore
+fails closed.
+
 The condition ledger contains the manager-pinned 763 identifiers. Every row
 names its settling artefact and a manager-controlled backlog owner. An open
 owner keeps the deferral live. Once that owner is `Done`, the terminal artefact

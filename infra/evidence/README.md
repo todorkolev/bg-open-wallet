@@ -3,22 +3,23 @@
 Component: `OPS-EVIDENCE` · profile `onboarding-synthetic-v1` · overlay
 `SYNTHETIC_E2E_V1` · Gradle project `:ops-evidence`.
 
-This module implements two things and nothing else:
+This module implements three bounded surfaces:
 
 1. a typed public-evidence surface that admits only schema-allowed SHA-256
    digests, typed outcomes and non-identity metadata; and
 2. the generic immutable superseding evidence batch store with its exact
-   signature, supersession, lineage and retention rules.
+   signature, supersession, lineage and retention rules; and
+3. a separate encrypted namespace for exactly the physical iOS IPA and Apple
+   trust-review workforce mapping.
 
-The two encrypted protected-object classes (physical iOS IPA and the Apple
-trust-review workforce identity mapping) are **not** here. They require one
-random 256-bit DEK per object wrapped only by the typed `OPS-KEYS` broker, and
-that broker capability does not exist yet: `syn-evidence-object-{object}` is a
-pattern key, and the broker's public surface is `sign`, `mac`, `revoke`,
-`destroy`, `status` with no wrap or encrypt. Building that custody here would be
-a hand-built peer of a typed component. It is `BGOW-001.70`. Offline
-final-review verification tooling is `BGOW-001.66`. Neither the canonical
-`INDEX` artefacts nor the `FINAL` files are produced here.
+The protected namespace streams plaintext only through bounded memory and asks
+the typed `OPS-KEYS` broker to generate a fresh AES-256-GCM DEK, encrypt the
+object, and wrap that DEK under the uniquely resolved
+`syn-evidence-object-{object}` custody key. Persistence contains only metadata,
+ciphertext, nonces and wrapped-DEK bytes. It has no archive, cache, plaintext
+backup, export, hold or temporary-file surface. Offline final-review tooling is
+`BGOW-001.66`; neither the canonical `INDEX` artefacts nor the `FINAL` files are
+produced here.
 
 ## Composition
 
@@ -39,16 +40,20 @@ owner for a batch class has drifted from what this component expects.
   them at all. Every remaining member has a bounded restricted-alphabet grammar,
   so a raw credential, presentation, document, bearer token, identity index or
   secret is not expressible anywhere in the payload.
-- **Self-supersession is impossible by construction.** The content address is
-  the SHA-256 of the canonical payload, and `supersedes_digest` is a member of
-  that payload, so an object naming itself would have to be a SHA-256 fixed
-  point.
-- **Mixed-class supersession is impossible by construction.** A store is bound
-  to one batch class and one workload identity, and the typed broker authorises
-  one key for that identity, so a chain cannot cross a class boundary. There is
-  no check, because there is no reachable state to check.
+- **Self-supersession cannot enter through either path.** Normal submission is
+  content-addressed from the canonical payload. Restore independently admits
+  that payload and recomputes the address, so persisted input cannot bypass the
+  same fixed-point construction.
+- **Mixed-class supersession cannot enter through either path.** Normal
+  submission is bound to one class-specific store; restore additionally checks
+  every persisted record's class before staging it.
 - **Overwrite is impossible by construction.** The store publishes no update,
   delete or put-by-key operation. The only mutation is append.
+- **Deletion assertions are not caller-constructible.**
+  `ProtectedDeletionReceipt` is a sealed public view whose only implementation
+  is private to this file. The store derives it from the live encrypted record
+  only after the exact retention boundary and observed OPS-KEYS destruction;
+  no caller can supply deletion flags or a receipt digest to its issuer.
 
 ## Hazards that are guarded, and why they could not be removed
 
@@ -60,7 +65,22 @@ owner for a batch class has drifted from what this component expects.
 - **Retention expiry and restore.** Expiry is a state transition, not a shape,
   so it is enforced: an expired object leaves the store, its address enters the
   deletion journal, and a later restore reconciles against that journal before
-  any restored object becomes visible.
+  any restored object becomes visible. Before publishing any restored batch,
+  restore also checks the class, typed admission, exact key-version/SPKI
+  binding, signature, content address, metadata, predecessor uniqueness and
+  lineage. The complete restore-value enumeration is `StoredEvidence`,
+  `ProtectedObjectRecord` and `ProtectedDeletionReceipt`: protected records
+  receive key identity, shape, retention, AEAD and plaintext-address checks;
+  receipts receive address, retention-boundary and actual destroyed-key checks
+  plus exact class, ciphertext, wrapped-DEK, key-version and retention matching
+  whenever the named record is present. A receipt is validated before it can
+  suppress that record. A destroyed or missing custody key remains authoritative
+  for a stale record even when no receipt is present.
+- **Protected access and cache behavior.** Those are observable protocol
+  mechanisms rather than removable shapes. The public path always returns one
+  constant empty not-found response. A protected read requires a live PKIX-
+  validated exact SPIFFE SVID plus matching run, digest and class purpose, and
+  every successful response is `private,no-store`.
 
 ## Fail-closed counterpart
 
@@ -100,7 +120,7 @@ which can only admit less than the acceptance criterion allows, never more.
 `:ops-evidence:opsEvidenceTest`. A single test can be selected with
 `BGOW_OPS_EVIDENCE_TEST_FILTER`. Every declared obligation maps to exactly one
 test, every test discharges a declared obligation, and the suite fails if a test
-executes no assertion or if the test source catches anything wider than the four
+executes no assertion or if the test source catches anything wider than the five
 named refusal types.
 
 This is engineering evidence for one implementation task. It is not a

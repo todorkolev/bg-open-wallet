@@ -46,7 +46,9 @@ class OpaqueReference private constructor(reference: String) : EvidenceValue(ref
         fun ofOrNull(candidate: String): OpaqueReference? {
             if (!GRAMMAR.matches(candidate)) return null
             val decoded = try {
-                java.util.Base64.getUrlDecoder().decode(candidate)
+                java.util.Base64.getUrlDecoder().decode(candidate).also {
+                    require(java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(it) == candidate)
+                }
             } catch (_: IllegalArgumentException) {
                 return null
             }

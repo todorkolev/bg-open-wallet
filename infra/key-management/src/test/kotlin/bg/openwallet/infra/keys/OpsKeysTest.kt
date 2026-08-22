@@ -4,6 +4,7 @@ import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
 import org.yaml.snakeyaml.error.YAMLException
+import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -1003,6 +1004,89 @@ private fun testCatalogueAndTypedBroker() {
     checkThat(TypedKeyBroker::class.java.methods.none { it.name.contains("export", ignoreCase = true) }, "no export operation")
 }
 
+private fun testPerObjectAeadCustody() {
+    val catalogue = KeyCatalogue.load(moduleRoot.resolve("catalogue.json"))
+    val definition = requireNotNull(catalogue.pattern("syn-evidence-object-object_A"))
+    checkThat(definition.keyIdPattern == "syn-evidence-object-{object}", "exact evidence pattern resolves")
+    checkThat(definition.keyClass == KeyClass.PER_RECORD_AEAD_AES256, "evidence pattern is per-record AES-256")
+    checkThat(definition.domains == setOf("evidence"), "evidence pattern has one exact domain")
+
+    val broker = TypedKeyBroker("per-object-custody-run", catalogue)
+    val issuer = broker.provisionStaticCatalogue()
+    val svid = issuer.issue("spiffe://bg-open-wallet.test/ops-evidence")
+    val plaintext = "synthetic protected IPA bytes".toByteArray()
+    val digest = MessageDigest.getInstance("SHA-256").digest(plaintext).joinToString("") {
+        "%02x".format(it.toInt() and 0xff)
+    }
+    val keyId = "syn-evidence-object-$digest"
+    val aad = "$digest\u0000run_A\u0000PHYSICAL_IOS_IPA".toByteArray()
+    val wrapped = broker.wrap(
+        svid,
+        keyId,
+        definition.purpose,
+        "evidence",
+        aad,
+        ByteArrayInputStream(plaintext),
+        digest,
+        1024,
+    )
+    checkThat(broker.status(keyId) == KeyStatus.CURRENT, "pattern key materialised current")
+    checkThat(wrapped.objectNonce.size == 12 && wrapped.wrappingNonce.size == 12, "both GCM nonces are 96 bit")
+    checkThat(!wrapped.objectNonce.contentEquals(wrapped.wrappingNonce), "object and wrapping nonces differ")
+    checkThat(!wrapped.ciphertext.contentEquals(plaintext), "plaintext did not escape as ciphertext")
+    checkThat(wrapped.wrappedDek.size == 48, "wrapped AES-256 DEK has ciphertext plus one GCM tag")
+    checkThat(
+        broker.unwrap(svid, wrapped, definition.purpose, "evidence", aad, 1024).contentEquals(plaintext),
+        "opaque unwrap recovers the exact object",
+    )
+    assertBrokerRefusal(KeyBrokerRefusalReason.KEY_REUSE) {
+        broker.wrap(
+            svid,
+            keyId,
+            definition.purpose,
+            "evidence",
+            aad,
+            ByteArrayInputStream(plaintext),
+            digest,
+            1024,
+        )
+    }
+    assertBrokerRefusal(KeyBrokerRefusalReason.AUTHENTICATION_FAILED) {
+        broker.unwrap(svid, wrapped, definition.purpose, "evidence", "wrong-aad".toByteArray(), 1024)
+    }
+
+    checkThat(
+        broker.destroyForCryptoErasure(svid, keyId, definition.purpose, "evidence"),
+        "per-object custody destroyed",
+    )
+    checkThat(broker.status(keyId) == KeyStatus.DESTROYED, "destruction tombstone survives key removal")
+    assertBrokerRefusal(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) {
+        broker.unwrap(svid, wrapped, definition.purpose, "evidence", aad, 1024)
+    }
+    assertBrokerRefusal(KeyBrokerRefusalReason.KEY_REUSE) {
+        broker.wrap(
+            svid,
+            keyId,
+            definition.purpose,
+            "evidence",
+            aad,
+            ByteArrayInputStream(plaintext),
+            digest,
+            1024,
+        )
+    }
+
+    val publicMethods = TypedKeyBroker::class.java.methods
+    checkThat(publicMethods.any { it.name == "wrap" } && publicMethods.any { it.name == "unwrap" }, "typed wrap/unwrap surface exists")
+    checkThat(
+        publicMethods.none { method ->
+            method.returnType.name.contains("SecretKey") || method.parameterTypes.any { it.name.contains("SecretKey") }
+        },
+        "broker surface exports no plaintext key type",
+    )
+    println("PROOF per-object custody key=$keyId version=${wrapped.keyVersionId}")
+}
+
 private fun testVerifiedWorkloadIdentityFourStepAuthorisation() {
     val catalogue = KeyCatalogue.load(moduleRoot.resolve("catalogue.json"))
     val policy = CanonicalWorkloadPolicy.load()
@@ -1102,6 +1186,35 @@ private fun testNamedBrokerRefusalReasons() {
 
     val hmac = requireNotNull(catalogue.static("pid-provider-abca-mac"))
     val hmacSvid = issuer.issue(policy.expectedIdentity(hmac))
+    val evidencePattern = requireNotNull(catalogue.pattern("syn-evidence-object-refusal"))
+    val evidenceSvid = issuer.issue("spiffe://bg-open-wallet.test/ops-evidence")
+    val custodyPlaintext = "broker-refusal-custody".toByteArray()
+    val custodyDigest = MessageDigest.getInstance("SHA-256").digest(custodyPlaintext).joinToString("") {
+        "%02x".format(it.toInt() and 0xff)
+    }
+    val custodyAad = "custody-aad".toByteArray()
+    fun custodyKey(suffix: String): String = "syn-evidence-object-$suffix"
+    fun wrapCustody(keyId: String, expectedDigest: String = custodyDigest, maximum: Long = 1024): OpaqueWrappedObject =
+        broker.wrap(
+            evidenceSvid,
+            keyId,
+            evidencePattern.purpose,
+            "evidence",
+            custodyAad,
+            ByteArrayInputStream(custodyPlaintext),
+            expectedDigest,
+            maximum,
+        )
+    val reusedCustody = wrapCustody(custodyKey("named-reuse"))
+    val authenticatedCustody = wrapCustody(custodyKey("named-authentication"))
+    val malformedCustody = OpaqueWrappedObject(
+        reusedCustody.logicalKeyId,
+        reusedCustody.keyVersionId,
+        byteArrayOf(1),
+        reusedCustody.ciphertext,
+        reusedCustody.wrappingNonce,
+        reusedCustody.wrappedDek,
+    )
     data class RefusalCase(
         val cause: String,
         val expected: KeyBrokerRefusalReason,
@@ -1161,6 +1274,28 @@ private fun testNamedBrokerRefusalReasons() {
         },
         RefusalCase("wrong operation", KeyBrokerRefusalReason.WRONG_OPERATION) {
             broker.sign(hmacSvid, hmac.keyId, hmac.purpose, hmac.domain, payload)
+        },
+        RefusalCase("per-object key reuse", KeyBrokerRefusalReason.KEY_REUSE) {
+            wrapCustody(reusedCustody.logicalKeyId)
+        },
+        RefusalCase("invalid plaintext size", KeyBrokerRefusalReason.INVALID_PLAINTEXT_SIZE) {
+            wrapCustody(custodyKey("named-invalid-size"), maximum = 0)
+        },
+        RefusalCase("plaintext digest mismatch", KeyBrokerRefusalReason.PLAINTEXT_DIGEST_MISMATCH) {
+            wrapCustody(custodyKey("named-digest-mismatch"), expectedDigest = "0".repeat(64))
+        },
+        RefusalCase("malformed wrapped key", KeyBrokerRefusalReason.MALFORMED_WRAPPED_KEY) {
+            broker.unwrap(evidenceSvid, malformedCustody, evidencePattern.purpose, "evidence", custodyAad, 1024)
+        },
+        RefusalCase("authenticated data mismatch", KeyBrokerRefusalReason.AUTHENTICATION_FAILED) {
+            broker.unwrap(
+                evidenceSvid,
+                authenticatedCustody,
+                evidencePattern.purpose,
+                "evidence",
+                "wrong-aad".toByteArray(),
+                1024,
+            )
         },
     )
     checkThat(cases.map { it.cause }.toSet().size == cases.size, "refusal causes are unique")
@@ -1386,6 +1521,7 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "provider-lock-fixture-placeholder" to ::testProviderSchemaFixtureRejectsPlaceholders,
     "provider-lock-missing" to ::testProviderLockMissingFailsClosed,
     "catalogue-broker" to ::testCatalogueAndTypedBroker,
+    "per-object-aead-custody" to ::testPerObjectAeadCustody,
     "verified-workload-identity-four-step" to ::testVerifiedWorkloadIdentityFourStepAuthorisation,
     "named-broker-refusal-reasons" to ::testNamedBrokerRefusalReasons,
     "canonical-workload-policy-consumers" to ::testCanonicalWorkloadIdentityPolicyAndAllConsumers,

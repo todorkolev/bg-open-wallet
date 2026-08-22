@@ -33,6 +33,7 @@ class SyntheticEvidenceComposition private constructor(
     val counterparts: CounterpartRegistry,
 ) {
     private val stores = LinkedHashMap<EvidenceBatchClass, EvidenceBatchStore>()
+    private val protectedStore = ProtectedObjectStore(broker, svid)
 
     /**
      * One store per batch class. Binding the class to the store, and the store
@@ -41,6 +42,8 @@ class SyntheticEvidenceComposition private constructor(
      */
     fun store(batchClass: EvidenceBatchClass): EvidenceBatchStore =
         stores.getOrPut(batchClass) { EvidenceBatchStore(batchClass, broker, svid, counterparts) }
+
+    fun protectedObjects(): ProtectedObjectStore = protectedStore
 
     companion object {
         fun provision(

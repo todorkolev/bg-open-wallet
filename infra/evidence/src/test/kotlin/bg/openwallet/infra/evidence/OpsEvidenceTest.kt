@@ -1,6 +1,7 @@
 package bg.openwallet.infra.evidence
 
 import bg.openwallet.infra.keys.CanonicalJson
+import bg.openwallet.infra.keys.Approval
 import bg.openwallet.infra.keys.Digests
 import bg.openwallet.infra.keys.JsonArray
 import bg.openwallet.infra.keys.JsonBoolean
@@ -10,7 +11,11 @@ import bg.openwallet.infra.keys.JsonString
 import bg.openwallet.infra.keys.JsonValue
 import bg.openwallet.infra.keys.KeyBrokerRefusalException
 import bg.openwallet.infra.keys.KeyBrokerRefusalReason
+import bg.openwallet.infra.keys.KeyCatalogue
+import bg.openwallet.infra.keys.KeyStatus
+import bg.openwallet.infra.keys.OpaqueWrappedObject
 import bg.openwallet.infra.keys.StrictJson
+import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyPairGenerator
@@ -106,6 +111,20 @@ private fun expectBrokerRefusal(
         reason = failure.reason
     }
     checkThat(reason == expectedReason, "$label: expected broker refusal $expectedReason, got $reason")
+}
+
+private fun expectProtectedRejection(
+    expectedReason: ProtectedObjectRejectionReason,
+    label: String,
+    operation: () -> Unit,
+) {
+    var reason: ProtectedObjectRejectionReason? = null
+    try {
+        operation()
+    } catch (failure: ProtectedObjectRejection) {
+        reason = failure.reason
+    }
+    checkThat(reason == expectedReason, "$label: expected protected refusal $expectedReason, got $reason")
 }
 
 // ---------------------------------------------------------------------------
@@ -731,7 +750,7 @@ private fun testBatchSignatureRefusals() {
         initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
         generateKeyPair()
     }
-    expectDsseRejection(DsseRejectionReason.SIGNATURE_DOES_NOT_VERIFY, "foreign verification key") {
+    expectDsseRejection(DsseRejectionReason.UNRESOLVED_KEY_ID, "foreign verification key cannot match envelope version") {
         Dsse.verify(EvidenceBatchClass.SYNTHETIC_RESULT, stored.envelopeBytes, foreign.public.encoded)
     }
 
@@ -758,6 +777,97 @@ private fun testBatchSignatureRefusals() {
     expectDsseRejection(DsseRejectionReason.UNRESOLVED_KEY_ID, "foreign logical key id") {
         Dsse.verify(EvidenceBatchClass.SYNTHETIC_RESULT, CanonicalJson.bytes(JsonObject(foreignKeyId)), stored.signerSpki)
     }
+
+    val wrongVersion = LinkedHashMap(envelope.members)
+    val wrongVersionRow = LinkedHashMap(signatureRow.members)
+    wrongVersionRow["keyid"] = JsonString("${EvidenceBatchClass.SYNTHETIC_RESULT.keyId}.AAAA")
+    wrongVersion["signatures"] = JsonArray(mutableListOf(JsonObject(wrongVersionRow)))
+    expectDsseRejection(DsseRejectionReason.UNRESOLVED_KEY_ID, "logical key with wrong SPKI version") {
+        Dsse.verify(EvidenceBatchClass.SYNTHETIC_RESULT, CanonicalJson.bytes(JsonObject(wrongVersion)), stored.signerSpki)
+    }
+}
+
+private fun testTypedTimestampAndMaximumPayload() {
+    expectRejection(EvidenceRejectionReason.SUB_SECOND_TIMESTAMP, "created_at", "typed sub-second timestamp") {
+        submission(createdAt = sampleCreatedAt.plusNanos(1))
+    }
+
+    val maximal = PublicEvidenceSubmission(
+        evidenceId = reference(500),
+        runId = reference(501),
+        createdAt = sampleCreatedAt,
+        producer = ComponentId.of("OPS-" + "A".repeat(32)),
+        evidenceType = EvidenceTypeToken.of("A".repeat(64)),
+        subjectMediaType = SubjectMediaType.of("a".repeat(63) + "/" + "b".repeat(63)),
+        subjectDigest = Sha256Digest.of("e".repeat(64)),
+        outcome = EvidenceOutcome.DISABLED_GATE_PASS,
+        sourceCommit = GitCommit.of("f".repeat(40)),
+        supersedes = Sha256Digest.of("d".repeat(64)),
+        privacyClassification = PrivacyClassification.D1,
+    )
+    val bytes = PublicEvidencePayload.canonicalBytes(maximal)
+    checkThat(bytes.size == 834, "maximal grammar payload is ${bytes.size} octets, expected independently-derived 834")
+    checkThat(bytes.size < EvidenceProfile.MAXIMUM_PAYLOAD_BYTES, "maximal conforming payload reaches the repository ceiling")
+    checkThat(
+        EvidenceOutcome.entries.maxBy { it.name.length } == EvidenceOutcome.DISABLED_GATE_PASS,
+        "DISABLED_GATE_PASS is no longer the longest outcome behind the 834-octet proof",
+    )
+    checkThat(PublicEvidencePayload.admit(bytes).evidenceType.value.length == 64, "maximal control is not conforming")
+}
+
+private fun nonCanonicalAlias(value: String, url: Boolean): String {
+    val decoder = if (url) Base64.getUrlDecoder() else Base64.getDecoder()
+    val decoded = decoder.decode(value)
+    if (value.endsWith("=")) {
+        val stripped = value.trimEnd('=')
+        if (decoder.decode(stripped).contentEquals(decoded)) return stripped
+    }
+    val alphabet = if (url) {
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    } else {
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    }
+    return alphabet.asSequence()
+        .map { replacement -> value.dropLast(1) + replacement }
+        .first { candidate -> candidate != value && runCatching { decoder.decode(candidate) }.getOrNull()?.contentEquals(decoded) == true }
+}
+
+private fun testCanonicalBase64AtEveryDecodeSite() {
+    val reference = reference(600)
+    val referenceAlias = nonCanonicalAlias(reference.value, url = true)
+    checkThat(OpaqueReference.ofOrNull(reference.value) == reference, "canonical base64url control is refused")
+    checkThat(referenceAlias != reference.value, "base64url mutation did not change the encoding")
+    checkThat(
+        Base64.getUrlDecoder().decode(referenceAlias).contentEquals(Base64.getUrlDecoder().decode(reference.value)),
+        "base64url mutation changed the decoded bytes",
+    )
+    checkThat(OpaqueReference.ofOrNull(referenceAlias) == null, "non-canonical base64url alias was admitted")
+
+    val composition = provisionComposition()
+    val candidates = EvidenceOutcome.entries.mapIndexed { index, outcome ->
+        composition.store(EvidenceBatchClass.SYNTHETIC_RESULT).submit(submission(seed = 610 + index, outcome = outcome))
+    }
+    val stored = candidates.first { candidate ->
+        val root = StrictJson.parse(candidate.envelopeBytes) as JsonObject
+        ((root.members.getValue("payload") as JsonString).value).endsWith("=")
+    }
+    checkThat(
+        Dsse.verify(EvidenceBatchClass.SYNTHETIC_RESULT, stored.envelopeBytes, stored.signerSpki)
+            .payload.contentEquals(stored.payloadBytes),
+        "canonical DSSE base64 control is refused",
+    )
+    val envelope = StrictJson.parse(stored.envelopeBytes) as JsonObject
+    val payloadEncoding = (envelope.members.getValue("payload") as JsonString).value
+    val payloadAlias = nonCanonicalAlias(payloadEncoding, url = false)
+    checkThat(
+        Base64.getDecoder().decode(payloadAlias).contentEquals(Base64.getDecoder().decode(payloadEncoding)),
+        "DSSE base64 mutation changed the decoded payload",
+    )
+    val altered = LinkedHashMap(envelope.members)
+    altered["payload"] = JsonString(payloadAlias)
+    expectDsseRejection(DsseRejectionReason.MALFORMED_BASE64, "padding-stripped DSSE payload") {
+        Dsse.verify(EvidenceBatchClass.SYNTHETIC_RESULT, CanonicalJson.bytes(JsonObject(altered)), stored.signerSpki)
+    }
 }
 
 private fun testContentAddressAndImmutability() {
@@ -777,8 +887,8 @@ private fun testContentAddressAndImmutability() {
         store.submit(submission(seed = 3))
     }
 
-    // There is no mutation surface at all: the store publishes no update,
-    // delete or put-by-key operation, so overwrite is unrepresentable.
+    // There is no overwrite surface: the store publishes no update, delete,
+    // put-by-key, setter or overwrite operation.
     val mutators = EvidenceBatchStore::class.java.declaredMethods
         .map { it.name }
         .filter { name ->
@@ -910,6 +1020,581 @@ private fun testRetentionAndRestoreReconciliation() {
     )
 }
 
+private fun copiedStored(
+    source: StoredEvidence,
+    batchClass: EvidenceBatchClass = source.batchClass,
+    contentAddress: String = source.contentAddress,
+    lineageId: String = source.lineageId,
+    keyVersionId: String = source.keyVersionId,
+    createdAt: Instant = source.createdAt,
+    retentionUntil: Instant = source.retentionUntil,
+    supersedesDigest: String = source.supersedesDigest,
+    payloadBytes: ByteArray = source.payloadBytes,
+    envelopeBytes: ByteArray = source.envelopeBytes,
+    signerSpki: ByteArray = source.signerSpki,
+): StoredEvidence = StoredEvidence(
+    batchClass,
+    contentAddress,
+    lineageId,
+    keyVersionId,
+    createdAt,
+    retentionUntil,
+    supersedesDigest,
+    payloadBytes,
+    envelopeBytes,
+    signerSpki,
+)
+
+private fun testRestoreRunsTheCompleteAdmissionOracle() {
+    val sourceComposition = provisionComposition()
+    val sourceStore = sourceComposition.store(EvidenceBatchClass.SYNTHETIC_RESULT)
+    val root = sourceStore.submit(submission(seed = 700))
+    val successor = sourceStore.submit(submission(seed = 701, supersedes = Sha256Digest.of(root.contentAddress)))
+
+    val validStore = provisionComposition().store(EvidenceBatchClass.SYNTHETIC_RESULT)
+    val valid = validStore.restore(listOf(root, successor))
+    checkThat(valid.restored == listOf(root.contentAddress, successor.contentAddress), "valid ordered restore control failed")
+    checkThat(validStore.current(root.lineageId)?.contentAddress == successor.contentAddress, "valid restore lost lineage")
+
+    val wrongClassStore = sourceComposition.store(EvidenceBatchClass.OPERATIONAL_AUDIT)
+    expectStoreRejection(EvidenceStoreRejectionReason.WRONG_BATCH_CLASS, "restore mixed batch class") {
+        wrongClassStore.restore(listOf(root))
+    }
+
+    val forgedAddress = copiedStored(root, contentAddress = "f".repeat(64), lineageId = "f".repeat(64))
+    expectStoreRejection(EvidenceStoreRejectionReason.CONTENT_ADDRESS_MISMATCH, "restore forged content address") {
+        provisionComposition().store(EvidenceBatchClass.SYNTHETIC_RESULT).restore(listOf(forgedAddress))
+    }
+
+    val malformedPayload = root.payloadBytes.clone().also { it[it.lastIndex] = ' '.code.toByte() }
+    val forgedPayload = copiedStored(
+        root,
+        contentAddress = Digests.sha256(malformedPayload),
+        lineageId = Digests.sha256(malformedPayload),
+        payloadBytes = malformedPayload,
+    )
+    expectStoreRejection(EvidenceStoreRejectionReason.RESTORED_PAYLOAD_INVALID, "restore malformed payload") {
+        provisionComposition().store(EvidenceBatchClass.SYNTHETIC_RESULT).restore(listOf(forgedPayload))
+    }
+
+    val forgedMetadata = copiedStored(root, createdAt = root.createdAt.plusSeconds(1))
+    expectStoreRejection(EvidenceStoreRejectionReason.RESTORED_METADATA_MISMATCH, "restore forged typed metadata") {
+        provisionComposition().store(EvidenceBatchClass.SYNTHETIC_RESULT).restore(listOf(forgedMetadata))
+    }
+
+    val forgedSignature = copiedStored(root, envelopeBytes = root.envelopeBytes.clone().also { it[it.lastIndex - 2] = 'A'.code.toByte() })
+    expectStoreRejection(EvidenceStoreRejectionReason.SIGNATURE_SELF_CHECK_FAILED, "restore forged signature envelope") {
+        provisionComposition().store(EvidenceBatchClass.SYNTHETIC_RESULT).restore(listOf(forgedSignature))
+    }
+
+    val competingComposition = provisionComposition()
+    val competingStore = competingComposition.store(EvidenceBatchClass.SYNTHETIC_RESULT)
+    val competingRoot = competingStore.submit(submission(seed = 700))
+    checkThat(competingRoot.contentAddress == root.contentAddress, "fork control did not reproduce the predecessor address")
+    val competingSuccessor = competingStore.submit(
+        submission(seed = 702, supersedes = Sha256Digest.of(competingRoot.contentAddress)),
+    )
+    val forkStore = provisionComposition().store(EvidenceBatchClass.SYNTHETIC_RESULT)
+    expectStoreRejection(EvidenceStoreRejectionReason.PREDECESSOR_ALREADY_SUPERSEDED, "restore fork") {
+        forkStore.restore(listOf(root, successor, competingSuccessor))
+    }
+    checkThat(forkStore.record(root.contentAddress) == null, "failed restore published its valid prefix")
+}
+
+private fun containsBytes(haystack: ByteArray, needle: ByteArray): Boolean =
+    needle.isNotEmpty() && haystack.indices.any { start ->
+        start + needle.size <= haystack.size && needle.indices.all { offset -> haystack[start + offset] == needle[offset] }
+    }
+
+private fun protectedRequest(
+    svid: bg.openwallet.infra.keys.WorkloadSvid,
+    runId: String,
+    contentAddress: String,
+    purpose: String,
+    now: Instant,
+): ProtectedAccessRequest = ProtectedAccessRequest(svid, runId, contentAddress, purpose, now.plusSeconds(300))
+
+private fun testProtectedObjectClassesAccessAndCustody() {
+    val composition = provisionComposition()
+    val store = composition.protectedObjects()
+    val issuer = composition.broker.provisionStaticCatalogue()
+    val reviewer = issuer.issue("spiffe://bg-open-wallet.test/reviewer/mobile-release")
+    val runner = issuer.issue("spiffe://bg-open-wallet.test/runner/ios-qualification")
+    val unrelated = issuer.issue("spiffe://bg-open-wallet.test/runner/android-qualification")
+    val runId = reference(800)
+    val createdAt = Instant.parse("2026-08-21T12:00:00Z")
+    val now = createdAt.plusSeconds(60)
+    val ipaPlaintext = "synthetic-ad-hoc-ipa-with-ProvisionedDevices".toByteArray()
+    val mappingPlaintext =
+        """{"bundle_sha256":"${"a".repeat(64)}","created_at":"2026-08-21T12:00:00Z","mappings":[{"approval_ref":"AAAAAAAAAAAAAAAAAAAAAA","approved_at":"2026-08-21T11:59:00Z","role":"MOBILE_RELEASE_REVIEWER","workforce_issuer":"https://iam.synthetic.test","workforce_subject":"synthetic-reviewer-1"},{"approval_ref":"BBBBBBBBBBBBBBBBBBBBBA","approved_at":"2026-08-21T12:00:00Z","role":"SECURITY_REVIEWER","workforce_issuer":"https://iam.synthetic.test","workforce_subject":"synthetic-reviewer-2"}],"profile_id":"onboarding-synthetic-v1","schema_version":1}"""
+            .toByteArray()
+    val ipaDigest = Sha256Digest.of(Digests.sha256(ipaPlaintext))
+    val mappingDigest = Sha256Digest.of(Digests.sha256(mappingPlaintext))
+    val teardown = Instant.parse("2026-09-01T00:00:00Z")
+    val lastManifestExpiry = Instant.parse("2026-10-10T00:00:00Z")
+
+    checkThat(
+        ProtectedObjectClass.entries.map { it.wireName } ==
+            listOf("PHYSICAL_IOS_IPA", "APPLE_TRUST_REVIEW_WORKFORCE_MAPPING"),
+        "protected namespace does not expose exactly the two canonical classes",
+    )
+    listOf("RAW_CREDENTIAL", "RAW_PRESENTATION", "IDENTITY_INDEX", "MOBILE_DIAGNOSTIC", "PUBLIC_RELEASE_OBJECT").forEach {
+        expectProtectedRejection(ProtectedObjectRejectionReason.UNKNOWN_PROTECTED_CLASS, "unknown protected class $it") {
+            store.submit(
+                it,
+                runId,
+                ipaDigest,
+                createdAt,
+                IpaProtectedRetention(teardown, listOf(lastManifestExpiry)),
+                ByteArrayInputStream(ipaPlaintext),
+            )
+        }
+    }
+
+    val ipa = store.submit(
+        ProtectedObjectClass.PHYSICAL_IOS_IPA.wireName,
+        runId,
+        ipaDigest,
+        createdAt,
+        IpaProtectedRetention(teardown, listOf(teardown.plus(Duration.ofDays(5)), lastManifestExpiry)),
+        ByteArrayInputStream(ipaPlaintext),
+    )
+    val mapping = store.submit(
+        ProtectedObjectClass.APPLE_TRUST_REVIEW_WORKFORCE_MAPPING.wireName,
+        runId,
+        mappingDigest,
+        createdAt,
+        WorkforceMappingProtectedRetention,
+        ByteArrayInputStream(mappingPlaintext),
+    )
+    checkThat(ipa.retentionUntil == lastManifestExpiry, "IPA retention is not the later teardown+31d/manifest expiry")
+    checkThat(mapping.retentionUntil == createdAt.plus(Duration.ofDays(180)), "mapping retention is not exactly 180 days")
+    checkThat(ipa.wrappedObject.logicalKeyId == "syn-evidence-object-${ipa.contentAddress}", "IPA pattern key resolution drift")
+    checkThat(mapping.wrappedObject.logicalKeyId == "syn-evidence-object-${mapping.contentAddress}", "mapping pattern key resolution drift")
+    val catalogue = KeyCatalogue.load(keyCataloguePath)
+    checkThat(
+        catalogue.pattern(ipa.wrappedObject.logicalKeyId)?.let {
+            it.keyIdPattern == "syn-evidence-object-{object}" && it.serviceOwner == "OPS-EVIDENCE" &&
+                it.domains == setOf("evidence") && it.keyClass.name == "PER_RECORD_AEAD_AES256"
+        } == true,
+        "deployed catalogue did not resolve protected custody to the canonical pattern",
+    )
+    checkThat(ipa.wrappedObject.objectNonce.size == 12 && ipa.wrappedObject.wrappingNonce.size == 12, "IPA GCM nonces are not 96 bit")
+    checkThat(mapping.wrappedObject.objectNonce.size == 12 && mapping.wrappedObject.wrappingNonce.size == 12, "mapping GCM nonces are not 96 bit")
+    checkThat(!ipa.wrappedObject.objectNonce.contentEquals(mapping.wrappedObject.objectNonce), "two objects reused an object nonce")
+    checkThat(!containsBytes(ipa.wrappedObject.ciphertext, ipaPlaintext), "IPA plaintext entered ciphertext persistence")
+    checkThat(!containsBytes(mapping.wrappedObject.ciphertext, mappingPlaintext), "mapping plaintext entered ciphertext persistence")
+    checkThat(
+        ipa.wrappedObject.keyVersionId != mapping.wrappedObject.keyVersionId,
+        "two protected objects reused one per-object custody version",
+    )
+
+    val publicKnown = store.publicObject(ipa.contentAddress)
+    val publicUnknown = store.publicObject("f".repeat(64))
+    checkThat(publicKnown === publicUnknown, "public known and unknown digest did not return one constant response")
+    checkThat(
+        publicKnown.status == 404 && publicKnown.contentLength == 0 && publicKnown.cacheControl == "private,no-store",
+        "constant public response leaks state through status, body or cacheability",
+    )
+
+    fun recovered(request: ProtectedAccessRequest): ByteArray = store.read(request, now).use { response ->
+        checkThat(response.cacheControl == "private,no-store", "protected success is cacheable")
+        checkThat(response.contentType == "application/octet-stream", "protected response media type drift")
+        response.openStream().readBytes()
+    }
+    checkThat(
+        recovered(protectedRequest(runner, runId.value, ipa.contentAddress, ipa.objectClass.purpose, now))
+            .contentEquals(ipaPlaintext),
+        "exact runner did not recover IPA",
+    )
+    checkThat(
+        recovered(protectedRequest(reviewer, runId.value, ipa.contentAddress, ipa.objectClass.purpose, now))
+            .contentEquals(ipaPlaintext),
+        "exact reviewer did not recover IPA",
+    )
+    checkThat(
+        recovered(protectedRequest(reviewer, runId.value, mapping.contentAddress, mapping.objectClass.purpose, now))
+            .contentEquals(mappingPlaintext),
+        "exact mobile reviewer did not recover workforce mapping",
+    )
+    expectProtectedRejection(ProtectedObjectRejectionReason.UNAUTHORISED_WORKLOAD, "unrelated workload") {
+        store.read(protectedRequest(unrelated, runId.value, ipa.contentAddress, ipa.objectClass.purpose, now), now)
+    }
+    expectProtectedRejection(ProtectedObjectRejectionReason.WRONG_RUN, "cross-run access") {
+        store.read(protectedRequest(runner, reference(801).value, ipa.contentAddress, ipa.objectClass.purpose, now), now)
+    }
+    expectProtectedRejection(ProtectedObjectRejectionReason.WRONG_PURPOSE, "cross-purpose access") {
+        store.read(protectedRequest(runner, runId.value, ipa.contentAddress, mapping.objectClass.purpose, now), now)
+    }
+    expectProtectedRejection(ProtectedObjectRejectionReason.UNAUTHORISED_WORKLOAD, "runner mapping access") {
+        store.read(protectedRequest(runner, runId.value, mapping.contentAddress, mapping.objectClass.purpose, now), now)
+    }
+    expectProtectedRejection(ProtectedObjectRejectionReason.STALE_CAPABILITY, "stale access capability") {
+        store.read(
+            ProtectedAccessRequest(runner, runId.value, ipa.contentAddress, ipa.objectClass.purpose, now),
+            now,
+        )
+    }
+    expectProtectedRejection(ProtectedObjectRejectionReason.NOT_FOUND, "absent protected digest") {
+        store.read(protectedRequest(runner, runId.value, "f".repeat(64), ipa.objectClass.purpose, now), now)
+    }
+
+    val liveRestart = ProtectedObjectStore(composition.broker, composition.svid)
+    val liveRestore = liveRestart.restore(store.snapshot())
+    checkThat(liveRestore.restored.toSet() == setOf(ipa.contentAddress, mapping.contentAddress), "live encrypted restore failed")
+    checkThat(
+        liveRestart.read(protectedRequest(runner, runId.value, ipa.contentAddress, ipa.objectClass.purpose, now), now)
+            .use { it.openStream().readBytes() }.contentEquals(ipaPlaintext),
+        "restart did not recover the live encrypted IPA",
+    )
+
+    val forgedRun = ProtectedObjectRecord(
+        ipa.objectClass,
+        ipa.contentAddress,
+        reference(802).value,
+        ipa.createdAt,
+        ipa.retentionUntil,
+        ipa.plannedTeardown,
+        ipa.lastManifestExpiry,
+        ipa.wrappedObject,
+    )
+    expectProtectedRejection(ProtectedObjectRejectionReason.INVALID_RESTORED_OBJECT, "restore changed AAD run") {
+        ProtectedObjectStore(composition.broker, composition.svid).restore(ProtectedObjectSnapshot(listOf(forgedRun), emptyList()))
+    }
+
+    val forbiddenNames = setOf("archive", "cache", "backup", "export", "hold", "temp")
+    val leakedSurfaces = ProtectedObjectStore::class.java.declaredMethods.map { it.name }
+        .filter { name -> forbiddenNames.any { name.contains(it, ignoreCase = true) } }
+    checkThat(leakedSurfaces.isEmpty(), "protected store exposes prohibited persistence surfaces: $leakedSurfaces")
+    checkThat(
+        ProtectedObjectRecord::class.java.methods.none { it.returnType == ByteArray::class.java },
+        "encrypted persistence exposes a plaintext byte-array property",
+    )
+    checkThat(
+        store.accessHistory().all { audit ->
+            !audit.workloadIdentity.contains("synthetic-reviewer") &&
+                !audit.purpose.contains(String(ipaPlaintext)) && !audit.purpose.contains(String(mappingPlaintext))
+        },
+        "access audit retained protected private values",
+    )
+
+    checkThat(
+        canon.scalar("distribution", "retrieval_contract", "protected_ios_physical_ipa", "cache_control") ==
+            "private,no-store",
+        "canonical IPA cache rule drift",
+    )
+    checkThat(
+        canon.scalar(
+            "key_management",
+            "classes",
+            "native_ios_distribution",
+            "qualification_lock_apple_trust_source_review_dsse",
+            "protected_approval_evidence",
+            "retention",
+        ).contains("180_DAYS"),
+        "canonical workforce mapping retention drift",
+    )
+}
+
+private fun testProtectedDeletionCryptoErasureAndRestore() {
+    val composition = provisionComposition()
+    val store = composition.protectedObjects()
+    val runId = reference(900)
+    val createdAt = Instant.parse("2026-08-21T00:00:00Z")
+    val teardown = Instant.parse("2026-09-01T00:00:00Z")
+    val ipaExpiry = teardown.plus(Duration.ofDays(31))
+    val mappingExpiry = createdAt.plus(Duration.ofDays(180))
+    val ipaPlaintext = "synthetic-ipa-for-erasure".toByteArray()
+    val mappingPlaintext = "synthetic-workforce-mapping-for-erasure".toByteArray()
+    val ipa = store.submit(
+        ProtectedObjectClass.PHYSICAL_IOS_IPA.wireName,
+        runId,
+        Sha256Digest.of(Digests.sha256(ipaPlaintext)),
+        createdAt,
+        IpaProtectedRetention(teardown, listOf(teardown.plus(Duration.ofDays(7)))),
+        ByteArrayInputStream(ipaPlaintext),
+    )
+    val mapping = store.submit(
+        ProtectedObjectClass.APPLE_TRUST_REVIEW_WORKFORCE_MAPPING.wireName,
+        runId,
+        Sha256Digest.of(Digests.sha256(mappingPlaintext)),
+        createdAt,
+        WorkforceMappingProtectedRetention,
+        ByteArrayInputStream(mappingPlaintext),
+    )
+    val staleSnapshot = store.snapshot()
+
+    val early = store.reconcileRetention(ipaExpiry.minusNanos(1))
+    checkThat(early.deleted.isEmpty() && early.retained.size == 2, "protected object deleted before exact boundary")
+    val ipaDeletion = store.reconcileRetention(ipaExpiry)
+    checkThat(ipaDeletion.deleted.map { it.contentAddress } == listOf(ipa.contentAddress), "IPA not deleted at exact later boundary")
+    checkThat(store.record(ipa.contentAddress) == null, "IPA ciphertext/metadata survived deletion")
+    checkThat(composition.broker.status(ipa.wrappedObject.logicalKeyId) == KeyStatus.DESTROYED, "IPA custody key survived crypto-erasure")
+    val ipaReceipt = requireNotNull(store.receipt(ipa.contentAddress))
+    checkThat(
+        ipaReceipt.objectDeleted && ipaReceipt.ciphertextDeleted && ipaReceipt.wrappedDekDeleted &&
+            ipaReceipt.ciphertextDigest == ipa.ciphertextDigest && ipaReceipt.wrappedDekDigest == ipa.wrappedDekDigest,
+        "IPA deletion receipt does not prove all three deletions",
+    )
+
+    checkThat(
+        composition.broker.destroyForCryptoErasure(
+            composition.svid,
+            mapping.wrappedObject.logicalKeyId,
+            "SYNTHETIC_EVIDENCE_OBJECT_ENCRYPTION_AND_CRYPTO_ERASURE",
+            "evidence",
+        ),
+        "partial-deletion control did not destroy mapping custody first",
+    )
+    expectProtectedRejection(ProtectedObjectRejectionReason.CUSTODY_UNAVAILABLE, "partial deletion read") {
+        val reviewer = composition.broker.provisionStaticCatalogue()
+            .issue("spiffe://bg-open-wallet.test/reviewer/mobile-release")
+        store.read(
+            protectedRequest(reviewer, runId.value, mapping.contentAddress, mapping.objectClass.purpose, createdAt.plusSeconds(1)),
+            createdAt.plusSeconds(1),
+        )
+    }
+    val mappingDeletion = store.reconcileRetention(mappingExpiry)
+    checkThat(mappingDeletion.deleted.map { it.contentAddress } == listOf(mapping.contentAddress), "partial mapping deletion was not completed")
+    checkThat(mappingDeletion.retained.isEmpty(), "late protected object remains after exact boundary")
+    checkThat(store.record(mapping.contentAddress) == null, "mapping ciphertext/metadata survived deletion")
+    val mappingReceipt = requireNotNull(store.receipt(mapping.contentAddress))
+    checkThat(mappingReceipt.wrappedDekDeleted && mappingReceipt.receiptDigest != ipaReceipt.receiptDigest, "mapping receipt missing or reused")
+    checkThat(
+        ProtectedDeletionReceipt::class.java.methods.none { it.name.startsWith("set") },
+        "deletion receipt exposes a mutation surface",
+    )
+    checkThat(
+        listOf(ipaReceipt, mappingReceipt).all { receipt ->
+            !receipt.receiptDigest.contains(String(ipaPlaintext)) && !receipt.receiptDigest.contains(String(mappingPlaintext))
+        },
+        "deletion receipt retained a protected value",
+    )
+
+    val sameStoreRestore = store.restore(staleSnapshot)
+    checkThat(
+        sameStoreRestore.restored.isEmpty() && sameStoreRestore.refusedAsErased.toSet() == setOf(ipa.contentAddress, mapping.contentAddress),
+        "stale snapshot resurrected a deleted object in the original store",
+    )
+    val restarted = ProtectedObjectStore(composition.broker, composition.svid)
+    val restartRestore = restarted.restore(staleSnapshot)
+    checkThat(
+        restartRestore.restored.isEmpty() && restartRestore.refusedAsErased.toSet() == setOf(ipa.contentAddress, mapping.contentAddress),
+        "restart restored objects whose custody keys were erased",
+    )
+    checkThat(restarted.record(ipa.contentAddress) == null && restarted.record(mapping.contentAddress) == null, "refused restart restore published state")
+}
+
+private fun testProtectedReceiptRestoreAdmission() {
+    val createdAt = Instant.parse("2026-08-21T00:00:00Z")
+    val retentionUntil = createdAt.plus(Duration.ofDays(180))
+    val runId = reference(950)
+    val plaintext = "synthetic-workforce-mapping-receipt-admission".toByteArray()
+    val contentAddress = Sha256Digest.of(Digests.sha256(plaintext))
+
+    fun submit(composition: SyntheticEvidenceComposition): Pair<ProtectedObjectStore, ProtectedObjectRecord> {
+        val store = composition.protectedObjects()
+        val record = store.submit(
+            ProtectedObjectClass.APPLE_TRUST_REVIEW_WORKFORCE_MAPPING.wireName,
+            runId,
+            contentAddress,
+            createdAt,
+            WorkforceMappingProtectedRetention,
+            ByteArrayInputStream(plaintext),
+        )
+        return store to record
+    }
+
+    val deletedComposition = provisionComposition()
+    val (deletedStore, deletedRecord) = submit(deletedComposition)
+    val beforeDeletion = deletedStore.snapshot()
+    val early = deletedStore.reconcileRetention(retentionUntil.minusNanos(1))
+    checkThat(
+        early.deleted.isEmpty() && deletedStore.receipt(contentAddress.value) == null &&
+            deletedComposition.broker.status(deletedRecord.wrappedObject.logicalKeyId) == KeyStatus.CURRENT,
+        "receipt was issued before the exact retention boundary",
+    )
+    val exact = deletedStore.reconcileRetention(retentionUntil)
+    val receipt = exact.deleted.single()
+    checkThat(
+        receipt.contentAddress == deletedRecord.contentAddress &&
+            receipt.ciphertextDigest == deletedRecord.ciphertextDigest &&
+            receipt.wrappedDekDigest == deletedRecord.wrappedDekDigest &&
+            receipt.custodyKeyVersionId == deletedRecord.wrappedObject.keyVersionId &&
+            receipt.retentionUntil == retentionUntil && receipt.deletedAt == retentionUntil,
+        "conforming deletion did not derive its receipt from the deleted record and exact boundary",
+    )
+    checkThat(
+        ProtectedDeletionReceipt::class.java.isSealed &&
+            ProtectedDeletionReceipt::class.java.constructors.isEmpty(),
+        "deletion receipts remain publicly constructible",
+    )
+
+    // Control for both receipt refusals below: the receipt suppresses only the
+    // exact stale record from which it was issued, under the destroyed custody
+    // state against which it is restored.
+    val conformingRestore = ProtectedObjectStore(deletedComposition.broker, deletedComposition.svid)
+    val conformingOutcome = conformingRestore.restore(
+        ProtectedObjectSnapshot(beforeDeletion.activeRecords, listOf(receipt)),
+    )
+    checkThat(
+        conformingOutcome.restored.isEmpty() &&
+            conformingOutcome.refusedAsErased == listOf(deletedRecord.contentAddress) &&
+            conformingRestore.record(deletedRecord.contentAddress) == null &&
+            conformingRestore.receipt(deletedRecord.contentAddress)?.receiptDigest == receipt.receiptDigest,
+        "state-verifiable receipt did not suppress its exact erased record",
+    )
+    val receiptOnlyRestore = ProtectedObjectStore(deletedComposition.broker, deletedComposition.svid)
+    receiptOnlyRestore.restore(ProtectedObjectSnapshot(emptyList(), listOf(receipt)))
+    checkThat(
+        receiptOnlyRestore.receipt(receipt.contentAddress)?.receiptDigest == receipt.receiptDigest,
+        "valid receipt-only restore was not published",
+    )
+
+    val revokedComposition = provisionComposition()
+    val (revokedStore, revokedRecord) = submit(revokedComposition)
+    checkThat(
+        revokedComposition.broker.revoke(
+            revokedComposition.svid,
+            revokedRecord.wrappedObject.logicalKeyId,
+            "evidence",
+            setOf(Approval("MAKER", "receipt-maker"), Approval("CHECKER", "receipt-checker")),
+        ) && revokedComposition.broker.status(revokedRecord.wrappedObject.logicalKeyId) == KeyStatus.REVOKED,
+        "non-destroyed receipt setup did not revoke custody",
+    )
+    expectProtectedRejection(
+        ProtectedObjectRejectionReason.INVALID_RESTORED_OBJECT,
+        "receipt issuance requires actual destroyed custody",
+    ) {
+        revokedStore.reconcileRetention(retentionUntil)
+    }
+    checkThat(
+        revokedStore.record(revokedRecord.contentAddress) != null &&
+            revokedStore.receipt(revokedRecord.contentAddress) == null,
+        "non-destroyed custody emitted a receipt or removed the object",
+    )
+
+    val liveComposition = provisionComposition()
+    val (_, liveRecord) = submit(liveComposition)
+    val liveControl = ProtectedObjectStore(liveComposition.broker, liveComposition.svid)
+    val liveControlOutcome = liveControl.restore(ProtectedObjectSnapshot(listOf(liveRecord), emptyList()))
+    checkThat(
+        liveControlOutcome.restored == listOf(liveRecord.contentAddress) &&
+            liveControl.record(liveRecord.contentAddress) != null,
+        "live-record control did not restore without a receipt",
+    )
+
+    // The receipt and stale record match byte-for-byte, but belong to another
+    // broker instance whose same logical custody key is still CURRENT here.
+    val currentCustodyRestore = ProtectedObjectStore(liveComposition.broker, liveComposition.svid)
+    expectProtectedRejection(
+        ProtectedObjectRejectionReason.INVALID_RESTORED_OBJECT,
+        "receipt cannot suppress a current custody key",
+    ) {
+        currentCustodyRestore.restore(ProtectedObjectSnapshot(listOf(deletedRecord), listOf(receipt)))
+    }
+    checkThat(
+        liveComposition.broker.status(liveRecord.wrappedObject.logicalKeyId) == KeyStatus.CURRENT &&
+            currentCustodyRestore.record(contentAddress.value) == null &&
+            currentCustodyRestore.receipt(contentAddress.value) == null,
+        "declined current-custody receipt changed restore state",
+    )
+
+    checkThat(
+        liveComposition.broker.destroyForCryptoErasure(
+            liveComposition.svid,
+            liveRecord.wrappedObject.logicalKeyId,
+            "SYNTHETIC_EVIDENCE_OBJECT_ENCRYPTION_AND_CRYPTO_ERASURE",
+            "evidence",
+        ),
+        "digest-mismatch setup did not destroy the comparison custody key",
+    )
+    checkThat(
+        receipt.ciphertextDigest != liveRecord.ciphertextDigest &&
+            receipt.wrappedDekDigest != liveRecord.wrappedDekDigest,
+        "independent encryption did not produce the required mismatched-digest fixture",
+    )
+    val versionAlignedWrapped = OpaqueWrappedObject(
+        logicalKeyId = liveRecord.wrappedObject.logicalKeyId,
+        keyVersionId = receipt.custodyKeyVersionId,
+        objectNonce = liveRecord.wrappedObject.objectNonce,
+        ciphertext = liveRecord.wrappedObject.ciphertext,
+        wrappingNonce = liveRecord.wrappedObject.wrappingNonce,
+        wrappedDek = liveRecord.wrappedObject.wrappedDek,
+    )
+    val mismatchedDigestRecord = ProtectedObjectRecord(
+        objectClass = liveRecord.objectClass,
+        contentAddress = liveRecord.contentAddress,
+        runId = liveRecord.runId,
+        createdAt = liveRecord.createdAt,
+        retentionUntil = liveRecord.retentionUntil,
+        plannedTeardown = liveRecord.plannedTeardown,
+        lastManifestExpiry = liveRecord.lastManifestExpiry,
+        wrappedObject = versionAlignedWrapped,
+    )
+    val digestMismatchRestore = ProtectedObjectStore(liveComposition.broker, liveComposition.svid)
+    expectProtectedRejection(
+        ProtectedObjectRejectionReason.INVALID_RESTORED_OBJECT,
+        "receipt ciphertext and wrapped-DEK digests must match the named object",
+    ) {
+        digestMismatchRestore.restore(ProtectedObjectSnapshot(listOf(mismatchedDigestRecord), listOf(receipt)))
+    }
+    checkThat(
+        digestMismatchRestore.record(contentAddress.value) == null &&
+            digestMismatchRestore.receipt(contentAddress.value) == null,
+        "declined mismatched-digest receipt changed restore state",
+    )
+
+    val shiftedRecord = ProtectedObjectRecord(
+        objectClass = deletedRecord.objectClass,
+        contentAddress = deletedRecord.contentAddress,
+        runId = deletedRecord.runId,
+        createdAt = deletedRecord.createdAt.plus(Duration.ofDays(1)),
+        retentionUntil = deletedRecord.retentionUntil.plus(Duration.ofDays(1)),
+        plannedTeardown = deletedRecord.plannedTeardown,
+        lastManifestExpiry = deletedRecord.lastManifestExpiry,
+        wrappedObject = deletedRecord.wrappedObject,
+    )
+    val retentionMismatchRestore = ProtectedObjectStore(deletedComposition.broker, deletedComposition.svid)
+    expectProtectedRejection(
+        ProtectedObjectRejectionReason.INVALID_RESTORED_OBJECT,
+        "receipt retention boundary must match the named object",
+    ) {
+        retentionMismatchRestore.restore(ProtectedObjectSnapshot(listOf(shiftedRecord), listOf(receipt)))
+    }
+    checkThat(
+        retentionMismatchRestore.record(contentAddress.value) == null &&
+            retentionMismatchRestore.receipt(contentAddress.value) == null,
+        "declined retention-mismatch receipt changed restore state",
+    )
+
+    val identityMismatchWrapped = OpaqueWrappedObject(
+        logicalKeyId = deletedRecord.wrappedObject.logicalKeyId,
+        keyVersionId = "${deletedRecord.wrappedObject.keyVersionId}-wrong",
+        objectNonce = deletedRecord.wrappedObject.objectNonce,
+        ciphertext = deletedRecord.wrappedObject.ciphertext,
+        wrappingNonce = deletedRecord.wrappedObject.wrappingNonce,
+        wrappedDek = deletedRecord.wrappedObject.wrappedDek,
+    )
+    val identityMismatchRecord = ProtectedObjectRecord(
+        objectClass = ProtectedObjectClass.PHYSICAL_IOS_IPA,
+        contentAddress = deletedRecord.contentAddress,
+        runId = deletedRecord.runId,
+        createdAt = deletedRecord.createdAt,
+        retentionUntil = deletedRecord.retentionUntil,
+        plannedTeardown = deletedRecord.createdAt.plus(Duration.ofDays(149)),
+        lastManifestExpiry = deletedRecord.createdAt.plus(Duration.ofDays(1)),
+        wrappedObject = identityMismatchWrapped,
+    )
+    val identityMismatchRestore = ProtectedObjectStore(deletedComposition.broker, deletedComposition.svid)
+    expectProtectedRejection(
+        ProtectedObjectRejectionReason.INVALID_RESTORED_OBJECT,
+        "receipt class and custody version must match the named object",
+    ) {
+        identityMismatchRestore.restore(ProtectedObjectSnapshot(listOf(identityMismatchRecord), listOf(receipt)))
+    }
+}
+
 private fun testGenericClassCounterpartFailClosed() {
     val composition = provisionComposition()
     val declaration = composition.counterparts.declaration(EvidenceBatchClass.OPERATIONAL_AUDIT)
@@ -1006,6 +1691,17 @@ private val obligations: Map<String, String> = linkedMapOf(
     "O-AC2-04-supersession-and-lineage-rules" to "supersession-and-lineage",
     "O-AC2-05-retention-and-restore-reconciliation" to "retention-and-restore-reconciliation",
     "O-AC2-06-generic-class-fails-closed-without-its-counterpart" to "generic-class-counterpart-fail-closed",
+    "O-INHERITED-01-restore-runs-complete-admission-oracle" to "restore-complete-admission",
+    "O-INHERITED-02-every-restored-value-runs-creation-equivalent-admission" to "protected-receipt-restore-admission",
+    "O-INHERITED-03-typed-sub-second-and-maximum-payload-controls" to "typed-timestamp-and-payload-ceiling",
+    "O-INHERITED-04-exact-key-version-to-spki-binding" to "batch-signature-refusals",
+    "O-INHERITED-06-canonical-base64-at-every-decode-site" to "canonical-base64-all-sites",
+    "O-AC3-01-pattern-custody-wrap-unwrap-and-no-key-export" to "protected-classes-access-custody",
+    "O-AC1-01-exact-mtls-run-digest-purpose-and-private-no-store" to "protected-classes-access-custody",
+    "O-AC1-02-public-constant-not-found-and-no-leakage-surfaces" to "protected-classes-access-custody",
+    "O-AC4-01-exactly-two-protected-classes" to "protected-classes-access-custody",
+    "O-AC2-01-exact-retention-atomic-deletion-and-immutable-receipts" to "protected-deletion-erasure-restore",
+    "O-AC2-02-partial-erasure-and-stale-restore-fail-closed" to "protected-deletion-erasure-restore",
 )
 
 private val approvedCatchTypes = setOf(
@@ -1013,6 +1709,7 @@ private val approvedCatchTypes = setOf(
     "EvidenceStoreRejection",
     "DsseRejection",
     "KeyBrokerRefusalException",
+    "ProtectedObjectRejection",
 )
 
 private fun verifyObligationCoverage(executed: Set<String>, complete: Boolean) {
@@ -1053,9 +1750,15 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "non-identity-metadata-only" to ::testNonIdentityMetadataOnly,
     "batch-signature-rules" to ::testBatchSignatureRules,
     "batch-signature-refusals" to ::testBatchSignatureRefusals,
+    "typed-timestamp-and-payload-ceiling" to ::testTypedTimestampAndMaximumPayload,
+    "canonical-base64-all-sites" to ::testCanonicalBase64AtEveryDecodeSite,
     "content-address-and-immutability" to ::testContentAddressAndImmutability,
     "supersession-and-lineage" to ::testSupersessionAndLineage,
     "retention-and-restore-reconciliation" to ::testRetentionAndRestoreReconciliation,
+    "restore-complete-admission" to ::testRestoreRunsTheCompleteAdmissionOracle,
+    "protected-classes-access-custody" to ::testProtectedObjectClassesAccessAndCustody,
+    "protected-deletion-erasure-restore" to ::testProtectedDeletionCryptoErasureAndRestore,
+    "protected-receipt-restore-admission" to ::testProtectedReceiptRestoreAdmission,
     "generic-class-counterpart-fail-closed" to ::testGenericClassCounterpartFailClosed,
 )
 

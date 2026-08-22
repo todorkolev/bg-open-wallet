@@ -1,8 +1,11 @@
 package bg.openwallet.infra.keys
 
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.URI
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.Signature
 import java.security.cert.CertPathValidator
@@ -16,9 +19,13 @@ import java.util.Base64
 import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
+import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 enum class KeyStatus { CURRENT, NEXT, RETIRED_VALIDATION_ONLY, REVOKED, DESTROYED }
 enum class OpaqueOperation { SIGN, CA_SIGN, MAC, DERIVE, ENCRYPT, DECRYPT, TLS_SERVER_HANDSHAKE_SIGN }
@@ -43,6 +50,11 @@ enum class KeyBrokerRefusalReason {
     WRONG_PURPOSE,
     NON_CURRENT_KEY_STATUS,
     WRONG_OPERATION,
+    KEY_REUSE,
+    INVALID_PLAINTEXT_SIZE,
+    PLAINTEXT_DIGEST_MISMATCH,
+    MALFORMED_WRAPPED_KEY,
+    AUTHENTICATION_FAILED,
 }
 
 class KeyBrokerRefusalException internal constructor(
@@ -63,6 +75,30 @@ class OpaqueSignature internal constructor(
     private val storedPublicKeySpki = publicKeySpki.clone()
     val signature: ByteArray get() = storedSignature.clone()
     val publicKeySpki: ByteArray get() = storedPublicKeySpki.clone()
+}
+
+/**
+ * Persistent envelope returned by per-object custody. It contains only
+ * ciphertext, nonces and a wrapped DEK; neither the DEK nor the custody key is
+ * representable on the public surface.
+ */
+class OpaqueWrappedObject(
+    val logicalKeyId: String,
+    val keyVersionId: String,
+    objectNonce: ByteArray,
+    ciphertext: ByteArray,
+    wrappingNonce: ByteArray,
+    wrappedDek: ByteArray,
+) {
+    private val storedObjectNonce = objectNonce.clone()
+    private val storedCiphertext = ciphertext.clone()
+    private val storedWrappingNonce = wrappingNonce.clone()
+    private val storedWrappedDek = wrappedDek.clone()
+
+    val objectNonce: ByteArray get() = storedObjectNonce.clone()
+    val ciphertext: ByteArray get() = storedCiphertext.clone()
+    val wrappingNonce: ByteArray get() = storedWrappingNonce.clone()
+    val wrappedDek: ByteArray get() = storedWrappedDek.clone()
 }
 
 private sealed interface KeyMaterial {
@@ -90,6 +126,7 @@ class TypedKeyBroker(
     private val clock: () -> Instant = Instant::now,
 ) {
     private val keys = ConcurrentHashMap<String, StoredKey>()
+    private val destroyedKeys = ConcurrentHashMap.newKeySet<String>()
     private val provisioningLock = Any()
     private var workloadTrustRoot: X509Certificate? = null
     private var workloadIssuer: WorkloadSvidIssuer? = null
@@ -157,6 +194,155 @@ class TypedKeyBroker(
         return mac.doFinal(input).clone()
     }
 
+    /**
+     * Materialises a unique pattern key and performs envelope encryption wholly
+     * inside OPS-KEYS. Plaintext is consumed once from a bounded stream; no DEK
+     * or provider key object crosses the broker boundary.
+     */
+    fun wrap(
+        svid: WorkloadSvid,
+        keyId: String,
+        purpose: String,
+        domain: String,
+        authenticatedData: ByteArray,
+        plaintext: InputStream,
+        expectedPlaintextSha256: String,
+        maximumPlaintextBytes: Long,
+    ): OpaqueWrappedObject {
+        if (maximumPlaintextBytes < 1) refused(KeyBrokerRefusalReason.INVALID_PLAINTEXT_SIZE)
+        val definition = resolvePerRecordDefinition(keyId, purpose, domain)
+        val identity = verifiedSpiffeId(svid)
+        if (identity != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+        if (keyId in destroyedKeys) refused(KeyBrokerRefusalReason.KEY_REUSE)
+
+        val custody = createStored(definition)
+        if (keys.putIfAbsent(keyId, custody) != null) refused(KeyBrokerRefusalReason.KEY_REUSE)
+        try {
+            val custodyMaterial = custody.material as? KeyMaterial.Symmetric
+                ?: refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+            val dekGenerator = KeyGenerator.getInstance("AES")
+            dekGenerator.init(256, random)
+            val dek = dekGenerator.generateKey()
+            val objectNonce = freshNonce()
+            val wrappingNonce = freshNonce(excluding = objectNonce)
+            val aad = authenticatedData.clone()
+
+            val encryptor = Cipher.getInstance("AES/GCM/NoPadding")
+            encryptor.init(Cipher.ENCRYPT_MODE, dek, GCMParameterSpec(GCM_TAG_BITS, objectNonce))
+            encryptor.updateAAD(aad)
+            val ciphertext = ByteArrayOutputStream()
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(STREAM_BUFFER_BYTES)
+            var total = 0L
+            while (true) {
+                val count = plaintext.read(buffer)
+                if (count < 0) break
+                if (count == 0) continue
+                total += count
+                if (total > maximumPlaintextBytes) refused(KeyBrokerRefusalReason.INVALID_PLAINTEXT_SIZE)
+                digest.update(buffer, 0, count)
+                encryptor.update(buffer, 0, count)?.let { ciphertext.write(it) }
+            }
+            encryptor.doFinal()?.let { ciphertext.write(it) }
+            val actualDigest = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            if (actualDigest != expectedPlaintextSha256) {
+                refused(KeyBrokerRefusalReason.PLAINTEXT_DIGEST_MISMATCH)
+            }
+
+            val wrapper = Cipher.getInstance("AES/GCM/NoPadding")
+            wrapper.init(Cipher.ENCRYPT_MODE, custodyMaterial.key, GCMParameterSpec(GCM_TAG_BITS, wrappingNonce))
+            wrapper.updateAAD(wrappingAad(aad, keyId, custody.material.versionId))
+            val wrappedDek = wrapper.doFinal(dek.encoded)
+            return OpaqueWrappedObject(
+                logicalKeyId = keyId,
+                keyVersionId = custody.material.versionId,
+                objectNonce = objectNonce,
+                ciphertext = ciphertext.toByteArray(),
+                wrappingNonce = wrappingNonce,
+                wrappedDek = wrappedDek,
+            )
+        } catch (failure: KeyBrokerRefusalException) {
+            keys.remove(keyId, custody)
+            throw failure
+        } catch (failure: Exception) {
+            keys.remove(keyId, custody)
+            throw KeyBrokerRefusalException(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure)
+        }
+    }
+
+    /** Unwraps and decrypts inside OPS-KEYS; only bounded object plaintext leaves. */
+    fun unwrap(
+        svid: WorkloadSvid,
+        wrapped: OpaqueWrappedObject,
+        purpose: String,
+        domain: String,
+        authenticatedData: ByteArray,
+        maximumPlaintextBytes: Long,
+    ): ByteArray {
+        if (maximumPlaintextBytes < 1) refused(KeyBrokerRefusalReason.INVALID_PLAINTEXT_SIZE)
+        val key = authorised(svid, wrapped.logicalKeyId, purpose, domain, KeyBrokerEnforcement())
+        if (key.definition.keyClass != KeyClass.PER_RECORD_AEAD_AES256) {
+            refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        }
+        if (wrapped.keyVersionId != key.material.versionId) {
+            refused(KeyBrokerRefusalReason.MALFORMED_WRAPPED_KEY)
+        }
+        val nonce = wrapped.objectNonce
+        val wrappingNonce = wrapped.wrappingNonce
+        val ciphertext = wrapped.ciphertext
+        val wrappedDek = wrapped.wrappedDek
+        if (
+            nonce.size != GCM_NONCE_BYTES || wrappingNonce.size != GCM_NONCE_BYTES ||
+            ciphertext.size < GCM_TAG_BYTES || wrappedDek.size != AES_256_BYTES + GCM_TAG_BYTES ||
+            ciphertext.size.toLong() > maximumPlaintextBytes + GCM_TAG_BYTES
+        ) {
+            refused(KeyBrokerRefusalReason.MALFORMED_WRAPPED_KEY)
+        }
+        val material = key.material as? KeyMaterial.Symmetric ?: refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        val aad = authenticatedData.clone()
+        try {
+            val unwrapper = Cipher.getInstance("AES/GCM/NoPadding")
+            unwrapper.init(Cipher.DECRYPT_MODE, material.key, GCMParameterSpec(GCM_TAG_BITS, wrappingNonce))
+            unwrapper.updateAAD(wrappingAad(aad, wrapped.logicalKeyId, wrapped.keyVersionId))
+            val dekBytes = unwrapper.doFinal(wrappedDek)
+            if (dekBytes.size != AES_256_BYTES) refused(KeyBrokerRefusalReason.MALFORMED_WRAPPED_KEY)
+            val decryptor = Cipher.getInstance("AES/GCM/NoPadding")
+            decryptor.init(Cipher.DECRYPT_MODE, SecretKeySpec(dekBytes, "AES"), GCMParameterSpec(GCM_TAG_BITS, nonce))
+            decryptor.updateAAD(aad)
+            return decryptor.doFinal(ciphertext).also {
+                if (it.size.toLong() > maximumPlaintextBytes) refused(KeyBrokerRefusalReason.INVALID_PLAINTEXT_SIZE)
+            }
+        } catch (failure: KeyBrokerRefusalException) {
+            throw failure
+        } catch (failure: AEADBadTagException) {
+            throw KeyBrokerRefusalException(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure)
+        } catch (failure: Exception) {
+            throw KeyBrokerRefusalException(KeyBrokerRefusalReason.MALFORMED_WRAPPED_KEY, failure)
+        }
+    }
+
+    /** Validates an SVID against this run's PKIX root for a downstream exact policy. */
+    fun verifiedWorkloadIdentity(svid: WorkloadSvid): String = verifiedSpiffeId(svid)
+
+    /** Destroys one resolved per-object custody key without a plaintext fallback. */
+    fun destroyForCryptoErasure(
+        svid: WorkloadSvid,
+        keyId: String,
+        purpose: String,
+        domain: String,
+    ): Boolean {
+        val key = authorised(svid, keyId, purpose, domain, KeyBrokerEnforcement())
+        if (key.definition.keyClass != KeyClass.PER_RECORD_AEAD_AES256) {
+            refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        }
+        if (!key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.DESTROYED)) {
+            refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+        }
+        keys.remove(keyId, key)
+        destroyedKeys += keyId
+        return true
+    }
+
     fun revoke(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
         val key = keys[keyId] ?: return false
         if (!identityMatches(svid, domain, key.definition) || !distinctApproval(approvals, "MAKER", "CHECKER")) return false
@@ -171,12 +357,14 @@ class TypedKeyBroker(
             if (current == KeyStatus.DESTROYED) return false
             if (key.status.compareAndSet(current, KeyStatus.DESTROYED)) {
                 keys.remove(keyId, key)
+                destroyedKeys += keyId
                 return true
             }
         }
     }
 
     fun status(keyId: String): KeyStatus? = keys[keyId]?.status?.get()
+        ?: KeyStatus.DESTROYED.takeIf { keyId in destroyedKeys }
 
     private fun authorised(
         svid: WorkloadSvid,
@@ -185,7 +373,11 @@ class TypedKeyBroker(
         domain: String,
         enforcement: KeyBrokerEnforcement,
     ): StoredKey {
-        val key = keys[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+        val key = keys[keyId] ?: if (keyId in destroyedKeys) {
+            refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+        } else {
+            refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+        }
         val identity = verifiedSpiffeId(svid)
         if (enforcement.workloadAuthorisation && identity != authorisedSpiffeId(key.definition)) {
             refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
@@ -271,6 +463,14 @@ class TypedKeyBroker(
         else -> "spiffe://bg-open-wallet.test/${definition.serviceOwner.lowercase()}"
     }
 
+    private fun resolvePerRecordDefinition(keyId: String, purpose: String, domain: String): StaticKeyDefinition {
+        val pattern = catalogue.pattern(keyId) ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+        if (pattern.keyClass != KeyClass.PER_RECORD_AEAD_AES256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        if (domain !in pattern.domains || pattern.domains.size != 1) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
+        if (purpose != pattern.purpose) refused(KeyBrokerRefusalReason.WRONG_PURPOSE)
+        return StaticKeyDefinition(keyId, pattern.purpose, pattern.keyClass, pattern.serviceOwner, domain)
+    }
+
     private fun distinctApproval(approvals: Set<Approval>, first: String, second: String): Boolean {
         val left = approvals.filter { it.role == first }.map { it.subject }.toSet()
         val right = approvals.filter { it.role == second }.map { it.subject }.toSet()
@@ -311,6 +511,26 @@ class TypedKeyBroker(
         val nonce = ByteArray(16)
         random.nextBytes(nonce)
         return "$logicalKeyId.${Base64.getUrlEncoder().withoutPadding().encodeToString(nonce)}"
+    }
+
+    private fun freshNonce(excluding: ByteArray? = null): ByteArray {
+        while (true) {
+            val nonce = ByteArray(GCM_NONCE_BYTES)
+            random.nextBytes(nonce)
+            if (excluding == null || !nonce.contentEquals(excluding)) return nonce
+        }
+    }
+
+    private fun wrappingAad(authenticatedData: ByteArray, keyId: String, versionId: String): ByteArray =
+        authenticatedData + 0.toByte() + keyId.toByteArray(Charsets.UTF_8) + 0.toByte() +
+            versionId.toByteArray(Charsets.UTF_8)
+
+    private companion object {
+        const val AES_256_BYTES = 32
+        const val GCM_NONCE_BYTES = 12
+        const val GCM_TAG_BYTES = 16
+        const val GCM_TAG_BITS = 128
+        const val STREAM_BUFFER_BYTES = 8192
     }
 }
 
