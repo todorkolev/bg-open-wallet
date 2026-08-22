@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.28
 title: 'Implement Android wallet shell, secure domain core and distribution identity'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-08-22 19:21'
@@ -60,20 +60,20 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Build a bilingual accessible Android shell with encrypted device-local stores, no-backup/screenshot/clipboard controls, payload-free telemetry and explicit synthetic profile labelling
-- [ ] #2 Implement physical hardware-backed and manifest-selected synthetic opaque key adapters with fresh authorization, non-exportability through contract, NONE assurance for synthetic and no runtime fallback; platform hardware evidence is owned by the late qualification task
-- [ ] #3 Implement exact synthetic-history-export-v1 JWE, KDF fixture, bounded streaming import/export and zero temp/share/cache/WAL residue for success, cancellation and every failure
-- [ ] #4 Produce the exact run-derived application ID and signed APK policy consumer under Docker/KVM Android-emulator verification; cross-run upgrade, wrong signer/digest/template, stale/blocked/below-minimum and store/self-update paths reject
-- [ ] #5 No official EU Digital Identity Wallet Trust Mark, certification information or live certification status link is rendered anywhere in the shell, and synthetic or self-asserted certification never authorizes rendering one; the certified-solution fixture that would enable it belongs to a separately approved promotion profile and is absent here
-- [ ] #6 The synthetic build generates a network security configuration containing only the exact transport root DER for the exact declared authority domains, applied to the synthetic application ID and rejected outside it, with no cleartext permission, no additional or system anchor for those domains and no user-added anchor trust. Installation of the run-scoped resolver and the OS-level trust lane stays owned by BGOW-001.54 and the physical managed-device lane by BGOW-001.48. An extra or wrong anchor, a wider domain scope, a config accepted under another application ID, or any debug or user-store override for the declared domains fails.
-- [ ] #7 Grade backup and restore, app-switcher and capture limits, default sync, platform indexing, clipboard and share, notification content, crash content and export outcomes, proving reauthenticated scoped encrypted export with no residue, biometric template, category and value invisibility, Play Integrity carrying no assurance claim, and non-synthetic rejection of debug or test builds and rooted devices; any residue, a visible biometric value, an assurance claim drawn from an attestation API, or acceptance on a debug, test or rooted build fails. This is the crash and export content boundary, distinct from the diagnostics SDK absence matrix owned by BGOW-001.44
+- [x] #1 Build a bilingual accessible Android shell with encrypted device-local stores, no-backup/screenshot/clipboard controls, payload-free telemetry and explicit synthetic profile labelling
+- [x] #2 Implement physical hardware-backed and manifest-selected synthetic opaque key adapters with fresh authorization, non-exportability through contract, NONE assurance for synthetic and no runtime fallback; platform hardware evidence is owned by the late qualification task
+- [x] #3 Implement exact synthetic-history-export-v1 JWE, KDF fixture, bounded streaming import/export and zero temp/share/cache/WAL residue for success, cancellation and every failure
+- [x] #4 Produce the exact run-derived application ID and signed APK policy consumer under Docker/KVM Android-emulator verification; cross-run upgrade, wrong signer/digest/template, stale/blocked/below-minimum and store/self-update paths reject
+- [x] #5 No official EU Digital Identity Wallet Trust Mark, certification information or live certification status link is rendered anywhere in the shell, and synthetic or self-asserted certification never authorizes rendering one; the certified-solution fixture that would enable it belongs to a separately approved promotion profile and is absent here
+- [x] #6 The synthetic build generates a network security configuration containing only the exact transport root DER for the exact declared authority domains, applied to the synthetic application ID and rejected outside it, with no cleartext permission, no additional or system anchor for those domains and no user-added anchor trust. Installation of the run-scoped resolver and the OS-level trust lane stays owned by BGOW-001.54 and the physical managed-device lane by BGOW-001.48. An extra or wrong anchor, a wider domain scope, a config accepted under another application ID, or any debug or user-store override for the declared domains fails.
+- [x] #7 Grade backup and restore, app-switcher and capture limits, default sync, platform indexing, clipboard and share, notification content, crash content and export outcomes, proving reauthenticated scoped encrypted export with no residue, biometric template, category and value invisibility, Play Integrity carrying no assurance claim, and non-synthetic rejection of debug or test builds and rooted devices; any residue, a visible biometric value, an assurance claim drawn from an attestation API, or acceptance on a debug, test or rooted build fails. This is the crash and export content boundary, distinct from the diagnostics SDK absence matrix owned by BGOW-001.44
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 
@@ -254,4 +254,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 3
+Assigned base: 31f18a70f29f413d5723b27e1766cc2f0b440692
+Candidate commit: 0bd0e19250734a7b75cc754fd8de90f07f8fbf9d
+Reviewed candidate: 0bd0e19250734a7b75cc754fd8de90f07f8fbf9d
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 0bd0e19250734a7b75cc754fd8de90f07f8fbf9d
 <!-- SECTION:SUMMARY:END -->
