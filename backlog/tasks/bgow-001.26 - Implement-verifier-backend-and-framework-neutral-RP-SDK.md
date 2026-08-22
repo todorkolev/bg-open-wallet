@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.26
 title: Implement verifier backend and framework-neutral RP SDK
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-08-22 22:09'
@@ -73,19 +73,74 @@ risk_ids: R-03; R-04; R-14; R-17; R-19; R-24
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
+## Attempt 1 returned BLOCKED, correctly — and the block corrected a manager error
+
+Attempt 1 wrote no production code. It probed by execution, found a structural conflict, restored
+the worktree clean, and stopped rather than weakening an oracle. **Its report is correct**; I
+verified both claims.
+
+The npm lockfile closure is pinned to **exactly three entries**, asserted independently in two
+places, both under `scripts/build/` and outside this task's declared paths:
+
+`scripts/build/verify_lock.py:86`
+
+```python
+require(set(packages) == {"", "build-logic/node-foundation",
+                          "node_modules/@bg-open-wallet/build-foundation"},
+        "npm dependency closure drift")
+```
+
+`scripts/build/node-check.mjs:60`
+
+```js
+assert.deepEqual(Object.keys(lock.packages).sort(), [
+  "", "build-logic/node-foundation", "node_modules/@bg-open-wallet/build-foundation",
+]);
+```
+
+So adding `packages/rp-sdk` to `workspaces` cannot pass the gates from within this task.
+
+### The error was mine, and the fix is smaller than widening
+
+**My dispatch instructed the worker to register the SDK as an npm workspace. That was wrong.**
+The generalisation "npm components register in `package.json` workspaces" is true elsewhere in
+this repository but false here, because the lock closure is pinned by exact set equality.
+
+**The RP SDK does not need to be a workspace at all.** It ships **zero dependencies**, so there is
+nothing for `npm ci` to install or link. Node 24 runs TypeScript directly. What it needs is simply
+to be *executed* by a declared command.
+
+Root `package.json` `scripts` is **unconstrained** by both oracles — I grepped both for any
+`scripts` assertion and there is none — and `container-entrypoint.sh` runs `run_npm_script
+test:unit` in the `unit-test` and `verify` lanes. `package.json` is already in this task's declared
+paths.
+
+I verified the mechanism by execution rather than reasoning about it:
+
+```
+node --test build-logic/node-foundation/test/*.test.mjs packages/rp-sdk/test/*.test.ts
+  → # pass 2  # fail 0
+node --test "packages/rp-sdk/**/*.test.ts"
+  → # pass 2  # fail 0   (Node's own ** expansion, found a nested test too)
+```
+
+A bare directory argument does **not** work — Node treats it as a module to load — so the glob
+form the existing script already uses is the correct one.
+
+**Therefore: extend `test:unit` to cover the SDK's tests, and do not touch `workspaces` or the
+lockfile.** `services/verifier` still registers normally in `settings.gradle.kts`, which is
+declared and unaffected.
+
+Note one consequence to accept rather than work around: `node-check.mjs format-check` walks a
+fixed path list that does not include `packages/rp-sdk`, so the SDK is not format-checked. That
+file is outside this task's declared paths and must not be modified here.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement the Kotlin verifier request/state/result APIs and framework-neutral TypeScript SDK, exact JAR/encryption/state machines and profile validators. Exercise one-time delivery, expiry, replay, malformed, wrong-key/purpose, privacy, no-backup and disabled-channel tests in Docker.
 <!-- SECTION:PLAN:END -->
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-26-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
