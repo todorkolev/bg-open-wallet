@@ -71,3 +71,8 @@ risk_ids: R-01–R-29
 <!-- SECTION:PLAN:BEGIN -->
 Before the immutable run horizon, use accepted evidence tooling and current run signers to validate all prior task/RC records, candidate-cut record/proof, external artifact/transparency/witness/archive evidence, then generate exactly the unsigned index and two DSSE siblings. Finish fresh review and Done before automatic teardown. Change no other file; any missed deadline or binding mismatch invalidates the run rather than enabling post-teardown signing.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

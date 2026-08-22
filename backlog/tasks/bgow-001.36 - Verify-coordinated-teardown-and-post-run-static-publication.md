@@ -75,3 +75,8 @@ risk_ids: R-04; R-17; R-19; R-21; R-24–R-26
 <!-- SECTION:PLAN:BEGIN -->
 Build virtual-clock teardown integration with an immutable exact-expires_at scheduler, pre-stage exact final bytes, inject crash/restart at every transaction/CAS edge and verify atomic final status/trust/time publication, static-only edge routing, identity deletion, stored-byte replay and final-horizon listener/key termination. Implement the controller executable and its canonical JCS closure manifest with exact file and adapter registry, plus reusable inventory and static/GONE/purge/archive object generators/validators. Exercise one-way inventory sealing, every surface-specific controller operation, self-contained purge receipts, internal and upload capability destruction, the unsealed exact-project fail-safe path and all negatives only in clearly marked disposable clones. .47 must freshly capture public static/GONE and offline archive evidence for the accepted real run and offline-verify the purge root exported automatically by .50; it may never reuse clone bytes or gain controller/internal access.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

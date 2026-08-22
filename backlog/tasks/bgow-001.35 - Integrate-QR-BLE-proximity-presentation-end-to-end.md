@@ -74,3 +74,8 @@ risk_ids: R-03; R-04; R-14; R-17; R-19; R-24
 <!-- SECTION:PLAN:BEGIN -->
 Implement the exact QR/BLE transport harness and ReaderAuth adapters, run both wallet domain cores and the verifier fixture, and capture byte/packet/process evidence. Exercise success plus disclosure, consumption, transport, replay and no-phone-home negatives.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

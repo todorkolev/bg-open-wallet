@@ -75,3 +75,8 @@ risk_ids: R-02; R-05; R-07; R-10; R-12–R-13; R-20
 <!-- SECTION:PLAN:BEGIN -->
 Implement negative conformance fixtures and topology/source/runtime absence assertions under integration/qes only. Exercise every future contract/capability entry point and prove fail-before-call/state, no credentials/egress and no semantic fallback.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

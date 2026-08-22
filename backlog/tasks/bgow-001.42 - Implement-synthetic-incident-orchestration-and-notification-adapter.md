@@ -77,3 +77,8 @@ risk_ids: R-09; R-11; R-16; R-18; R-21–R-23; R-27
 <!-- SECTION:PLAN:BEGIN -->
 Implement the incident state machine, maker/checker workflows, durable action/outbox journal, .test dispatch adapter and compressed-clock drills. Add ambiguity, duplicate, deadline, restart, role, payload and no-real-dispatch tests.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

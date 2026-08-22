@@ -84,3 +84,8 @@ risk_ids: R-01; R-03–R-04; R-08; R-11; R-14–R-15; R-17–R-19
 <!-- SECTION:PLAN:BEGIN -->
 Consume exact accepted .50 context and retained Android signer state. Before any build freeze the Android owner lock over fixed-root source trees, native locks, decided toolchain/SDK/tools, runner inputs, signer and the authoritative .02 MobSF row containing both G1 request/result schemas; never rewrite it. Implement both APK/device/journey/hardware paths and the acyclic per-artifact assessment-request plus raw-apksigner plus normalized-result to Android DSSE result to native-evidence producer chain for .45, retaining request/time-proof/result/redaction objects but not raw reports. Repair only Android scope; context/material loss reopens all dependent stages.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

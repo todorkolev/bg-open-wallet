@@ -68,3 +68,8 @@ risk_ids: R-03–R-04; R-14; R-17; R-19; R-24–R-25; R-29
 <!-- SECTION:PLAN:BEGIN -->
 Create integration drivers for publication, cache acquisition/recovery and lifecycle invalidation. Replace simulators with the implemented synthetic endpoints, inject clock/network/process/database failures, assert atomic cache/head behavior and verify exact final teardown plus no-phone-home packet traces.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

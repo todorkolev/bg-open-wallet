@@ -72,3 +72,8 @@ risk_ids: R-01; R-03; R-08; R-15; R-18
 <!-- SECTION:PLAN:BEGIN -->
 Implement the cross-platform signing orchestration, synthetic signing-CA test boundary, PDF/PAdES fixtures and rotation journal. Run both wallet cores through success, cancel, tamper, stale, lane mismatch, crash and post-revocation validation matrices.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

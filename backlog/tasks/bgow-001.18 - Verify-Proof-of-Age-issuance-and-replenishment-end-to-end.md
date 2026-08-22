@@ -66,3 +66,8 @@ risk_ids: R-03–R-04; R-17; R-19; R-22; R-24–R-26
 <!-- SECTION:PLAN:BEGIN -->
 Build the black-box attestation saga suite using G2 fault injection and the real WP/PID/ATTEST services. Capture exact wire sizes/timing and durable state at each cut point, validate cleanup/retirement/cascade and preserve only bounded typed evidence.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

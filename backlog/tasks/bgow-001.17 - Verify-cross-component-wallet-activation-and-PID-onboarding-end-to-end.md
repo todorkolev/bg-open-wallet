@@ -68,3 +68,8 @@ risk_ids: R-03–R-05; R-14; R-17; R-22; R-24–R-25; R-29
 <!-- SECTION:PLAN:BEGIN -->
 Create black-box Docker orchestration and portable client drivers over the implemented services. Run complete happy and fault paths with network/database/process cuts, inspect state/outbox/log/evidence invariants, and assert all disabled boundaries have zero call/state.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

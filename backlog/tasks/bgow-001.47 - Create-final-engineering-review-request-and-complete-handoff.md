@@ -66,3 +66,8 @@ risk_ids: R-01–R-29
 <!-- SECTION:PLAN:BEGIN -->
 After .46 is accepted and before the horizon, prepare only non-mutating real-observation inputs, a separate three-object write-once external-handoff capability and recheck the caller-pinned trust-set bytes plus preflight receipts/handoff readiness. Let the automatic exact-horizon cutover run. From a fresh public client generate static/GONE roots only through the frozen edge. Retrieve and digest-check the self-contained BGOW-001.50 controller purge root, then verify it offline against the candidate controller closure, sealed inventory, complete receipts, deadlines, nonresurrection and destroyed internal access. Reverify the archive fully offline. Never reuse clone fixture bytes. Canonicalize and create-if-absent the three observer roots at their digest paths, read them back through the untrusted GET path, reverify, destroy the upload capability and record its receipt; record immutable URI+digest for all four roots. Commit exactly real-teardown-observation.json plus the final-review request bound to those four digests, accepted RC/index digests and trust-set digest. Then send the committed request/candidate to the three external Ed25519 keyholders, offline-verify one scope-specific FINAL_REVIEW_VERDICT_DSSE_V1 each against the caller pin, record immutable verdict evidence URIs/digests and complete handoff. Never import reviewer private keys or use a post-teardown run key/trusted-time endpoint; unavailable handoff, missed/partial teardown, inventory/controller mismatch, undestroyed capability or purge failure returns Rework/new run.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

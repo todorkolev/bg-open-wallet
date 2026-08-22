@@ -90,3 +90,8 @@ Cross-task dependency: packages/testkit is a component root whose drift-detectio
 
 Excluded: no Compose file and no file under packages/ that the component registry classifies as a native lock; no change to the locked dependency closure, the image or the toolchain lock; no documentation, baseline, automation, backlog, .gitmodules or upstream change; no production endpoint or credential.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

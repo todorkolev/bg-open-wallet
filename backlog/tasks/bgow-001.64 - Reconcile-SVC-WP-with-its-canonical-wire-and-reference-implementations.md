@@ -219,3 +219,8 @@ that task rather than treated as a defect there.
 - [ ] #2 Independent review passes for the exact candidate commit
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

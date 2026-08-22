@@ -78,3 +78,8 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 <!-- SECTION:PLAN:BEGIN -->
 Create the Swift/iOS project, portable secure domain/storage abstractions, exact shared history-export fixtures, release-manifest consumer, device-contract adapters and archive verifiers. Run Swift 6.2 portable logic, schema, archive and static project tests in Docker; defer actual Xcode, codesign, simctl and physical-device execution to the late iOS qualification task.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

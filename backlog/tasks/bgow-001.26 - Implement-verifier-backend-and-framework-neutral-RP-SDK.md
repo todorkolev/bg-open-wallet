@@ -76,3 +76,8 @@ risk_ids: R-03; R-04; R-14; R-17; R-19; R-24
 <!-- SECTION:PLAN:BEGIN -->
 Implement the Kotlin verifier request/state/result APIs and framework-neutral TypeScript SDK, exact JAR/encryption/state machines and profile validators. Exercise one-time delivery, expiry, replay, malformed, wrong-key/purpose, privacy, no-backup and disabled-channel tests in Docker.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

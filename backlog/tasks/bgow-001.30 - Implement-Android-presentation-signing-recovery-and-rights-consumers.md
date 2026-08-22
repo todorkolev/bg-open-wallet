@@ -72,3 +72,8 @@ risk_ids: R-01–R-04; R-08; R-11; R-14–R-15; R-17–R-19; R-24
 <!-- SECTION:PLAN:BEGIN -->
 Complete Android presentation, signing and recovery/rights domain flows against G2 simulators and signed local-cache contracts. Add offline packet, disclosure, ReaderAuth, transport, rotation, WYSIWYS, failure, accessibility and disabled-feature tests; later WP-60/WP-70/WP-80 tasks replace simulators in end-to-end runs.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

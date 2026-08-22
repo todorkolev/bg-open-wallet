@@ -81,3 +81,8 @@ risk_ids: R-08–R-13; R-16–R-18; R-21–R-29
 <!-- SECTION:PLAN:BEGIN -->
 Compose the already implemented platform services without duplicating ownership. Prove the full active order from seal initialization through OpenBao and OPS-KEYS CA-only bootstrap mode, SPIRE startup/first broker SVID, atomic credential destruction and bootstrap-endpoint disablement, then all realm/transport/run-bootstrap and remaining broker operations over normal SPIFFE before Keycloak, the exact edge and complete control-plane readiness. Admit exactly three direct-PKCS11 boundary classes: the typed OPS-KEYS broker, the isolated edge read/TLS 1.3 CertificateVerify path and the separate seal boundary; reject every G2 fixture, any fourth direct path, direct active-SPIRE CA path and file/JWK/JKS/software fallback. Run role/key/failure-domain matrices and deterministic restore/teardown drills, validate immutable evidence and alert linkage, and prove every production, real-data, certified-custody and external-processor knob is absent or rejected.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

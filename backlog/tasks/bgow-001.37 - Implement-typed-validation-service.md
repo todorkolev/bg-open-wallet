@@ -69,3 +69,8 @@ risk_ids: R-03; R-04; R-08; R-14; R-17; R-19; R-24
 <!-- SECTION:PLAN:BEGIN -->
 Implement the Kotlin validation API, isolated engines, compiled profile policies and typed report schema. Add known-answer, malformed, hostile-parser, SSRF/no-fetch, size/time, stale/revoked, downgrade and no-storage tests in Docker.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

@@ -73,3 +73,8 @@ risk_ids: R-03; R-04; R-14; R-17; R-19; R-24
 <!-- SECTION:PLAN:BEGIN -->
 Build the deterministic online E2E driver, start the real synthetic services and both wallet protocol cores, execute the exact RP fixture and collect packet/evidence assertions. Add replay, expiry, cancellation, wrong-policy, mixed-cache and disabled-channel matrices.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

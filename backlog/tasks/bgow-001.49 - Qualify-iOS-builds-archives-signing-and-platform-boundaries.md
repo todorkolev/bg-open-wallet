@@ -81,3 +81,8 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 <!-- SECTION:PLAN:BEGIN -->
 Consume exact .50 context. Build unsigned archive, provision the run-derived profile, obtain trusted input_qualified_at and freeze the iOS owner lock over context/baseline/toolchains, Apple tools, the authoritative .02 MobSF row with both G1 request/result schemas, issued algorithms, reviewed roots/CMS/paths/device membership and complete code-object entitlements; never backfill output fields. Exercise simulator and bounded physical signing/verification/install/cleanup plus the acyclic final-C assessment-request to normalized-result to iOS DSSE result to native-evidence producer, retaining request/proof/result/redaction closure while keeping IPA protected. Repair only iOS scope; material loss reopens dependent stages.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

@@ -78,3 +78,8 @@ Outcome 5 - the claim boundary is part of the evidence. The recorded result stat
 
 Excluded: no change to the applications themselves beyond what the suite needs to observe them; no documentation, baseline, automation, backlog, .gitmodules or upstream change; no production endpoint or credential; no new Compose file and no file under packages/ that the component registry classifies as a native lock.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

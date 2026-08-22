@@ -75,3 +75,8 @@ risk_ids: R-04; R-17; R-19; R-21; R-24–R-26; R-29
 <!-- SECTION:PLAN:BEGIN -->
 Implement the PostgreSQL allocation/outbox/association models and signed list/snapshot publication with typed key operations, monotonic heartbeat and final tombstone transaction. Add concurrency, rollover, mixed-epoch, cascade, omission, retry, teardown and privacy/no-phone-home tests.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

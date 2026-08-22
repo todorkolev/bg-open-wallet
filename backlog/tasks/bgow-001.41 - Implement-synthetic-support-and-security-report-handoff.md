@@ -73,3 +73,8 @@ risk_ids: R-11; R-18; R-21; R-22; R-27
 <!-- SECTION:PLAN:BEGIN -->
 Implement the isolated .test support sink/adapter, content pipeline, one-time handles and seven-state receipt model. Add malware/redaction/metadata, expiry, replay, retention, no-backup, no-egress and forbidden-payload tests.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->

@@ -71,3 +71,8 @@ risk_ids: R-01; R-03; R-06; R-08; R-14; R-18; R-29
 <!-- SECTION:PLAN:BEGIN -->
 Implement durable iOS activation, PID and PoA state machines over generated Swift client contracts and the secure key facade. Add Swift property, crash/restart, virtual-clock, padding/framing, replay, cancellation, mixed-state and disabled-route suites against G2 simulators.
 <!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->
