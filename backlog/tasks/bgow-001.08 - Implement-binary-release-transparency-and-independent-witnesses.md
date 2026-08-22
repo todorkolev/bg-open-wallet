@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.08
 title: Implement binary release transparency and independent witnesses
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-22 03:47'
+updated_date: '2026-08-22 04:06'
 labels:
   - feature
   - implementation
@@ -124,6 +124,14 @@ same standard BGOW-001.69 was held to, and the same defect it existed to remove.
 Implement the Go transparency and witness services around pinned Rekor v2/OmniWitness formats, project JWS bindings and typed key-broker operations. Add canonical C2SP parsing, durable quorum/CAS/recovery, equivocation/outage/rotation tests, archive replay and strict identity-event no-call probes.
 <!-- SECTION:PLAN:END -->
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-08-attempt-2
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
