@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.08
 title: Implement binary release transparency and independent witnesses
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
 updated_date: '2026-08-22 11:40'
@@ -479,6 +479,59 @@ I confirmed `make verify-build-foundation` runs correctly **inside a worker work
 no submodules and reports `Component Compose profiles OK: 29 profiles at active component roots`.
 It is therefore added to this task's declared verification from attempt 7 onward.
 
+## Attempt 7 returned BLOCKED, correctly — and the block resolves a design mistake
+
+Attempt 7 changed nothing and stopped, exactly as instructed, rather than weakening a structural
+control. Its report is correct; I verified every claim in `scripts/build/component_compose.py`:
+
+- `network_mode: "none"` is **required** of every service (`:454`).
+- Service-level `volumes` is **prohibited** — the `HOST_BIND_MOUNT` refusal (`:466`).
+- Service-level `networks` and `depends_on` are not in `SERVICE_FIELDS` (`:47`).
+- `tmpfs` is permitted but cannot carry durable archive or publication storage.
+
+So two containers **cannot** be made to talk to each other, or to retain durable history, inside a
+component Compose profile. That is not an oversight to work around.
+
+### The mistake was mine, upstream of the worker
+
+A component Compose profile is a **bounded build-binding scaffold, not a deployment descriptor.**
+Every existing profile says so in its own header:
+
+> it declares the future inner image build binding only. It is **not DOD-011 deployable runtime
+> evidence**, it does not require the component Dockerfile or inner image to exist yet, and it
+> **implements no transport, network or admission plane**.
+
+`docs/delivery/quality-gates.md:57` places DOD-011 runtime evidence in the **manager-owned
+embedded DinD**, and **BGOW-001.44** owns assembling "every active component into the isolated
+Docker topology". Cross-service composition — transparency talking to witness, with durable
+volumes — is BGOW-001.44's, not this task's.
+
+When attempt 3 closed the "no production wiring" finding, it correctly added `package main`,
+runtime adapters and Dockerfiles; it then went one step too far and expressed a **two-service
+deployment** in the component profiles. Attempt 4's finding C was demonstrated through those same
+prohibited volumes, and three reviewers validated against them, because the declared verification
+never ran `component_compose.py`. Nobody was in a position to notice.
+
+### What attempt 8 must do
+
+Return both `compose.yaml` files to the bounded scaffold shape — `name` plus `services`, with
+`build`, `profiles`, `network_mode: "none"`, `read_only`, `user`, `cap_drop`, `security_opt`, and
+`tmpfs` if needed. `services/attestation-provider/compose.yaml` is a passing template.
+
+**The two review findings that were demonstrated through compose must be preserved by other
+means, and both can be:**
+
+- **Finding B — the production graph must stay under test.** It already is, and not through
+  compose: a Go test drives the real transparency runtime against the real witness runtime over
+  the real HTTP endpoint, and repointing that endpoint reddens
+  `TestProductionRuntimeWiresVerifyAndDurableArchive`. Keep exactly that.
+- **Finding C — a container must not fail on a fresh data root.** The underlying defect was that
+  the image could not create its data directory as uid 65532. Fix that **in the Dockerfile**, by
+  creating and owning the data root at build time, so a container starts cleanly without any
+  compose-declared volume.
+
+Nothing else changes. Attempt 6 passed all 16 review items and that work stands.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -491,13 +544,6 @@ Implement the Go transparency and witness services around pinned Rekor v2/OmniWi
 
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 7
-Worker branch: codex/bgow-001-08-attempt-7
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
