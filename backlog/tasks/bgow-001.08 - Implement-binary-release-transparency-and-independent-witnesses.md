@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.08
 title: Implement binary release transparency and independent witnesses
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
 updated_date: '2026-08-22 04:06'
@@ -118,6 +118,98 @@ same standard BGOW-001.69 was held to, and the same defect it existed to remove.
   missing dependency.
 - Both target directories remain pure stubs.
 
+## Attempt 2 FAILED independent review — six blocking findings, all established by execution
+
+Attempt 2 **fixed the attempt-1 blocker completely** and that part is accepted: the sealed gate
+now enumerates, formats, vets and tests all three Go modules, derived from one
+`go_module_dirs()` source rather than a hardcoded list. The reviewer reproduced it:
+
+```text
+go_format_modules=./build-logic/go-foundation ./services/transparency-service ./services/witness-service
+go_workspace_modules=./build-logic/go-foundation/... ./services/transparency-service/... ./services/witness-service/...
+ok bg.openwallet/build-foundation
+ok bg.openwallet/services/transparency-service
+ok bg.openwallet/services/witness-service
+```
+
+A staged fourth module was caught by the format gate; an unstaged workspace module failed
+closed. **Do not redo this work and do not regress it.** Both services are correctly
+stdlib-only, all base64 decoding is strict with an exact re-encode round trip, and the AC #4
+event allowlist is genuinely closed. Those are accepted too.
+
+The candidate was rejected on what the verifier *does not* check. I verified findings 1, 2 and 6
+myself against the candidate before accepting the verdict.
+
+### Finding 1 (BLOCKING) — "key reuse" compares identifiers, not key material
+
+`validateKeySet` (`verifier.go:515`) dedupes only `LogicalID` and `ObjectID` strings. **Nothing
+compares public-key bytes.** The reviewer reused **one Ed25519 key across all three witness
+domains** with distinct object IDs and the complete AC #1 suite still passed.
+
+Cosignature key IDs are `SHA-256(name ‖ 0x0a ‖ 0x04 ‖ publicKey)` truncated to 4 bytes
+(`verifier.go:566`) — the **domain name is part of the input**, so one key under three names
+yields three different key IDs and every cosignature line verifies. **A single private-key
+holder can therefore satisfy the 2-of-3 distinct-domain quorum alone**, which is exactly the
+threat the quorum exists to prevent.
+
+Canon is explicit: `docs/components/ops-keys.md:345` — the release gate rejects **"a shared
+value"**, meaning key material. AC #2 lists "key reuse" as a condition *separate from*
+"duplicate domain"; if it only means identifier reuse it collapses into the other and names a
+condition nothing enforces.
+
+The regression titled *"project and external key objects are never reused"*
+(`verifier_test.go:76`) mutates one `ObjectID` string. Breaking **all three** key instances
+simultaneously still passed — the single-instance mutation could not distinguish a real check
+from a label check.
+
+### Finding 2 (BLOCKING) — split-view/consistency verification is caller-optional
+
+`verifier.go:246` runs consistency only `if in.Previous != nil`. A caller passing `nil` disables
+the append-only comparison entirely, so a forked view can be verified and cosigned. `Verify`,
+`Archive` and `Publisher` are never wired together, so nothing forces the previous head to be
+supplied. AC #3's fork detection cannot hold while the check is opt-in.
+
+### Finding 3 (BLOCKING) — no trusted-key resolution; the KeySet is simply believed
+
+`verifier.go:199` only hashes the trust capsule. It never parses it, never verifies the
+bootstrap pin or projection chain, and never derives the `KeySet` from its nine key IDs — the
+keys arrive as a caller-supplied struct. The test fixture accordingly passes a **two-field
+capsule and a six-field manifest** (`verifier_test.go:233`) and they are accepted, so the exact
+manifest schema is unverified.
+
+### Finding 4 (BLOCKING) — the log origin is never checked against its run-scoped template
+
+`verifier.go:429` compares the note's origin only with the binding's origin — **mutual equality
+between two values that arrive together**. A consistent pair naming `wrong.example/...` passes.
+It must be checked against the exact run-scoped template
+`bg-open-wallet.test/release-transparency/{run_id}`.
+
+### Finding 5 (BLOCKING) — crash injection omits the real persistence boundaries
+
+Only four operation-level crash points exist (`publisher.go:31`), but each publication performs
+write, fsync, close, rename **and directory sync** (`publisher.go:363`). **A crash after
+`os.Rename` but before the directory sync cannot be injected**, which is precisely the boundary
+where a rename is not yet durable. Recovery tests also call `Recover` on the *same* `Publisher`
+instance instead of reopening, so they never model a process crash. AC #2 requires every
+publication boundary.
+
+### Finding 6 (BLOCKING) — neither service has any production wiring
+
+There is **no `package main`**, no runtime adapter, no Dockerfile and no composition connecting
+`Publisher`, `witness.Verify` and `Archive`. Both `compose.yaml` files still declare themselves
+non-deployable future scaffolds. This is the BGOW-001.25 defect class, which was reopened for
+exactly this reason: **anything required at runtime must exist in production source, not only
+as a library exercised by tests.**
+
+### Finding 7 (BLOCKING) — the C2SP regression cannot fail
+
+`service_test.go:106`'s six failure names are literals returned by a stub verifier; they do not
+exercise the six verifier guards AC #2 names. Worse, the fixture computes witness key IDs using
+the **production helper**, so mutating the production type byte from `0x04` to `0x03` left the
+full AC #1 suite passing. A test that derives its expected value from the implementation cannot
+detect a change in the implementation — the oracle must come from canon or an independent
+construction.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -125,13 +217,6 @@ Implement the Go transparency and witness services around pinned Rekor v2/OmniWi
 <!-- SECTION:PLAN:END -->
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-08-attempt-2
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
