@@ -247,6 +247,71 @@ sweep is not lost: `services/pid-provider/Crypto.kt:24` and `Main.kt:151`,
 `infra/observability/Ledger.kt:75`. Each needs its own evidence before anyone claims a
 defect; none is authorised by this task.
 
+## Attempt 1 review: REWORK — the same completeness rule, applied to one value type but not the other
+
+Confirmed by execution, and to be preserved:
+
+- **`EvidenceBatchStore.restore()` is fixed.** It now applies class and counterpart admission,
+  typed admission, content-address recomputation, DSSE verification, and key-version/SPKI
+  binding for active evidence values.
+- AC #1, AC #3 and AC #4 controls passed: valid runner and reviewer access, exactly two
+  protected classes, per-object AES-256-GCM custody, reuse refusal, wrong-AAD refusal and
+  destroy behaviour.
+- Canonical Base64 round-trips cover **every** production decoder in `infra/evidence` —
+  `TypedValues.kt` and the shared DSSE payload/signature decoder — with canonical controls
+  passing and non-canonical inputs declined. The pre-change behaviour was recorded first:
+  `PRECHANGE accepted_payload=AQ canonical_payload=AQ== recovered=true`.
+- Removing all protected-access tuple bindings **simultaneously** failed `rc=1`; removing all
+  four broker AAD bindings simultaneously failed `rc=1`.
+- `SUB_SECOND_TIMESTAMP`, the exact DSSE keyid-version/SPKI binding and the mechanical
+  `834 < 4096` payload assertion all passed.
+- Scope clean, SnakeYAML test-only configuration untouched, both ledgers unchanged at 763 rows
+  with identical identifier sets. Declared gate `rc=0`. No non-blocking findings.
+
+### B1 — `ProtectedObjectStore.restore()` admits a deletion receipt without validating it
+
+`ProtectedObjectStore.kt:295`. Receipts are staged at `:295-302` using only conflict detection,
+and at `:307-311` any matching receipt suppresses the active record **before** its contents,
+retention boundary or custody state are checked.
+
+Executed result — a receipt carrying the live object's address but false ciphertext and
+wrapped-DEK digests:
+
+- was published by `restore()`;
+- suppressed the live encrypted object;
+- caused the active record to be reported as refused;
+- left its OPS-KEYS custody key `CURRENT` rather than destroyed.
+
+```
+FORGED_RECEIPT_PROBE_RC=1
+  a deletion receipt suppressed a live object without crypto-erasing its current custody key
+```
+
+`ProtectedDeletionReceipt.kt:92-111` is publicly constructible and self-computes its digest
+while asserting all deletion flags, so restore data can state that deletion occurred without
+any of it having occurred.
+
+### Why this recurred, and the rule for attempt 2
+
+The dispatch named `EvidenceBatchStore.restore()` as the primary item and that entry point was
+fixed correctly. **The same rule was not applied to the other value type the module restores** —
+receipts — in a store this attempt introduced. That is the fifth occurrence on this campaign of
+one entry point applying checks a sibling omits, and the first in newly written code.
+
+> **Every value type that can enter through a restore path is subject to the same checks as
+> when it is created.** Enumerate the value types the module admits, not the entry points named
+> in a finding, and show each is covered.
+
+Note also the shape of the receipt itself: a record that **asserts its own validity** is the
+same defect BGOW-001.72 attempt 1 hit, where evidence a candidate could write for itself was
+accepted as proof. A deletion receipt must be verifiable against the state it claims to
+describe — the ciphertext and wrapped-DEK digests it names, the retention boundary, and the
+custody key's actual status — rather than self-computing a digest over its own assertions.
+
+**Prove it:** a receipt whose digests do not match the object it names must be declined; a
+receipt must not suppress a live object whose custody key is still `CURRENT`; and the
+conforming deletion path must still work, with its control.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
