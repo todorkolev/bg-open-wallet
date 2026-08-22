@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.28
 title: 'Implement Android wallet shell, secure domain core and distribution identity'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-27 22:32'
+updated_date: '2026-08-22 15:18'
 labels:
   - feature
   - implementation
@@ -131,6 +131,14 @@ where any of them disagree.
 <!-- SECTION:PLAN:BEGIN -->
 Create the Kotlin/Compose Android project, secure domain/storage abstractions, exact history export codec, release-manifest consumer and both device-contract adapters. Run JVM, Robolectric, static and KVM Android-emulator tests in Docker; defer managed physical-device hardware evidence to the late Android qualification task.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-28-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
