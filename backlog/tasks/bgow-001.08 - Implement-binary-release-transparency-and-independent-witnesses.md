@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.08
 title: Implement binary release transparency and independent witnesses
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
 updated_date: '2026-08-22 07:31'
@@ -300,6 +300,64 @@ findings fixes them:
 **The exact green gate detected none of the three blocking findings.** That is the eleventh time
 on this campaign that a green gate accompanied live defects.
 
+## Attempt 4 FAILED review — one blocking finding, and the manager triage that bounds it
+
+Attempt 4 closed **all three** attempt-3 defects, confirmed by re-running each escape:
+
+- A re-signed `NOT_A_CANONICAL_LANE` manifest rejects; a sequence-one manifest retaining the
+  genesis zero `previous_digest` rejects; a separate caller-supplied `previous_digest` is refused
+  by the transparency endpoint with HTTP 400. Fixtures now use canonical `SYNTHETIC_ADAPTER` and
+  non-canonical lanes appear only in negative cases.
+- Repointing the sole production witness endpoint to a nonexistent path now fails
+  `TestProductionRuntimeWiresVerifyAndDurableArchive` with `422` — the real transparency
+  publisher/client/handler drives the real witness handler/verifier/archive over HTTP.
+- Both services cold-start on genuinely new named volumes, running and writable as `65532:65532`.
+
+Everything else re-verified clean: key-material reuse, archive-derived predecessor, run-scoped
+origin, all 20 persistence boundaries, the C2SP type-byte mutation, capsule-derived keys with no
+caller-supplied key set, derived gate enumeration, stdlib-only, strict base64, closed event
+allowlist, 30/180 retention, and the pinned `FROM scratch` images.
+
+### The one blocking finding
+
+A fully signed sequence-one manifest with `blocked_versions=["0.9.0"]` was **accepted** although
+no accepted `0.9.0` release exists. `verifier.go:404` validates only syntax, ordering, range and
+overlap, and the reduced manifest/predecessor types (`verifier.go:116`, `:129`) **omit the
+accepted release history and complete artifact identity tuple** the rule needs.
+
+Canon, `baseline/test-profiles/onboarding-synthetic-v1.yaml:6683` under
+`signed_manifest_policy_invariants`:
+
+```
+blocked_versions: UNIQUE_RESOLVED_ACCEPTED_VERSIONS_NOT_GREATER_THAN_HEAD_ARTIFACT_VERSION_WITH_SAME_APPLICATION_ID_AND_SIGNER...
+unresolved_blocked_or_compatible_ambiguous_duplicate_overlapping_or_head_in_compatible_list: REJECT_MANIFEST
+```
+
+### Manager triage — canon draws the line itself, and it is narrow
+
+The same canon block says:
+
+```
+policy_head_acceptance: VALID_SIGNATURE_CHAIN_TIME_PROFILE_RUN_TRANSPARENCY_AND_SCHEMA_
+                        IS_INDEPENDENT_OF_WHETHER_ITS_REFERENCED_ARTIFACT_VERSION_IS_
+                        CURRENTLY_ADMISSIBLE
+```
+
+So there are **two distinct questions** and they belong to different components:
+
+1. **Is the manifest valid?** — includes the relational invariants that resolve against accepted
+   release history. Canon marks their violation `REJECT_MANIFEST`. **This is SVC-TLOG/SVC-WIT's
+   obligation and it is in scope here.** The witness archive already holds accepted history, so
+   it is feasible; only the reduced types stand in the way.
+2. **Is the artifact admissible right now?** — canon states this is *independent* of policy-head
+   acceptance. It is the wallet-side policy consumer's job, and **BGOW-001.28 AC #4 already owns
+   it**: "stale/blocked/below-minimum and store/self-update paths reject".
+
+**Attempt 5 scope is question 1 only.** Plumb accepted release history and the complete artifact
+identity tuple into verification and enforce the `REJECT_MANIFEST` family. Do **not** implement
+client-side admissibility, the `KILLED` state, or install/update blocking — canon assigns those
+elsewhere and implementing them here would duplicate BGOW-001.28.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -309,13 +367,6 @@ Implement the Go transparency and witness services around pinned Rekor v2/OmniWi
 
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 4
-Worker branch: codex/bgow-001-08-attempt-4
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
