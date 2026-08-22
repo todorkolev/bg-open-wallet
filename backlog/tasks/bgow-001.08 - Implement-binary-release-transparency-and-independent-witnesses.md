@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.08
 title: Implement binary release transparency and independent witnesses
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 08:59'
 updated_date: '2026-08-22 11:48'
@@ -62,17 +62,17 @@ risk_ids: R-11–R-13; R-17; R-21
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each manifest is bound to exact Rekor v2 inclusion/checkpoint bytes and ordered distinct-domain external plus project witness signatures with all key/time/profile/run checks; a bundle retrieved from or stored under any manifest digest path other than its own is rejected
-- [ ] #2 Current release head advances only after durable 2-of-3 quorum within 15 minutes; missing quorum, duplicate domain, key reuse, split view, bad time/order or mismatched note blocks release with no bypass; a crash injected at every publication boundary never leaves a current head whose manifest or transparency bundle is missing, recovering either the complete prior head or the complete new one
-- [ ] #3 Gossip/archive and recovery detect forks and preserve immutable non-identity release history while operational/security journals follow 30/180-day retention
-- [ ] #4 All CAP-050 identity-adjacent WUA, PID, QES and qseal event attempts reject before call, queue, retry, precomputation or stable identifier
+- [x] #1 Each manifest is bound to exact Rekor v2 inclusion/checkpoint bytes and ordered distinct-domain external plus project witness signatures with all key/time/profile/run checks; a bundle retrieved from or stored under any manifest digest path other than its own is rejected
+- [x] #2 Current release head advances only after durable 2-of-3 quorum within 15 minutes; missing quorum, duplicate domain, key reuse, split view, bad time/order or mismatched note blocks release with no bypass; a crash injected at every publication boundary never leaves a current head whose manifest or transparency bundle is missing, recovering either the complete prior head or the complete new one
+- [x] #3 Gossip/archive and recovery detect forks and preserve immutable non-identity release history while operational/security journals follow 30/180-day retention
+- [x] #4 All CAP-050 identity-adjacent WUA, PID, QES and qseal event attempts reject before call, queue, retry, precomputation or stable identifier
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Attempt 1 returned BLOCKED, correctly — the declared paths were too narrow
@@ -556,4 +556,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 8
+Assigned base: 6fe663bb18f3d354a343022fbc7061a9121c78b4
+Candidate commit: 19a3418eea23854db211a1f9a8fcb62b991c895e
+Reviewed candidate: 19a3418eea23854db211a1f9a8fcb62b991c895e
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 19a3418eea23854db211a1f9a8fcb62b991c895e
 <!-- SECTION:SUMMARY:END -->
