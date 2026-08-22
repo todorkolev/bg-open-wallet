@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.08
 title: Implement binary release transparency and independent witnesses
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-22 11:40'
+updated_date: '2026-08-22 11:48'
 labels:
   - feature
   - implementation
@@ -544,6 +544,14 @@ Implement the Go transparency and witness services around pinned Rekor v2/OmniWi
 
 
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 8
+Worker branch: codex/bgow-001-08-attempt-8
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
