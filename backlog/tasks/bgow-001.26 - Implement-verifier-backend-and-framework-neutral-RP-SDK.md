@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.26
 title: Implement verifier backend and framework-neutral RP SDK
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-22 22:09'
+updated_date: '2026-08-22 22:32'
 labels:
   - feature
   - implementation
@@ -141,6 +141,14 @@ file is outside this task's declared paths and must not be modified here.
 Implement the Kotlin verifier request/state/result APIs and framework-neutral TypeScript SDK, exact JAR/encryption/state machines and profile validators. Exercise one-time delivery, expiry, replay, malformed, wrong-key/purpose, privacy, no-backup and disabled-channel tests in Docker.
 <!-- SECTION:PLAN:END -->
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-26-attempt-2
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
