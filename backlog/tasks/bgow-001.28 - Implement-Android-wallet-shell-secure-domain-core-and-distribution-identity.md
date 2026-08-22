@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.28
 title: 'Implement Android wallet shell, secure domain core and distribution identity'
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-08-22 17:32'
@@ -183,6 +183,58 @@ production logic is right in each case; the evidence does not bind it. A mutatio
 the mutations it contains, so self-selected mutations systematically miss what the author did not
 think of.
 
+## Attempt 2 FAILED review — AC5 closed properly; AC6 and AC7 repeat, one defect in two forms
+
+Attempt 2 was an evidence-only repair: the only production-visible difference from attempt 1 is
+`AndroidWalletTest.kt`. **AC5 is now genuinely closed** — the reviewer changed the title to
+`EU Digital Identity Wallet Mark` *and* added a new rendered `TRUST_MARK` surface, and both failed
+the full-render equality. That is the allowlist inversion done correctly.
+
+Everything else re-verified: `:app-and` registration, zero external coordinates, untouched catalog
+and verification metadata, the independently recomputed constructed salt
+(`bb450600eef5dab9fd561d6ee79d8dd2`, with `0x00 → 0x01` reddening it), JWE structure and limits,
+and the password rules.
+
+Two blocking findings remain, and **they are the same defect in two forms**.
+
+### Finding A (BLOCKING) — AC6 checks containment where canon requires equality
+
+The 24-authority literal is correct: it matches `onboarding-synthetic-v1.yaml:83` exactly,
+including order, and the fixture SHA recomputes independently. The required domain mutation and an
+authority-order swap both redden.
+
+But adding `<domain includeSubdomains="false">extra.bg-open-wallet.test</domain>` to **both**
+production XML builders at `NetworkSecurity.kt:60` left **all 18 regressions green**.
+`AndroidWalletTest.kt:216-227` proves the model list equals canon and that every expected XML
+domain **occurs** — it never proves the XML domain set contains **nothing else**. AC6 explicitly
+rejects an extra domain.
+
+**Assert set equality on the emitted XML domains, not containment.**
+
+### Finding B (BLOCKING) — AC7's oracle derives its own completeness from production
+
+Restricting residue rejection to `SUCCESS` reddens, and a failure-only bypass reddens, so the
+assertions themselves are live. But **deleting `FAILURE` from `ExportOutcome`
+(`MobileBoundary.kt:4`) left all 18 regressions green**, including both tests whose names promise
+failure coverage. The loops at `AndroidWalletTest.kt:249` derive their required case inventory from
+production `ExportOutcome.entries`, so removing a case removes it from the oracle.
+
+**Enumerate the required outcomes as an independent literal in the test, and separately assert that
+production's enum equals that literal.** Hardcoding the list alone is not enough — without the
+equality assertion, *adding* an outcome to production would go unchecked instead.
+
+### The unifying rule, which is sharper than what the dispatch said
+
+Attempt 1's AC6 imported an expected **value** from production. Attempt 2's AC7 imports the **set
+of cases** from production. Both are the same failure:
+
+> **An oracle must not derive its own completeness from the implementation** — neither the expected
+> values nor the inventory of cases it checks. Whenever a test iterates something production
+> defines, deleting an element silently shrinks the test.
+
+The dispatch told the worker not to import expected values. It did not say the enumeration counts
+too. It does.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -190,13 +242,6 @@ Create the Kotlin/Compose Android project, secure domain/storage abstractions, e
 <!-- SECTION:PLAN:END -->
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-28-attempt-2
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
