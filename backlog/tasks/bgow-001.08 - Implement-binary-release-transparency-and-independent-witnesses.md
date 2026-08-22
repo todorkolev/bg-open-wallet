@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.08
 title: Implement binary release transparency and independent witnesses
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
 updated_date: '2026-08-22 08:52'
@@ -358,6 +358,72 @@ identity tuple into verification and enforce the `REJECT_MANIFEST` family. Do **
 client-side admissibility, the `KILLED` state, or install/update blocking — canon assigns those
 elsewhere and implementing them here would duplicate BGOW-001.28.
 
+## Attempt 5 FAILED review — the implementation is accepted; three evidence defects remain
+
+**The production implementation now passes.** The reviewer swept every manifest field —
+schema/profile/run/sequence, issued/expires, version/build/source, artifact/lock/cut digests,
+minimum/blocked/compatible policy, previous digest, release profile, lane/overlay,
+local-profile/trust-bootstrap/projection/capsule digests — and confirmed the relational rules are
+**centralized rather than applied only to `blocked_versions`** (`verifier.go:541`, `:671`).
+Whole-check mutations killed the expected tests for blocked/compatible resolution, origin
+propagation, rollback output and tuple transitions.
+
+The escape rejects:
+
+```text
+manifest policy: blocked version 0.9.0 does not resolve to accepted history
+```
+
+**The scope triage held in both directions.** A signed policy-only successor with future minimum
+`1.1.0` and its current `1.0.0` blocked **verified successfully**, and a mutation that made it
+reject its own blocked artifact killed that positive test. No client admissibility evaluator,
+`KILLED` state or install/update blocking was added — BGOW-001.28's territory stayed clean.
+
+All fourteen previously accepted properties re-verified: endpoint mutation, fresh-volume cold
+start, key-material reuse, archive-derived predecessor, origin binding, all 20 crash boundaries,
+the C2SP type byte, capsule-derived keys, derived gate enumeration, stdlib-only, strict base64,
+closed allowlist, retention, pinned `FROM scratch` images.
+
+What failed is **the quality of the evidence**, not the behaviour it claims.
+
+### Finding 1 (BLOCKING) — the accepted history is fabricated, not accepted
+
+The test does not create history by **accepting a signed sequence-zero release**. It fabricates
+predecessor "compact JWS" bytes (`verifier_test.go:669`), constructs placeholder bundle and
+history digests, and inserts a reconstructed `AcceptedRelease` directly through `Archive.Observe`
+(`verifier_test.go:212`).
+
+Production is correct — it persists `AcceptedRelease`, validates on recovery, derives the
+predecessor from the archive and overrides caller input (`archive.go:36`, `runtime.go:19`). But an
+oracle that builds its own history cannot detect a defect in how history is actually produced.
+This is the same class as attempt 3's C2SP fixture computing its expected value with the
+production helper.
+
+### Finding 2 (BLOCKING) — a genuine coverage hole at genesis
+
+Removing **every** genesis policy constraint left `TestSignedManifestPolicyInvariantConformance`
+**green**. `testArtifactHeadAdmission` exercises only sequence-one artifact-changing heads
+(`verifier_test.go:260`), so canon's
+`sequence_zero: MINIMUM_EQUALS_CURRENT_AND_BOTH_LISTS_EMPTY` is unproven.
+
+The reviewer classes this as a real coverage hole rather than a mutation artifact. **Establish
+whether production actually enforces the genesis rules at all** — if the constraints can be
+deleted with no test noticing, their presence has never been demonstrated.
+
+### Finding 3 (BLOCKING) — `testSignedPolicyUnblock` does not test unblocking
+
+Its predecessor is **not blocked**; it exercises a normal unchanged policy successor plus a
+tampered JWS payload (`verifier_test.go:333`). Canon's invariant is
+`POLICY_ONLY_SUCCESSOR_MAY_UNBLOCK_ONLY_BY_NEW_VALID_SIGNED_HEAD` — so the test must start from a
+genuinely blocked version and prove it is unblocked only by a new valid signed head.
+
+### Naming note — `testValidKillPolicyHead`
+
+It proves server-side policy-head acceptance and origin preservation, which is **correct for this
+task**. But its name promises canon's client-side `KILLED` clause, which belongs to BGOW-001.28
+and must not be implemented here. Rename it to what it proves, and record where the client half
+lives. Do not close this by implementing client behaviour.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -368,13 +434,6 @@ Implement the Go transparency and witness services around pinned Rekor v2/OmniWi
 
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 5
-Worker branch: codex/bgow-001-08-attempt-5
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
