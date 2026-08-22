@@ -3,10 +3,10 @@ id: BGOW-001.70
 title: >-
   Implement the two encrypted protected-object classes and their OPS-KEYS
   per-object custody
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-19 08:20'
-updated_date: '2026-08-21 23:21'
+updated_date: '2026-08-22 03:33'
 labels:
   - feature
   - implementation
@@ -46,17 +46,17 @@ component_ids: OPS-EVIDENCE; OPS-KEYS
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each protected object uses a fresh AES-256-GCM DEK wrapped through typed OPS-KEYS custody, exact run/digest/purpose-bound runner or reviewer SPIFFE mTLS, constant public not-found behavior and private,no-store responses. Plaintext/private values never enter logs, public object paths, archive, cache, temp, backup, export or hold, and restart/restore cannot recreate them
-- [ ] #2 Physical IPA deletion plus crypto-erasure occurs at the exact later of teardown+31d and last manifest expiry; the reviewer mapping expires and crypto-erases at 180 days. Immutable receipts prove object/ciphertext/wrapped-DEK deletion without retaining the protected value, and early/late/partial deletion, stale capability, cross-purpose access and recovery all fail closed
-- [ ] #3 The typed OPS-KEYS broker resolves the pattern key syn-evidence-object-{object} and exposes wrap and unwrap with no plaintext key export, refusing reuse and supporting destroy-for-crypto-erasure; a negative control shows each refusal is load-bearing
-- [ ] #4 A separate protected namespace accepts exactly two classes: the physical iOS IPA and the Apple trust-review workforce identity mapping; every other raw or identity-bearing class rejects
+- [x] #1 Each protected object uses a fresh AES-256-GCM DEK wrapped through typed OPS-KEYS custody, exact run/digest/purpose-bound runner or reviewer SPIFFE mTLS, constant public not-found behavior and private,no-store responses. Plaintext/private values never enter logs, public object paths, archive, cache, temp, backup, export or hold, and restart/restore cannot recreate them
+- [x] #2 Physical IPA deletion plus crypto-erasure occurs at the exact later of teardown+31d and last manifest expiry; the reviewer mapping expires and crypto-erases at 180 days. Immutable receipts prove object/ciphertext/wrapped-DEK deletion without retaining the protected value, and early/late/partial deletion, stale capability, cross-purpose access and recovery all fail closed
+- [x] #3 The typed OPS-KEYS broker resolves the pattern key syn-evidence-object-{object} and exposes wrap and unwrap with no plaintext key export, refusing reuse and supporting destroy-for-crypto-erasure; a negative control shows each refusal is load-bearing
+- [x] #4 A separate protected namespace accepts exactly two classes: the physical iOS IPA and the Apple trust-review workforce identity mapping; every other raw or identity-bearing class rejects
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Why this task exists
@@ -329,4 +329,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 2
+Assigned base: 0b74f969a76eaef2dd88ccbaa57ee0a2942ee8df
+Candidate commit: ab9f0b9f9d3b13e478148dec46fc8b3dc592ebe9
+Reviewed candidate: ab9f0b9f9d3b13e478148dec46fc8b3dc592ebe9
+Review verdict: PASS
+Verification result: PASS
+Integration commit: ab9f0b9f9d3b13e478148dec46fc8b3dc592ebe9
 <!-- SECTION:SUMMARY:END -->
