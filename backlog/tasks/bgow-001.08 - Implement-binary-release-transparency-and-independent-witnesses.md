@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.08
 title: Implement binary release transparency and independent witnesses
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
 updated_date: '2026-08-22 05:42'
@@ -210,6 +210,96 @@ full AC #1 suite passing. A test that derives its expected value from the implem
 detect a change in the implementation — the oracle must come from canon or an independent
 construction.
 
+## Attempt 3 FAILED review — six of seven findings closed, three new blocking defects
+
+Attempt 3 closed **findings 1, 2, 4, 5 and 7 outright**, and finding 3 partially. The reviewer
+confirmed each by running the escape that previously worked:
+
+- One Ed25519 key across all three domains now rejects with `signing key public material reuse`;
+  removing the comparison makes the regression fail, proving it is live.
+- Non-genesis `Verify` without a predecessor rejects, and the runtime independently obtains the
+  predecessor from its archive.
+- A self-consistent `wrong.example/...` origin rejects against the derived run-scoped template.
+- All **20** persistence boundaries are injectable, and recovery reopens `Publisher`.
+- Corrupting the production type byte `0x04 → 0x03` now fails the C2SP test
+  (`got 240d7ad5 want 06d93734`).
+- The trust capsule is parsed, bootstrap-pinned, projection-verified, and the nine keys derived.
+
+Also accepted: the derived gate enumeration, stdlib-only services, strict base64 round trips,
+the closed event allowlist, retention, and the new Dockerfiles — pinned by SHA-256 to the **same
+golang digest already in `scripts/build/Dockerfile` and `toolchains.lock.json`**, `FROM scratch`,
+non-root `65532`, and building under `--network none`. **Keep all of this.**
+
+Three blocking defects remain.
+
+### Finding A (BLOCKING) — manifest semantics are checked for shape, not meaning
+
+`verifier.go:363` accepts **any non-empty string** for `device_signing_lane`,
+`release_profile_id`, `source_commit` and the version fields. Canon fixes the lane as a closed
+enumeration — `baseline/test-profiles/onboarding-synthetic-v1.yaml:7323`:
+
+```yaml
+device_signing_lane_allowed_values:
+  - PHYSICAL_DEVICE
+  - SYNTHETIC_ADAPTER
+device_signing_lane_cardinality: EXACTLY_ONE
+unknown_multiple_or_runtime_changed_lane: REJECT
+```
+
+A fully signed manifest with `device_signing_lane=NOT_A_CANONICAL_LANE` was **accepted**.
+
+`previous_digest` is validated only as lowercase hex and then **discarded** at `verifier.go:377`.
+`docs/governance/decisions/DEC-017.md:52` requires it to be the lowercase-hex SHA-256 over the
+**ASCII bytes of the preceding compact manifest**, with 64 zeros only for genesis. A valid
+sequence-one bundle whose signed manifest kept the genesis zero digest was **accepted against a
+non-genesis predecessor**.
+
+The transparency service compounds this: it trusts a **separate caller-supplied**
+`previous_digest` rather than the one inside the signed manifest, so the two can disagree.
+
+This is the allowlist rule again, one level in: a non-empty check where canon specifies a closed
+set, and a format check where canon specifies a binding. **The candidate's own "valid" fixture
+uses `SYNTHETIC_TEST`** (`verifier_test.go:351`), which canon does not permit — so the oracle
+itself is non-conforming and could never have caught this.
+
+### Finding B (BLOCKING) — the "production graph" is parallel wiring, not the graph under test
+
+The static ordering is right: transparency constructs `WitnessClient → Publisher`, witness
+constructs `RuntimeVerifier → Archive`, and archive precedes the witness response and current-head
+publication. But `TestProductionRuntimeWiresHTTPToPublisher` substitutes `verifierStub`
+(`service_test.go:189`).
+
+The reviewer changed the production witness endpoint at `witness_client.go:47` from
+`/verify-and-archive` to a **nonexistent path** and **every transparency and witness test still
+passed**. A production path no test traverses is not wired; it is merely present. This is the
+attempt-2 finding 6 defect displaced one level rather than removed.
+
+### Finding C (BLOCKING) — both containers fail to start on fresh data mounts
+
+Both images correctly run as `65532:65532`, but the compose files mount fresh volumes directly
+at the service roots without creating them or assigning ownership. On fresh mode-0755 mounts:
+
+```text
+mkdir /var/lib/bgow/witness/history: permission denied
+mkdir /var/lib/bgow/transparency/manifests: permission denied
+```
+
+Creation sites are `archive.go:58` and `publisher.go:84`; the mounts are declared at
+`witness-service/compose.yaml:11` and `transparency-service/compose.yaml:32`. A deployable unit
+that cannot start on a clean volume is not deployable.
+
+### On the two inert assertions the reviewer reported
+
+They are not a fourth defect — they are findings A and B seen from the test side, and fixing the
+findings fixes them:
+
+- the "valid exact release bundle" fixture carries a canon-invalid signing lane (finding A);
+- the "production runtime" transparency test uses a verifier stub, so breaking the real HTTP edge
+  stays green (finding B).
+
+**The exact green gate detected none of the three blocking findings.** That is the eleventh time
+on this campaign that a green gate accompanied live defects.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -218,13 +308,6 @@ Implement the Go transparency and witness services around pinned Rekor v2/OmniWi
 
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-08-attempt-3
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
