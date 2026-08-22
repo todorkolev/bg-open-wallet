@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.28
 title: 'Implement Android wallet shell, secure domain core and distribution identity'
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-08-22 15:18'
@@ -126,19 +126,69 @@ tree — absent from worker worktrees:
 under `upstream/member-states/` for Sweden, Latvia, Greece and Italy. Canon wins
 where any of them disagree.
 
+## Attempt 1 FAILED review — the production core is sound; three tests cannot fail
+
+Attempt 1 delivered a correct-shaped portable Kotlin domain core: registered as `:app-and` with a
+plain relative `projectDir`, **zero external coordinates** (compiled against the build image's own
+Gradle lib and `kotlin-stdlib` with `-Werror`), and no change to `gradle/libs.versions.toml` or
+`gradle/verification-metadata.xml`. All three declared gates passed, including
+`make verify-build-foundation`. The reviewer marked 16 of 19 items PASS.
+
+Accepted outright: the JWE structure and limits, password rules, header canonicalisation, scope
+input, the mandatory pre-password validation order with no filesystem or temp API, the 32-nybble
+application ID, every distribution rejection path, and the AC2 key adapters with `AssuranceClaim.
+NONE` explicitly asserted. **The KDF salt is genuinely constructed** at `HistoryExport.kt:185` from
+ASCII `alg ‖ 0x00 ‖ p2s`, and a `0x01` delimiter mutation failed the canonical salt assertion —
+that is the standard the other three must reach.
+
+The reviewer re-ran mutations rather than accepting the reported count, and **three stayed green**.
+The worker's "18 mutations all red" was true of the 18 it chose; these are three it did not.
+
+### Finding A (BLOCKING) — AC5 is a token denylist, not a closed allowlist
+
+`AndroidWalletTest.kt:171` scans rendered surfaces for the tokens `trust mark`, `certification`,
+Bulgarian `сертифик` and HTTP(S). Changing the shell title at `Shell.kt:55` to
+**`EU Digital Identity Wallet Mark`** left **all 18 regressions green** — it contains none of those
+tokens while being exactly the thing AC5 forbids.
+
+A denylist over a rendering surface cannot converge; this is the campaign's most repeated
+structural lesson and the dispatch named it explicitly. **Admit exactly the strings and surfaces
+canon permits and reject everything else by construction**, so a newly added surface cannot
+introduce a mark by omission.
+
+### Finding B (BLOCKING) — AC6's oracle imports the implementation
+
+The test derives its expected domain set **from the production constant**. Replacing canonical
+`wallet.bg-open-wallet.test` with `wrong.bg-open-wallet.test` at `NetworkSecurity.kt:26` left all
+18 regressions green, because both sides of the comparison moved together.
+
+This is exactly the defect that cost BGOW-001.08 two attempts, where the C2SP fixture computed its
+expected key IDs with the production helper. **The expected 24-domain set and the transport root
+DER must come from canon** — the baseline profile — or from an independent literal, never from the
+code under test. Prove it by corrupting the production constant and showing the test goes red.
+
+### Finding C (BLOCKING) — AC7 proves residue rejection only for success
+
+`MobileBoundary.kt:68`: narrowing residue rejection to `SUCCESS` only — thereby **permitting
+residue after cancellation and failure** — left all 18 regressions green. Cancellation and failure
+are exercised only as clean positive observations; their residue negatives are never asserted.
+
+AC7 requires zero residue for **success, cancellation and every failure**. Assert the rejection on
+each outcome, not the happy path plus two smoke checks.
+
+### The through-line
+
+All three are the same defect: **a test that cannot fail for the reason its name claims.** The
+production logic is right in each case; the evidence does not bind it. A mutation suite proves only
+the mutations it contains, so self-selected mutations systematically miss what the author did not
+think of.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
 Create the Kotlin/Compose Android project, secure domain/storage abstractions, exact history export codec, release-manifest consumer and both device-contract adapters. Run JVM, Robolectric, static and KVM Android-emulator tests in Docker; defer managed physical-device hardware evidence to the late Android qualification task.
 <!-- SECTION:PLAN:END -->
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-28-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
