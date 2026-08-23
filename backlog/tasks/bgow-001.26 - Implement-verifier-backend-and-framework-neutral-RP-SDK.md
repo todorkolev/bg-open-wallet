@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.26
 title: Implement verifier backend and framework-neutral RP SDK
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-08-22 22:32'
@@ -135,6 +135,72 @@ Note one consequence to accept rather than work around: `node-check.mjs format-c
 fixed path list that does not include `packages/rp-sdk`, so the SDK is not format-checked. That
 file is outside this task's declared paths and must not be modified here.
 
+## Attempt 2 FAILED review — two implementation defects and five oracles that cannot fail
+
+Accepted and to be preserved: AC #3's typed outcomes in **both** components (mutating
+`STALE`/`WARNING` to valid reddens both), the SDK's **zero dependencies** and erasable-syntax
+discipline (adding a dependency reddens the manifest test; a runtime `enum` fails under Node 24
+with `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`), the **route** allowlists in both components, Gradle
+registration with a plain relative `projectDir`, zero external coordinates, and the untouched
+`workspaces` / `package-lock.json` / `scripts/build`.
+
+The reviewer ran fourteen mutations. Six behaved correctly. Eight did not.
+
+### Implementation defects — these are real, not test gaps
+
+**A (BLOCKING) — AC #1 response-encryption binding is absent.**
+`OnlineRequestBuilder.kt:36` creates a response key, but `EphemeralVerifierStore.kt:46` accepts
+**any caller-supplied "decryption key"**, and terminalization destroys the advertised private key
+without ever using it. The reviewer supplied `"not-a-jwe"` and `"unrelated-key"` and the public
+pipeline returned **`VALID`**. AC #1 requires a *fresh response-encryption binding*; there is
+currently no binding at all.
+
+**B (BLOCKING) — AC #2 expired request identifiers are retained indefinitely.**
+`purgeExpired()` terminalizes expired sessions but never removes them, so request IDs stay in
+`sessions` forever. That contradicts the five-minute request bound and the no-retention rule.
+
+### Oracle defects — tests that cannot fail for the reason their names claim
+
+**C (BLOCKING) — the SDK lane executes exactly one named file.** The zero-test hazard is closed
+(`expected=4 actual=1` reddens), but the reviewer added a **second SDK file containing an
+unconditional failing test** and `npm run test:unit` still exited 0 with `SDK_TEST_COUNT=4`,
+because `package.json:18` runs only `rp-sdk.test.ts`. This is the same cannot-fail class one level
+out. **The lane must execute every SDK test file and fail if any is added but unrun.**
+
+**D (BLOCKING) — the SDK lane bypasses npm package resolution.** It imports `../src/index.ts`
+directly, so package export integrity is never exercised: mutating `exports["."]` to
+`./src/missing.ts` left all four tests and the root lane **green**. `npm pack --dry-run` passes but
+is not a declared gate.
+
+**E (BLOCKING) — the GONE body is not proven safe.** `VerifierTest.kt:168` checks only equality
+and status, so mutating the `410` body to contain `session` and `presentation` leakage left
+`ac1-signed-request-idempotent-gone` green. AC #1 requires the fixed post-terminal response to
+carry **no session or presentation information**.
+
+**F (BLOCKING) — the no-backup proof checks names, not behaviour.** `VerifierTest.kt:282` inspects
+public method names and filesystem-typed fields only, so adding a **private in-memory raw-response
+backup** left `ac2-one-time-retention-replay` green. AC #2's "no backup and no raw-result
+retention" is therefore unproven.
+
+**G (BLOCKING) — the claim allowlists are denylists in disguise, and pass for the wrong reason.**
+Adding `pseudonym` to the SDK production claim set left all four SDK tests green; adding it to both
+Kotlin production claim collections left `ac4-ac5-route-and-pseudonym-absence` green.
+
+The mechanism matters: the tests submit forbidden claims **individually**, while production
+requires exact whole-set equality — so the forbidden request still rejects, but **for a size
+mismatch rather than for the claim**. The test passes for the wrong reason, which is why an added
+forbidden claim is invisible. There is no independent literal claim-map equality.
+
+Route inventories were done correctly and are the model to copy: independent literal plus
+production-set equality, verified by **addition**.
+
+### The pattern across C, D, F and G
+
+Each proves something adjacent to the claim rather than the claim itself — one file instead of all
+files, a source path instead of the package contract, method names instead of stored bytes, a size
+mismatch instead of a claim rejection. **Ask of every assertion what would still pass if the
+property were false.**
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -142,13 +208,6 @@ Implement the Kotlin verifier request/state/result APIs and framework-neutral Ty
 <!-- SECTION:PLAN:END -->
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-26-attempt-2
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
