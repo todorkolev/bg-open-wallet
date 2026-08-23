@@ -1,9 +1,10 @@
 ---
 id: BGOW-001.64
 title: Reconcile SVC-WP with its canonical wire and reference implementations
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-15 12:16'
+updated_date: '2026-08-23 07:20'
 labels:
   - feature
   - implementation
@@ -219,6 +220,14 @@ that task rather than treated as a defect there.
 - [ ] #2 Independent review passes for the exact candidate commit
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-64-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
