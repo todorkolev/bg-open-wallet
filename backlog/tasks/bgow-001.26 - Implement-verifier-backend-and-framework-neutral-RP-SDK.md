@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.26
 title: Implement verifier backend and framework-neutral RP SDK
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-08-23 02:40'
@@ -241,6 +241,55 @@ That is the same shape that already works in this candidate for routes, claims, 
 states: an independent literal plus production-set equality. It is the only form of absence proof
 this campaign has seen converge.
 
+## Attempt 4 FAILED on one finding — 18 of 19 PASS, and the closing step is bounded
+
+The inversion worked. `VerifierTest.kt:558` compares a literal seven-name set against
+`EphemeralVerifierStore::class.java.declaredFields` — the **real** JVM declared-field list, not a
+hand-maintained duplicate — with no representation-type branching. All three named escapes
+(`AtomicReference<ByteArray?>`, reversible Base64 `String`, `BigInteger`) reddened identically on
+inventory drift, and normal-entry poisoning of `sessions`, `rawResponses` and `results` each
+reddened on its own named assertion.
+
+Everything else passed: the per-request response binding, all four TTLs with one-time semantics and
+expired-session removal, SDK nested discovery and zero-test detection, package self-resolution
+through `@bg-open-wallet/rp-sdk`, GONE privacy, claim allowlists with typed `CLAIM_NOT_ALLOWED`,
+typed outcomes in both components, the zero-dependency erasable SDK, route allowlists, Gradle
+integration with zero external coordinates, and untouched protected paths.
+
+### The finding — member *content* is pinned, member *representation* is not
+
+Two escapes stayed green by replacing an expected member with a **container subclass** carrying a
+hidden field:
+
+- `rawResponses` as a `LinkedHashMap` subclass with a `concealedResponse` field: normal entries
+  erased, **309 encrypted-response bytes retained**, and the oracle printed
+  `RAW_RESPONSE_ERASURE_PROVED … PASS ac2-one-time-retention-replay`, exit 0.
+- `replayDigests` as a map subclass exposing exactly the expected digest/expiry entries while
+  holding the same hidden backup: likewise green.
+
+`.isEmpty()` at `:584` and logical map equality at `:590` constrain what a member *contains*, not
+what it *is*. No additional store field is involved, so the inventory equality never fires.
+
+### The fix, and why it terminates
+
+**Assert each member's exact runtime class alongside its content.** A subclass then fails on the
+type comparison without the oracle needing to inspect what it conceals — the same inversion shape,
+applied one level in.
+
+That completes the store's declared state on all three axes:
+
+- **which fields exist** — set equality over `declaredFields` (already done)
+- **what each field is** — exact runtime class per member (this attempt)
+- **what each field holds** — the existing per-member content assertions
+
+Once all three hold, concealment inside the store requires production to *declare* a different
+type, which the class assertion catches. Anything further would live outside the store entirely and
+is a different object's obligation, not this oracle's. **This is the last hardening step for AC #2;
+do not extend the pattern further.**
+
+Note the implementation has been correct since attempt 3 — attempts 4 and 5 harden the proof, not
+the behaviour.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -250,13 +299,6 @@ Implement the Kotlin verifier request/state/result APIs and framework-neutral Ty
 
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 4
-Worker branch: codex/bgow-001-26-attempt-4
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
