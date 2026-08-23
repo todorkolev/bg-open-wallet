@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.64
 title: Reconcile SVC-WP with its canonical wire and reference implementations
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-08-15 12:16'
 updated_date: '2026-08-23 07:20'
@@ -49,6 +49,50 @@ component_ids: SVC-WP
 - [ ] #8 Public error outcomes are the stable contract codes rather than an invented catch-all
 - [ ] #9 No new attestation is committed at or after the planned teardown instant
 <!-- AC:END -->
+
+## Attempt 1 FAILED review on one independently discovered defect
+
+Attempt 1 closed nine of the ten findings and both structural obligations. The reviewer confirmed
+the decisive ones by execution rather than reading.
+
+**The cross-process proof now runs under the ordinary gate.** `:svc-wp:walletProviderPostgresTest`
+executed automatically **before** `walletProviderTest`, started PostgreSQL 18.4, and reported:
+
+```text
+replicas=2 … committed-ka=1 database-unique-before-sign=true
+```
+
+**The uniqueness claim is a genuine database guarantee.** `Repository.kt:326` performs a real
+primary-key insert on `(process_id, issuance_kind)` **before** the signing callback at `:362`, and
+`issue` carries no `@Synchronized`. That is what AC #4 requires and what it forbids, respectively.
+
+Also accepted: the canonical run-scoped vendor-media route replacing the invented `/v1/issuance`
+bearer surface; distinct WIA/KA signers with leaf-to-root verified chains and low-S ES256 checked
+against the advertised leaf; atomic activation/issuance/lifecycle commit with persisted KA material
+and byte-identical exact-body retry; cross-epoch target-key freshness with request-time enrolment;
+curve validation before operational state; replacement approval bound to public-key bytes with
+`observedAt` staleness checked; stable `WUA_*` codes consumed from the contract model; and the
+teardown-instant boundary. Set equality is used rather than containment, and the oracles do not
+derive completeness from the implementation. The full `make verify` also passed, including
+reproducibility.
+
+### The finding (BLOCKING) — cleanup does not bind the issuance it claims to invalidate
+
+The cleanup route exists at `Api.kt:445` and invalidates the WIA plus all KAs, but **it never binds
+the supplied `issuance_id` to those artifacts**.
+
+The reviewer devised this probe itself: alter `issuance_id`, recompute the command digest, and
+retain a *different* issuance's WIA/KA digests. **The candidate accepted it.** So a committed
+cleanup receipt can falsely attest *which* issuance was invalidated — the caller cannot verify that
+the evidence corresponds to the command it sent.
+
+That matters because BGOW-001.15 is the consumer: its `CAP-SVC-PID-004` obligation requires a
+committed SVC-WP-owned cleanup before a false or unknown proof-of-age result is released. A receipt
+that cannot be tied to its own issuance does not discharge that obligation.
+
+**The oracle gap that allowed it:** the existing cleanup test uses a *matching* issuance ID, so it
+survives removal of the binding property entirely. A test that only ever supplies the correct value
+cannot detect that the value is ignored.
 
 ## Implementation Plan
 
@@ -221,13 +265,6 @@ that task rather than treated as a defect there.
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-64-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
