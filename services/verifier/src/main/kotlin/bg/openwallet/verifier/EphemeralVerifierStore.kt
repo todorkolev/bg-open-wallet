@@ -1,0 +1,180 @@
+package bg.openwallet.verifier
+
+import java.time.Clock
+import java.time.Instant
+
+private val GONE_BODY = "{\"error\":\"gone\"}".toByteArray(Charsets.US_ASCII)
+
+class EphemeralVerifierStore(
+    private val clock: Clock,
+    private val destructionObserver: DestructionObserver = DestructionObserver { _, _ -> },
+) {
+    private data class RawSlot(
+        val raw: ByteArray,
+        val key: ByteArray,
+        val responseKeyId: String,
+        val presentationDigest: String,
+        val expiresAt: Instant,
+        var consumed: Boolean = false,
+    )
+    private data class ResultSlot(val result: MinimizedResult)
+
+    private val sessions = linkedMapOf<String, RequestArtifact>()
+    private val rawResponses = linkedMapOf<String, RawSlot>()
+    private val results = linkedMapOf<String, ResultSlot>()
+    private val replayDigests = linkedMapOf<String, Instant>()
+    private val evidence = mutableListOf<EvidenceRecord>()
+
+    @Synchronized
+    fun createSession(artifact: RequestArtifact) {
+        require(artifact.expiresAt == artifact.createdAt.plusSeconds(REQUEST_TTL_SECONDS)) { "request TTL mismatch" }
+        check(sessions.putIfAbsent(artifact.requestId, artifact) == null) { "duplicate request identifier" }
+    }
+
+    @Synchronized
+    fun fetch(method: String, requestId: String): FetchResponse {
+        if (method != "GET") throw VerifierRefusal(RefusalCode.METHOD_NOT_ALLOWED)
+        val artifact = sessions[requestId] ?: return gone()
+        if (!clock.instant().isBefore(artifact.expiresAt)) {
+            terminalize(requestId)
+            return gone()
+        }
+        return FetchResponse(200, "application/oauth-authz-req+jwt", artifact.jar.copyOf())
+    }
+
+    @Synchronized
+    fun receiveRaw(requestId: String, presentationDigest: String, encryptedRaw: ByteArray) {
+        require(Regex("^[0-9a-f]{64}$").matches(presentationDigest)) { "presentation digest must be lowercase SHA-256" }
+        require(presentationDigest == sha256Hex(encryptedRaw)) { "presentation digest does not match encrypted response" }
+        require(encryptedRaw.isNotEmpty()) { "encrypted raw response is required" }
+        purgeReplay(clock.instant())
+        val artifact = sessions[requestId] ?: throw VerifierRefusal(RefusalCode.REQUEST_NOT_FOUND)
+        val now = clock.instant()
+        if (!now.isBefore(artifact.expiresAt)) {
+            terminalize(requestId)
+            throw VerifierRefusal(RefusalCode.REQUEST_EXPIRED)
+        }
+        if (presentationDigest in replayDigests) throw VerifierRefusal(RefusalCode.RESPONSE_REPLAY)
+        val privateKey = artifact.responseKeyPair.private.encoded?.copyOf()
+            ?: throw VerifierRefusal(RefusalCode.RESPONSE_ENCRYPTION_INVALID)
+        terminalize(requestId)
+        replayDigests[presentationDigest] = now.plusSeconds(REPLAY_TTL_SECONDS)
+        rawResponses[requestId] = RawSlot(
+            encryptedRaw.copyOf(),
+            privateKey,
+            artifact.responseKeyId,
+            presentationDigest,
+            now.plusSeconds(RAW_RESPONSE_TTL_SECONDS),
+        )
+    }
+
+    @Synchronized
+    fun processRaw(
+        requestId: String,
+        findingCodes: Set<String>,
+        parser: (ByteArray) -> ValidationObservation,
+    ): MinimizedResult {
+        val slot = rawResponses[requestId] ?: throw VerifierRefusal(RefusalCode.RAW_RESPONSE_ALREADY_CONSUMED)
+        if (slot.consumed) throw VerifierRefusal(RefusalCode.RAW_RESPONSE_ALREADY_CONSUMED)
+        val now = clock.instant()
+        if (!now.isBefore(slot.expiresAt)) {
+            destroy(slot)
+            rawResponses.remove(requestId)
+            throw VerifierRefusal(RefusalCode.RAW_RESPONSE_EXPIRED)
+        }
+        slot.consumed = true
+        val encryptedWorkingCopy = slot.raw.copyOf()
+        val keyWorkingCopy = slot.key.copyOf()
+        var plaintextWorkingCopy: ByteArray? = null
+        val observation = try {
+            ResponseEncryption.decrypt(encryptedWorkingCopy, slot.responseKeyId, keyWorkingCopy).let { plaintext ->
+                plaintextWorkingCopy = plaintext
+                parser(plaintext)
+            }
+        } finally {
+            encryptedWorkingCopy.fill(0)
+            keyWorkingCopy.fill(0)
+            plaintextWorkingCopy?.fill(0)
+            destroy(slot)
+            rawResponses.remove(requestId)
+        }
+        val outcome = mapValidation(observation)
+        val resultDigest = sha256Hex(
+            CanonicalJson.bytes(
+                mapOf(
+                    "finding_codes" to findingCodes.sorted(),
+                    "outcome" to outcome.name,
+                    "presentation_digest" to slot.presentationDigest,
+                    "request_id" to requestId,
+                ),
+            ),
+        )
+        val result = MinimizedResult(
+            requestId,
+            outcome,
+            findingCodes.toSet(),
+            resultDigest,
+            now,
+            now.plusSeconds(RESULT_TTL_SECONDS),
+        )
+        results[requestId] = ResultSlot(result)
+        evidence += EvidenceRecord(resultDigest, outcome)
+        return result.copy(findingCodes = result.findingCodes.toSet())
+    }
+
+    @Synchronized
+    fun deliver(requestId: String): MinimizedResult {
+        val slot = results[requestId] ?: throw VerifierRefusal(RefusalCode.RESULT_ALREADY_DELIVERED)
+        if (!clock.instant().isBefore(slot.result.expiresAt)) {
+            results.remove(requestId)
+            throw VerifierRefusal(RefusalCode.RESULT_EXPIRED)
+        }
+        results.remove(requestId)
+        return slot.result.copy(findingCodes = slot.result.findingCodes.toSet())
+    }
+
+    @Synchronized
+    fun diagnostics(): StoreDiagnostics = StoreDiagnostics(
+        sessions.size,
+        rawResponses.size,
+        results.size,
+        replayDigests.size,
+        evidence.toList(),
+    )
+
+    @Synchronized
+    fun purgeExpired() {
+        val now = clock.instant()
+        val expiredSessions = sessions.values.filter { artifact -> !now.isBefore(artifact.expiresAt) }
+        expiredSessions.forEach { artifact ->
+            terminalize(artifact.requestId)
+        }
+        rawResponses.entries.removeIf { (_, slot) ->
+            if (!now.isBefore(slot.expiresAt)) {
+                destroy(slot)
+                true
+            } else {
+                false
+            }
+        }
+        results.entries.removeIf { (_, slot) -> !now.isBefore(slot.result.expiresAt) }
+        purgeReplay(now)
+    }
+
+    private fun purgeReplay(now: Instant) {
+        replayDigests.entries.removeIf { (_, expiry) -> !now.isBefore(expiry) }
+    }
+
+    private fun destroy(slot: RawSlot) {
+        slot.raw.fill(0)
+        slot.key.fill(0)
+        destructionObserver.destroyed(slot.raw.all { it == 0.toByte() }, slot.key.all { it == 0.toByte() })
+    }
+
+    private fun gone(): FetchResponse = FetchResponse(410, "application/json", GONE_BODY.copyOf())
+
+    private fun terminalize(requestId: String) {
+        val artifact = sessions.remove(requestId) ?: return
+        runCatching { artifact.responseKeyPair.private.destroy() }
+    }
+}

@@ -15,7 +15,7 @@
   "scripts": {
     "format:check": "node scripts/build/node-check.mjs format-check",
     "lint": "node scripts/build/node-check.mjs lint",
-    "test:unit": "node --test build-logic/node-foundation/test/*.test.mjs",
+    "test:unit": "node --test build-logic/node-foundation/test/*.test.mjs || exit $?; sdk_test_root=/workspace/packages/rp-sdk/test; sdk_test_files=$(find \"$sdk_test_root\" -type f -name '*.test.ts' -print | sort); if [ -z \"$sdk_test_files\" ]; then printf 'SDK test files missing under %s\\n' \"$sdk_test_root\" >&2; exit 1; fi; sdk_file_count=$(printf '%s\\n' \"$sdk_test_files\" | awk 'NF { count += 1 } END { print count + 0 }'); sdk_output=$(node --test --test-reporter=tap \"$sdk_test_root/**/*.test.ts\" 2>&1); sdk_rc=$?; printf '%s\\n' \"$sdk_output\"; if [ \"$sdk_rc\" -ne 0 ]; then exit \"$sdk_rc\"; fi; sdk_count=$(printf '%s\\n' \"$sdk_output\" | awk '$1 == \"#\" && $2 == \"tests\" { print $3 }'); if [ -z \"$sdk_count\" ] || [ \"$sdk_count\" -lt \"$sdk_file_count\" ]; then printf 'SDK test coverage mismatch: files=%s tests=%s root=%s\\n' \"$sdk_file_count\" \"${sdk_count:-missing}\" \"$sdk_test_root\" >&2; exit 1; fi; printf 'SDK_TEST_FILE_COUNT=%s SDK_TEST_COUNT=%s SDK_TEST_ROOT=%s\\n' \"$sdk_file_count\" \"$sdk_count\" \"$sdk_test_root\"",
     "test:contract": "node scripts/build/node-check.mjs contract-test",
     "test:integration": "node scripts/build/node-check.mjs integration-test",
     "test:security": "node scripts/build/node-check.mjs security-test"

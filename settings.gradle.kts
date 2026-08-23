@@ -66,6 +66,9 @@ project(":svc-rpreg").projectDir = file("services/rp-registry")
 include(":svc-attest")
 project(":svc-attest").projectDir = file("services/attestation-provider")
 
+include(":svc-verifier")
+project(":svc-verifier").projectDir = file("services/verifier")
+
 include(":final-review")
 project(":final-review").projectDir = file("integration/control-plane/final-review")
 
