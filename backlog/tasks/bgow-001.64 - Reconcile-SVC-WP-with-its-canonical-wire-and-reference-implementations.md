@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.64
 title: Reconcile SVC-WP with its canonical wire and reference implementations
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-15 12:16'
 updated_date: '2026-08-23 14:21'
@@ -39,15 +39,15 @@ component_ids: SVC-WP
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The issuance surface is the canonical run-scoped route and request shape fixed by the profile, and a conforming client is served rather than refused
-- [ ] #2 WIA and KA are signed by distinct current signers, each bound to its own verified certificate chain, with low-S ES256 enforced
-- [ ] #3 Activation, issuance and lifecycle registration commit atomically, KA material is persisted, and an exact same-body retry recovers the prior result
-- [ ] #4 One process cannot mint more than one key attestation per ordered format, proved without relying on single-instance locking
-- [ ] #5 Target keys cannot be reused across proof-of-age epochs, and fresh keys can be enrolled after the activation set is exhausted
-- [ ] #6 Public keys supplied for recovery are validated as points on the declared curve before any state reaches an operational status
-- [ ] #7 A replacement approval binds the approved public-key bytes and attestation-to-key mapping, not only their names
-- [ ] #8 Public error outcomes are the stable contract codes rather than an invented catch-all
-- [ ] #9 No new attestation is committed at or after the planned teardown instant
+- [x] #1 The issuance surface is the canonical run-scoped route and request shape fixed by the profile, and a conforming client is served rather than refused
+- [x] #2 WIA and KA are signed by distinct current signers, each bound to its own verified certificate chain, with low-S ES256 enforced
+- [x] #3 Activation, issuance and lifecycle registration commit atomically, KA material is persisted, and an exact same-body retry recovers the prior result
+- [x] #4 One process cannot mint more than one key attestation per ordered format, proved without relying on single-instance locking
+- [x] #5 Target keys cannot be reused across proof-of-age epochs, and fresh keys can be enrolled after the activation set is exhausted
+- [x] #6 Public keys supplied for recovery are validated as points on the declared curve before any state reaches an operational status
+- [x] #7 A replacement approval binds the approved public-key bytes and attestation-to-key mapping, not only their names
+- [x] #8 Public error outcomes are the stable contract codes rather than an invented catch-all
+- [x] #9 No new attestation is committed at or after the planned teardown instant
 <!-- AC:END -->
 
 ## Attempt 1 FAILED review on one independently discovered defect
@@ -322,9 +322,9 @@ that task rather than treated as a defect there.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 
@@ -340,4 +340,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 3
+Assigned base: 7f487ea586e49b0570089533bf76d0448fc4fe9e
+Candidate commit: b10360be700fbfb4a78e9beca9f4fc7d7eb899c2
+Reviewed candidate: b10360be700fbfb4a78e9beca9f4fc7d7eb899c2
+Review verdict: PASS
+Verification result: PASS
+Integration commit: b10360be700fbfb4a78e9beca9f4fc7d7eb899c2
 <!-- SECTION:SUMMARY:END -->
