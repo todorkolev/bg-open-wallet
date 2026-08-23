@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.64
 title: Reconcile SVC-WP with its canonical wire and reference implementations
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-08-15 12:16'
 updated_date: '2026-08-23 12:15'
@@ -93,6 +93,68 @@ that cannot be tied to its own issuance does not discharge that obligation.
 **The oracle gap that allowed it:** the existing cleanup test uses a *matching* issuance ID, so it
 survives removal of the binding property entirely. A test that only ever supplies the correct value
 cannot detect that the value is ignored.
+
+## Attempt 2 FAILED review — the binding is fixed; two probes never reach what they test
+
+**The issuance-binding defect is genuinely closed in both repositories.** Removing either
+repository's issuance predicate independently reddens its own test. Four of the five swept cleanup
+fields are proven load-bearing: `command_sha256`, `issuance_id`, `wia_sha256`, `ka_sha256`.
+
+Both structural obligations re-confirmed by execution, in order:
+
+```text
+> Task :svc-wp:walletProviderPostgresTest
+PROOF embedded-postgres version=postgres (PostgreSQL) 18.4 ...
+PROOF cross-process-format-claim ... database-unique-before-sign=true
+> Task :svc-wp:walletProviderTest
+PROOF cleanup-route ... issuance-bound=true every-command-field=negative-probed
+```
+
+The schema primary key is `(process_id, issuance_kind)`
+(`V1__wallet_provider.sql:68`), the insert at `Repository.kt:327` precedes the signing callback at
+`:363`, `issue` has no `@Synchronized`, and PostgreSQL proved only one cross-process signer won.
+The canonical wire is present and the old route absent. Scope is clean.
+
+### Finding A (BLOCKING) — the `run_id` probe is rejected before it reaches the run comparison
+
+Both cleanup tests use `"BBBBBBBBBBBBBBBBBBBBBB"` (`WalletProviderTest.kt:1302`,
+`WalletProviderPostgresTest.kt:142`). That value fails **canonical-base64 validation** at
+`Crypto.kt:27` — *before* the run comparison at `WalletProviderService.kt:297` is ever evaluated.
+
+So the probe never exercises run binding. **Removing the production run comparison left both suites
+green.**
+
+The reviewer established the fix: with the canonical alternate `AQEBAQEBAQEBAQEBAQEBAQ`, the intact
+implementation rejects correctly, and removing the run comparison then reddens at test line 1302 —
+`expected HTTP 401, got 200`.
+
+**This is a distinct and instructive variant of "passes for the wrong reason": the probe is
+intercepted by an earlier validation layer.** A negative input must be *valid in every respect
+except the property under test*, or it proves only that some earlier guard exists.
+
+### Finding B (BLOCKING) — five canonical wire inputs are supplied only correctly
+
+`WalletProviderTest.kt:729` supplies these with correct values only, so their guards at
+`Api.kt:122` cannot be shown to be consulted:
+
+- path `run_id`
+- request media type
+- `Content-Encoding`
+- `Cache-Control`
+- body `profile_id`
+
+The generic content-type matrix does not cover the wallet-attestation route. Independent mutations
+confirmed the gap: removing only `requireProfile(...)` left the whole suite green, and removing the
+path-run, exact media-type, content-encoding and cache-control guards **together** also left it
+green.
+
+**Production implements all five correctly — the oracle simply cannot detect their removal.**
+
+### The common rule
+
+A negative probe must (a) reach the check it targets, and (b) differ from the valid case in exactly
+one respect. Finding A fails (a); finding B never supplies a wrong value at all. Both are the
+campaign's recurring shape — an assertion that would still pass if the property were false.
 
 ## Implementation Plan
 
@@ -266,13 +328,6 @@ that task rather than treated as a defect there.
 <!-- DOD:END -->
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-64-attempt-2
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
