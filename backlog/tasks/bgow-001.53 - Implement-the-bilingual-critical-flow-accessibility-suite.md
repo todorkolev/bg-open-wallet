@@ -17,6 +17,7 @@ dependencies:
   - BGOW-001.31
   - BGOW-001.33
   - BGOW-001.40
+  - BGOW-001.74
 references:
   - docs/architecture/capabilities.md
   - docs/components/app-and.md

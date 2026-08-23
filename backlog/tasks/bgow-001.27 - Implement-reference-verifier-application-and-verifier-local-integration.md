@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.27
 title: Implement reference verifier application and verifier-local integration
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-23 21:19'
+updated_date: '2026-08-23 21:36'
 labels:
   - feature
   - implementation
@@ -14,6 +14,7 @@ dependencies:
   - BGOW-001.24
   - BGOW-001.25
   - BGOW-001.26
+  - BGOW-001.74
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
@@ -69,19 +70,47 @@ risk_ids: R-03; R-04; R-14; R-17; R-19
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
+## Attempt 1 returned BLOCKED, correctly — AC #4 needs infrastructure that does not exist
+
+Attempt 1 wrote no code. It probed the **exact sealed image** before editing anything and
+established by execution that AC #4's browser obligation cannot be met in this task's scope:
+
+- no Chromium, Chrome or Firefox executable present;
+- runner npm cache empty — `npm view axe-core version --offline` returns `ENOTCACHED`, rc `1`;
+- the runner enforces `NPM_CONFIG_OFFLINE=true` and Docker `--network none`;
+- the build-foundation oracle expects component Dockerfiles to remain absent.
+
+It left the worktree clean, removed the temporary probe volume, and reported rather than
+fabricating browser evidence or weakening a control. **The report is correct and I verified the
+same facts independently.**
+
+### Manager triage — chartered BGOW-001.74 rather than widening this task
+
+The obligation is real: canon mandates the web accessibility gate at
+`docs/requirements/wallet.md:33` (WAL-014) and `docs/requirements/acceptance-criteria.md:51`
+(ACC-029). And it is **not this task's alone** — three tasks need the same infrastructure:
+
+- **BGOW-001.27** (this task) AC #4 — Docker browser/API integration tests;
+- **BGOW-001.40** (independent WebAuthn self-care portal) AC #4 — accessible bilingual browser and
+  API tests consuming the axe-core entry accepted here;
+- **BGOW-001.53** (bilingual critical-flow accessibility suite) AC #3 — the web gate using that
+  same pinned entry.
+
+**BGOW-001.58** (verified offline JVM dependency provisioning) already solved exactly this shape
+for the JVM and is `Done`. Rather than bloat this task with build-image work, the same pattern is
+chartered as **BGOW-001.74** (verified offline browser and npm provisioning), now a declared
+dependency of `.27`, `.40` and `.53`.
+
+**What remains this task's own work is unchanged**: the task-local axe-core pin with exact version
+and integrity, rejection of runtime selection and floating installs, APP-VERIFIER itself, ReaderAuth,
+the assisted-web route, and the disabled-channel rejections. Only the browser *execution* moved.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
 Build the TypeScript verifier UI/BFF integration, exact two RP journeys, accessible assisted-web flow and platform ReaderAuth adapters. Add axe-core once to the task-native root package.json and resolve its exact version/integrity into package-lock.json before browser execution; fail closed on absent, floating or mismatched declaration/lock and do not treat G1 or baseline/versions.lock as the executable tool pin. Register the shared native lock in the active component manifest. Add unit, browser accessibility, API contract and disabled-route tests using only generated synthetic fixtures.
 <!-- SECTION:PLAN:END -->
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-27-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
