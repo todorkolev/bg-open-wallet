@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.26
 title: Implement verifier backend and framework-neutral RP SDK
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-08-23 04:40'
@@ -59,18 +59,18 @@ risk_ids: R-03; R-04; R-14; R-17; R-19; R-24
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Generate exact 300-second byte-idempotent signed request objects and fixed post-terminal GONE behavior with ES256/x5c/client-ID and fresh response-encryption binding
-- [ ] #2 Enforce request five-minute, raw response fifteen-minute one-time, typed result fifteen-minute one-time and replay-cache twenty-four-hour limits with no backup or raw-result retention
-- [ ] #3 Return distinct typed invalid, indeterminate and unsupported outcomes; the TypeScript SDK has no React runtime dependency and never coerces non-success to valid
-- [ ] #4 Browser/DC API, combined, intermediary, ZKP, representation and payment-SCA routes have no entry point, resolver, call or state and fail before request creation
-- [ ] #5 RP-pseudonym generation, storage, selection and presentation are absent: no entry point, resolver, call or state exists, a request for a pseudonym rejects before any disclosure, and no PID, account or unit key and no protocol metadata is accepted as a substitute for one
+- [x] #1 Generate exact 300-second byte-idempotent signed request objects and fixed post-terminal GONE behavior with ES256/x5c/client-ID and fresh response-encryption binding
+- [x] #2 Enforce request five-minute, raw response fifteen-minute one-time, typed result fifteen-minute one-time and replay-cache twenty-four-hour limits with no backup or raw-result retention
+- [x] #3 Return distinct typed invalid, indeterminate and unsupported outcomes; the TypeScript SDK has no React runtime dependency and never coerces non-success to valid
+- [x] #4 Browser/DC API, combined, intermediary, ZKP, representation and payment-SCA routes have no entry point, resolver, call or state and fail before request creation
+- [x] #5 RP-pseudonym generation, storage, selection and presentation are absent: no entry point, resolver, call or state exists, a request for a pseudonym rejects before any disclosure, and no PID, account or unit key and no protocol metadata is accepted as a substitute for one
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Attempt 1 returned BLOCKED, correctly — and the block corrected a manager error
@@ -311,4 +311,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 5
+Assigned base: c6f377c300ab26ef65d8e253fd11b9f47de7ae1b
+Candidate commit: a0b2d9e4721e87a01cae10fbfe4ea7f356033789
+Reviewed candidate: a0b2d9e4721e87a01cae10fbfe4ea7f356033789
+Review verdict: PASS
+Verification result: PASS
+Integration commit: a0b2d9e4721e87a01cae10fbfe4ea7f356033789
 <!-- SECTION:SUMMARY:END -->
