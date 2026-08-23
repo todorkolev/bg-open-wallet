@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.26
 title: Implement verifier backend and framework-neutral RP SDK
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-08-23 00:43'
@@ -201,6 +201,46 @@ files, a source path instead of the package contract, method names instead of st
 mismatch instead of a claim rejection. **Ask of every assertion what would still pass if the
 property were false.**
 
+## Attempt 3 FAILED review on one finding — and the fix must be an inversion, not more recursion
+
+**15 of 17 items PASS.** Both implementation defects are genuinely closed, verified in the sealed
+environment with probes beyond the ones I named:
+
+- Response-encryption binding: `not-a-jwe` rejects; a JWE encrypted to an unrelated EC key rejects;
+  **a JWE encrypted for request B and submitted to request A rejects**; unencrypted plaintext
+  rejects; a fresh JWE for its own request returns `VALID`. The binding is genuinely per-request.
+- Expired-identifier retention, one-time raw/result consumption and all four TTLs pass.
+- SDK discovery, package resolution through `@bg-open-wallet/rp-sdk` (a broken `exports` map now
+  fails with `ERR_MODULE_NOT_FOUND`), the GONE fixed-body assertion, and the claim allowlists with
+  **typed `CLAIM_NOT_ALLOWED` rejection reasons** all pass.
+- The reviewer accepted the `test/`-rooted discovery boundary as reasonable convention.
+
+### The one finding — and why the obvious fix is wrong
+
+`VerifierTest.kt:550` walks the store looking for retained response bytes, but recognises only
+`ByteArray`, `Map`, `Iterable` and `Pair`, and stops recursing at `AtomicReference`, `String`,
+arrays and non-`bg.openwallet.verifier` containers (`:571`). Two planted backups stayed green:
+
+- `AtomicReference<ByteArray?>` holding an exact encrypted-response copy
+- a reversible Base64 `String` holding the encrypted response
+
+The implementation contains no such backup — this is purely an oracle defect. But AC #2's
+"no backup and no raw-result retention" is currently unproven.
+
+**Do not fix this by recognising more container types.** That is a **denylist over
+representations**, and it cannot converge: bytes can be held in any wrapper, any encoding, any
+reversible transform. Enumerating hiding places is the same trap that cost BGOW-001.28 two attempts
+on its Trust Mark check and this task two attempts on its claim sets.
+
+**Invert it.** Assert that the store's **complete declared state is exactly a known literal
+inventory**, then assert the post-erasure condition of each member of that inventory. A new field
+of *any* type — `AtomicReference`, `String`, array, third-party wrapper — then fails on the
+inventory equality without the oracle needing to understand what it contains.
+
+That is the same shape that already works in this candidate for routes, claims, outcomes and
+states: an independent literal plus production-set equality. It is the only form of absence proof
+this campaign has seen converge.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -209,13 +249,6 @@ Implement the Kotlin verifier request/state/result APIs and framework-neutral Ty
 
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-26-attempt-3
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
