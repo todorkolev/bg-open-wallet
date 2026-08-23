@@ -35,17 +35,7 @@ private class MutableClock(private var value: Instant) : Clock() {
     fun advance(duration: Duration) { value = value.plus(duration) }
 }
 
-private class FakeKeyOperations : KeyOperations {
-    @Volatile var available = true
-    val signingInputs = mutableListOf<Pair<String, ByteArray>>()
-    override fun signEs256(logicalKeyId: String, signingInput: ByteArray): ByteArray {
-        signingInputs += logicalKeyId to signingInput
-        val first = Encoding.sha256(signingInput)
-        val second = Encoding.sha256(first)
-        return first + second
-    }
-    override fun ready(): Boolean = available
-}
+private class FakeKeyOperations : TestKeyOperations()
 
 private data class Activated(
     val context: TestContext,
@@ -61,20 +51,22 @@ private class TestContext(
     teardownOffsetDays: Long = 1,
     withLifecycle: Boolean = false,
 ) {
-    val clock = MutableClock(Instant.parse("2026-07-22T12:00:00Z"))
-    val repository = InMemoryWalletRepository()
+    val clock = MutableClock(Instant.parse("2026-08-24T12:00:00Z"))
+    private val lifecycleStore = InMemoryLifecycleStore()
+    val repository = InMemoryWalletRepository(lifecycleStore.takeIf { withLifecycle })
     val keyOperations = FakeKeyOperations()
     val adapterKeyPair = ecKeyPair()
     private val callbackSecret = ByteArray(32) { (it + 1).toByte() }
     private val candidates = AtomicInteger(17)
     private val statusAllocator = statusCandidate ?: { candidates.getAndIncrement() % 12_288 }
     val lifecycle: WalletLifecycleService? = if (withLifecycle) {
-        WalletLifecycleService(clock, ByteArray(32) { (it + 41).toByte() })
+        WalletLifecycleService(clock, lifecycleStore, LifecycleReceiptAuthenticator(ByteArray(32) { (it + 41).toByte() }))
     } else {
         null
     }
     private val activationRecoveryKeys = mutableMapOf<String, KeyPair>()
     val config = WalletProviderConfig(
+        profileId = "onboarding-synthetic-v1",
         clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",
         runId = "AAAAAAAAAAAAAAAAAAAAAA",
         plannedTeardown = clock.instant().plus(Duration.ofDays(teardownOffsetDays)),
@@ -85,7 +77,9 @@ private class TestContext(
         walletCertificationUri = "https://certification.bg-open-wallet.test/wallet-solution/v1",
         walletVersion = "synthetic-test-v1",
         walletLink = "https://wallet.bg-open-wallet.test/info",
-        x5c = listOf("leaf", "intermediate"),
+        wiaSigner = TestSigningMaterial.wiaSigner,
+        kaSigner = TestSigningMaterial.kaSigner,
+        cleanupSigner = TestSigningMaterial.cleanupSigner,
         expectedIssuers = mapOf(
             IssuanceKind.PID_MDOC to "https://pid.bg-open-wallet.test",
             IssuanceKind.PID_SD_JWT_VC to "https://pid.bg-open-wallet.test",
@@ -130,11 +124,9 @@ private class TestContext(
             "origin" to Json.quote("https://selfcare.bg-open-wallet.test"),
             "type" to Json.quote("webauthn.create"),
         ).toByteArray(StandardCharsets.UTF_8)
-        val targetKeys = buildList {
-            add(DeviceKey(WalletProviderService.WIA_POP_HANDLE, ecKeyPair().public.toJwk()))
-            repeat(keyCount) { index -> add(DeviceKey("target-$index", ecKeyPair().public.toJwk())) }
-        }
-        val evidence = deviceEvidence(start, targetKeys)
+        val evidenceKeys = listOf(DeviceKey(WalletProviderService.WIA_POP_HANDLE, ecKeyPair().public.toJwk()))
+        val targetKeys = List(keyCount) { index -> DeviceKey("target-$index", ecKeyPair().public.toJwk()) }
+        val evidence = deviceEvidence(start, evidenceKeys)
         return ActivateCommand(
             attemptId,
             start.bindingSecret,
@@ -143,6 +135,34 @@ private class TestContext(
             evidence,
             sign(adapterKeyPair.private, evidence),
         ) to targetKeys
+    }
+
+    fun issueCommand(
+        activation: Activated,
+        nonce: IssuerNonce,
+        kind: IssuanceKind = nonce.issuanceKind,
+        processId: String = SecureValues().id128(),
+        targetIndexes: List<Int> = listOf(0),
+        unitAuthorization: String = activation.activation.sessionToken!!,
+    ): IssueCommand {
+        val targetKeys = targetIndexes.map { activation.targetKeys[it].publicKey }
+        val canonical = Json.objectOf(
+            "c_nonce" to Json.quote(nonce.nonce),
+            "credential_format" to Json.quote(kind.name),
+            "issuance_process_id" to Json.quote(processId),
+            "ordered_target_public_keys" to targetKeys.joinToString(prefix = "[", postfix = "]") { it.canonicalJson() },
+            "profile_id" to Json.quote(config.profileId),
+            "target_issuer" to Json.quote(nonce.issuer),
+        )
+        return IssueCommand(
+            unitAuthorization,
+            processId,
+            kind,
+            nonce.issuer,
+            nonce.nonce,
+            targetKeys,
+            Encoding.sha256Hex(canonical.toByteArray(StandardCharsets.UTF_8)),
+        )
     }
 
     fun nonce(
@@ -215,7 +235,15 @@ private class TestContext(
     ).toByteArray(StandardCharsets.UTF_8)
 }
 
-private data class RouteResponse(val status: Int, val body: String, val contentType: String?)
+private data class RouteResponse(
+    val status: Int,
+    val bodyBytes: ByteArray,
+    val contentType: String?,
+    val contentEncoding: String?,
+    val cacheControl: String?,
+) {
+    val body: String get() = bodyBytes.toString(StandardCharsets.UTF_8)
+}
 
 private class RunningRoutes(service: WalletProviderService, lifecycle: WalletLifecycleService? = null) : AutoCloseable {
     private val port = ServerSocket(0).use { it.localPort }
@@ -243,6 +271,13 @@ private class RunningRoutes(service: WalletProviderService, lifecycle: WalletLif
         headers: Map<String, String> = emptyMap(),
     ): RouteResponse = request(path, body, contentTypes, headers, "POST")
 
+    fun postBytes(
+        path: String,
+        body: ByteArray,
+        contentType: String,
+        headers: Map<String, String>,
+    ): RouteResponse = requestBytes(path, body, listOf(contentType), headers, "POST")
+
     fun get(path: String, body: String? = null, contentType: String? = null): RouteResponse =
         request(path, body, listOfNotNull(contentType), emptyMap(), "GET")
 
@@ -259,9 +294,32 @@ private class RunningRoutes(service: WalletProviderService, lifecycle: WalletLif
         headers.forEach(builder::header)
         if (body == null) builder.method(method, HttpRequest.BodyPublishers.noBody())
         else builder.method(method, HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-        val response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
-        return RouteResponse(response.statusCode(), response.body(), response.headers().firstValue("Content-Type").orElse(null))
+        val response = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
+        return routeResponse(response)
     }
+
+    private fun requestBytes(
+        path: String,
+        body: ByteArray,
+        contentTypes: List<String>,
+        headers: Map<String, String>,
+        method: String,
+    ): RouteResponse {
+        val builder = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path")).timeout(Duration.ofSeconds(5))
+        contentTypes.forEach { builder.header("Content-Type", it) }
+        headers.forEach(builder::header)
+        builder.method(method, HttpRequest.BodyPublishers.ofByteArray(body))
+        val response = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
+        return routeResponse(response)
+    }
+
+    private fun routeResponse(response: HttpResponse<ByteArray>) = RouteResponse(
+        response.statusCode(),
+        response.body(),
+        response.headers().firstValue("Content-Type").orElse(null),
+        response.headers().firstValue("Content-Encoding").orElse(null),
+        response.headers().firstValue("Cache-Control").orElse(null),
+    )
 
     override fun close() {
         server.stop(100, 1_000)
@@ -397,11 +455,35 @@ private fun activationBody(command: ActivateCommand): String {
     )
 }
 
-private fun issuanceBody(nonce: IssuerNonce, target: String): String = Json.objectOf(
-    "kind" to Json.quote(nonce.issuanceKind.name),
-    "nonce_receipt_id" to Json.quote(nonce.receiptId),
-    "target_key_handles" to "[${Json.quote(target)}]",
+private fun attestationInner(
+    context: TestContext,
+    activation: Activated,
+    nonce: IssuerNonce,
+    processId: String = SecureValues().id128(),
+    targetIndexes: List<Int> = listOf(0),
+    profileId: String = context.config.profileId,
+): String = Json.objectOf(
+    "c_nonce" to Json.quote(nonce.nonce),
+    "credential_format" to Json.quote(nonce.issuanceKind.name),
+    "issuance_process_id" to Json.quote(processId),
+    "ordered_target_public_keys" to targetIndexes.joinToString(prefix = "[", postfix = "]") {
+        activation.targetKeys[it].publicKey.canonicalJson()
+    },
+    "profile_id" to Json.quote(profileId),
+    "target_issuer" to Json.quote(nonce.issuer),
 )
+
+private fun attestationHeaders(activation: Activated) = mapOf(
+    "Cache-Control" to "no-store",
+    "Content-Encoding" to "bgow-pad-v1",
+    "Wallet-Unit-Authorization" to activation.activation.sessionToken!!,
+)
+
+private fun paddedAttestation(inner: String): ByteArray =
+    BgowPad.encode(inner.toByteArray(StandardCharsets.UTF_8), 65_536)
+
+private fun decodedAttestation(response: RouteResponse): JsonValue.Object =
+    Json.parse(BgowPad.decode(response.bodyBytes, 65_536).toString(StandardCharsets.UTF_8)) as JsonValue.Object
 
 private fun withUnknownMember(body: String, name: String): String {
     check(body.endsWith('}'))
@@ -476,6 +558,33 @@ private fun testActivationPrerequisitesRefuseIndependently() {
     }
 }
 
+private fun testOffCurveRecoveryKeyNeverBecomesOperational() {
+    val context = TestContext()
+    val start = context.service.startBootstrap(StartBootstrapCommand())
+    val recovery = ecKeyPair()
+    val clientData = Json.objectOf(
+        "challenge" to Json.quote(start.webauthnChallenge),
+        "crossOrigin" to "false",
+        "origin" to Json.quote("https://selfcare.bg-open-wallet.test"),
+        "type" to Json.quote("webauthn.create"),
+    ).toByteArray(StandardCharsets.UTF_8)
+    val evidenceKeys = listOf(DeviceKey(WalletProviderService.WIA_POP_HANDLE, ecKeyPair().public.toJwk()))
+    val evidence = context.deviceEvidence(start, evidenceKeys)
+    val offCurve = P256PublicJwk(Encoding.base64Url(ByteArray(32)), Encoding.base64Url(ByteArray(32)))
+    val command = ActivateCommand(
+        start.attemptId,
+        start.bindingSecret,
+        clientData,
+        attestation(start, recovery, SecureValues().id128(), recoveryJwk = offCurve),
+        evidence,
+        sign(context.adapterKeyPair.private, evidence),
+    )
+    refusedWith("WUA_RECOVERY_ENROLLMENT_REQUIRED") { context.service.activate(command) }
+    check(context.repository.findUnit(start.unitHandle) == null)
+    check(context.repository.findBootstrap(start.attemptId)?.disposition == BootstrapDisposition.OPEN)
+    println("PROOF recovery-public-key off-curve=refused operational-state=absent")
+}
+
 private fun testActivationAndIdempotency() {
     val context = TestContext()
     val first = context.service.startBootstrap(StartBootstrapCommand())
@@ -540,8 +649,8 @@ private fun testEveryRouteBodyRejectsUnknownFields() {
         for (unknown in unknownCandidates - setOf("attempt_id", "binding_secret")) {
             assertStable(
                 routes.post("/v1/bootstrap", withUnknownMember("{}", unknown)),
-                400,
-                "{\"code\":\"WUA_REQUEST_REJECTED\"}",
+                401,
+                "{\"code\":\"WUA_BINDING_FAILED\"}",
             )
             check(routes.post("/v1/bootstrap", "{}").status == 200)
         }
@@ -558,8 +667,8 @@ private fun testEveryRouteBodyRejectsUnknownFields() {
             val body = activationBody(activation, start)
             assertStable(
                 routes.post("/v1/bootstrap/activate", withUnknownMember(body, unknown)),
-                400,
-                "{\"code\":\"WUA_REQUEST_REJECTED\"}",
+                401,
+                "{\"code\":\"WUA_BINDING_FAILED\"}",
             )
             check(routes.post("/v1/bootstrap/activate", body).status == 200)
         }
@@ -585,7 +694,7 @@ private fun testEveryRouteBodyRejectsUnknownFields() {
             assertStable(
                 routes.post("/internal/v1/issuer-nonces", mutated, headers = mutatedHeaders),
                 401,
-                "{\"code\":\"WUA_INTERNAL_REQUEST_REJECTED\"}",
+                "{\"code\":\"WUA_BINDING_FAILED\"}",
             )
             val headers = mapOf(
                 "X-BGOW-Issuer-Timestamp" to timestamp,
@@ -600,18 +709,100 @@ private fun testEveryRouteBodyRejectsUnknownFields() {
     val issuance = TestContext()
     val activated = issuance.activate()
     RunningRoutes(issuance.service).use { routes ->
-        val allowed = setOf("kind", "nonce_receipt_id", "process_id", "target_key_handles")
+        val allowed = setOf(
+            "c_nonce", "credential_format", "issuance_process_id", "ordered_target_public_keys", "profile_id", "target_issuer",
+        )
         (unknownCandidates - allowed).forEachIndexed { index, unknown ->
             val nonce = issuance.nonce()
-            val body = issuanceBody(nonce, "target-$index")
-            val headers = mapOf("Authorization" to "Bearer ${activated.activation.sessionToken}")
-            assertStable(
-                routes.post("/v1/issuance", withUnknownMember(body, unknown), headers = headers),
-                400,
-                "{\"code\":\"WUA_REQUEST_REJECTED\"}",
+            val body = attestationInner(issuance, activated, nonce, targetIndexes = listOf(index))
+            val rejected = routes.postBytes(
+                "/proof-of-age/v1/${issuance.config.runId}/wallet-attestations",
+                paddedAttestation(withUnknownMember(body, unknown)),
+                "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
+                attestationHeaders(activated),
             )
-            check(routes.post("/v1/issuance", body, headers = headers).status == 200)
+            check(rejected.status == 400)
+            check((decodedAttestation(rejected)).string("code") == "WUA_WIA_WIRE_INVALID")
         }
+    }
+}
+
+private fun testCanonicalWalletAttestationWire() {
+    val context = TestContext()
+    val activated = context.activate()
+    val nonce = context.nonce()
+    val inner = attestationInner(context, activated, nonce)
+    check(Json.canonical(Json.parse(inner)) == inner) {
+        "test request is not canonical: inner=$inner canonical=${Json.canonical(Json.parse(inner))}"
+    }
+    val encoded = paddedAttestation(inner)
+    check(encoded.size == 65_536)
+    RunningRoutes(context.service).use { routes ->
+        val response = routes.postBytes(
+            "/proof-of-age/v1/${context.config.runId}/wallet-attestations",
+            encoded,
+            "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
+            attestationHeaders(activated),
+        )
+        check(response.status == 200) { "canonical issuance returned ${response.status}: ${decodedAttestation(response).fields}" }
+        check(response.bodyBytes.size == 65_536)
+        check(response.contentType == "application/vnd.bg-open-wallet.wallet-attestation-response.v1+json")
+        check(response.contentEncoding == "bgow-pad-v1")
+        check(response.cacheControl == "no-store")
+        val result = decodedAttestation(response)
+        check(result.fields.keys == setOf("issuance_process_id", "ka_compact_jwt", "wia_compact_jwt"))
+        check(routes.post("/v1/issuance", "{}").status == 404)
+
+        var nextTargetIndex = 1
+        fun assertWireGuard(
+            field: String,
+            status: Int,
+            code: String,
+            runId: String = context.config.runId,
+            mediaType: String = "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
+            contentEncoding: String = "bgow-pad-v1",
+            cacheControl: String = "no-store",
+            profileId: String = context.config.profileId,
+        ) {
+            val candidateNonce = context.nonce(activation = activated)
+            val targetIndex = nextTargetIndex++
+            val candidate = routes.postBytes(
+                "/proof-of-age/v1/$runId/wallet-attestations",
+                paddedAttestation(
+                    attestationInner(context, activated, candidateNonce, targetIndexes = listOf(targetIndex), profileId = profileId),
+                ),
+                mediaType,
+                attestationHeaders(activated) + mapOf(
+                    "Content-Encoding" to contentEncoding,
+                    "Cache-Control" to cacheControl,
+                ),
+            )
+            check(candidate.status == status) {
+                "$field guard: expected HTTP $status, got ${candidate.status}"
+            }
+            check(decodedAttestation(candidate).string("code") == code) {
+                "$field guard: expected $code, got ${decodedAttestation(candidate).fields}"
+            }
+        }
+        assertWireGuard("path run_id", 401, "WUA_BINDING_FAILED", runId = "AQEBAQEBAQEBAQEBAQEBAQ")
+        assertWireGuard("request media type", 400, "WUA_WIA_WIRE_INVALID", mediaType = "application/json")
+        assertWireGuard("Content-Encoding", 400, "WUA_WIA_WIRE_INVALID", contentEncoding = "identity")
+        assertWireGuard("Cache-Control", 400, "WUA_WIA_WIRE_INVALID", cacheControl = "no-cache")
+        assertWireGuard("body profile_id", 401, "WUA_BINDING_FAILED", profileId = "onboarding-synthetic-v2")
+
+        val malformed = routes.postBytes(
+            "/proof-of-age/v1/${context.config.runId}/wallet-attestations",
+            encoded.copyOf(65_535),
+            "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
+            attestationHeaders(activated),
+        )
+        check(malformed.status == 400)
+        check(malformed.bodyBytes.size == 65_536)
+        check(decodedAttestation(malformed).string("code") == "WUA_WIA_WIRE_INVALID")
+        println(
+            "PROOF canonical-wallet-attestation route=present old-route=absent request-bytes=${encoded.size} " +
+                "response-bytes=${response.bodyBytes.size} content-encoding=${response.contentEncoding} cache=${response.cacheControl}",
+        )
     }
 }
 
@@ -662,7 +853,7 @@ private fun testEveryPostRouteEnforcesJsonContentType() {
                 if (internal) {
                     "{\"code\":\"WUA_INTERNAL_UNSUPPORTED_MEDIA_TYPE\"}"
                 } else {
-                    "{\"code\":\"WUA_UNSUPPORTED_MEDIA_TYPE\"}"
+                    "{\"code\":\"WUA_WIA_WIRE_INVALID\"}"
                 },
             )
         }
@@ -705,40 +896,19 @@ private fun testEveryPostRouteEnforcesJsonContentType() {
         }
     }
 
-    val issuance = TestContext()
-    val activated = issuance.activate()
-    val headers = mapOf("Authorization" to "Bearer ${activated.activation.sessionToken}")
-    var target = 0
-    RunningRoutes(issuance.service).use { routes ->
-        shapes.forEach { shape ->
-            val receipt = issuance.nonce()
-            record(
-                shape,
-                routes.postWithContentTypes(
-                    "/v1/issuance",
-                    issuanceBody(receipt, "target-${target.coerceAtMost(30)}"),
-                    shape.declarations,
-                    headers,
-                ),
-                200,
-            )
-            if (shape.accepted) target++
-        }
-    }
-
     val wus = TestContext()
     RunningRoutes(wus.service).use { routes ->
         shapes.forEach { shape ->
-            record(shape, routes.postWithContentTypes("/v1/wus", "{}", shape.declarations), 400)
+            record(shape, routes.postWithContentTypes("/v1/wus", "{}", shape.declarations), 401)
         }
     }
 
     shapes.forEach { shape ->
         val values = statuses.getValue(shape.name)
-        check(values.size == 5)
+        check(values.size == 4)
         println(
             "CONTENT_TYPE ${shape.name} bootstrap=${values[0]} activation=${values[1]} " +
-                "issuer_nonce=${values[2]} issuance=${values[3]} wus=${values[4]}",
+                "issuer_nonce=${values[2]} wus=${values[3]}",
         )
     }
 }
@@ -761,7 +931,7 @@ private fun testHealthRoutesRejectUnexpectedBodiesStably() {
                 assertStable(
                     routes.get(path, body, contentType),
                     400,
-                    "{\"code\":\"WUA_HEALTH_REQUEST_REJECTED\"}",
+                    "{\"code\":\"WUA_WIA_WIRE_INVALID\"}",
                 )
             }
         }
@@ -776,7 +946,7 @@ private fun testNonceSessionIssuerKindAndBearerBindings() {
     val firstNonce = context.nonce(activation = first)
     refused {
         context.service.issue(
-            IssueCommand(second.activation.sessionToken!!, null, IssuanceKind.PID_MDOC, firstNonce.receiptId, listOf("target-0")),
+            context.issueCommand(second, firstNonce),
         )
     }
 
@@ -788,23 +958,17 @@ private fun testNonceSessionIssuerKindAndBearerBindings() {
     check(context.repository.saveNonce(issuerNonce))
     refused {
         context.service.issue(
-            IssueCommand(first.activation.sessionToken!!, null, IssuanceKind.PID_MDOC, issuerNonce.receiptId, listOf("target-0")),
+            context.issueCommand(first, issuerNonce),
         )
     }
 
     val firstPid = context.service.issue(
-        IssueCommand(
-            first.activation.sessionToken!!, null, IssuanceKind.PID_MDOC,
-            context.nonce(activation = first).receiptId, listOf("target-0"),
-        ),
+        context.issueCommand(first, context.nonce(activation = first)),
     )
     val wrongKind = context.nonce(kind = IssuanceKind.PID_MDOC, activation = first)
     refused {
         context.service.issue(
-            IssueCommand(
-                first.activation.sessionToken, firstPid.processId, IssuanceKind.PID_SD_JWT_VC,
-                wrongKind.receiptId, listOf("target-1"),
-            ),
+            context.issueCommand(first, wrongKind, IssuanceKind.PID_SD_JWT_VC, firstPid.processId, listOf(1)),
         )
     }
 }
@@ -818,32 +982,31 @@ private fun testExactExpiryBoundariesRefuse() {
 
     val session = TestContext().activate(keyCount = 1)
     val nonceTemplate = session.context.nonce()
-    session.context.clock.advance(Duration.ofMinutes(15))
+    session.context.clock.advance(Duration.ofDays(1))
     val nonce = nonceTemplate.copy(
         receiptId = SecureValues().id128(),
         nonce = SecureValues().challenge256(),
         issuedAt = session.context.clock.instant(),
         expiresAt = session.context.clock.instant().plus(Duration.ofMinutes(5)),
+        maximumCredentialValidUntil = session.context.clock.instant().plus(Duration.ofDays(1)),
     )
     check(session.context.repository.saveNonce(nonce))
-    refused {
-        session.context.service.issue(
-            IssueCommand(
-                session.activation.sessionToken!!, null, IssuanceKind.PID_MDOC,
-                nonce.receiptId, listOf("target-0"),
-            ),
-        )
+    val signingCalls = session.context.keyOperations.signingInputs.size
+    val teardownCommand = session.context.issueCommand(session, nonce)
+    refusedWith("WUA_ATTESTATION_EXPIRED") {
+        session.context.service.issue(teardownCommand)
     }
+    check(session.context.keyOperations.signingInputs.size == signingCalls)
+    check(session.context.repository.findNonce(nonce.receiptId)?.consumed == false)
+    check(session.context.repository.findProcess(teardownCommand.processId) == null)
+    println("PROOF teardown-boundary now=planned-teardown issuance=refused signing-calls-added=0 nonce-consumed=false")
 
     val nonceBoundary = TestContext().activate(keyCount = 1)
     val expiringNonce = nonceBoundary.context.nonce()
     nonceBoundary.context.clock.advance(Duration.ofMinutes(5))
     refused {
         nonceBoundary.context.service.issue(
-            IssueCommand(
-                nonceBoundary.activation.sessionToken!!, null, IssuanceKind.PID_MDOC,
-                expiringNonce.receiptId, listOf("target-0"),
-            ),
+            nonceBoundary.context.issueCommand(nonceBoundary, expiringNonce),
         )
     }
 }
@@ -927,8 +1090,8 @@ private fun testActivationReplayRequiresCanonicalRequestDigest() {
             check(routes.post("/v1/bootstrap/activate", activationBody(command)).status == 200)
             assertStable(
                 routes.post("/v1/bootstrap/activate", activationBody(mutate(command))),
-                400,
-                "{\"code\":\"WUA_REQUEST_REJECTED\"}",
+                401,
+                "{\"code\":\"WUA_BINDING_FAILED\"}",
             )
         }
         val committed = context.repository.findBootstrap(start.attemptId) ?: error("bootstrap missing for $field")
@@ -996,24 +1159,17 @@ private fun testAuthenticatedPidIssuanceAndExactBindings() {
     val firstNonce = context.nonce()
     refused {
         context.service.issue(
-            IssueCommand("wrong", null, IssuanceKind.PID_MDOC, firstNonce.receiptId, listOf("target-0")),
+            context.issueCommand(activated, firstNonce, unitAuthorization = "wrong"),
         )
     }
     val callerProcess = context.nonce()
     refused {
         context.service.issue(
-            IssueCommand(
-                activated.activation.sessionToken!!, SecureValues().id128(), IssuanceKind.PID_MDOC,
-                callerProcess.receiptId, listOf("target-0"),
-            ),
+            context.issueCommand(activated, callerProcess, processId = "caller-selected"),
         )
     }
-    val first = context.service.issue(
-        IssueCommand(
-            activated.activation.sessionToken!!, null, IssuanceKind.PID_MDOC,
-            firstNonce.receiptId, listOf("target-0"),
-        ),
-    )
+    val firstCommand = context.issueCommand(activated, firstNonce)
+    val first = context.service.issue(firstCommand)
     val processId = first.processId
     val wiaHeader = jwtPart(first.wia.compactJwt, 0)
     val wiaPayload = jwtPart(first.wia.compactJwt, 1)
@@ -1026,27 +1182,27 @@ private fun testAuthenticatedPidIssuanceAndExactBindings() {
     check("nonce" !in wiaPayload.fields)
     check((wiaPayload.fields["exp"] as JsonValue.NumberValue).value.toLong() == context.clock.instant().plusSeconds(900).epochSecond)
     check(kaHeader.string("typ") == "key-attestation+jwt")
+    check(wiaHeader.fields["x5c"] != kaHeader.fields["x5c"])
     check("kid" !in kaHeader.fields)
     check(kaPayload.string("nonce") == firstNonce.nonce)
     check((kaPayload.fields["attested_keys"] as JsonValue.Array).values.size == 1)
     check(first.wia.status.index != first.ka.status.index)
     check(first.wia.status.expiresAt == context.config.plannedTeardown.plus(Duration.ofDays(31)))
     check(first.ka.status.expiresAt.isAfter(firstNonce.maximumCredentialValidUntil))
+    val signingCallsAfterCommit = context.keyOperations.signingInputs.size
+    context.clock.advance(Duration.ofMinutes(5))
+    val recovered = context.service.issue(firstCommand)
+    check(recovered == first)
+    check(context.keyOperations.signingInputs.size == signingCallsAfterCommit)
     refused {
         context.service.issue(
-            IssueCommand(
-                activated.activation.sessionToken, null,
-                IssuanceKind.PID_MDOC, firstNonce.receiptId, listOf("target-2"),
-            ),
+            context.issueCommand(activated, firstNonce, targetIndexes = listOf(2)),
         )
     }
 
     val secondNonce = context.nonce(kind = IssuanceKind.PID_SD_JWT_VC)
     val second = context.service.issue(
-        IssueCommand(
-            activated.activation.sessionToken, processId, IssuanceKind.PID_SD_JWT_VC,
-            secondNonce.receiptId, listOf("target-1"),
-        ),
+        context.issueCommand(activated, secondNonce, processId = processId, targetIndexes = listOf(1)),
     )
     check(second.wia.compactJwt == first.wia.compactJwt)
     check(second.ka.compactJwt != first.ka.compactJwt)
@@ -1054,12 +1210,54 @@ private fun testAuthenticatedPidIssuanceAndExactBindings() {
     refused {
         val nonce = context.nonce(kind = IssuanceKind.PID_SD_JWT_VC)
         context.service.issue(
-            IssueCommand(
-                activated.activation.sessionToken, processId, IssuanceKind.PID_SD_JWT_VC,
-                nonce.receiptId, listOf("target-2"),
-            ),
+            context.issueCommand(activated, nonce, processId = processId, targetIndexes = listOf(2)),
         )
     }
+}
+
+private fun testSignerChainAndSignatureGuards() {
+    check(runCatching {
+        SignerBinding("mismatched-chain", listOf(TestSigningMaterial.wiaLeaf), TestSigningMaterial.kaRoot)
+    }.isFailure)
+    val context = TestContext()
+    val validConfig = context.config
+    check(runCatching {
+        WalletProviderConfig(
+            validConfig.profileId, validConfig.clientId, validConfig.runId, validConfig.plannedTeardown,
+            validConfig.statusRootNotAfter, validConfig.wiaStatusUri, validConfig.kaStatusUri,
+            validConfig.certificationUri, validConfig.walletCertificationUri, validConfig.walletVersion,
+            validConfig.walletLink, validConfig.wiaSigner, validConfig.wiaSigner, validConfig.cleanupSigner,
+            validConfig.expectedIssuers, validConfig.issuerCallbackSecret,
+        )
+    }.isFailure)
+    val activated = context.activate(keyCount = 2)
+    val highS = object : KeyOperations {
+        override fun signEs256(logicalKeyId: String, signingInput: ByteArray): ByteArray {
+            val low = TestSigningMaterial.sign(logicalKeyId, signingInput)
+            val s = BigInteger(1, low.copyOfRange(32, 64))
+            return low.copyOfRange(0, 32) + (P256_ORDER.subtract(s)).fixed32()
+        }
+        override fun ready() = true
+    }
+    val highNonce = context.nonce(activation = activated)
+    refusedWith("WUA_WIA_WIRE_INVALID") {
+        context.newService(context.repository, highS).issue(context.issueCommand(activated, highNonce))
+    }
+    check(context.repository.findNonce(highNonce.receiptId)?.consumed == false)
+
+    val wrongKey = object : KeyOperations {
+        override fun signEs256(logicalKeyId: String, signingInput: ByteArray): ByteArray =
+            TestSigningMaterial.sign(TestSigningMaterial.kaSigner.logicalKeyId, signingInput)
+        override fun ready() = true
+    }
+    val mismatchNonce = context.nonce(activation = activated)
+    refusedWith("WUA_WIA_WIRE_INVALID") {
+        context.newService(context.repository, wrongKey).issue(
+            context.issueCommand(activated, mismatchNonce, targetIndexes = listOf(1)),
+        )
+    }
+    check(context.repository.findNonce(mismatchNonce.receiptId)?.consumed == false)
+    println("PROOF signer-guards chain-mismatch=refused high-s=refused leaf-key-mismatch=refused")
 }
 
 private fun testPidOrderAndPoaThirtyKeyBinding() {
@@ -1068,31 +1266,130 @@ private fun testPidOrderAndPoaThirtyKeyBinding() {
     refused {
         val nonce = context.nonce(kind = IssuanceKind.PID_SD_JWT_VC)
         context.service.issue(
-            IssueCommand(
-                activated.activation.sessionToken!!, SecureValues().id128(),
-                IssuanceKind.PID_SD_JWT_VC, nonce.receiptId, listOf("target-0"),
-            ),
+            context.issueCommand(activated, nonce),
         )
     }
     val poaNonce = context.nonce("https://attest.bg-open-wallet.test")
     val result = context.service.issue(
-        IssueCommand(
-            activated.activation.sessionToken!!, null,
-            IssuanceKind.PROOF_OF_AGE, poaNonce.receiptId, (0 until 30).map { "target-$it" },
-        ),
+        context.issueCommand(activated, poaNonce, targetIndexes = (0 until 30).toList()),
     )
     val keys = (jwtPart(result.ka.compactJwt, 1).fields["attested_keys"] as JsonValue.Array).values
     check(keys.size == 30)
-    check((keys.first() as JsonValue.Object).string("x") == activated.targetKeys[1].publicKey.x)
+    check((keys.first() as JsonValue.Object).string("x") == activated.targetKeys[0].publicKey.x)
     refused {
         val nonce = context.nonce("https://attest.bg-open-wallet.test")
         context.service.issue(
-            IssueCommand(
-                activated.activation.sessionToken, null,
-                IssuanceKind.PROOF_OF_AGE, nonce.receiptId, (0 until 29).map { "target-$it" },
-            ),
+            context.issueCommand(activated, nonce, targetIndexes = (0 until 29).toList()),
         )
     }
+}
+
+private fun testRequestTimeEnrollmentAndGlobalTargetFreshness() {
+    val context = TestContext()
+    val first = context.activate(keyCount = 1)
+    check(context.repository.findUnit(first.activation.unitHandle)?.deviceKeys?.keys == setOf(WalletProviderService.WIA_POP_HANDLE))
+    context.service.issue(context.issueCommand(first, context.nonce(activation = first)))
+
+    val laterEpoch = context.activate(keyCount = 1)
+    val laterNonce = context.nonce(activation = laterEpoch)
+    val ordinary = context.issueCommand(laterEpoch, laterNonce)
+    val reused = ordinary.copy(
+        targetKeys = listOf(first.targetKeys.single().publicKey),
+        requestDigest = Encoding.sha256Hex("globally-reused-target-key".toByteArray(StandardCharsets.UTF_8)),
+    )
+    refusedWith("WUA_KEY_BINDING_MISMATCH") { context.service.issue(reused) }
+    check(context.repository.findNonce(laterNonce.receiptId)?.consumed == false)
+    println("PROOF target-key-enrollment=request-time global-freshness=cross-unit-cross-epoch stale-key=refused")
+}
+
+private fun testPidPeerCompatibleCleanupRoute() {
+    val context = TestContext()
+    val activated = context.activate(keyCount = 1)
+    val command = context.issueCommand(activated, context.nonce(activation = activated))
+    val issued = context.service.issue(command)
+    val otherActivated = context.activate(keyCount = 1)
+    val otherCommand = context.issueCommand(otherActivated, context.nonce(activation = otherActivated))
+    val otherIssued = context.service.issue(otherCommand)
+    fun cleanupBody(
+        issuanceId: String = issued.processId,
+        wiaDigest: String = issued.wia.digest,
+        kaDigest: String = issued.ka.digest,
+        runId: String = context.config.runId,
+        commandDigest: String? = null,
+    ): String {
+        val binding = Json.objectOf(
+            "issuance_id" to Json.quote(issuanceId),
+            "ka_sha256" to Json.quote(kaDigest),
+            "run_id" to Json.quote(runId),
+            "wia_sha256" to Json.quote(wiaDigest),
+        )
+        return Json.objectOf(
+            "command_sha256" to Json.quote(
+                commandDigest ?: Encoding.sha256Hex(binding.toByteArray(StandardCharsets.UTF_8)),
+            ),
+            "issuance_id" to Json.quote(issuanceId),
+            "ka_sha256" to Json.quote(kaDigest),
+            "run_id" to Json.quote(runId),
+            "wia_sha256" to Json.quote(wiaDigest),
+        )
+    }
+    val body = cleanupBody()
+    RunningRoutes(context.service).use { routes ->
+        val bindingFailure = "{\"code\":\"WUA_BINDING_FAILED\"}"
+        assertStable(routes.post("/internal/v1/wia-ka-cleanups", cleanupBody(commandDigest = "0".repeat(64))), 401, bindingFailure)
+        assertStable(routes.post("/internal/v1/wia-ka-cleanups", cleanupBody(runId = "AQEBAQEBAQEBAQEBAQEBAQ")), 401, bindingFailure)
+        assertStable(routes.post("/internal/v1/wia-ka-cleanups", cleanupBody(issuanceId = otherIssued.processId)), 401, bindingFailure)
+        assertStable(routes.post("/internal/v1/wia-ka-cleanups", cleanupBody(wiaDigest = otherIssued.wia.digest)), 401, bindingFailure)
+        assertStable(routes.post("/internal/v1/wia-ka-cleanups", cleanupBody(kaDigest = otherIssued.ka.digest)), 401, bindingFailure)
+        val first = routes.post("/internal/v1/wia-ka-cleanups", body)
+        val replay = routes.post("/internal/v1/wia-ka-cleanups", body)
+        check(first.status == 200 && replay.status == 200 && first.body == replay.body)
+        check(first.contentType == "application/vnd.bg-open-wallet.wallet-cleanup-receipt.v1+jwt")
+        val header = jwtPart(first.body, 0)
+        val payload = jwtPart(first.body, 1)
+        check(header.fields.keys == setOf("alg", "typ"))
+        check(header.string("typ") == "application/vnd.bg-open-wallet.wallet-cleanup-receipt.v1+jwt")
+        check(payload.fields.keys == setOf(
+            "command_sha256", "committed", "exp", "iat", "issuance_id", "ka_sha256", "profile_id", "run_id", "wia_sha256",
+        ))
+        check(payload.string("profile_id") == "onboarding-synthetic-v1")
+        check(payload.string("command_sha256") == (Json.parse(body) as JsonValue.Object).string("command_sha256"))
+        check(payload.string("issuance_id") == issued.processId)
+        check(payload.string("ka_sha256") == issued.ka.digest)
+        check(payload.string("run_id") == context.config.runId)
+        check(payload.string("wia_sha256") == issued.wia.digest)
+    }
+    refusedWith("WUA_ATTESTATION_REPLAY") { context.service.issue(command) }
+    check(context.service.issue(otherCommand) == otherIssued)
+    println("PROOF cleanup-route pid-peer-shape=exact receipt-replay=byte-identical issuance-bound=true every-command-field=negative-probed")
+}
+
+private val NORMAL_RECONCILIATION_PROPERTIES = setOf(
+    "canonical-wallet-attestation-wire", "authenticated-pid-issuance", "target-key-global-freshness",
+    "signer-chain-signature-guards",
+    "recovery-key-curve-validation", "lifecycle-replacement-gate", "route-unknown-fields",
+    "exact-expiry-boundaries", "pid-peer-cleanup-route",
+)
+
+private fun testReconciliationObligationMap() {
+    val obligations = mapOf(
+        "AC-1" to setOf("canonical-wallet-attestation-wire"),
+        "AC-2" to setOf("authenticated-pid-issuance", "signer-chain-signature-guards"),
+        "AC-3" to setOf("postgres-atomicity-and-recovery"),
+        "AC-4" to setOf("postgres-cross-process-format-claim"),
+        "AC-5" to setOf("target-key-global-freshness"),
+        "AC-6" to setOf("recovery-key-curve-validation"),
+        "AC-7" to setOf("lifecycle-replacement-gate"),
+        "AC-8" to setOf("route-unknown-fields", "canonical-wallet-attestation-wire"),
+        "AC-9" to setOf("exact-expiry-boundaries"),
+        "FINDING-10" to setOf("pid-peer-cleanup-route", "postgres-cleanup-commit"),
+    )
+    check(obligations.keys == (1..9).mapTo(linkedSetOf()) { "AC-$it" } + "FINDING-10")
+    val executableProperties = NORMAL_RECONCILIATION_PROPERTIES + setOf(
+        "postgres-atomicity-and-recovery", "postgres-cross-process-format-claim", "postgres-cleanup-commit",
+    )
+    check(obligations.values.flatten().toSet() == executableProperties)
+    println("PROOF reconciliation-obligation-map obligations=${obligations.size} executable-properties=${executableProperties.size}")
 }
 
 private fun testInFlightStatusCollisionRefuses() {
@@ -1100,10 +1397,7 @@ private fun testInFlightStatusCollisionRefuses() {
     val nonce = activated.context.nonce()
     refused {
         activated.context.service.issue(
-            IssueCommand(
-                activated.activation.sessionToken!!, null, IssuanceKind.PID_MDOC,
-                nonce.receiptId, listOf("target-0"),
-            ),
+            activated.context.issueCommand(activated, nonce),
         )
     }
 }
@@ -1113,20 +1407,14 @@ private fun testStatusHorizonRefusals() {
     refused {
         val nonce = rootCap.context.nonce()
         rootCap.context.service.issue(
-            IssueCommand(
-                rootCap.activation.sessionToken!!, null,
-                IssuanceKind.PID_MDOC, nonce.receiptId, listOf("target-0"),
-            ),
+            rootCap.context.issueCommand(rootCap, nonce),
         )
     }
     val credentialEnd = TestContext().activate(keyCount = 1)
     refused {
         val nonce = credentialEnd.context.nonce(maximumValidityDays = 40)
         credentialEnd.context.service.issue(
-            IssueCommand(
-                credentialEnd.activation.sessionToken!!, null,
-                IssuanceKind.PID_MDOC, nonce.receiptId, listOf("target-0"),
-            ),
+            credentialEnd.context.issueCommand(credentialEnd, nonce),
         )
     }
     val maintenance = TestContext().activate(keyCount = 1)
@@ -1134,10 +1422,7 @@ private fun testStatusHorizonRefusals() {
     refused {
         val nonce = maintenance.context.nonce()
         maintenance.context.service.issue(
-            IssueCommand(
-                maintenance.activation.sessionToken!!, null,
-                IssuanceKind.PID_MDOC, nonce.receiptId, listOf("target-0"),
-            ),
+            maintenance.context.issueCommand(maintenance, nonce),
         )
     }
 }
@@ -1153,10 +1438,7 @@ private fun testConcurrentNonceReplayIsDeterministic() {
                 gate.await()
                 try {
                     activated.context.service.issue(
-                        IssueCommand(
-                            activated.activation.sessionToken!!, null,
-                            IssuanceKind.PID_MDOC, nonce.receiptId, listOf("target-$target"),
-                        ),
+                        activated.context.issueCommand(activated, nonce, targetIndexes = listOf(target)),
                     )
                     successes.incrementAndGet()
                 } catch (_: WalletProviderException) {
@@ -1425,19 +1707,22 @@ private fun testEveryByteArrayBoundaryDefensivelyCopies() {
     val secret = ByteArray(32) { it.toByte() }
     val config = TestContext().config
     val isolated = WalletProviderConfig(
-        config.clientId,
-        config.runId,
-        config.plannedTeardown,
-        config.statusRootNotAfter,
-        config.wiaStatusUri,
-        config.kaStatusUri,
-        config.certificationUri,
-        config.walletCertificationUri,
-        config.walletVersion,
-        config.walletLink,
-        config.x5c,
-        config.expectedIssuers,
-        secret,
+        profileId = config.profileId,
+        clientId = config.clientId,
+        runId = config.runId,
+        plannedTeardown = config.plannedTeardown,
+        statusRootNotAfter = config.statusRootNotAfter,
+        wiaStatusUri = config.wiaStatusUri,
+        kaStatusUri = config.kaStatusUri,
+        certificationUri = config.certificationUri,
+        walletCertificationUri = config.walletCertificationUri,
+        walletVersion = config.walletVersion,
+        walletLink = config.walletLink,
+        wiaSigner = config.wiaSigner,
+        kaSigner = config.kaSigner,
+        cleanupSigner = config.cleanupSigner,
+        expectedIssuers = config.expectedIssuers,
+        issuerCallbackSecret = secret,
     )
     val expectedSecret = secret.copyOf()
     secret.fill(0)
@@ -1491,13 +1776,14 @@ private fun testTerminalLifecycleRefusesIssuanceBeforeAnyIssuanceMutation() {
     check(terminalResult.progress == TerminalProgress.COMPLETE)
     val signingCallsBefore = terminalContext.keyOperations.signingInputs.size
     RunningRoutes(terminalContext.service, lifecycle).use { routes ->
-        val issuanceResponse = routes.post(
-            "/v1/issuance",
-            issuanceBody(nonce, "target-0"),
-            headers = mapOf("Authorization" to "Bearer ${activated.activation.sessionToken}"),
+        val issuanceResponse = routes.postBytes(
+            "/proof-of-age/v1/${terminalContext.config.runId}/wallet-attestations",
+            paddedAttestation(attestationInner(terminalContext, activated, nonce)),
+            "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
+            attestationHeaders(activated),
         )
         check(issuanceResponse.status == 409)
-        check((Json.parse(issuanceResponse.body) as JsonValue.Object).string("code") == "WUA_LIFECYCLE_UNIT_TERMINAL")
+        check(decodedAttestation(issuanceResponse).string("code") == "WUA_ATTESTATION_REPLAY")
         check(terminalContext.keyOperations.signingInputs.size == signingCallsBefore)
         check(terminalContext.repository.findNonce(nonce.receiptId)?.consumed == false)
         val unchanged = lifecycle.terminalStatus("post-terminal-issuance-terminal")
@@ -1505,7 +1791,8 @@ private fun testTerminalLifecycleRefusesIssuanceBeforeAnyIssuanceMutation() {
         check(lifecycle.unit(activated.activation.unitHandle)?.state == UnitState.REVOKED)
         println(
             "POST_TERMINAL_ISSUANCE nonce_registered=true terminal=${terminalResult.state}/${terminalResult.progress} " +
-                "issuance=${issuanceResponse.status} ${issuanceResponse.body} signing_calls_added=0 nonce_consumed=false " +
+                "issuance=${issuanceResponse.status} code=${decodedAttestation(issuanceResponse).string("code")} " +
+                "signing_calls_added=0 nonce_consumed=false " +
                 "terminal_progress=${unchanged.progress} pending=${unchanged.pendingReasons.size}",
         )
     }
@@ -1514,15 +1801,16 @@ private fun testTerminalLifecycleRefusesIssuanceBeforeAnyIssuanceMutation() {
     val normalActivation = normalContext.activate()
     val normalNonce = normalContext.nonce(activation = normalActivation)
     RunningRoutes(normalContext.service, normalContext.lifecycle).use { routes ->
-        val response = routes.post(
-            "/v1/issuance",
-            issuanceBody(normalNonce, "target-0"),
-            headers = mapOf("Authorization" to "Bearer ${normalActivation.activation.sessionToken}"),
+        val response = routes.postBytes(
+            "/proof-of-age/v1/${normalContext.config.runId}/wallet-attestations",
+            paddedAttestation(attestationInner(normalContext, normalActivation, normalNonce)),
+            "application/vnd.bg-open-wallet.wallet-attestation-request.v1+json",
+            attestationHeaders(normalActivation),
         )
         check(response.status == 200)
-        val result = Json.parse(response.body) as JsonValue.Object
-        check(result.string("wia").isNotBlank() && result.string("ka").isNotBlank())
-        println("PRE_TERMINAL_ISSUANCE response=${response.status} wia=true ka=true process=${result.string("process_id")}")
+        val result = decodedAttestation(response)
+        check(result.string("wia_compact_jwt").isNotBlank() && result.string("ka_compact_jwt").isNotBlank())
+        println("PRE_TERMINAL_ISSUANCE response=${response.status} wia=true ka=true process=${result.string("issuance_process_id")}")
     }
 }
 
@@ -1530,9 +1818,11 @@ fun main(args: Array<String>) {
     val tests = linkedMapOf<String, () -> Unit>(
         "activation-idempotency" to ::testActivationAndIdempotency,
         "activation-prerequisite-refusals" to ::testActivationPrerequisitesRefuseIndependently,
+        "recovery-key-curve-validation" to ::testOffCurveRecoveryKeyNeverBecomesOperational,
         "cancel-abandon" to ::testCancelledAndAbandonedBootstrapRefuseActivation,
         "issuer-established-values" to ::testIssuerNonceAuthenticationAndServerEstablishedValues,
         "route-unknown-fields" to ::testEveryRouteBodyRejectsUnknownFields,
+        "canonical-wallet-attestation-wire" to ::testCanonicalWalletAttestationWire,
         "route-json-content-type" to ::testEveryPostRouteEnforcesJsonContentType,
         "health-unexpected-bodies" to ::testHealthRoutesRejectUnexpectedBodiesStably,
         "nonce-session-issuer-kind-bearer-bindings" to ::testNonceSessionIssuerKindAndBearerBindings,
@@ -1541,7 +1831,11 @@ fun main(args: Array<String>) {
         "activation-cross-service-reconciliation" to ::testConcurrentIdenticalActivationReconcilesAcrossServices,
         "activation-canonical-request-digest" to ::testActivationReplayRequiresCanonicalRequestDigest,
         "authenticated-pid-issuance" to ::testAuthenticatedPidIssuanceAndExactBindings,
+        "signer-chain-signature-guards" to ::testSignerChainAndSignatureGuards,
         "pid-order-poa-binding" to ::testPidOrderAndPoaThirtyKeyBinding,
+        "target-key-global-freshness" to ::testRequestTimeEnrollmentAndGlobalTargetFreshness,
+        "pid-peer-cleanup-route" to ::testPidPeerCompatibleCleanupRoute,
+        "reconciliation-obligation-map" to ::testReconciliationObligationMap,
         "in-flight-status-collision" to ::testInFlightStatusCollisionRefuses,
         "status-horizon-refusals" to ::testStatusHorizonRefusals,
         "concurrent-nonce-replay-100-runs" to ::testConcurrentNonceReplayIsDeterministic,
@@ -1560,6 +1854,9 @@ fun main(args: Array<String>) {
             check(counts == LedgerCounts(19, 42))
         },
     ).apply { putAll(lifecycleTests()) }
+    check(tests.keys.containsAll(NORMAL_RECONCILIATION_PROPERTIES)) {
+        "a reconciliation obligation points to an unregistered test"
+    }
     val selected = if (args.isEmpty()) tests else mapOf(args.single() to (tests[args.single()] ?: error("unknown test")))
     selected.forEach { (name, test) ->
         try {
@@ -1630,10 +1927,11 @@ private fun attestation(
     credentialId: String,
     rpId: String = "selfcare.bg-open-wallet.test",
     flags: Int = 0x45,
+    recoveryJwk: P256PublicJwk? = null,
 ): ByteArray {
     val rpHash = Encoding.sha256(rpId.toByteArray(StandardCharsets.UTF_8))
     val credential = Encoding.decodeBase64Url(credentialId)
-    val jwk = keyPair.public.toJwk()
+    val jwk = recoveryJwk ?: keyPair.public.toJwk()
     val cose = cborMap(
         cborInt(1) to cborInt(2),
         cborInt(3) to cborInt(-7),

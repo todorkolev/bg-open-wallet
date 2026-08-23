@@ -17,6 +17,7 @@ interface KeyOperations {
 }
 
 class WalletProviderConfig(
+    val profileId: String,
     val clientId: String,
     val runId: String,
     val plannedTeardown: Instant,
@@ -27,14 +28,21 @@ class WalletProviderConfig(
     val walletCertificationUri: String,
     val walletVersion: String,
     val walletLink: String,
-    x5c: List<String>,
+    val wiaSigner: SignerBinding,
+    val kaSigner: SignerBinding,
+    val cleanupSigner: SignerBinding,
     expectedIssuers: Map<IssuanceKind, String>,
     issuerCallbackSecret: ByteArray,
 ) {
-    val x5c: List<String> = x5c.toList()
     val expectedIssuers: Map<IssuanceKind, String> = expectedIssuers.toMap()
     private val issuerCallbackSecretBytes = issuerCallbackSecret.copyOf()
     val issuerCallbackSecret: ByteArray get() = issuerCallbackSecretBytes.copyOf()
+
+    init {
+        require(!wiaSigner.leafPublicKey.encoded.contentEquals(kaSigner.leafPublicKey.encoded)) {
+            "WIA and KA signers must be distinct"
+        }
+    }
 }
 
 class WalletProviderService(
@@ -50,6 +58,12 @@ class WalletProviderService(
 ) {
     private val repositoryReadinessInFlight = AtomicBoolean()
     private val keyReadinessInFlight = AtomicBoolean()
+
+    init {
+        config.wiaSigner.validateAt(clock.instant())
+        config.kaSigner.validateAt(clock.instant())
+        config.cleanupSigner.validateAt(clock.instant())
+    }
 
     @Synchronized
     fun startBootstrap(command: StartBootstrapCommand): StartBootstrapResult {
@@ -139,11 +153,10 @@ class WalletProviderService(
             secureValues.id128(),
             Encoding.sha256Hex(token.toByteArray(StandardCharsets.US_ASCII)),
             activatedAt,
-            activatedAt.plus(Duration.ofMinutes(15)),
+            config.plannedTeardown,
         )
         val commit = repository.commitActivation(command.attemptId, requestDigest, unit)
         val committed = commit.unit
-        lifecycle?.registerActivatedUnit(committed)
         return ActivationResult(
             committed.accountHandle,
             committed.unitHandle,
@@ -203,66 +216,110 @@ class WalletProviderService(
         return record
     }
 
-    @Synchronized
     fun issue(command: IssueCommand): IssuanceResult {
-        command.processId?.let { requireId(it, "WUA_PROCESS_ID_INVALID") }
-        val presentedHash = Encoding.sha256(command.sessionToken.toByteArray(StandardCharsets.US_ASCII))
+        requireId(command.processId, "WUA_BINDING_FAILED")
+        if (!command.requestDigest.matches(Regex("^[0-9a-f]{64}$"))) throw WalletProviderException("WUA_BINDING_FAILED")
+        val presentedHash = Encoding.sha256(command.unitAuthorization.toByteArray(StandardCharsets.US_ASCII))
         val tokenHash = presentedHash.joinToString("") { "%02x".format(it) }
         val unit = repository.findUnitBySessionTokenHash(tokenHash)
-            ?: throw WalletProviderException("WUA_AUTHENTICATION_FAILED")
+            ?: throw WalletProviderException("WUA_BINDING_FAILED")
         val now = clock.instant()
-        if (!Encoding.constantTimeEqual(presentedHash, hex(unit.sessionTokenHash)) ||
-            !now.isBefore(unit.sessionExpiresAt)
-        ) throw WalletProviderException("WUA_AUTHENTICATION_FAILED")
+        if (!Encoding.constantTimeEqual(presentedHash, hex(unit.sessionTokenHash))) {
+            throw WalletProviderException("WUA_BINDING_FAILED")
+        }
+        if (!now.isBefore(config.plannedTeardown)) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
+        if (!now.isBefore(unit.sessionExpiresAt)) throw WalletProviderException("WUA_BINDING_FAILED")
         if (unit.state != UnitState.OPERATIONAL && unit.state != UnitState.VALID) {
-            throw WalletProviderException("WUA_UNIT_NOT_OPERATIONAL")
+            throw WalletProviderException("WUA_BINDING_FAILED")
         }
         lifecycle?.requireIssuanceAllowed(unit.unitHandle)
-        val nonce = repository.findNonce(command.nonceReceiptId) ?: throw WalletProviderException("WUA_NONCE_UNKNOWN")
-        if (nonce.consumed) throw WalletProviderException("WUA_NONCE_REPLAY")
-        if (!now.isBefore(nonce.expiresAt)) throw WalletProviderException("WUA_NONCE_EXPIRED")
+        repository.findStoredIssuance(command.processId, command.kind)?.let { stored ->
+            val process = repository.findProcess(command.processId)
+                ?: throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
+            if (process.accountHandle != unit.accountHandle || process.unitHandle != unit.unitHandle ||
+                process.sessionHandle != unit.sessionHandle || stored.invalidated ||
+                !Encoding.constantTimeEqual(
+                    stored.requestDigest.toByteArray(StandardCharsets.US_ASCII),
+                    command.requestDigest.toByteArray(StandardCharsets.US_ASCII),
+                )
+            ) throw WalletProviderException("WUA_ATTESTATION_REPLAY")
+            if (!now.isBefore(stored.result.wia.expiresAt) || !now.isBefore(stored.result.ka.expiresAt)) {
+                throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
+            }
+            return stored.result
+        }
+        val nonce = repository.findNonceByValue(command.issuer, command.nonce)
+            ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        if (!now.isBefore(nonce.expiresAt)) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
         val expectedIssuer = config.expectedIssuers[command.kind]
-            ?: throw WalletProviderException("WUA_TARGET_ISSUER_REJECTED")
+            ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         if (nonce.accountHandle != unit.accountHandle || nonce.unitHandle != unit.unitHandle ||
-            nonce.sessionHandle != unit.sessionHandle || nonce.issuanceKind != command.kind || nonce.issuer != expectedIssuer
-        ) throw WalletProviderException("WUA_NONCE_BINDING_FAILED")
+            nonce.sessionHandle != unit.sessionHandle || nonce.issuanceKind != command.kind ||
+            nonce.issuer != expectedIssuer || command.issuer != expectedIssuer
+        ) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         val count = if (command.kind == IssuanceKind.PROOF_OF_AGE) 30 else 1
-        if (command.targetKeyHandles.size != count || command.targetKeyHandles.toSet().size != count ||
-            WIA_POP_HANDLE in command.targetKeyHandles
-        ) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
-        val targetKeys = command.targetKeyHandles.map { handle ->
-            unit.deviceKeys[handle] ?: throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+        if (command.targetKeys.size != count || command.targetKeys.distinct().size != count) {
+            throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
         }
-        if (command.kind == IssuanceKind.PID_SD_JWT_VC && command.processId == null) {
-            throw WalletProviderException("WUA_PROCESS_BINDING_FAILED")
+        val targetKeys = command.targetKeys.mapIndexed { index, jwk ->
+            jwk.requireValid()
+            DeviceKey("target-$index", jwk)
         }
-        if (command.kind != IssuanceKind.PID_SD_JWT_VC && command.processId != null) {
-            throw WalletProviderException("WUA_PROCESS_BINDING_FAILED")
-        }
-        val processId = command.processId ?: freshProcessId()
-        val existing = command.processId?.let(repository::findProcess)
-        validateProcess(existing, command, nonce, now)
-        val alreadyUsed = existing?.usedKeyHandles.orEmpty()
-        if (targetKeys.any { it.handle in alreadyUsed }) throw WalletProviderException("WUA_KEY_REUSE")
         val statusExpiry = config.plannedTeardown.plus(Duration.ofDays(31))
         if (statusExpiry.isAfter(config.statusRootNotAfter) || statusExpiry.isBefore(now.plus(Duration.ofDays(31))) ||
             !statusExpiry.isAfter(nonce.maximumCredentialValidUntil)
-        ) throw WalletProviderException("WUA_STATUS_HORIZON_INVALID")
-        if (!repository.consumeNonce(nonce.receiptId)) throw WalletProviderException("WUA_NONCE_REPLAY")
+        ) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
 
-        val selected = mutableSetOf<Int>()
-        val wia = existing?.wia ?: issueWia(unit, now, statusExpiry, selected)
-        selected += wia.status.index
-        val kaStatus = allocateStatus("KA", config.kaStatusUri, statusExpiry, selected)
-        val ka = issueKa(targetKeys, nonce, now, kaStatus)
-        val completed = existing?.completedKinds.orEmpty() + command.kind
-        val process = IssuanceProcess(
-            processId, unit.accountHandle, unit.unitHandle, unit.sessionHandle, nonce.issuer, command.kind, wia,
-            alreadyUsed + targetKeys.map { it.handle }, completed,
+        val preparation = IssuancePreparation(
+            command.requestDigest, command.processId, command.kind, unit, nonce, targetKeys,
         )
-        repository.saveProcess(process)
-        lifecycle?.registerIssuedStatus(unit.unitHandle, wia, ka)
-        return IssuanceResult(processId, wia, ka)
+        return repository.commitIssuance(preparation) { existing, reserve ->
+            validateProcess(existing, command, nonce, now)
+            val canonicalTargets = targetKeys.map { it.publicKey.canonicalJson() }
+            val alreadyUsed = existing?.usedTargetKeys.orEmpty()
+            if (canonicalTargets.any { it in alreadyUsed }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+            val selected = mutableSetOf<Int>()
+            val wia = existing?.wia ?: issueWia(unit, now, statusExpiry, selected, reserve)
+            selected += wia.status.index
+            val kaStatus = allocateStatus("KA", config.kaStatusUri, statusExpiry, selected, reserve)
+            val ka = issueKa(targetKeys, nonce, now, kaStatus)
+            val process = IssuanceProcess(
+                command.processId, unit.accountHandle, unit.unitHandle, unit.sessionHandle, nonce.issuer,
+                existing?.kind ?: command.kind, wia, alreadyUsed + canonicalTargets,
+                existing?.completedKinds.orEmpty() + command.kind,
+            )
+            IssuanceCommit(process, IssuanceResult(command.processId, wia, ka))
+        }
+    }
+
+    fun cleanup(command: CleanupCommand): CleanupCommit {
+        requireId(command.runId, "WUA_BINDING_FAILED")
+        if (command.runId != config.runId || !command.commandDigest.matches(Regex("^[0-9a-f]{64}$")) ||
+            !command.wiaDigest.matches(Regex("^[0-9a-f]{64}$")) || !command.kaDigest.matches(Regex("^[0-9a-f]{64}$"))
+        ) throw WalletProviderException("WUA_BINDING_FAILED")
+        val binding = Json.objectOf(
+            "issuance_id" to Json.quote(command.issuanceId),
+            "ka_sha256" to Json.quote(command.kaDigest),
+            "run_id" to Json.quote(command.runId),
+            "wia_sha256" to Json.quote(command.wiaDigest),
+        )
+        if (Encoding.sha256Hex(binding.toByteArray(StandardCharsets.UTF_8)) != command.commandDigest) {
+            throw WalletProviderException("WUA_BINDING_FAILED")
+        }
+        val now = clock.instant()
+        val payload = Json.objectOf(
+            "command_sha256" to Json.quote(command.commandDigest),
+            "committed" to "true",
+            "exp" to now.plusSeconds(60).epochSecond.toString(),
+            "iat" to now.epochSecond.toString(),
+            "issuance_id" to Json.quote(command.issuanceId),
+            "ka_sha256" to Json.quote(command.kaDigest),
+            "profile_id" to Json.quote(config.profileId),
+            "run_id" to Json.quote(command.runId),
+            "wia_sha256" to Json.quote(command.wiaDigest),
+        )
+        val receipt = sign(config.cleanupSigner, "application/vnd.bg-open-wallet.wallet-cleanup-receipt.v1+jwt", payload, false)
+        return repository.commitCleanup(command, receipt)
     }
 
     fun ready(): Boolean {
@@ -302,6 +359,14 @@ class WalletProviderService(
 
     fun rejectWusInvocation(): Nothing = throw WalletProviderException("WUA_WUS_DISABLED")
 
+    internal fun requireRun(runId: String) {
+        if (runId != config.runId) throw WalletProviderException("WUA_BINDING_FAILED")
+    }
+
+    internal fun requireProfile(profileId: String) {
+        if (profileId != config.profileId) throw WalletProviderException("WUA_BINDING_FAILED")
+    }
+
     private fun validateProcess(existing: IssuanceProcess?, command: IssueCommand, nonce: IssuerNonce, now: Instant) {
         if (existing == null) {
             if (command.kind == IssuanceKind.PID_SD_JWT_VC) throw WalletProviderException("WUA_PID_FORMAT_ORDER_INVALID")
@@ -311,7 +376,7 @@ class WalletProviderService(
             existing.sessionHandle != nonce.sessionHandle || existing.issuer != nonce.issuer ||
             existing.wia.expiresAt <= now || existing.kind == IssuanceKind.PROOF_OF_AGE ||
             command.kind != IssuanceKind.PID_SD_JWT_VC || IssuanceKind.PID_SD_JWT_VC in existing.completedKinds
-        ) throw WalletProviderException("WUA_PROCESS_REPLAY_OR_BINDING_FAILED")
+        ) throw WalletProviderException("WUA_ATTESTATION_REPLAY")
     }
 
     private fun issueWia(
@@ -319,8 +384,9 @@ class WalletProviderService(
         now: Instant,
         statusExpiry: Instant,
         selected: MutableSet<Int>,
+        reserve: (String, Int) -> Boolean,
     ): IssuedWia {
-        val status = allocateStatus("WIA", config.wiaStatusUri, statusExpiry, selected)
+        val status = allocateStatus("WIA", config.wiaStatusUri, statusExpiry, selected, reserve)
         val popKey = unit.deviceKeys.getValue(WIA_POP_HANDLE).publicKey
         val payload = Json.objectOf(
             "client_status" to Json.objectOf(
@@ -340,7 +406,7 @@ class WalletProviderService(
             "wallet_solution_certification_information" to Json.quote(config.walletCertificationUri),
             "wallet_version" to Json.quote(config.walletVersion),
         )
-        val compact = sign("wp-wia-signer", "oauth-client-attestation+jwt", payload)
+        val compact = sign(config.wiaSigner, "oauth-client-attestation+jwt", payload)
         return IssuedWia(
             compact, Encoding.sha256Hex(compact.toByteArray(StandardCharsets.US_ASCII)), now,
             now.plus(Duration.ofMinutes(15)), status,
@@ -371,25 +437,26 @@ class WalletProviderService(
             "nonce" to Json.quote(nonce.nonce),
             "user_authentication" to "[\"iso_18045_high\"]",
         )
-        val compact = sign("wp-ka-signer", "key-attestation+jwt", payload)
+        val compact = sign(config.kaSigner, "key-attestation+jwt", payload)
         return IssuedKa(
             compact, Encoding.sha256Hex(compact.toByteArray(StandardCharsets.US_ASCII)), now,
             now.plus(Duration.ofMinutes(15)), status, targetKeys,
         )
     }
 
-    private fun sign(logicalKeyId: String, type: String, payload: String): String {
-        val header = Json.objectOf(
+    private fun sign(binding: SignerBinding, type: String, payload: String, includeX5c: Boolean = true): String {
+        val headerFields = mutableListOf(
             "alg" to Json.quote("ES256"),
             "typ" to Json.quote(type),
-            "x5c" to config.x5c.joinToString(prefix = "[", postfix = "]") { Json.quote(it) },
         )
+        if (includeX5c) headerFields += "x5c" to binding.x5c.joinToString(prefix = "[", postfix = "]") { Json.quote(it) }
+        val header = Json.objectOf(*headerFields.toTypedArray())
         val encodedHeader = Encoding.base64Url(header.toByteArray(StandardCharsets.UTF_8))
         val encodedPayload = Encoding.base64Url(payload.toByteArray(StandardCharsets.UTF_8))
         val input = "$encodedHeader.$encodedPayload"
         val signingInput = input.toByteArray(StandardCharsets.US_ASCII)
-        val signature = keys.signEs256(logicalKeyId, signingInput.copyOf()).copyOf()
-        if (signature.size != 64) throw WalletProviderException("WUA_SIGNING_FAILED")
+        val signature = keys.signEs256(binding.logicalKeyId, signingInput.copyOf()).copyOf()
+        binding.verifyLowSEs256(signingInput, signature, if (type == "key-attestation+jwt") "WUA_KA_WIRE_INVALID" else "WUA_WIA_WIRE_INVALID")
         return "$input.${Encoding.base64Url(signature)}"
     }
 
@@ -398,11 +465,12 @@ class WalletProviderService(
         uri: String,
         expiresAt: Instant,
         selected: MutableSet<Int>,
+        reserve: (String, Int) -> Boolean,
     ): StatusReference {
         repeat(128) {
             val candidate = statusCandidate()
             if (candidate !in 0 until 12_288 || candidate in selected) return@repeat
-            if (repository.reserveStatusIndex(kind, candidate)) {
+            if (reserve(kind, candidate)) {
                 selected += candidate
                 return StatusReference(uri, candidate, expiresAt)
             }
@@ -419,14 +487,6 @@ class WalletProviderService(
     private fun Bootstrap.result(bindingSecret: String) = StartBootstrapResult(
         attemptId, bindingSecret, accountHandle, unitHandle, webauthnChallenge, deviceChallenge, expiresAt,
     )
-
-    private fun freshProcessId(): String {
-        repeat(128) {
-            val candidate = secureValues.id128()
-            if (repository.findProcess(candidate) == null) return candidate
-        }
-        throw WalletProviderException("WUA_PROCESS_ID_EXHAUSTED")
-    }
 
     private fun hex(value: String): ByteArray = ByteArray(value.length / 2) { index ->
         value.substring(index * 2, index * 2 + 2).toInt(16).toByte()

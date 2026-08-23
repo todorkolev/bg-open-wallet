@@ -140,10 +140,12 @@ fun main() {
     val jdbcUrl = required("BGOW_WP_JDBC_URL")
     val databaseUser = required("BGOW_WP_DATABASE_USER")
     val databasePassword = required("BGOW_WP_DATABASE_PASSWORD")
-    val repository = JdbcWalletRepository(jdbcUrl, databaseUser, databasePassword)
+    val lifecycleStore = JdbcLifecycleStore(jdbcUrl, databaseUser, databasePassword)
+    val repository = JdbcWalletRepository(jdbcUrl, databaseUser, databasePassword, lifecycleStore = lifecycleStore)
     val keyOperations = HttpKeyOperations(URI(required("BGOW_WP_OPS_KEYS_URL")), required("BGOW_WP_OPS_KEYS_TOKEN"))
     val adapterKey = publicKeyFromX509(Base64.getDecoder().decode(required("BGOW_WP_SYNTHETIC_ADAPTER_PUBLIC_KEY_X509")))
     val config = WalletProviderConfig(
+        profileId = "onboarding-synthetic-v1",
         clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",
         runId = required("BGOW_RUN_ID"),
         plannedTeardown = Instant.parse(required("BGOW_PLANNED_TEARDOWN")),
@@ -154,7 +156,18 @@ fun main() {
         walletCertificationUri = "https://certification.bg-open-wallet.test/wallet-solution/v1",
         walletVersion = required("BGOW_WALLET_VERSION"),
         walletLink = "https://wallet.bg-open-wallet.test/info",
-        x5c = required("BGOW_WP_SIGNING_X5C").split(',').filter(String::isNotBlank),
+        wiaSigner = SignerBinding(
+            "wp-wia-signer", required("BGOW_WP_WIA_SIGNING_X5C").split(',').filter(String::isNotBlank),
+            required("BGOW_WP_WIA_SIGNING_TRUST_ROOT"),
+        ),
+        kaSigner = SignerBinding(
+            "wp-ka-signer", required("BGOW_WP_KA_SIGNING_X5C").split(',').filter(String::isNotBlank),
+            required("BGOW_WP_KA_SIGNING_TRUST_ROOT"),
+        ),
+        cleanupSigner = SignerBinding(
+            "wp-wia-signer", required("BGOW_WP_WIA_SIGNING_X5C").split(',').filter(String::isNotBlank),
+            required("BGOW_WP_WIA_SIGNING_TRUST_ROOT"),
+        ),
         expectedIssuers = mapOf(
             IssuanceKind.PID_MDOC to "https://pid.bg-open-wallet.test",
             IssuanceKind.PID_SD_JWT_VC to "https://pid.bg-open-wallet.test",
@@ -162,10 +175,14 @@ fun main() {
         ),
         issuerCallbackSecret = Encoding.decodeBase64Url(required("BGOW_WP_ISSUER_CALLBACK_SECRET")),
     )
-    val lifecycle = jdbcLifecycleService(
-        jdbcUrl, databaseUser, databasePassword, clock,
-        Encoding.decodeBase64Url(required("BGOW_WP_LIFECYCLE_RECEIPT_SECRET")),
-        parseLifecycleWorkloadAuthorizations(required("BGOW_WP_LIFECYCLE_WORKLOAD_AUTHORIZATIONS")),
+    val lifecycle = WalletLifecycleService(
+        clock, lifecycleStore,
+        LifecycleReceiptAuthenticator(
+            Encoding.decodeBase64Url(required("BGOW_WP_LIFECYCLE_RECEIPT_SECRET")),
+        ),
+        workloadAuthorizations = parseLifecycleWorkloadAuthorizations(
+            required("BGOW_WP_LIFECYCLE_WORKLOAD_AUTHORIZATIONS"),
+        ),
     )
     val service = WalletProviderService(
         repository,

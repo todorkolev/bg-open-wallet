@@ -24,29 +24,8 @@ fun databaseReadinessHttpProbe(args: Array<String>) {
         JdbcWalletRepository(args[0], args[1], args[2]),
         WebAuthnVerifier(clock),
         DeviceEvidenceVerifier(keyPair.public),
-        object : KeyOperations {
-            override fun signEs256(logicalKeyId: String, signingInput: ByteArray): ByteArray = ByteArray(64)
-            override fun ready(): Boolean = true
-        },
-        WalletProviderConfig(
-            "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1",
-            "AAAAAAAAAAAAAAAAAAAAAA",
-            Instant.now().plusSeconds(86_400),
-            Instant.now().plusSeconds(61L * 86_400),
-            "https://status.bg-open-wallet.test/wia/test",
-            "https://status.bg-open-wallet.test/ka/test",
-            "https://certification.bg-open-wallet.test/key-storage/v1",
-            "https://certification.bg-open-wallet.test/wallet-solution/v1",
-            "readiness-probe",
-            "https://wallet.bg-open-wallet.test/info",
-            listOf("probe-leaf", "probe-intermediate"),
-            mapOf(
-                IssuanceKind.PID_MDOC to "https://pid.bg-open-wallet.test",
-                IssuanceKind.PID_SD_JWT_VC to "https://pid.bg-open-wallet.test",
-                IssuanceKind.PROOF_OF_AGE to "https://attest.bg-open-wallet.test",
-            ),
-            ByteArray(32),
-        ),
+        TestKeyOperations(),
+        testWalletProviderConfig(clock),
         clock,
     )
     val port = args[3].toInt()

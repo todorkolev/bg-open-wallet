@@ -11,11 +11,14 @@ val mainSources = fileTree(componentRoot.resolve("src/main/kotlin")) { include("
 val testSources = fileTree(componentRoot.resolve("src/test/kotlin")) { include("**/*.kt") }
 
 val componentRuntime by configurations.creating
+val databaseTestRuntime by configurations.creating
 
 dependencies {
     componentRuntime(libs.ktor.server.core)
     componentRuntime(libs.ktor.server.cio)
     componentRuntime(libs.postgresql.jdbc)
+    databaseTestRuntime(libs.embedded.postgres.binaries.linux.amd64)
+    databaseTestRuntime(libs.xz)
 }
 
 val compileKotlin by tasks.registering(JavaExec::class) {
@@ -53,7 +56,7 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
             "-Werror",
             "-no-stdlib",
             "-no-reflect",
-            "-classpath", files(mainClasses, componentRuntime).asPath,
+            "-classpath", files(mainClasses, componentRuntime, databaseTestRuntime).asPath,
             "-d", testClasses.get().asFile.absolutePath,
             "-Xfriend-paths=${mainClasses.get().asFile.absolutePath}",
             "-jvm-target", "25",
@@ -97,8 +100,21 @@ val walletProviderLifecycleProcessProbe by tasks.registering(JavaExec::class) {
     providers.gradleProperty("walletProviderLifecycleProcessArgs").orNull?.let { args(it.split('|')) }
 }
 
+val walletProviderPostgresTest by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Runs enforced PostgreSQL atomicity and cross-process Wallet Provider proofs"
+    dependsOn(compileTestKotlin)
+    mainClass.set("bg.openwallet.walletprovider.WalletProviderPostgresTestKt")
+    classpath = files(testClasses, mainClasses, componentRuntime, databaseTestRuntime)
+    workingDir(componentRoot)
+    systemProperty(
+        "bgow.wallet-provider.postgres-scratch",
+        layout.buildDirectory.dir("embedded-postgres").get().asFile.absolutePath,
+    )
+}
+
 val walletProviderCheck = tasks.named("check") {
-    dependsOn(walletProviderTest)
+    dependsOn(walletProviderTest, walletProviderPostgresTest)
 }
 
 rootProject.tasks.named("check") {

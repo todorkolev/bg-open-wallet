@@ -42,7 +42,17 @@ object Json {
 
     fun objectOf(vararg fields: Pair<String, String>): String = fields
         .sortedBy { it.first }
-        .joinToString(prefix = "{", postfix = "}") { (key, encoded) -> "${quote(key)}:$encoded" }
+        .joinToString(separator = ",", prefix = "{", postfix = "}") { (key, encoded) -> "${quote(key)}:$encoded" }
+
+    fun canonical(value: JsonValue): String = when (value) {
+        is JsonValue.Object -> value.fields.entries.sortedBy { it.key }
+            .joinToString(separator = ",", prefix = "{", postfix = "}") { (name, member) -> "${quote(name)}:${canonical(member)}" }
+        is JsonValue.Array -> value.values.joinToString(separator = ",", prefix = "[", postfix = "]", transform = ::canonical)
+        is JsonValue.StringValue -> quote(value.value)
+        is JsonValue.NumberValue -> value.value
+        is JsonValue.BooleanValue -> value.value.toString()
+        JsonValue.NullValue -> "null"
+    }
 
     private class Parser(private val source: String) {
         private var index = 0

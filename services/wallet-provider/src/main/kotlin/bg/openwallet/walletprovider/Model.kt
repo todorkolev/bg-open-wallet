@@ -97,11 +97,17 @@ data class IssuanceProcess(
     val issuer: String,
     val kind: IssuanceKind,
     val wia: IssuedWia,
-    val usedKeyHandles: Set<String>,
+    val usedTargetKeys: Set<String>,
     val completedKinds: Set<IssuanceKind>,
 )
 
 data class IssuanceResult(val processId: String, val wia: IssuedWia, val ka: IssuedKa)
+
+data class StoredIssuance(
+    val requestDigest: String,
+    val result: IssuanceResult,
+    val invalidated: Boolean = false,
+)
 
 data class StartBootstrapCommand(
     val attemptId: String? = null,
@@ -166,11 +172,34 @@ data class ActivationResult(
 )
 
 data class IssueCommand(
-    val sessionToken: String,
-    val processId: String?,
+    val unitAuthorization: String,
+    val processId: String,
     val kind: IssuanceKind,
-    val nonceReceiptId: String,
-    val targetKeyHandles: List<String>,
+    val issuer: String,
+    val nonce: String,
+    val targetKeys: List<P256PublicJwk>,
+    val requestDigest: String,
 )
+
+data class IssuancePreparation(
+    val requestDigest: String,
+    val processId: String,
+    val kind: IssuanceKind,
+    val unit: UnitRecord,
+    val nonce: IssuerNonce,
+    val targetKeys: List<DeviceKey>,
+)
+
+data class IssuanceCommit(val process: IssuanceProcess, val result: IssuanceResult)
+
+data class CleanupCommand(
+    val commandDigest: String,
+    val runId: String,
+    val issuanceId: String,
+    val wiaDigest: String,
+    val kaDigest: String,
+)
+
+data class CleanupCommit(val compactReceipt: String, val newlyCommitted: Boolean)
 
 class WalletProviderException(val code: String) : RuntimeException(code)

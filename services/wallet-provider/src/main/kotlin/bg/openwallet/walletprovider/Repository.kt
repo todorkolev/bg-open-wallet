@@ -18,22 +18,34 @@ interface WalletRepository {
     fun commitActivation(attemptId: String, requestDigest: String, unit: UnitRecord): ActivationCommitResult
     fun saveNonce(nonce: IssuerNonce): Boolean
     fun findNonce(receiptId: String): IssuerNonce?
+    fun findNonceByValue(issuer: String, nonce: String): IssuerNonce?
     fun consumeNonce(receiptId: String): Boolean
     fun reserveStatusIndex(kind: String, index: Int): Boolean
     fun findProcess(processId: String): IssuanceProcess?
-    fun saveProcess(process: IssuanceProcess)
+    fun findStoredIssuance(processId: String, kind: IssuanceKind): StoredIssuance?
+    fun commitIssuance(
+        preparation: IssuancePreparation,
+        build: (IssuanceProcess?, (String, Int) -> Boolean) -> IssuanceCommit,
+    ): IssuanceResult
+    fun commitCleanup(command: CleanupCommand, compactReceipt: String): CleanupCommit
 }
 
 data class ActivationCommitResult(val unit: UnitRecord, val newlyCommitted: Boolean)
 
-class InMemoryWalletRepository : WalletRepository {
+class InMemoryWalletRepository internal constructor(
+    private val lifecycleStore: LifecycleStore? = null,
+) : WalletRepository {
     private val bootstraps = linkedMapOf<String, Bootstrap>()
     private val units = linkedMapOf<String, UnitRecord>()
     private val nonces = linkedMapOf<String, IssuerNonce>()
     private val statusIndices = mutableSetOf<Pair<String, Int>>()
     private val processes = linkedMapOf<String, IssuanceProcess>()
+    private val issuances = linkedMapOf<Pair<String, IssuanceKind>, StoredIssuance>()
+    private val targetKeys = mutableSetOf<String>()
+    private val cleanups = linkedMapOf<String, Pair<CleanupCommand, String>>()
     @Volatile var available = true
     @Volatile var failAfterActivationUnitWrite = false
+    @Volatile var failBeforeIssuanceCommit = false
 
     override fun ping(): Boolean = available
     override fun findBootstrap(attemptId: String): Bootstrap? = synchronized(this) { bootstraps[attemptId] }
@@ -44,7 +56,7 @@ class InMemoryWalletRepository : WalletRepository {
         }
     }
     override fun updateBootstrapDisposition(attemptId: String, disposition: BootstrapDisposition) = synchronized(this) {
-        val current = bootstraps[attemptId] ?: throw WalletProviderException("WUA_BOOTSTRAP_UNKNOWN")
+        val current = bootstraps[attemptId] ?: throw WalletProviderException("WUA_REPLAY")
         bootstraps[attemptId] = current.copy(disposition = disposition)
     }
     override fun findUnit(unitHandle: String): UnitRecord? = synchronized(this) { units[unitHandle] }
@@ -61,7 +73,7 @@ class InMemoryWalletRepository : WalletRepository {
         requestDigest: String,
         unit: UnitRecord,
     ): ActivationCommitResult = synchronized(this) {
-        val current = bootstraps[attemptId] ?: throw WalletProviderException("WUA_BOOTSTRAP_UNKNOWN")
+        val current = bootstraps[attemptId] ?: throw WalletProviderException("WUA_REPLAY")
         if (current.disposition == BootstrapDisposition.COMMITTED) {
             requireMatchingActivationRequestDigest(current.activationRequestDigest, requestDigest)
             val committed = units[current.unitHandle] ?: throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
@@ -69,22 +81,17 @@ class InMemoryWalletRepository : WalletRepository {
         }
         if (current.disposition != BootstrapDisposition.OPEN) throw WalletProviderException("WUA_REPLAY")
         if (unit.accountHandle != current.accountHandle || unit.unitHandle != current.unitHandle) {
-            throw WalletProviderException("WUA_ACTIVATION_COMMIT_FAILED")
+            throw WalletProviderException("WUA_BINDING_FAILED")
         }
         if (units.values.any { it.webAuthn.credentialId == unit.webAuthn.credentialId }) {
-            throw WalletProviderException("WUA_WEBAUTHN_CREDENTIAL_REUSED")
+            throw WalletProviderException("WUA_REPLAY")
         }
         val stagedUnits = LinkedHashMap(units).apply { put(unit.unitHandle, unit) }
-        if (failAfterActivationUnitWrite) throw WalletProviderException("WUA_ACTIVATION_COMMIT_FAILED")
+        if (failAfterActivationUnitWrite) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
         val stagedBootstraps = LinkedHashMap(bootstraps).apply {
-            put(
-                attemptId,
-                current.copy(
-                    activationRequestDigest = requestDigest,
-                    disposition = BootstrapDisposition.COMMITTED,
-                ),
-            )
+            put(attemptId, current.copy(activationRequestDigest = requestDigest, disposition = BootstrapDisposition.COMMITTED))
         }
+        lifecycleStore?.let { store -> store.save(store.load().registerActivated(unit)) }
         units.clear()
         units.putAll(stagedUnits)
         bootstraps.clear()
@@ -98,6 +105,9 @@ class InMemoryWalletRepository : WalletRepository {
         }
     }
     override fun findNonce(receiptId: String): IssuerNonce? = synchronized(this) { nonces[receiptId] }
+    override fun findNonceByValue(issuer: String, nonce: String): IssuerNonce? = synchronized(this) {
+        nonces.values.singleOrNull { it.issuer == issuer && it.nonce == nonce }
+    }
     override fun consumeNonce(receiptId: String): Boolean = synchronized(this) {
         val nonce = nonces[receiptId] ?: return@synchronized false
         if (nonce.consumed) false else {
@@ -109,38 +119,85 @@ class InMemoryWalletRepository : WalletRepository {
         statusIndices.add(kind to index)
     }
     override fun findProcess(processId: String): IssuanceProcess? = synchronized(this) { processes[processId] }
-    override fun saveProcess(process: IssuanceProcess) = synchronized(this) { processes[process.processId] = process }
+    override fun findStoredIssuance(processId: String, kind: IssuanceKind): StoredIssuance? = synchronized(this) {
+        issuances[processId to kind]
+    }
+
+    override fun commitIssuance(
+        preparation: IssuancePreparation,
+        build: (IssuanceProcess?, (String, Int) -> Boolean) -> IssuanceCommit,
+    ): IssuanceResult = synchronized(this) {
+        val key = preparation.processId to preparation.kind
+        issuances[key]?.let { existing ->
+            if (existing.requestDigest != preparation.requestDigest || existing.invalidated) {
+                throw WalletProviderException("WUA_ATTESTATION_REPLAY")
+            }
+            return@synchronized existing.result
+        }
+        val currentNonce = nonces[preparation.nonce.receiptId]
+            ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        if (currentNonce != preparation.nonce || currentNonce.consumed) {
+            throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+        }
+        val canonicalKeys = preparation.targetKeys.map { it.publicKey.canonicalJson() }
+        if (canonicalKeys.any { it in targetKeys }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+        val stagedStatus = mutableSetOf<Pair<String, Int>>()
+        val commit = build(processes[preparation.processId]) { kindName, index ->
+            val candidate = kindName to index
+            candidate !in statusIndices && stagedStatus.add(candidate)
+        }
+        require(commit.process.processId == preparation.processId && commit.result.processId == preparation.processId)
+        if (failBeforeIssuanceCommit) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
+        lifecycleStore?.let { store ->
+            store.save(store.load().registerIssued(preparation.unit.unitHandle, commit.result.wia, commit.result.ka))
+        }
+        nonces[currentNonce.receiptId] = currentNonce.copy(consumed = true)
+        statusIndices += stagedStatus
+        targetKeys += canonicalKeys
+        processes[preparation.processId] = commit.process
+        issuances[key] = StoredIssuance(preparation.requestDigest, commit.result)
+        commit.result
+    }
+
+    override fun commitCleanup(command: CleanupCommand, compactReceipt: String): CleanupCommit = synchronized(this) {
+        cleanups[command.commandDigest]?.let { (existing, receipt) ->
+            if (existing != command) throw WalletProviderException("WUA_BINDING_FAILED")
+            return@synchronized CleanupCommit(receipt, false)
+        }
+        val matched = issuances.filter { (key, issuance) ->
+            key.first == command.issuanceId &&
+                issuance.result.wia.digest == command.wiaDigest && issuance.result.ka.digest == command.kaDigest
+        }
+        if (matched.size != 1) throw WalletProviderException("WUA_BINDING_FAILED")
+        issuances.entries.filter { it.key.first == command.issuanceId }
+            .forEach { it.setValue(it.value.copy(invalidated = true)) }
+        cleanups[command.commandDigest] = command to compactReceipt
+        CleanupCommit(compactReceipt, true)
+    }
 }
 
-class JdbcWalletRepository(
+class JdbcWalletRepository internal constructor(
     private val jdbcUrl: String,
     private val user: String,
     private val password: String,
     private val activationCommitHook: () -> Unit = {},
+    private val issuanceCommitHook: () -> Unit = {},
+    private val lifecycleStore: JdbcLifecycleStore? = null,
 ) : WalletRepository {
-    init {
-        Class.forName("org.postgresql.Driver")
-    }
+    init { Class.forName("org.postgresql.Driver") }
 
     override fun ping(): Boolean = try {
         connection().use { connection ->
             connection.setNetworkTimeout(DIRECT_EXECUTOR, READINESS_TIMEOUT_MILLIS)
             connection.isValid(READINESS_TIMEOUT_SECONDS) && requiredTables.all { table ->
-                queryOne(
-                    connection,
-                    "SELECT to_regclass(current_schema() || ?) IS NOT NULL",
-                    ".$table",
-                ) { row -> row.getBoolean(1) } == true
+                queryOne(connection, "SELECT to_regclass(current_schema() || ?) IS NOT NULL", ".$table") { it.getBoolean(1) } == true
             }
         }
-    } catch (_: Exception) {
-        false
-    }
+    } catch (_: Exception) { false }
 
-    override fun findBootstrap(attemptId: String): Bootstrap? = connection().use { connection ->
-        queryOne(connection, "SELECT * FROM wp_bootstrap WHERE attempt_id = ?", attemptId, mapper = ::bootstrap)
+    override fun findBootstrap(attemptId: String): Bootstrap? = connection().use {
+        queryOne(it, "SELECT * FROM wp_bootstrap WHERE attempt_id = ?", attemptId, mapper = ::bootstrap)
     }
-
     override fun insertBootstrap(bootstrap: Bootstrap): Boolean = connection().use { connection ->
         connection.prepareStatement(
             """INSERT INTO wp_bootstrap(attempt_id,binding_digest,account_handle,unit_handle,webauthn_challenge,
@@ -155,97 +212,67 @@ class JdbcWalletRepository(
             statement.executeUpdate() == 1
         }
     }
-
     override fun updateBootstrapDisposition(attemptId: String, disposition: BootstrapDisposition) {
         connection().use { connection ->
             connection.prepareStatement("UPDATE wp_bootstrap SET disposition=? WHERE attempt_id=?").use { statement ->
                 statement.setString(1, disposition.name)
                 statement.setString(2, attemptId)
-                if (statement.executeUpdate() != 1) throw WalletProviderException("WUA_BOOTSTRAP_UNKNOWN")
+                if (statement.executeUpdate() != 1) throw WalletProviderException("WUA_REPLAY")
             }
         }
     }
-
-    override fun findUnit(unitHandle: String): UnitRecord? = connection().use { connection ->
-        queryOne(connection, "SELECT * FROM wp_unit WHERE unit_handle = ?", unitHandle, mapper = ::unit)
+    override fun findUnit(unitHandle: String): UnitRecord? = connection().use {
+        queryOne(it, "SELECT * FROM wp_unit WHERE unit_handle = ?", unitHandle, mapper = ::unit)
+    }
+    override fun findUnitByCredentialId(credentialId: String): UnitRecord? = connection().use {
+        queryOne(it, "SELECT * FROM wp_unit WHERE credential_id = ?", credentialId, mapper = ::unit)
+    }
+    override fun findUnitBySessionTokenHash(sessionTokenHash: String): UnitRecord? = connection().use {
+        queryOne(it, "SELECT * FROM wp_unit WHERE session_token_hash = ?", sessionTokenHash, mapper = ::unit)
     }
 
-    override fun findUnitByCredentialId(credentialId: String): UnitRecord? = connection().use { connection ->
-        queryOne(connection, "SELECT * FROM wp_unit WHERE credential_id = ?", credentialId, mapper = ::unit)
-    }
-
-    override fun findUnitBySessionTokenHash(sessionTokenHash: String): UnitRecord? = connection().use { connection ->
-        queryOne(connection, "SELECT * FROM wp_unit WHERE session_token_hash = ?", sessionTokenHash, mapper = ::unit)
-    }
-
-    override fun commitActivation(
-        attemptId: String,
-        requestDigest: String,
-        unit: UnitRecord,
-    ): ActivationCommitResult {
-        val encodedKeys = unit.deviceKeys.values.sortedBy { it.handle }.joinToString(";") {
-            listOf(it.handle, it.publicKey.x, it.publicKey.y).joinToString(",")
-        }
-        return connection().use { connection ->
+    override fun commitActivation(attemptId: String, requestDigest: String, unit: UnitRecord): ActivationCommitResult =
+        connection().use { connection ->
             connection.autoCommit = false
             try {
                 val current = queryOne(
-                    connection,
-                    "SELECT * FROM wp_bootstrap WHERE attempt_id=? FOR UPDATE",
-                    attemptId,
-                    mapper = ::bootstrap,
-                ) ?: throw WalletProviderException("WUA_BOOTSTRAP_UNKNOWN")
+                    connection, "SELECT * FROM wp_bootstrap WHERE attempt_id=? FOR UPDATE", attemptId, mapper = ::bootstrap,
+                ) ?: throw WalletProviderException("WUA_REPLAY")
                 if (current.disposition == BootstrapDisposition.COMMITTED) {
                     requireMatchingActivationRequestDigest(current.activationRequestDigest, requestDigest)
                     val committed = queryOne(
-                        connection,
-                        "SELECT * FROM wp_unit WHERE unit_handle=?",
-                        current.unitHandle,
-                        mapper = ::unit,
+                        connection, "SELECT * FROM wp_unit WHERE unit_handle=?", current.unitHandle, mapper = ::unit,
                     ) ?: throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
                     connection.commit()
                     return@use ActivationCommitResult(committed, false)
                 }
                 if (current.disposition != BootstrapDisposition.OPEN) throw WalletProviderException("WUA_REPLAY")
                 if (unit.accountHandle != current.accountHandle || unit.unitHandle != current.unitHandle) {
-                    throw WalletProviderException("WUA_ACTIVATION_COMMIT_FAILED")
+                    throw WalletProviderException("WUA_BINDING_FAILED")
                 }
-                if (queryOne(
-                        connection,
-                        "SELECT 1 FROM wp_unit WHERE credential_id=?",
-                        unit.webAuthn.credentialId,
-                    ) { true } == true
-                ) throw WalletProviderException("WUA_WEBAUTHN_CREDENTIAL_REUSED")
+                val encodedKeys = encodeKeys(unit.deviceKeys.values.toList())
                 connection.prepareStatement(
                     """INSERT INTO wp_unit(account_handle,unit_handle,state,credential_id,webauthn_x,webauthn_y,sign_count,
                         device_keys,session_handle,session_token_hash,activated_at,session_expires_at)
                         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                 ).use { statement ->
-                    statement.setString(1, unit.accountHandle)
-                    statement.setString(2, unit.unitHandle)
-                    statement.setString(3, unit.state.name)
-                    statement.setString(4, unit.webAuthn.credentialId)
-                    statement.setString(5, unit.webAuthn.publicKey.x)
-                    statement.setString(6, unit.webAuthn.publicKey.y)
-                    statement.setLong(7, unit.webAuthn.signCount)
-                    statement.setString(8, encodedKeys)
-                    statement.setString(9, unit.sessionHandle)
-                    statement.setString(10, unit.sessionTokenHash)
-                    statement.setString(11, unit.activatedAt.toString())
-                    statement.setString(12, unit.sessionExpiresAt.toString())
-                    if (statement.executeUpdate() != 1) throw WalletProviderException("WUA_ACTIVATION_COMMIT_FAILED")
+                    statement.setString(1, unit.accountHandle); statement.setString(2, unit.unitHandle)
+                    statement.setString(3, unit.state.name); statement.setString(4, unit.webAuthn.credentialId)
+                    statement.setString(5, unit.webAuthn.publicKey.x); statement.setString(6, unit.webAuthn.publicKey.y)
+                    statement.setLong(7, unit.webAuthn.signCount); statement.setString(8, encodedKeys)
+                    statement.setString(9, unit.sessionHandle); statement.setString(10, unit.sessionTokenHash)
+                    statement.setString(11, unit.activatedAt.toString()); statement.setString(12, unit.sessionExpiresAt.toString())
+                    if (statement.executeUpdate() != 1) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
                 }
-                activationCommitHook()
                 connection.prepareStatement(
-                    """UPDATE wp_bootstrap SET activation_request_digest=?,disposition=?
-                        WHERE attempt_id=? AND disposition=?""",
+                    "UPDATE wp_bootstrap SET activation_request_digest=?,disposition=? WHERE attempt_id=? AND disposition=?",
                 ).use { statement ->
-                    statement.setString(1, requestDigest)
-                    statement.setString(2, BootstrapDisposition.COMMITTED.name)
-                    statement.setString(3, attemptId)
-                    statement.setString(4, BootstrapDisposition.OPEN.name)
-                    if (statement.executeUpdate() != 1) throw WalletProviderException("WUA_ACTIVATION_COMMIT_FAILED")
+                    statement.setString(1, requestDigest); statement.setString(2, BootstrapDisposition.COMMITTED.name)
+                    statement.setString(3, attemptId); statement.setString(4, BootstrapDisposition.OPEN.name)
+                    if (statement.executeUpdate() != 1) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
                 }
+                lifecycleStore?.registerActivated(connection, unit)
+                activationCommitHook()
                 connection.commit()
                 ActivationCommitResult(unit, true)
             } catch (error: Exception) {
@@ -253,7 +280,6 @@ class JdbcWalletRepository(
                 throw error
             }
         }
-    }
 
     override fun saveNonce(nonce: IssuerNonce): Boolean = connection().use { connection ->
         connection.prepareStatement(
@@ -261,119 +287,267 @@ class JdbcWalletRepository(
                 nonce_value,issued_at,expires_at,max_credential_valid_until,consumed)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
         ).use { statement ->
-            statement.setString(1, nonce.receiptId)
-            statement.setString(2, nonce.accountHandle)
-            statement.setString(3, nonce.unitHandle)
-            statement.setString(4, nonce.sessionHandle)
-            statement.setString(5, nonce.issuanceKind.name)
-            statement.setString(6, nonce.issuer)
-            statement.setString(7, nonce.nonce)
-            statement.setString(8, nonce.issuedAt.toString())
-            statement.setString(9, nonce.expiresAt.toString())
-            statement.setString(10, nonce.maximumCredentialValidUntil.toString())
+            statement.setString(1, nonce.receiptId); statement.setString(2, nonce.accountHandle)
+            statement.setString(3, nonce.unitHandle); statement.setString(4, nonce.sessionHandle)
+            statement.setString(5, nonce.issuanceKind.name); statement.setString(6, nonce.issuer)
+            statement.setString(7, nonce.nonce); statement.setString(8, nonce.issuedAt.toString())
+            statement.setString(9, nonce.expiresAt.toString()); statement.setString(10, nonce.maximumCredentialValidUntil.toString())
             statement.setBoolean(11, nonce.consumed)
             statement.executeUpdate() == 1
         }
     }
-
-    override fun findNonce(receiptId: String): IssuerNonce? = connection().use { connection ->
-        queryOne(connection, "SELECT * FROM wp_issuer_nonce WHERE receipt_id = ?", receiptId) { row ->
-            IssuerNonce(
-                row.getString("receipt_id"), row.getString("account_handle"), row.getString("unit_handle"),
-                row.getString("session_handle"), IssuanceKind.valueOf(row.getString("issuance_kind")),
-                row.getString("issuer"), row.getString("nonce_value"),
-                Instant.parse(row.getString("issued_at")), Instant.parse(row.getString("expires_at")),
-                Instant.parse(row.getString("max_credential_valid_until")), row.getBoolean("consumed"),
-            )
+    override fun findNonce(receiptId: String): IssuerNonce? = connection().use {
+        queryOne(it, "SELECT * FROM wp_issuer_nonce WHERE receipt_id = ?", receiptId, mapper = ::nonce)
+    }
+    override fun findNonceByValue(issuer: String, nonce: String): IssuerNonce? = connection().use { connection ->
+        connection.prepareStatement("SELECT * FROM wp_issuer_nonce WHERE issuer=? AND nonce_value=?").use { statement ->
+            statement.setString(1, issuer); statement.setString(2, nonce)
+            statement.executeQuery().use { result -> if (result.next()) nonce(result) else null }
         }
     }
-
     override fun consumeNonce(receiptId: String): Boolean = connection().use { connection ->
         connection.prepareStatement("UPDATE wp_issuer_nonce SET consumed=true WHERE receipt_id=? AND consumed=false").use {
-            it.setString(1, receiptId)
-            it.executeUpdate() == 1
+            it.setString(1, receiptId); it.executeUpdate() == 1
         }
     }
-
-    override fun reserveStatusIndex(kind: String, index: Int): Boolean = connection().use { connection ->
-        connection.prepareStatement("INSERT INTO wp_status_index(kind,index_value) VALUES (?,?) ON CONFLICT DO NOTHING").use {
-            it.setString(1, kind)
-            it.setInt(2, index)
-            it.executeUpdate() == 1
-        }
+    override fun reserveStatusIndex(kind: String, index: Int): Boolean = connection().use { reserveStatus(it, kind, index) }
+    override fun findProcess(processId: String): IssuanceProcess? = connection().use {
+        queryOne(it, "SELECT * FROM wp_issuance_process WHERE process_id = ?", processId, mapper = ::process)
+    }
+    override fun findStoredIssuance(processId: String, kind: IssuanceKind): StoredIssuance? = connection().use {
+        storedIssuance(it, processId, kind)
     }
 
-    override fun findProcess(processId: String): IssuanceProcess? = connection().use { connection ->
-        queryOne(connection, "SELECT * FROM wp_issuance_process WHERE process_id = ?", processId) { row -> process(row) }
-    }
-
-    override fun saveProcess(process: IssuanceProcess) {
-        connection().use { connection ->
-            connection.prepareStatement(
-                """INSERT INTO wp_issuance_process(process_id,account_handle,unit_handle,session_handle,issuer,kind,wia_jwt,wia_digest,wia_issued_at,
-                    wia_expires_at,wia_status_uri,wia_status_index,wia_status_expires_at,used_key_handles,completed_kinds)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(process_id) DO UPDATE SET
-                    used_key_handles=excluded.used_key_handles,completed_kinds=excluded.completed_kinds""",
+    override fun commitIssuance(
+        preparation: IssuancePreparation,
+        build: (IssuanceProcess?, (String, Int) -> Boolean) -> IssuanceCommit,
+    ): IssuanceResult = connection().use { connection ->
+        connection.autoCommit = false
+        try {
+            val claimed = connection.prepareStatement(
+                """INSERT INTO wp_issuance_leg(process_id,issuance_kind,request_digest,state,invalidated)
+                    VALUES (?,?,?,'CLAIMED',false) ON CONFLICT DO NOTHING""",
             ).use { statement ->
-                val wia = process.wia
-                statement.setString(1, process.processId)
-                statement.setString(2, process.accountHandle)
-                statement.setString(3, process.unitHandle)
-                statement.setString(4, process.sessionHandle)
-                statement.setString(5, process.issuer)
-                statement.setString(6, process.kind.name)
-                statement.setString(7, wia.compactJwt)
-                statement.setString(8, wia.digest)
-                statement.setString(9, wia.issuedAt.toString())
-                statement.setString(10, wia.expiresAt.toString())
-                statement.setString(11, wia.status.uri)
-                statement.setInt(12, wia.status.index)
-                statement.setString(13, wia.status.expiresAt.toString())
-                statement.setString(14, process.usedKeyHandles.sorted().joinToString(","))
-                statement.setString(15, process.completedKinds.map { it.name }.sorted().joinToString(","))
-                statement.executeUpdate()
+                statement.setString(1, preparation.processId); statement.setString(2, preparation.kind.name)
+                statement.setString(3, preparation.requestDigest); statement.executeUpdate() == 1
+            }
+            if (!claimed) {
+                val stored = storedIssuance(connection, preparation.processId, preparation.kind)
+                    ?: throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
+                if (stored.requestDigest != preparation.requestDigest || stored.invalidated) {
+                    throw WalletProviderException("WUA_ATTESTATION_REPLAY")
+                }
+                connection.commit()
+                return@use stored.result
+            }
+            val currentNonce = queryOne(
+                connection, "SELECT * FROM wp_issuer_nonce WHERE receipt_id=? FOR UPDATE",
+                preparation.nonce.receiptId, mapper = ::nonce,
+            ) ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+            if (currentNonce != preparation.nonce || currentNonce.consumed) {
+                throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+            }
+            val existing = queryOne(
+                connection, "SELECT * FROM wp_issuance_process WHERE process_id=? FOR UPDATE",
+                preparation.processId, mapper = ::process,
+            )
+            preparation.targetKeys.forEach { target ->
+                val inserted = connection.prepareStatement(
+                    "INSERT INTO wp_target_key(public_jwk,process_id,issuance_kind) VALUES (?,?,?) ON CONFLICT DO NOTHING",
+                ).use { statement ->
+                    statement.setString(1, target.publicKey.canonicalJson()); statement.setString(2, preparation.processId)
+                    statement.setString(3, preparation.kind.name); statement.executeUpdate() == 1
+                }
+                if (!inserted) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+            }
+            val commit = build(existing) { kindName, index -> reserveStatus(connection, kindName, index) }
+            require(commit.process.processId == preparation.processId && commit.result.processId == preparation.processId)
+            saveProcess(connection, commit.process)
+            saveLeg(connection, preparation, commit.result)
+            connection.prepareStatement("UPDATE wp_issuer_nonce SET consumed=true WHERE receipt_id=? AND consumed=false").use {
+                it.setString(1, currentNonce.receiptId)
+                if (it.executeUpdate() != 1) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
+            }
+            lifecycleStore?.registerIssued(connection, preparation.unit.unitHandle, commit.result.wia, commit.result.ka)
+            issuanceCommitHook()
+            connection.commit()
+            commit.result
+        } catch (error: Exception) {
+            connection.rollback()
+            throw error
+        }
+    }
+
+    override fun commitCleanup(command: CleanupCommand, compactReceipt: String): CleanupCommit = connection().use { connection ->
+        connection.autoCommit = false
+        try {
+            queryOne(
+                connection, "SELECT * FROM wp_cleanup WHERE command_digest=? FOR UPDATE", command.commandDigest,
+            ) { row ->
+                CleanupRow(
+                    row.getString("run_id"), row.getString("issuance_id"), row.getString("wia_digest"),
+                    row.getString("ka_digest"), row.getString("compact_receipt"),
+                )
+            }?.let { row ->
+                if (row.runId != command.runId || row.issuanceId != command.issuanceId ||
+                    row.wiaDigest != command.wiaDigest || row.kaDigest != command.kaDigest
+                ) throw WalletProviderException("WUA_BINDING_FAILED")
+                connection.commit()
+                return@use CleanupCommit(row.compactReceipt, false)
+            }
+            val processId = connection.prepareStatement(
+                """SELECT l.process_id FROM wp_issuance_leg l JOIN wp_issuance_process p ON p.process_id=l.process_id
+                    WHERE p.process_id=? AND p.wia_digest=? AND l.ka_digest=? AND l.state='COMMITTED'""",
+            ).use { statement ->
+                statement.setString(1, command.issuanceId); statement.setString(2, command.wiaDigest)
+                statement.setString(3, command.kaDigest)
+                statement.executeQuery().use { result ->
+                    if (!result.next()) throw WalletProviderException("WUA_BINDING_FAILED")
+                    val value = result.getString(1)
+                    if (result.next()) throw WalletProviderException("WUA_BINDING_FAILED")
+                    value
+                }
+            }
+            val invalidations = connection.prepareStatement(
+                """SELECT p.wia_status_uri,p.wia_status_index,l.ka_status_uri,l.ka_status_index
+                    FROM wp_issuance_process p JOIN wp_issuance_leg l ON l.process_id=p.process_id
+                    WHERE p.process_id=? AND l.state='COMMITTED'""",
+            ).use { statement ->
+                statement.setString(1, processId)
+                statement.executeQuery().use { rows ->
+                    buildList {
+                        while (rows.next()) {
+                            add("WIA_CLIENT_STATUS:${rows.getString(1)}#${rows.getInt(2)}")
+                            add("KA_KEY_STORAGE_STATUS:${rows.getString(3)}#${rows.getInt(4)}")
+                        }
+                    }.distinct()
+                }
+            }
+            connection.prepareStatement("UPDATE wp_issuance_leg SET invalidated=true WHERE process_id=?").use {
+                it.setString(1, processId); check(it.executeUpdate() > 0)
+            }
+            val now = Instant.now().toString()
+            invalidations.forEach { subject ->
+                connection.prepareStatement(
+                    """INSERT INTO wp_lifecycle_outbox(command_id,row_kind,subject,status,committed_at,next_attempt_at,attempt_count)
+                        VALUES (?,'WIA_KA_CLEANUP',?,'PENDING',?,?,0) ON CONFLICT DO NOTHING""",
+                ).use { statement ->
+                    statement.setString(1, command.commandDigest); statement.setString(2, subject)
+                    statement.setString(3, now); statement.setString(4, now); statement.executeUpdate()
+                }
+            }
+            connection.prepareStatement(
+                """INSERT INTO wp_cleanup(command_digest,run_id,issuance_id,wia_digest,ka_digest,compact_receipt)
+                    VALUES (?,?,?,?,?,?)""",
+            ).use { statement ->
+                statement.setString(1, command.commandDigest); statement.setString(2, command.runId)
+                statement.setString(3, command.issuanceId); statement.setString(4, command.wiaDigest)
+                statement.setString(5, command.kaDigest); statement.setString(6, compactReceipt); check(statement.executeUpdate() == 1)
+            }
+            connection.commit()
+            CleanupCommit(compactReceipt, true)
+        } catch (error: Exception) {
+            connection.rollback()
+            throw error
+        }
+    }
+
+    private fun saveProcess(connection: Connection, process: IssuanceProcess) {
+        connection.prepareStatement(
+            """INSERT INTO wp_issuance_process(process_id,account_handle,unit_handle,session_handle,issuer,kind,wia_jwt,wia_digest,
+                wia_issued_at,wia_expires_at,wia_status_uri,wia_status_index,wia_status_expires_at,used_target_keys,completed_kinds)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(process_id) DO UPDATE SET
+                used_target_keys=excluded.used_target_keys,completed_kinds=excluded.completed_kinds""",
+        ).use { statement ->
+            val wia = process.wia
+            statement.setString(1, process.processId); statement.setString(2, process.accountHandle)
+            statement.setString(3, process.unitHandle); statement.setString(4, process.sessionHandle)
+            statement.setString(5, process.issuer); statement.setString(6, process.kind.name)
+            statement.setString(7, wia.compactJwt); statement.setString(8, wia.digest)
+            statement.setString(9, wia.issuedAt.toString()); statement.setString(10, wia.expiresAt.toString())
+            statement.setString(11, wia.status.uri); statement.setInt(12, wia.status.index)
+            statement.setString(13, wia.status.expiresAt.toString())
+            statement.setString(14, process.usedTargetKeys.sorted().joinToString(";"))
+            statement.setString(15, process.completedKinds.map { it.name }.sorted().joinToString(","))
+            check(statement.executeUpdate() == 1)
+        }
+    }
+
+    private fun saveLeg(connection: Connection, preparation: IssuancePreparation, result: IssuanceResult) {
+        val ka = result.ka
+        connection.prepareStatement(
+            """UPDATE wp_issuance_leg SET state='COMMITTED',ka_jwt=?,ka_digest=?,ka_issued_at=?,ka_expires_at=?,
+                ka_status_uri=?,ka_status_index=?,ka_status_expires_at=?,target_keys=?
+                WHERE process_id=? AND issuance_kind=? AND request_digest=? AND state='CLAIMED'""",
+        ).use { statement ->
+            statement.setString(1, ka.compactJwt); statement.setString(2, ka.digest)
+            statement.setString(3, ka.issuedAt.toString()); statement.setString(4, ka.expiresAt.toString())
+            statement.setString(5, ka.status.uri); statement.setInt(6, ka.status.index)
+            statement.setString(7, ka.status.expiresAt.toString()); statement.setString(8, encodeKeys(ka.targetKeys))
+            statement.setString(9, preparation.processId); statement.setString(10, preparation.kind.name)
+            statement.setString(11, preparation.requestDigest); check(statement.executeUpdate() == 1)
+        }
+    }
+
+    private fun storedIssuance(connection: Connection, processId: String, kind: IssuanceKind): StoredIssuance? =
+        connection.prepareStatement(
+            """SELECT l.*,p.* FROM wp_issuance_leg l JOIN wp_issuance_process p ON p.process_id=l.process_id
+                WHERE l.process_id=? AND l.issuance_kind=? AND l.state='COMMITTED'""",
+        ).use { statement ->
+            statement.setString(1, processId); statement.setString(2, kind.name)
+            statement.executeQuery().use { row ->
+                if (!row.next()) null else {
+                    val process = process(row)
+                    val kaStatus = StatusReference(
+                        row.getString("ka_status_uri"), row.getInt("ka_status_index"), Instant.parse(row.getString("ka_status_expires_at")),
+                    )
+                    val ka = IssuedKa(
+                        row.getString("ka_jwt"), row.getString("ka_digest"), Instant.parse(row.getString("ka_issued_at")),
+                        Instant.parse(row.getString("ka_expires_at")), kaStatus, decodeKeys(row.getString("target_keys")),
+                    )
+                    StoredIssuance(
+                        row.getString("request_digest"), IssuanceResult(processId, process.wia, ka), row.getBoolean("invalidated"),
+                    )
+                }
             }
         }
-    }
 
-    private fun connection(): Connection = DriverManager.getConnection(
-        jdbcUrl,
-        Properties().apply {
-            setProperty("user", user)
-            setProperty("password", password)
-            setProperty("connectTimeout", READINESS_TIMEOUT_SECONDS.toString())
-            setProperty("socketTimeout", READINESS_TIMEOUT_SECONDS.toString())
-        },
-    )
+    private fun reserveStatus(connection: Connection, kind: String, index: Int): Boolean =
+        connection.prepareStatement("INSERT INTO wp_status_index(kind,index_value) VALUES (?,?) ON CONFLICT DO NOTHING").use {
+            it.setString(1, kind); it.setInt(2, index); it.executeUpdate() == 1
+        }
+
+    private fun connection(): Connection = DriverManager.getConnection(jdbcUrl, Properties().apply {
+        setProperty("user", user); setProperty("password", password)
+        setProperty("connectTimeout", READINESS_TIMEOUT_SECONDS.toString())
+        setProperty("socketTimeout", READINESS_TIMEOUT_SECONDS.toString())
+    })
 
     private fun bootstrap(row: ResultSet) = Bootstrap(
         row.getString("attempt_id"), row.getString("binding_digest"), row.getString("account_handle"),
         row.getString("unit_handle"), row.getString("webauthn_challenge"), row.getString("device_challenge"),
         Instant.parse(row.getString("issued_at")), Instant.parse(row.getString("expires_at")),
-        row.getString("activation_request_digest"),
-        BootstrapDisposition.valueOf(row.getString("disposition")),
+        row.getString("activation_request_digest"), BootstrapDisposition.valueOf(row.getString("disposition")),
     )
-
-    private fun unit(row: ResultSet): UnitRecord {
-        val keys = row.getString("device_keys").split(';').filter(String::isNotEmpty).associate { encoded ->
-            val fields = encoded.split(',')
-            fields[0] to DeviceKey(fields[0], P256PublicJwk(fields[1], fields[2]))
-        }
-        return UnitRecord(
-            row.getString("account_handle"), row.getString("unit_handle"), UnitState.valueOf(row.getString("state")),
-            WebAuthnCredential(
-                row.getString("credential_id"), P256PublicJwk(row.getString("webauthn_x"), row.getString("webauthn_y")),
-                row.getLong("sign_count"),
-            ),
-            keys, row.getString("session_handle"), row.getString("session_token_hash"),
-            Instant.parse(row.getString("activated_at")), Instant.parse(row.getString("session_expires_at")),
-        )
-    }
-
+    private fun nonce(row: ResultSet) = IssuerNonce(
+        row.getString("receipt_id"), row.getString("account_handle"), row.getString("unit_handle"),
+        row.getString("session_handle"), IssuanceKind.valueOf(row.getString("issuance_kind")), row.getString("issuer"),
+        row.getString("nonce_value"), Instant.parse(row.getString("issued_at")), Instant.parse(row.getString("expires_at")),
+        Instant.parse(row.getString("max_credential_valid_until")), row.getBoolean("consumed"),
+    )
+    private fun unit(row: ResultSet): UnitRecord = UnitRecord(
+        row.getString("account_handle"), row.getString("unit_handle"), UnitState.valueOf(row.getString("state")),
+        WebAuthnCredential(
+            row.getString("credential_id"), P256PublicJwk(row.getString("webauthn_x"), row.getString("webauthn_y")),
+            row.getLong("sign_count"),
+        ),
+        decodeKeys(row.getString("device_keys")).associateBy(DeviceKey::handle), row.getString("session_handle"),
+        row.getString("session_token_hash"), Instant.parse(row.getString("activated_at")),
+        Instant.parse(row.getString("session_expires_at")),
+    )
     private fun process(row: ResultSet): IssuanceProcess {
         val status = StatusReference(
-            row.getString("wia_status_uri"), row.getInt("wia_status_index"),
-            Instant.parse(row.getString("wia_status_expires_at")),
+            row.getString("wia_status_uri"), row.getInt("wia_status_index"), Instant.parse(row.getString("wia_status_expires_at")),
         )
         val wia = IssuedWia(
             row.getString("wia_jwt"), row.getString("wia_digest"), Instant.parse(row.getString("wia_issued_at")),
@@ -381,13 +555,17 @@ class JdbcWalletRepository(
         )
         return IssuanceProcess(
             row.getString("process_id"), row.getString("account_handle"), row.getString("unit_handle"),
-            row.getString("session_handle"), row.getString("issuer"),
-            IssuanceKind.valueOf(row.getString("kind")), wia,
-            row.getString("used_key_handles").split(',').filter(String::isNotEmpty).toSet(),
+            row.getString("session_handle"), row.getString("issuer"), IssuanceKind.valueOf(row.getString("kind")), wia,
+            row.getString("used_target_keys").split(';').filter(String::isNotEmpty).toSet(),
             row.getString("completed_kinds").split(',').filter(String::isNotEmpty).map(IssuanceKind::valueOf).toSet(),
         )
     }
-
+    private fun encodeKeys(keys: List<DeviceKey>): String = keys.joinToString(";") {
+        listOf(it.handle, it.publicKey.x, it.publicKey.y).joinToString(",")
+    }
+    private fun decodeKeys(encoded: String): List<DeviceKey> = encoded.split(';').filter(String::isNotEmpty).map {
+        val fields = it.split(','); check(fields.size == 3); DeviceKey(fields[0], P256PublicJwk(fields[1], fields[2]))
+    }
     private fun <T> queryOne(
         connection: Connection,
         sql: String,
@@ -405,7 +583,15 @@ class JdbcWalletRepository(
         val DIRECT_EXECUTOR = Executor { command -> command.run() }
         val requiredTables = setOf(
             "wp_bootstrap", "wp_unit", "wp_issuer_nonce", "wp_status_index", "wp_issuance_process",
-            "wp_lifecycle_state", "wp_lifecycle_outbox",
+            "wp_issuance_leg", "wp_target_key", "wp_cleanup", "wp_lifecycle_state", "wp_lifecycle_outbox",
         )
     }
+
+    private data class CleanupRow(
+        val runId: String,
+        val issuanceId: String,
+        val wiaDigest: String,
+        val kaDigest: String,
+        val compactReceipt: String,
+    )
 }

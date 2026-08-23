@@ -27,30 +27,54 @@ internal class JdbcLifecycleStore(
     override fun save(snapshot: LifecycleSnapshot) {
         connection().use { connection ->
             connection.autoCommit = false
-            var payload = ByteArray(0)
             try {
-                val current = connection.prepareStatement("SELECT payload FROM wp_lifecycle_state WHERE singleton_id=1 FOR UPDATE").use {
-                    it.executeQuery().use { result ->
-                        check(result.next())
-                        result.getBytes(1)?.let(::deserialize) ?: LifecycleSnapshot()
-                    }
-                }
-                if (current.revision != snapshot.revision) throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
-                val committed = snapshot.copy(revision = snapshot.revision + 1)
-                payload = serialize(committed)
-                connection.prepareStatement("UPDATE wp_lifecycle_state SET payload=? WHERE singleton_id=1").use {
-                    it.setBytes(1, payload.copyOf())
-                    check(it.executeUpdate() == 1)
-                }
-                synchronizeWalletUnitStates(connection, committed)
-                materializeOutbox(connection, committed)
+                save(connection, snapshot)
                 connection.commit()
             } catch (error: Exception) {
                 connection.rollback()
                 throw error
-            } finally {
-                payload.fill(0)
             }
+        }
+    }
+
+    internal fun registerActivated(connection: Connection, unit: UnitRecord) = mutate(connection) { it.registerActivated(unit) }
+
+    internal fun registerIssued(connection: Connection, unitHandle: String, wia: IssuedWia, ka: IssuedKa) =
+        mutate(connection) { it.registerIssued(unitHandle, wia, ka) }
+
+    private fun mutate(connection: Connection, operation: (LifecycleSnapshot) -> LifecycleSnapshot) {
+        val current = loadForUpdate(connection)
+        val updated = operation(current)
+        if (updated !== current) saveLocked(connection, current, updated)
+    }
+
+    private fun save(connection: Connection, snapshot: LifecycleSnapshot) {
+        val current = loadForUpdate(connection)
+        if (current.revision != snapshot.revision) throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
+        saveLocked(connection, current, snapshot)
+    }
+
+    private fun loadForUpdate(connection: Connection): LifecycleSnapshot =
+        connection.prepareStatement("SELECT payload FROM wp_lifecycle_state WHERE singleton_id=1 FOR UPDATE").use {
+            it.executeQuery().use { result ->
+                check(result.next())
+                result.getBytes(1)?.let(::deserialize) ?: LifecycleSnapshot()
+            }
+        }
+
+    private fun saveLocked(connection: Connection, current: LifecycleSnapshot, updated: LifecycleSnapshot) {
+        if (current.revision != updated.revision) throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
+        val committed = updated.copy(revision = updated.revision + 1)
+        val payload = serialize(committed)
+        try {
+            connection.prepareStatement("UPDATE wp_lifecycle_state SET payload=? WHERE singleton_id=1").use {
+                it.setBytes(1, payload.copyOf())
+                check(it.executeUpdate() == 1)
+            }
+            synchronizeWalletUnitStates(connection, committed)
+            materializeOutbox(connection, committed)
+        } finally {
+            payload.fill(0)
         }
     }
 
@@ -67,7 +91,7 @@ internal class JdbcLifecycleStore(
     }
 
     private fun materializeOutbox(connection: Connection, snapshot: LifecycleSnapshot) {
-        connection.prepareStatement("DELETE FROM wp_lifecycle_outbox").use { it.executeUpdate() }
+        connection.prepareStatement("DELETE FROM wp_lifecycle_outbox WHERE row_kind <> 'WIA_KA_CLEANUP'").use { it.executeUpdate() }
         connection.prepareStatement(
             """INSERT INTO wp_lifecycle_outbox(command_id,row_kind,subject,status,committed_at,next_attempt_at,attempt_count)
                 VALUES (?,?,?,?,?,?,?)""",

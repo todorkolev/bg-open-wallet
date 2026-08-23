@@ -243,20 +243,22 @@ class AuthenticatedReplacementReceipt(
     val pidReissuanceReference: String,
     val wia: StatusIndexRef,
     kas: List<StatusIndexRef>,
-    approvedKeyHandles: Set<String>,
-    approvedAttestationReferences: Set<String>,
+    approvedKeys: Set<AccountApprovedPublicKey>,
+    approvedAttestations: Set<AccountApprovedAttestation>,
     val observedAt: Instant,
     mac: ByteArray,
 ) {
     val kas: List<StatusIndexRef> = kas.toList()
-    val approvedKeyHandles: Set<String> = approvedKeyHandles.toSet()
-    val approvedAttestationReferences: Set<String> = approvedAttestationReferences.toSet()
+    val approvedKeys: Set<AccountApprovedPublicKey> = approvedKeys.toSet()
+    val approvedAttestations: Set<AccountApprovedAttestation> = approvedAttestations.toSet()
     private val macBytes = mac.copyOf()
     val mac: ByteArray get() = macBytes.copyOf()
     internal fun authenticatedBytes(): ByteArray = listOf(
         receiptId, accountHandle, predecessorUnitHandle, successorUnitHandle, issuer, pidReissuanceReference,
         wia.identity(), kas.joinToString(",", transform = StatusIndexRef::identity),
-        approvedKeyHandles.sorted().joinToString(","), approvedAttestationReferences.sorted().joinToString(","), observedAt.toString(),
+        approvedKeys.sortedBy(AccountApprovedPublicKey::handle).joinToString(",") { "${it.handle}=${it.publicJwk}" },
+        approvedAttestations.sortedBy(AccountApprovedAttestation::reference).joinToString(",") { "${it.reference}=${it.keyHandle}" },
+        observedAt.toString(),
     ).joinToString("\n").toByteArray(StandardCharsets.UTF_8)
 }
 
@@ -348,8 +350,8 @@ internal data class ReplacementEvidence(
     val pidReissuanceReference: String,
     val wia: StatusIndexRef,
     val kas: List<StatusIndexRef>,
-    val approvedKeyHandles: Set<String>,
-    val approvedAttestationReferences: Set<String>,
+    val approvedKeys: Set<AccountApprovedPublicKey>,
+    val approvedAttestations: Set<AccountApprovedAttestation>,
     val observedAt: Instant,
 ) : Serializable
 
@@ -371,6 +373,39 @@ internal data class LifecycleSnapshot(
     val accountFailures: Map<String, List<Instant>> = emptyMap(),
     val accountLockedUntil: Map<String, Instant> = emptyMap(),
 ) : Serializable
+
+internal fun LifecycleSnapshot.registerActivated(unit: UnitRecord): LifecycleSnapshot = registerLifecycleUnit(
+    LifecycleUnit(
+        unit.accountHandle, unit.unitHandle, unit.unitHandle, unit.state,
+        unit.deviceKeys.values.mapTo(linkedSetOf()) { AccountApprovedPublicKey(it.handle, it.publicKey.canonicalJson()) },
+        unit.deviceKeys.values.mapTo(linkedSetOf()) { AccountApprovedAttestation("device-evidence:${it.handle}", it.handle) },
+        unit.webAuthn,
+    ),
+)
+
+internal fun LifecycleSnapshot.registerLifecycleUnit(unit: LifecycleUnit): LifecycleSnapshot {
+    require(unit.unitHandle.isNotBlank() && unit.accountHandle.isNotBlank() && unit.deviceHandle.isNotBlank())
+    require(unit.keys.isNotEmpty() && unit.attestations.isNotEmpty())
+    require(unit.attestations.all { attestation -> unit.keys.any { it.handle == attestation.keyHandle } })
+    val existing = units[unit.unitHandle]
+    if (existing != null) {
+        if (existing != unit) throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
+        return this
+    }
+    return copy(units = units + (unit.unitHandle to unit))
+}
+
+internal fun LifecycleSnapshot.registerIssued(unitHandle: String, wia: IssuedWia, ka: IssuedKa): LifecycleSnapshot {
+    val unit = units[unitHandle] ?: throw LifecycleRejected(LifecycleRejection.WRONG_ACCOUNT)
+    if (unit.state == UnitState.REVOKED || terminal.values.any { it.unitHandle == unitHandle }) {
+        throw LifecycleRejected(LifecycleRejection.UNIT_TERMINAL)
+    }
+    val issued = setOf(
+        StatusIndexRef(StatusIndexKind.WIA_CLIENT_STATUS, wia.status.uri, wia.status.index, wia.status.expiresAt),
+        StatusIndexRef(StatusIndexKind.KA_KEY_STORAGE_STATUS, ka.status.uri, ka.status.index, ka.status.expiresAt),
+    )
+    return copy(statusSources = statusSources + (unitHandle to (statusSources[unitHandle].orEmpty() + issued)))
+}
 
 internal interface LifecycleStore {
     fun load(): LifecycleSnapshot
@@ -466,27 +501,16 @@ class WalletLifecycleService internal constructor(
 
     @Synchronized
     internal fun registerUnit(unit: LifecycleUnit) {
-        var snapshot = store.load()
-        require(unit.unitHandle.isNotBlank() && unit.accountHandle.isNotBlank() && unit.deviceHandle.isNotBlank())
-        require(unit.keys.isNotEmpty() && unit.attestations.isNotEmpty())
-        require(unit.attestations.all { a -> unit.keys.any { it.handle == a.keyHandle } })
-        val existing = snapshot.units[unit.unitHandle]
-        if (existing != null) {
-            if (existing != unit) throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
-            return
-        }
-        snapshot = snapshot.copy(units = snapshot.units + (unit.unitHandle to unit))
-        store.save(snapshot)
+        val snapshot = store.load()
+        val updated = snapshot.registerLifecycleUnit(unit)
+        if (updated !== snapshot) store.save(updated)
     }
 
-    internal fun registerActivatedUnit(unit: UnitRecord) = registerUnit(
-        LifecycleUnit(
-            unit.accountHandle, unit.unitHandle, unit.unitHandle, unit.state,
-            unit.deviceKeys.values.mapTo(linkedSetOf()) { AccountApprovedPublicKey(it.handle, it.publicKey.canonicalJson()) },
-            unit.deviceKeys.values.mapTo(linkedSetOf()) { AccountApprovedAttestation("device-evidence:${it.handle}", it.handle) },
-            unit.webAuthn,
-        ),
-    )
+    internal fun registerActivatedUnit(unit: UnitRecord) {
+        val snapshot = store.load()
+        val updated = snapshot.registerActivated(unit)
+        if (updated !== snapshot) store.save(updated)
+    }
 
     @Synchronized
     fun issueChallenge(accountHandle: String, unitHandle: String, sourceHandle: String): LifecycleChallengeResult {
@@ -522,16 +546,7 @@ class WalletLifecycleService internal constructor(
 
     @Synchronized
     internal fun registerIssuedStatus(unitHandle: String, wia: IssuedWia, ka: IssuedKa) {
-        var snapshot = store.load()
-        requireAcceptsNewObligations(snapshot, unitHandle)
-        val issued = setOf(
-            StatusIndexRef(StatusIndexKind.WIA_CLIENT_STATUS, wia.status.uri, wia.status.index, wia.status.expiresAt),
-            StatusIndexRef(StatusIndexKind.KA_KEY_STORAGE_STATUS, ka.status.uri, ka.status.index, ka.status.expiresAt),
-        )
-        snapshot = snapshot.copy(statusSources = snapshot.statusSources + (
-            unitHandle to (snapshot.statusSources[unitHandle].orEmpty() + issued)
-        ))
-        store.save(snapshot)
+        store.save(store.load().registerIssued(unitHandle, wia, ka))
     }
 
     @Synchronized
@@ -717,12 +732,16 @@ class WalletLifecycleService internal constructor(
             receipt.pidReissuanceReference.isBlank() || receipt.wia.kind != StatusIndexKind.WIA_CLIENT_STATUS ||
             receipt.kas.isEmpty() || receipt.kas.any { it.kind != StatusIndexKind.KA_KEY_STORAGE_STATUS } ||
             receipt.kas.distinctBy(StatusIndexRef::identity).size != receipt.kas.size ||
-            !clock.instant().isBefore(receipt.wia.expiresAt) || receipt.kas.any { !clock.instant().isBefore(it.expiresAt) }
+            !clock.instant().isBefore(receipt.wia.expiresAt) || receipt.kas.any { !clock.instant().isBefore(it.expiresAt) } ||
+            receipt.observedAt.isAfter(clock.instant().plusSeconds(30)) ||
+            receipt.observedAt.isBefore(clock.instant().minus(REPLACEMENT_RECEIPT_MAX_AGE)) ||
+            receipt.approvedKeys.isEmpty() || receipt.approvedAttestations.isEmpty() ||
+            receipt.approvedAttestations.any { attestation -> receipt.approvedKeys.none { it.handle == attestation.keyHandle } }
         ) throw LifecycleRejected(LifecycleRejection.DOWNSTREAM_RECEIPT_INVALID)
         val evidence = ReplacementEvidence(
             receipt.receiptId, receipt.accountHandle, receipt.predecessorUnitHandle, receipt.successorUnitHandle,
             receipt.issuer, receipt.pidReissuanceReference, receipt.wia, receipt.kas,
-            receipt.approvedKeyHandles, receipt.approvedAttestationReferences, receipt.observedAt,
+            receipt.approvedKeys, receipt.approvedAttestations, receipt.observedAt,
         )
         snapshot.replacementEvidence[receipt.receiptId]?.let {
             if (it != evidence) throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
@@ -758,9 +777,18 @@ class WalletLifecycleService internal constructor(
             ?: throw LifecycleRejected(LifecycleRejection.REPLACEMENT_NOT_ACCOUNT_APPROVED)
         if (evidence.accountHandle != command.accountHandle || evidence.predecessorUnitHandle != predecessor.unitHandle ||
             evidence.successorUnitHandle != command.successorUnitHandle ||
-            evidence.approvedKeyHandles != command.keys.mapTo(linkedSetOf(), AccountApprovedPublicKey::handle) ||
-            evidence.approvedAttestationReferences != command.attestations.mapTo(linkedSetOf(), AccountApprovedAttestation::reference)
+            evidence.approvedKeys != command.keys || evidence.approvedAttestations != command.attestations ||
+            evidence.observedAt.isBefore(clock.instant().minus(REPLACEMENT_RECEIPT_MAX_AGE))
         ) throw LifecycleRejected(LifecycleRejection.REPLACEMENT_NOT_ACCOUNT_APPROVED)
+        command.recoveryCredential.publicKey.requireValid("WUA_RECOVERY_ENROLLMENT_REQUIRED")
+        command.keys.forEach { key ->
+            val parsed = Json.parse(key.publicJwk) as? JsonValue.Object
+                ?: throw LifecycleRejected(LifecycleRejection.REPLACEMENT_NOT_ACCOUNT_APPROVED)
+            if (parsed.fields.keys != setOf("crv", "kty", "x", "y") || parsed.string("crv") != "P-256" ||
+                parsed.string("kty") != "EC" || Json.canonical(parsed) != key.publicJwk
+            ) throw LifecycleRejected(LifecycleRejection.REPLACEMENT_NOT_ACCOUNT_APPROVED)
+            P256PublicJwk(parsed.string("x"), parsed.string("y")).requireValid("WUA_RECOVERY_ENROLLMENT_REQUIRED")
+        }
         val oldSources = snapshot.statusSources[predecessor.unitHandle].orEmpty()
         if (command.keys.isEmpty() || command.attestations.isEmpty() ||
             command.attestations.any { a -> command.keys.none { it.handle == a.keyHandle } } ||
@@ -969,6 +997,7 @@ class WalletLifecycleService internal constructor(
         val ACCOUNT_FAILURE_WINDOW: Duration = Duration.ofMinutes(15)
         const val ACCOUNT_FAILURE_LIMIT = 5
         val ACCOUNT_LOCKOUT: Duration = Duration.ofMinutes(30)
+        val REPLACEMENT_RECEIPT_MAX_AGE: Duration = Duration.ofMinutes(5)
         val NOTIFICATION_RETRY_SECONDS = listOf(0L, 60L, 300L, 900L, 3600L)
         const val PID_ISSUER = "https://pid.bg-open-wallet.test"
         const val WORKLOAD_PROOF_DOMAIN = "BGOW_WP_LIFECYCLE_WORKLOAD_V1"

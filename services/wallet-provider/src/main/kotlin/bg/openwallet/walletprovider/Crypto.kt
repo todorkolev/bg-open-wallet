@@ -9,6 +9,8 @@ import java.security.MessageDigest
 import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
@@ -22,10 +24,99 @@ object Encoding {
     private val decoder = Base64.getUrlDecoder()
 
     fun base64Url(bytes: ByteArray): String = encoder.encodeToString(bytes)
-    fun decodeBase64Url(value: String): ByteArray = decoder.decode(value)
+    fun decodeBase64Url(value: String): ByteArray {
+        val decoded = decoder.decode(value)
+        require(base64Url(decoded) == value) { "non-canonical base64url" }
+        return decoded
+    }
     fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
     fun sha256Hex(bytes: ByteArray): String = sha256(bytes).joinToString("") { "%02x".format(it) }
     fun constantTimeEqual(left: ByteArray, right: ByteArray): Boolean = MessageDigest.isEqual(left, right)
+}
+
+object BgowPad {
+    private val magic = "BGOWPAD1".toByteArray(StandardCharsets.US_ASCII)
+    private const val prefixBytes = 12
+
+    fun encode(inner: ByteArray, exactSize: Int, random: SecureRandom = SecureRandom()): ByteArray {
+        require(inner.size <= exactSize - prefixBytes)
+        return ByteArray(exactSize).also { result ->
+            magic.copyInto(result)
+            ByteBuffer.wrap(result, magic.size, 4).putInt(inner.size)
+            inner.copyInto(result, prefixBytes)
+            if (prefixBytes + inner.size < exactSize) {
+                val padding = ByteArray(exactSize - prefixBytes - inner.size).also(random::nextBytes)
+                padding.copyInto(result, prefixBytes + inner.size)
+            }
+        }
+    }
+
+    fun decode(encoded: ByteArray, exactSize: Int): ByteArray {
+        if (encoded.size != exactSize || !encoded.copyOfRange(0, magic.size).contentEquals(magic)) {
+            throw WalletProviderException("WUA_WIA_WIRE_INVALID")
+        }
+        val length = ByteBuffer.wrap(encoded, magic.size, 4).int
+        if (length < 0 || length > exactSize - prefixBytes) throw WalletProviderException("WUA_WIA_WIRE_INVALID")
+        return encoded.copyOfRange(prefixBytes, prefixBytes + length)
+    }
+}
+
+internal val P256_ORDER: BigInteger =
+    BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
+
+class SignerBinding(
+    val logicalKeyId: String,
+    x5c: List<String>,
+    trustedRoot: String,
+) {
+    val x5c: List<String> = x5c.toList()
+    private val chain: List<X509Certificate> = this.x5c.map(::decodeCertificate)
+    private val root: X509Certificate = decodeCertificate(trustedRoot)
+    val leafPublicKey: PublicKey = chain.firstOrNull()?.publicKey
+        ?: throw IllegalArgumentException("signer certificate chain is empty")
+
+    init {
+        require(logicalKeyId.isNotBlank())
+        require(chain.none { it.encoded.contentEquals(root.encoded) }) { "x5c must omit the trust root" }
+        require(root.basicConstraints >= 0) { "signer trust root is not a CA" }
+        require(chain.first().basicConstraints < 0) { "signer leaf is a CA" }
+        require(leafPublicKey.algorithm == "EC") { "signer leaf is not EC" }
+        chain.zipWithNext().forEach { (child, issuer) -> child.verify(issuer.publicKey) }
+        chain.last().verify(root.publicKey)
+        root.verify(root.publicKey)
+    }
+
+    fun validateAt(now: java.time.Instant) {
+        val date = java.util.Date.from(now)
+        chain.forEach { it.checkValidity(date) }
+        root.checkValidity(date)
+    }
+
+    fun verifyLowSEs256(signingInput: ByteArray, signature: ByteArray, errorCode: String) {
+        if (signature.size != 64) throw WalletProviderException(errorCode)
+        val r = BigInteger(1, signature.copyOfRange(0, 32))
+        val s = BigInteger(1, signature.copyOfRange(32, 64))
+        if (r.signum() <= 0 || r >= P256_ORDER || s.signum() <= 0 || s > P256_ORDER.shiftRight(1)) {
+            throw WalletProviderException(errorCode)
+        }
+        val valid = runCatching {
+            Signature.getInstance("SHA256withECDSAinP1363Format").run {
+                initVerify(leafPublicKey)
+                update(signingInput.copyOf())
+                verify(signature.copyOf())
+            }
+        }.getOrDefault(false)
+        if (!valid) throw WalletProviderException(errorCode)
+    }
+
+    private companion object {
+        fun decodeCertificate(value: String): X509Certificate {
+            val decoded = Base64.getDecoder().decode(value)
+            require(Base64.getEncoder().encodeToString(decoded) == value) { "non-canonical x5c base64" }
+            return CertificateFactory.getInstance("X.509")
+                .generateCertificate(decoded.inputStream()) as X509Certificate
+        }
+    }
 }
 
 internal val ACTIVATION_REQUEST_DIGEST_FIELDS = setOf(
@@ -121,7 +212,9 @@ class WebAuthnVerifier(
         val x = cose.bytes(-2)
         val y = cose.bytes(-3)
         if (x.size != 32 || y.size != 32) throw WalletProviderException("WUA_WEBAUTHN_INVALID")
-        return WebAuthnCredential(credentialId, P256PublicJwk(Encoding.base64Url(x), Encoding.base64Url(y)), signCount)
+        val recoveryKey = P256PublicJwk(Encoding.base64Url(x), Encoding.base64Url(y))
+            .requireValid("WUA_RECOVERY_ENROLLMENT_REQUIRED")
+        return WebAuthnCredential(credentialId, recoveryKey, signCount)
     }
 }
 
@@ -193,13 +286,36 @@ fun P256PublicJwk.toPublicKey(): PublicKey {
     val xBytes = Encoding.decodeBase64Url(x)
     val yBytes = Encoding.decodeBase64Url(y)
     require(xBytes.size == 32 && yBytes.size == 32)
+    val affineX = BigInteger(1, xBytes)
+    val affineY = BigInteger(1, yBytes)
+    require(affineX < P256_FIELD_PRIME && affineY < P256_FIELD_PRIME)
+    val left = affineY.modPow(BigInteger.TWO, P256_FIELD_PRIME)
+    val right = affineX.modPow(BigInteger.valueOf(3), P256_FIELD_PRIME)
+        .subtract(affineX.multiply(BigInteger.valueOf(3)))
+        .add(P256_CURVE_B)
+        .mod(P256_FIELD_PRIME)
+    require(left == right) { "P-256 point is not on the curve" }
     val parameters = AlgorithmParameters.getInstance("EC")
     parameters.init(ECGenParameterSpec("secp256r1"))
     val spec = ECPublicKeySpec(
-        ECPoint(BigInteger(1, xBytes), BigInteger(1, yBytes)),
+        ECPoint(affineX, affineY),
         parameters.getParameterSpec(java.security.spec.ECParameterSpec::class.java),
     )
     return KeyFactory.getInstance("EC").generatePublic(spec)
+}
+
+private val P256_FIELD_PRIME =
+    BigInteger("FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF", 16)
+private val P256_CURVE_B =
+    BigInteger("5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B", 16)
+
+fun P256PublicJwk.requireValid(code: String = "WUA_KEY_BINDING_MISMATCH"): P256PublicJwk {
+    try {
+        toPublicKey()
+    } catch (_: RuntimeException) {
+        throw WalletProviderException(code)
+    }
+    return this
 }
 
 fun publicKeyFromX509(encoded: ByteArray): PublicKey =

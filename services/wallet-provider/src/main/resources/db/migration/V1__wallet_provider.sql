@@ -61,8 +61,40 @@ CREATE TABLE wp_issuance_process (
     wia_status_uri text NOT NULL,
     wia_status_index integer NOT NULL,
     wia_status_expires_at text NOT NULL,
-    used_key_handles text NOT NULL,
+    used_target_keys text NOT NULL,
     completed_kinds text NOT NULL
+);
+
+CREATE TABLE wp_issuance_leg (
+    process_id text NOT NULL,
+    issuance_kind text NOT NULL,
+    request_digest text NOT NULL UNIQUE,
+    state text NOT NULL,
+    ka_jwt text,
+    ka_digest text,
+    ka_issued_at text,
+    ka_expires_at text,
+    ka_status_uri text,
+    ka_status_index integer,
+    ka_status_expires_at text,
+    target_keys text,
+    invalidated boolean NOT NULL,
+    PRIMARY KEY (process_id, issuance_kind)
+);
+
+CREATE TABLE wp_target_key (
+    public_jwk text PRIMARY KEY,
+    process_id text NOT NULL,
+    issuance_kind text NOT NULL
+);
+
+CREATE TABLE wp_cleanup (
+    command_digest text PRIMARY KEY,
+    run_id text NOT NULL,
+    issuance_id text NOT NULL,
+    wia_digest text NOT NULL,
+    ka_digest text NOT NULL,
+    compact_receipt text NOT NULL
 );
 
 CREATE TABLE wp_lifecycle_state (

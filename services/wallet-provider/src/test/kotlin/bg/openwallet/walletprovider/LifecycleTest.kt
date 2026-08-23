@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
-private class LifecycleClock(private var value: Instant = Instant.parse("2026-07-22T12:00:00Z")) : Clock() {
+private class LifecycleClock(private var value: Instant = Instant.parse("2026-08-24T12:00:00Z")) : Clock() {
     override fun instant(): Instant = value
     override fun getZone(): ZoneId = ZoneOffset.UTC
     override fun withZone(zone: ZoneId): Clock = this
@@ -550,6 +550,22 @@ private fun testReplacementGateAndNoRestorationSurface() {
 
     val evidence = replacementReceipt(fixture, replacement)
     fixture.service.recordReplacementReceipt(evidence)
+    val substitutedKeys = replacement.keys.mapTo(linkedSetOf()) { key ->
+        if (key.handle == "new-key-a") AccountApprovedPublicKey(key.handle, ecKeyPair().public.toJwk().canonicalJson()) else key
+    }
+    val substituted = ReplacementBootstrap(
+        replacement.replacementId, replacement.bootstrapReceiptId, replacement.predecessorUnitHandle,
+        replacement.successorUnitHandle, replacement.successorDeviceHandle, replacement.accountHandle,
+        replacement.recoveryCredential, substitutedKeys, replacement.attestations, fixture.assertion("replace-substituted-key"),
+    )
+    check(lifecycleRefusedReason { fixture.service.admitSuccessor(substituted) } == LifecycleRejection.REPLACEMENT_NOT_ACCOUNT_APPROVED)
+    val remapped = ReplacementBootstrap(
+        replacement.replacementId, replacement.bootstrapReceiptId, replacement.predecessorUnitHandle,
+        replacement.successorUnitHandle, replacement.successorDeviceHandle, replacement.accountHandle,
+        replacement.recoveryCredential, replacement.keys,
+        setOf(AccountApprovedAttestation("new-attestation", "new-key-b")), fixture.assertion("replace-remapped-attestation"),
+    )
+    check(lifecycleRefusedReason { fixture.service.admitSuccessor(remapped) } == LifecycleRejection.REPLACEMENT_NOT_ACCOUNT_APPROVED)
     val admitted = fixture.service.admitSuccessor(replacementWithAssertion(fixture, replacement))
     check(admitted.successorState == UnitState.INSTALLED)
     val successor = fixture.service.unit(replacement.successorUnitHandle) ?: error("successor missing")
@@ -557,16 +573,23 @@ private fun testReplacementGateAndNoRestorationSurface() {
     check(successor.recoveryCredential != fixture.service.unit(fixture.unit)?.recoveryCredential)
     val fields = ReplacementBootstrap::class.java.declaredFields.map { it.name.lowercase() }
     check(fields.none { it.contains("private") || it.contains("history") || it.contains("subject") || it.contains("backup") })
-    println("PROOF replacement project-hold=required fresh-wia-ka=true issuer-pid-reissuance=true private-key-restore-surface=absent")
+    val staleFixture = lifecycleFixture()
+    val staleReplacement = unapprovedReplacement(staleFixture)
+    val staleReceipt = replacementReceipt(
+        staleFixture, staleReplacement, staleFixture.clock.instant().minus(Duration.ofMinutes(6)),
+    )
+    check(lifecycleRefusedReason { staleFixture.service.recordReplacementReceipt(staleReceipt) } == LifecycleRejection.DOWNSTREAM_RECEIPT_INVALID)
+    println("PROOF replacement key-bytes=bound attestation-mapping=bound stale-receipt=refused private-key-restore-surface=absent")
 }
 
 private fun unapprovedReplacement(fixture: LifecycleFixture): ReplacementBootstrap {
-    val key = AccountApprovedPublicKey("new-key", "new-public-jwk")
-    val attestation = AccountApprovedAttestation("new-attestation", key.handle)
+    val firstKey = AccountApprovedPublicKey("new-key-a", ecKeyPair().public.toJwk().canonicalJson())
+    val secondKey = AccountApprovedPublicKey("new-key-b", ecKeyPair().public.toJwk().canonicalJson())
+    val attestation = AccountApprovedAttestation("new-attestation", firstKey.handle)
     val recovery = ecKeyPair()
     return ReplacementBootstrap(
         "replacement-1", "bootstrap-receipt-1", fixture.unit, "successor-unit", "successor-device", fixture.account,
-        WebAuthnCredential("fresh-recovery", recovery.public.toJwk(), 0), setOf(key), setOf(attestation), fixture.assertion("replace"),
+        WebAuthnCredential("fresh-recovery", recovery.public.toJwk(), 0), setOf(firstKey, secondKey), setOf(attestation), fixture.assertion("replace"),
     )
 }
 
@@ -576,20 +599,24 @@ private fun replacementWithAssertion(fixture: LifecycleFixture, command: Replace
     fixture.assertion("replace"),
 )
 
-private fun replacementReceipt(fixture: LifecycleFixture, command: ReplacementBootstrap): AuthenticatedReplacementReceipt {
+private fun replacementReceipt(
+    fixture: LifecycleFixture,
+    command: ReplacementBootstrap,
+    observedAt: Instant = fixture.clock.instant(),
+): AuthenticatedReplacementReceipt {
     val expiry = fixture.clock.instant().plus(Duration.ofDays(31))
     val unsigned = AuthenticatedReplacementReceipt(
         command.bootstrapReceiptId, fixture.account, fixture.unit, command.successorUnitHandle,
         "https://pid.bg-open-wallet.test", "issuer-driven-pid-reissuance-1",
         StatusIndexRef(StatusIndexKind.WIA_CLIENT_STATUS, "https://status.bg-open-wallet.test/wia", 501, expiry),
         listOf(StatusIndexRef(StatusIndexKind.KA_KEY_STORAGE_STATUS, "https://status.bg-open-wallet.test/ka", 502, expiry)),
-        command.keys.mapTo(linkedSetOf()) { it.handle }, command.attestations.mapTo(linkedSetOf()) { it.reference },
-        fixture.clock.instant(), ByteArray(0),
+        command.keys, command.attestations,
+        observedAt, ByteArray(0),
     )
     return AuthenticatedReplacementReceipt(
         unsigned.receiptId, unsigned.accountHandle, unsigned.predecessorUnitHandle, unsigned.successorUnitHandle,
-        unsigned.issuer, unsigned.pidReissuanceReference, unsigned.wia, unsigned.kas, unsigned.approvedKeyHandles,
-        unsigned.approvedAttestationReferences, unsigned.observedAt, hmac(fixture.secret, unsigned.authenticatedBytes()),
+        unsigned.issuer, unsigned.pidReissuanceReference, unsigned.wia, unsigned.kas, unsigned.approvedKeys,
+        unsigned.approvedAttestations, unsigned.observedAt, hmac(fixture.secret, unsigned.authenticatedBytes()),
     )
 }
 
@@ -638,7 +665,7 @@ private fun testWorkloadAuthorizationIsAccountAndUnitBound() {
     fixture.service.registerUnit(
         LifecycleUnit(
             accountB, unitB, "device-b", UnitState.OPERATIONAL,
-            setOf(AccountApprovedPublicKey("key-b", "public-jwk-b")),
+            setOf(AccountApprovedPublicKey("key-b", ecKeyPair().public.toJwk().canonicalJson())),
             setOf(AccountApprovedAttestation("attestation-b", "key-b")),
             WebAuthnCredential("independent-factor-b", factorB.public.toJwk(), 0),
         ),
@@ -990,19 +1017,10 @@ private fun testApiReachabilityAndMainApplicationModule() {
 
 private fun dummyWalletProvider(clock: Clock): WalletProviderService {
     val key = ecKeyPair()
-    val config = WalletProviderConfig(
-        "client", "run", clock.instant().plus(Duration.ofDays(1)), clock.instant().plus(Duration.ofDays(32)),
-        "https://status.bg-open-wallet.test/wia", "https://status.bg-open-wallet.test/ka",
-        "https://certification.bg-open-wallet.test/key", "https://certification.bg-open-wallet.test/wallet", "v1",
-        "https://wallet.bg-open-wallet.test", listOf("x5c"), IssuanceKind.entries.associateWith { "https://pid.bg-open-wallet.test" },
-        ByteArray(32) { 1 },
-    )
+    val config = testWalletProviderConfig(clock)
     return WalletProviderService(
         InMemoryWalletRepository(), WebAuthnVerifier(clock), DeviceEvidenceVerifier(key.public),
-        object : KeyOperations {
-            override fun signEs256(logicalKeyId: String, signingInput: ByteArray) = ByteArray(64)
-            override fun ready() = true
-        }, config, clock,
+        TestKeyOperations(), config, clock,
     )
 }
 
