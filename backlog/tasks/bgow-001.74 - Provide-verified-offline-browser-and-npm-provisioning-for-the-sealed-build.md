@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.74
 title: Provide verified offline browser and npm provisioning for the sealed build
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-23 21:45'
-updated_date: '2026-08-24 09:58'
+updated_date: '2026-08-24 10:00'
 labels:
   - implementation
   - build
@@ -149,6 +149,14 @@ directories, so the widening is the minimum that lets the work be committed and 
 Mirror BGOW-001.58 for the npm and browser lanes. Add a provisioning step that runs outside the sealed container, reads only repository-tracked pinned coordinates and digests, materialises a local npm store and a pinned headless browser, and verifies every artefact against its recorded digest before use. Mount the result read-only into the sealed workload and keep the workload on no network with npm offline. Update the two npm closure oracles to admit exactly the newly pinned entries while still refusing unpinned or floating additions. Prove refusal is owned by the enforcement by flipping one artefact byte, removing a digest and disabling only the digest check, each refusing by name and each restored refusal returning. Prove reproducibility with two provisioning runs producing identical digests, and prove additivity by building with the provisioned store absent.
 <!-- SECTION:PLAN:END -->
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-74-attempt-2
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
