@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.74
 title: Provide verified offline browser and npm provisioning for the sealed build
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-23 21:45'
 updated_date: '2026-08-24 10:00'
@@ -43,20 +43,20 @@ acceptance_ids: ACC-029
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The sealed container resolves a declared external npm package while running with no network and npm still offline: resolution comes only from a provisioned local store mounted read-only, and no remote registry is declared
-- [ ] #2 A pinned headless browser is launchable inside the sealed workload, resolved from provisioned content by digest, never from the network, and its exact version is fixed in repository-tracked metadata
-- [ ] #3 Provisioning runs outside the sealed container, accepts only coordinates pinned in repository-tracked metadata, and verifies every artefact against its recorded digest; an artefact with one flipped byte, an unpinned coordinate and a missing digest each refuse by name
-- [ ] #4 The sealed runner fails closed and names the offending coordinate when the provisioned store is missing, incomplete or digest-mismatched, and never falls back to the network or to a warm cache left over from an earlier run
-- [ ] #5 Provisioning is reproducible and additive: two runs over the same manifest produce identical artefact digests, and with the provisioned store absent every component that declares no external npm dependency still builds and passes its tests
-- [ ] #6 Disabling only the digest enforcement admits a mutated artefact, and restoring it refuses that artefact again, so the refusal is owned by the enforcement rather than by any string the candidate writes
-- [ ] #7 The npm closure oracles admit exactly the newly pinned entries and nothing else, and continue to reject an unpinned or floating addition
+- [x] #1 The sealed container resolves a declared external npm package while running with no network and npm still offline: resolution comes only from a provisioned local store mounted read-only, and no remote registry is declared
+- [x] #2 A pinned headless browser is launchable inside the sealed workload, resolved from provisioned content by digest, never from the network, and its exact version is fixed in repository-tracked metadata
+- [x] #3 Provisioning runs outside the sealed container, accepts only coordinates pinned in repository-tracked metadata, and verifies every artefact against its recorded digest; an artefact with one flipped byte, an unpinned coordinate and a missing digest each refuse by name
+- [x] #4 The sealed runner fails closed and names the offending coordinate when the provisioned store is missing, incomplete or digest-mismatched, and never falls back to the network or to a warm cache left over from an earlier run
+- [x] #5 Provisioning is reproducible and additive: two runs over the same manifest produce identical artefact digests, and with the provisioned store absent every component that declares no external npm dependency still builds and passes its tests
+- [x] #6 Disabling only the digest enforcement admits a mutated artefact, and restoring it refuses that artefact again, so the refusal is owned by the enforcement rather than by any string the candidate writes
+- [x] #7 The npm closure oracles admit exactly the newly pinned entries and nothing else, and continue to reject an unpinned or floating addition
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Why this task exists
@@ -161,4 +161,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 2
+Assigned base: d2d06e0bf1dac0cca0ef0b055dd11dc89c03688e
+Candidate commit: 57a4b6d9faa9ea83854ffe779455448056d2161c
+Reviewed candidate: 57a4b6d9faa9ea83854ffe779455448056d2161c
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 57a4b6d9faa9ea83854ffe779455448056d2161c
 <!-- SECTION:SUMMARY:END -->
