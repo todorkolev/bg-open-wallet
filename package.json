@@ -19,5 +19,8 @@
     "test:contract": "node scripts/build/node-check.mjs contract-test",
     "test:integration": "node scripts/build/node-check.mjs integration-test",
     "test:security": "node scripts/build/node-check.mjs security-test"
+  },
+  "devDependencies": {
+    "axe-core": "4.10.3"
   }
 }

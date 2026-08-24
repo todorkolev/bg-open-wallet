@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 BUILD_RUNNER := ./scripts/build/run-target.sh
 
-.PHONY: bootstrap contract-test dependency-probe dev-doctor format-check install-dev integration-test lint provenance provision-jvm-dependencies sbom security-test unit-test verify verify-automation verify-build-foundation verify-devcontainer verify-docs verify-reproducibility verify-workload
+.PHONY: bootstrap contract-test dependency-probe dev-doctor format-check install-dev integration-test lint npm-additivity-probe provenance provision-jvm-dependencies provision-web-dependencies sbom security-test unit-test verify verify-automation verify-build-foundation verify-devcontainer verify-docs verify-reproducibility verify-workload web-dependency-probe
 
 install-dev:
 	python3 -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes --requirement scripts/build/requirements.lock
@@ -13,11 +13,20 @@ install-dev:
 bootstrap:
 	$(BUILD_RUNNER) bootstrap
 
-provision-jvm-dependencies:
+provision-jvm-dependencies: provision-web-dependencies
 	./scripts/build/provision-dependencies.sh
+
+provision-web-dependencies:
+	./scripts/build/provision-web-dependencies.sh
 
 dependency-probe:
 	$(BUILD_RUNNER) dependency-probe
+
+web-dependency-probe:
+	$(BUILD_RUNNER) web-dependency-probe
+
+npm-additivity-probe:
+	$(BUILD_RUNNER) npm-additivity-probe
 
 format-check:
 	$(BUILD_RUNNER) format-check

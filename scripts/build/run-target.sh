@@ -4,7 +4,7 @@ set -euo pipefail
 readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly repository_root="$(cd -- "$script_dir/../.." && pwd)"
 readonly target="${1:-}"
-readonly required_targets="bootstrap dependency-probe format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
+readonly required_targets="bootstrap dependency-probe web-dependency-probe npm-additivity-probe format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
 readonly gradle_image="docker.io/library/gradle@sha256:03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6"
 readonly node_image="docker.io/library/node@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d"
 readonly go_image="docker.io/library/golang@sha256:b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b"
@@ -54,6 +54,12 @@ dependency_manifest_digest="$({
   printf '\0'
 } | sha256sum | awk '{print $1}')"
 dependency_volume="${BGOW_JVM_DEPENDENCY_VOLUME:-bgow-b10-maven-${dependency_manifest_digest:0:24}}"
+web_dependency_manifest_digest="$(
+  python3 -B "$script_dir/provision_web_dependencies.py" manifest-digest \
+    --manifest "$script_dir/web-dependencies.manifest.json" \
+    --package-lock "$repository_root/package-lock.json"
+)"
+web_dependency_volume="${BGOW_WEB_DEPENDENCY_VOLUME:-bgow-b10-web-${web_dependency_manifest_digest:0:24}}"
 output_dir="$(mktemp -d /tmp/bgow-b10-output.XXXXXXXX)"
 metadata_file="$output_dir/build-metadata.json"
 
@@ -68,6 +74,10 @@ trap cleanup EXIT
 [[ "$cache_name" =~ ^bgow-b10-[a-z0-9_.-]+$ ]] || fail "unsafe cache volume name: $cache_name"
 [[ "$dependency_volume" =~ ^bgow-b10-maven-[a-z0-9][a-z0-9_.-]*$ ]] \
   || fail "unsafe dependency volume name: $dependency_volume"
+[[ "$web_dependency_manifest_digest" =~ ^[0-9a-f]{64}$ ]] \
+  || fail "invalid web dependency manifest digest"
+[[ "$web_dependency_volume" =~ ^bgow-b10-web-[a-z0-9][a-z0-9_.-]*$ ]] \
+  || fail "unsafe web dependency volume name: $web_dependency_volume"
 [[ "$(realpath --canonicalize-existing "$output_dir/..")" == "/tmp" ]] || fail "output path is outside /tmp"
 
 build_arguments=(
@@ -110,6 +120,16 @@ else
     "$dependency_volume" "$dependency_manifest_digest"
 fi
 
+web_dependency_mount=()
+if docker volume inspect "$web_dependency_volume" >/dev/null 2>&1; then
+  web_dependency_mount=(--mount "type=volume,src=$web_dependency_volume,dst=/dependencies/web,readonly")
+  printf 'web_dependency_store=mounted volume=%s manifest_sha256=%s\n' \
+    "$web_dependency_volume" "$web_dependency_manifest_digest"
+else
+  printf 'web_dependency_store=absent expected_volume=%s manifest_sha256=%s\n' \
+    "$web_dependency_volume" "$web_dependency_manifest_digest"
+fi
+
 docker run \
   --rm \
   --platform linux/amd64 \
@@ -124,6 +144,7 @@ docker run \
   --mount "type=bind,src=$repository_root,dst=/workspace,readonly" \
   --mount "type=volume,src=$cache_name,dst=/cache" \
   "${dependency_mount[@]}" \
+  "${web_dependency_mount[@]}" \
   "$image_tag" "$target"
 
 if [[ "$target" == "sbom" || "$target" == "provenance" ]]; then

@@ -3,7 +3,7 @@ set -euo pipefail
 
 readonly expected_lock_sha256="cf9cd23d75db8bf987655efc51c68e510e3a5d8cf79ac1ca948fb386a71b3bd6"
 readonly dependency_verification_mode="strict"
-readonly required_targets="bootstrap dependency-probe format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
+readonly required_targets="bootstrap dependency-probe web-dependency-probe npm-additivity-probe format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
 readonly target="${1:-}"
 
 fail() {
@@ -46,6 +46,8 @@ if [[ -f /workspace/go.work.sum ]]; then cp /workspace/go.work.sum "$work_root/"
 cp -R /workspace/gradle /workspace/build-logic "$work_root/"
 cp /workspace/scripts/build/node-check.mjs /workspace/scripts/build/toolchains.lock.json "$work_root/scripts/build/"
 cp /workspace/scripts/build/provision_dependencies.py "$work_root/scripts/build/"
+cp /workspace/scripts/build/provision_web_dependencies.py "$work_root/scripts/build/"
+cp /workspace/scripts/build/web-dependencies.manifest.json "$work_root/scripts/build/"
 cp /workspace/scripts/build/workload-isolation-probe.mjs "$work_root/scripts/build/"
 cp /workspace/scripts/build/verify-image-licenses.mjs "$work_root/scripts/build/"
 
@@ -70,6 +72,64 @@ if [[ -e /dependencies/maven ]]; then
     off) ;;
     *) fail "unsupported dependency verification mode: $dependency_verification_mode" ;;
   esac
+fi
+
+# The npm/browser store follows the same boundary as Maven: networked fetching
+# happens outside this sealed workload, and the complete read-only mount is
+# checked against repository-owned coordinates and digests before any byte is
+# installed, extracted or executed. The store remains optional for targets
+# whose npm closure contains no external package.
+web_dependency_available=0
+web_dependency_root="/work/web-dependencies"
+web_browser_path=""
+web_browser_version=""
+web_browser_coordinate="$(
+  python3 -B "$work_root/scripts/build/provision_web_dependencies.py" first-coordinate \
+    --manifest "$work_root/scripts/build/web-dependencies.manifest.json" \
+    --package-lock "$work_root/package-lock.json" \
+    --kind browser
+)"
+web_npm_coordinate="$(
+  python3 -B "$work_root/scripts/build/provision_web_dependencies.py" first-coordinate \
+    --manifest "$work_root/scripts/build/web-dependencies.manifest.json" \
+    --package-lock "$work_root/package-lock.json" \
+    --kind npm
+)"
+if [[ -e /dependencies/web ]]; then
+  python3 -B "$work_root/scripts/build/provision_web_dependencies.py" verify \
+    --manifest "$work_root/scripts/build/web-dependencies.manifest.json" \
+    --package-lock "$work_root/package-lock.json" \
+    --repository /dependencies/web
+  mkdir -p \
+    "$web_dependency_root/browser" \
+    "$web_dependency_root/runtime" \
+    "$web_dependency_root/home" \
+    "$web_dependency_root/npm-cache"
+  while IFS= read -r archive; do
+    unzip -q "/dependencies/web/$archive" -d "$web_dependency_root/browser"
+  done < <(
+    python3 -B "$work_root/scripts/build/provision_web_dependencies.py" list-files \
+      --manifest "$work_root/scripts/build/web-dependencies.manifest.json" \
+      --package-lock "$work_root/package-lock.json" \
+      --kind browser
+  )
+  while IFS= read -r runtime_package; do
+    dpkg-deb -x "/dependencies/web/$runtime_package" "$web_dependency_root/runtime"
+  done < <(
+    python3 -B "$work_root/scripts/build/provision_web_dependencies.py" list-files \
+      --manifest "$work_root/scripts/build/web-dependencies.manifest.json" \
+      --package-lock "$work_root/package-lock.json" \
+      --kind browser-runtime
+  )
+  IFS=$'\t' read -r web_browser_version web_browser_executable < <(
+    python3 -B "$work_root/scripts/build/provision_web_dependencies.py" browser-info \
+      --manifest "$work_root/scripts/build/web-dependencies.manifest.json" \
+      --package-lock "$work_root/package-lock.json"
+  )
+  web_browser_path="$web_dependency_root/browser/$web_browser_executable"
+  [[ -x "$web_browser_path" && ! -L "$web_browser_path" ]] \
+    || fail "provisioned browser executable is missing for coordinate $web_browser_coordinate"
+  web_dependency_available=1
 fi
 
 stage_gradle_projects() {
@@ -158,8 +218,57 @@ fi
 run_gradle() {
   (cd "$work_root" && GRADLE_USER_HOME=/work/gradle-user-home gradle --console=plain "--dependency-verification=$dependency_verification_mode" --no-daemon --offline --project-cache-dir /work/gradle-project "$@")
 }
-run_npm_ci() { (cd "$work_root" && npm ci --ignore-scripts --include-workspace-root); }
+run_npm_ci() {
+  if [[ "$web_dependency_available" == "1" ]]; then
+    (cd "$work_root" && npm ci --ignore-scripts --include-workspace-root \
+      --cache "$web_dependency_root/npm-cache" --offline)
+  else
+    (cd "$work_root" && npm ci --ignore-scripts --include-workspace-root --omit=dev \
+      --cache /work/npm-additive-cache --offline)
+  fi
+}
+run_npm_additivity_ci() {
+  (cd "$work_root" && npm ci --ignore-scripts --include-workspace-root --omit=dev \
+    --cache /work/npm-additive-cache --offline)
+  [[ ! -e "$work_root/node_modules/axe-core" ]] \
+    || fail "zero-dependency npm lane unexpectedly installed $web_npm_coordinate"
+}
 run_npm_script() { (cd "$work_root" && npm run "$1"); }
+
+run_web_dependency_probe() {
+  [[ "$web_dependency_available" == "1" ]] \
+    || fail "provisioned web store is missing for coordinate $web_npm_coordinate"
+  (
+    cd "$work_root"
+    node -e 'const p=require("axe-core/package.json"); if(p.version!=="4.10.3") process.exit(1); process.stdout.write(`npm_offline_resolved=axe-core@${p.version}\n`)'
+  )
+  local browser_directory browser_output browser_reported_version
+  browser_directory="${web_browser_path%/*}"
+  browser_reported_version="$(
+    HOME="$web_dependency_root/home" \
+    XDG_CACHE_HOME="$web_dependency_root/home/.cache" \
+    LD_LIBRARY_PATH="$web_dependency_root/runtime/usr/lib/x86_64-linux-gnu:$browser_directory" \
+      "$web_browser_path" --version
+  )"
+  [[ "$browser_reported_version" == "Google Chrome for Testing $web_browser_version" ]] \
+    || fail "browser version mismatch for coordinate $web_browser_coordinate: $browser_reported_version"
+  browser_output="$(
+    HOME="$web_dependency_root/home" \
+    XDG_CACHE_HOME="$web_dependency_root/home/.cache" \
+    LD_LIBRARY_PATH="$web_dependency_root/runtime/usr/lib/x86_64-linux-gnu:$browser_directory" \
+      "$web_browser_path" \
+        --headless \
+        --no-sandbox \
+        --disable-gpu \
+        --disable-dev-shm-usage \
+        --user-data-dir="$web_dependency_root/browser-profile" \
+        --dump-dom 'data:text/html,<title>BGOW-BROWSER-LAUNCHED</title>' 2>&1
+  )"
+  [[ "$browser_output" == *'<title>BGOW-BROWSER-LAUNCHED</title>'* ]] \
+    || fail "browser launch probe failed for coordinate $web_browser_coordinate"
+  printf 'browser_launch=passed coordinate=%s version=%s network=none\n' \
+    "$web_browser_coordinate" "$web_browser_version"
+}
 run_go() { (cd "$work_root/build-logic/go-foundation" && GOTMPDIR=/work "$@"); }
 run_go_workspace_command() { (cd "$work_root" && GOTMPDIR=/work "$@"); }
 go_module_dirs() {
@@ -214,6 +323,15 @@ case "$target" in
   dependency-probe)
     run_gradle --init-script /workspace/scripts/build/dependency-probe.init.gradle bgowDependencyProbe
     ;;
+  web-dependency-probe)
+    run_npm_ci
+    run_web_dependency_probe
+    ;;
+  npm-additivity-probe)
+    run_npm_additivity_ci
+    run_npm_script test:unit
+    printf 'npm_additivity=passed component=packages/rp-sdk external_dependencies=none\n'
+    ;;
   bootstrap)
     run_gradle tasks
     run_npm_ci
@@ -249,6 +367,7 @@ case "$target" in
   integration-test)
     run_gradle foundationIntegrationTest
     run_npm_ci
+    run_web_dependency_probe
     run_npm_script test:integration
     ;;
   security-test)
@@ -264,6 +383,7 @@ case "$target" in
   verify)
     run_gradle check
     run_npm_ci
+    run_web_dependency_probe
     run_npm_script format:check
     run_npm_script lint
     run_npm_script test:unit

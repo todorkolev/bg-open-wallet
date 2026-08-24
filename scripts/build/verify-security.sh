@@ -115,6 +115,8 @@ if ".NOTPARALLEL:" not in makefile:
     fail("root Docker targets must not race over the shared build cache")
 target_dependencies = {
     "bootstrap": "",
+    "web-dependency-probe": "",
+    "npm-additivity-probe": "",
     "format-check": "",
     "lint": "",
     "unit-test": "",
@@ -130,9 +132,11 @@ for target, dependencies in target_dependencies.items():
         fail(f"root target does not delegate exactly once to the locked runner: {target}")
 if makefile.count("verify-workload:\n\t$(BUILD_RUNNER) verify\n") != 1:
     fail("root verify workload does not delegate exactly once to the locked runner")
-if makefile.count("provision-jvm-dependencies:\n\t./scripts/build/provision-dependencies.sh\n") != 1:
+if makefile.count("provision-jvm-dependencies: provision-web-dependencies\n\t./scripts/build/provision-dependencies.sh\n") != 1:
     fail("JVM dependency provisioning target is missing or duplicated")
-if "verify: provision-jvm-dependencies" in makefile or "verify-workload: provision-jvm-dependencies" in makefile:
+if makefile.count("provision-web-dependencies:\n\t./scripts/build/provision-web-dependencies.sh\n") != 1:
+    fail("web dependency provisioning target is missing or duplicated")
+if "verify: provision-jvm-dependencies" in makefile or "verify-workload: provision-jvm-dependencies" in makefile or "verify: provision-web-dependencies" in makefile:
     fail("verification must never invoke networked dependency provisioning")
 if "--require-hashes --requirement scripts/build/requirements.lock" not in makefile:
     fail("manager Python dependencies are not installed from the hashed lock")
@@ -154,6 +158,8 @@ for required in \
 done
 grep -F -- 'dst=/dependencies/maven,readonly' "$runner" >/dev/null \
   || fail "provisioned Maven repository is not mounted read-only"
+grep -F -- 'dst=/dependencies/web,readonly' "$runner" >/dev/null \
+  || fail "provisioned npm/browser store is not mounted read-only"
 grep -F -- 'GRADLE_USER_HOME=/work/gradle-user-home' "$script_dir/container-entrypoint.sh" >/dev/null \
   || fail "Gradle dependency resolution may reuse a persistent warm cache"
 grep -F -- 'readonly dependency_verification_mode="strict"' "$script_dir/container-entrypoint.sh" >/dev/null \
@@ -163,6 +169,18 @@ grep -F -- '"--dependency-verification=$dependency_verification_mode"' \
   || fail "Gradle dependency verification mode is not passed to Gradle"
 grep -F -- '--offline' "$script_dir/container-entrypoint.sh" >/dev/null \
   || fail "offline Gradle resolution is missing"
+grep -F -- 'python3 -B "$work_root/scripts/build/provision_web_dependencies.py" verify' \
+  "$script_dir/container-entrypoint.sh" >/dev/null \
+  || fail "sealed npm/browser store verification is missing"
+grep -F -- '--cache "$web_dependency_root/npm-cache" --offline' \
+  "$script_dir/container-entrypoint.sh" >/dev/null \
+  || fail "npm does not resolve from the verified ephemeral offline cache"
+grep -F -- 'provisioned web store is missing for coordinate $web_npm_coordinate' \
+  "$script_dir/container-entrypoint.sh" >/dev/null \
+  || fail "missing npm/browser store does not fail closed by coordinate"
+if grep -Eiq 'registry[[:space:]]*=' "$repository_root/package.json" "$repository_root/package-lock.json"; then
+  fail "root npm configuration declares a remote registry"
+fi
 if grep -Eiq 'mavenCentral|gradlePluginPortal|https?://' "$repository_root/settings.gradle.kts"; then
   fail "settings.gradle.kts declares a remote dependency repository"
 fi

@@ -80,10 +80,26 @@ def validate_native_workspaces() -> None:
     package_lock = strict_json((ROOT / "package-lock.json").read_bytes(), "package-lock.json")
     require(package.get("packageManager") == "npm@11.16.0", "npm packageManager drift")
     require(package.get("engines") == {"node": "=24.18.0", "npm": "=11.16.0"}, "Node/npm engine drift")
+    require("dependencies" not in package, "root npm dependencies are not admitted")
+    require(package.get("devDependencies") == {"axe-core": "4.10.3"}, "root npm development dependency drift")
     require(package_lock.get("lockfileVersion") == 3, "npm lockfile version drift")
     packages = package_lock.get("packages")
     require(isinstance(packages, dict), "npm packages closure missing")
-    require(set(packages) == {"", "build-logic/node-foundation", "node_modules/@bg-open-wallet/build-foundation"}, "npm dependency closure drift")
+    require(set(packages) == {
+        "",
+        "build-logic/node-foundation",
+        "node_modules/@bg-open-wallet/build-foundation",
+        "node_modules/axe-core",
+    }, "npm dependency closure drift")
+    require(packages[""].get("devDependencies") == {"axe-core": "4.10.3"}, "root npm lock dependency drift")
+    require(packages["node_modules/axe-core"] == {
+        "version": "4.10.3",
+        "resolved": "file:/dependencies/web/npm/axe-core-4.10.3.tgz",
+        "integrity": "sha512-Xm7bpRXnDSX2YE2YFfBk2FnF0ep6tmG7xPh8iHee8MIcrgq762Nkce856dYtJYLkuIoYZvGfTs/PbZhideTcEg==",
+        "dev": True,
+        "license": "MPL-2.0",
+        "engines": {"node": ">=4"},
+    }, "axe-core lock entry drift")
     versions = (ROOT / "gradle/libs.versions.toml").read_text(encoding="utf-8")
     for expected in ('gradle = "9.5.0"', 'jdk = "25.0.3+9"', 'node = "24.18.0"', 'npm = "11.16.0"', 'go = "1.26.4"'):
         require(expected in versions, f"Gradle version catalog drift: {expected}")

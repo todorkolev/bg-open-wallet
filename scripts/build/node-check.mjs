@@ -6,8 +6,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REQUIRED_TARGETS = Object.freeze([
-  "bootstrap", "format-check", "lint", "unit-test", "contract-test",
-  "integration-test", "security-test", "sbom", "provenance", "verify",
+  "bootstrap", "web-dependency-probe", "npm-additivity-probe", "format-check", "lint",
+  "unit-test", "contract-test", "integration-test", "security-test", "sbom", "provenance", "verify",
 ]);
 const target = process.argv[2];
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -59,17 +59,26 @@ try {
       assert.equal(lock.lockfileVersion, 3);
       assert.deepEqual(Object.keys(lock.packages).sort(), [
         "", "build-logic/node-foundation", "node_modules/@bg-open-wallet/build-foundation",
+        "node_modules/axe-core",
       ]);
       assert.deepEqual(lock.packages["node_modules/@bg-open-wallet/build-foundation"], {
         resolved: "build-logic/node-foundation",
         link: true,
       });
       assert.ok(!("dependencies" in lock.packages[""]));
-      assert.ok(!("devDependencies" in lock.packages[""]));
+      assert.deepEqual(lock.packages[""].devDependencies, { "axe-core": "4.10.3" });
+      assert.deepEqual(lock.packages["node_modules/axe-core"], {
+        version: "4.10.3",
+        resolved: "file:/dependencies/web/npm/axe-core-4.10.3.tgz",
+        integrity: "sha512-Xm7bpRXnDSX2YE2YFfBk2FnF0ep6tmG7xPh8iHee8MIcrgq762Nkce856dYtJYLkuIoYZvGfTs/PbZhideTcEg==",
+        dev: true,
+        license: "MPL-2.0",
+        engines: { node: ">=4" },
+      });
       break;
     }
     case "contract-test":
-      assert.equal(REQUIRED_TARGETS.length, 10);
+      assert.equal(REQUIRED_TARGETS.length, 12);
       assert.equal(REQUIRED_TARGETS.at(-1), "verify");
       break;
     case "integration-test":
@@ -77,8 +86,11 @@ try {
       assert.ok(!existsSync("/run/docker.sock"), "alternate Docker socket is present");
       break;
     case "security-test": {
-      const manifestText = readFileSync(join(root, "package.json"), "utf8");
-      for (const forbidden of ['"dependencies"', '"devDependencies"', "preinstall", "postinstall"]) assert.ok(!manifestText.includes(forbidden));
+      const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+      assert.ok(!("dependencies" in manifest));
+      assert.deepEqual(manifest.devDependencies, { "axe-core": "4.10.3" });
+      const manifestText = JSON.stringify(manifest);
+      for (const forbidden of ["preinstall", "postinstall"]) assert.ok(!manifestText.includes(forbidden));
       break;
     }
     default: fail(`unknown target '${target}'`);

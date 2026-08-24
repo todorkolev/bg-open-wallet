@@ -5207,7 +5207,15 @@ class SupplyChainAndClosureTests(unittest.TestCase):
             ["GO", "GRADLE", "NODE", "NPM", "TEMURIN_JDK"],
         )
         self.assertEqual(by_ecosystem["PYTHON"], ["PyYAML"])
-        self.assertEqual(len(by_ecosystem["NPM"]), 3)
+        self.assertEqual(
+            by_ecosystem["NPM"],
+            [
+                "<workspace-root>",
+                "build-logic/node-foundation",
+                "node_modules/@bg-open-wallet/build-foundation",
+                "node_modules/axe-core",
+            ],
+        )
 
     @covers_abuse_cases("DEPENDENCY_LICENCE_OR_NOTICE_OMISSION")
     def test_every_closure_component_has_an_explicit_licence_disposition(self) -> None:
@@ -5234,16 +5242,34 @@ class SupplyChainAndClosureTests(unittest.TestCase):
         )
         self.assertEqual(linked["declared_licence"], "UNLICENSED")
         npm_rows = [row for row in closure if row["ecosystem"] == "NPM"]
-        self.assertTrue(all(row["exception"] for row in npm_rows))
+        unlicensed_npm_rows = [
+            row for row in npm_rows if row["declared_licence"] == "UNLICENSED"
+        ]
+        self.assertEqual(3, len(unlicensed_npm_rows))
+        self.assertTrue(all(row["exception"] for row in unlicensed_npm_rows))
         self.assertTrue(
             all(
                 row["licence_disposition"]
                 == "UNLICENSED_FIRST_PARTY_RECORDED_EXCEPTION"
-                for row in npm_rows
+                for row in unlicensed_npm_rows
             )
         )
+        axe_core = next(
+            row for row in npm_rows if row["component_id"] == "node_modules/axe-core"
+        )
+        self.assertEqual("MPL-2.0", axe_core["declared_licence"])
+        self.assertEqual("EXPLICIT_DECLARED_LICENCE", axe_core["licence_disposition"])
+        self.assertFalse(axe_core["exception"])
+        self.assertEqual(
+            "LOCAL_PATH:file:/dependencies/web/npm/axe-core-4.10.3.tgz",
+            axe_core["pin"],
+        )
         unjustified = copy.deepcopy(closure)
-        npm = next(row for row in unjustified if row["ecosystem"] == "NPM")
+        npm = next(
+            row
+            for row in unjustified
+            if row["ecosystem"] == "NPM" and row["declared_licence"] == "UNLICENSED"
+        )
         npm["exception"] = False
         unjustified_raw = canonical.canonicalize(unjustified)
         _mapped_rejection(
