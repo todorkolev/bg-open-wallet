@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.27
 title: Implement reference verifier application and verifier-local integration
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-24 13:43'
+updated_date: '2026-08-24 14:04'
 labels:
   - feature
   - implementation
@@ -105,6 +105,52 @@ dependency of `.27`, `.40` and `.53`.
 and integrity, rejection of runtime selection and floating installs, APP-VERIFIER itself, ReaderAuth,
 the assisted-web route, and the disabled-channel rejections. Only the browser *execution* moved.
 
+## Attempt 2 returned BLOCKED — and the cause was my dispatch, not the task
+
+Attempt 2 implemented AC #1, AC #3 and the AC #4 enforcement logic, and wrote AC #2's adapters, then
+stopped at a registry preflight it could not pass without editing an out-of-scope control. **It was
+right to stop.** The failures were:
+
+```text
+untracked recognized native lock: apps/verifier/package-lock.json
+native-lock registration drift; missing=['apps/verifier/package-lock.json'], unknown=[]
+```
+
+### The misreading was mine
+
+I told the worker the axe-core pin belonged in a **new per-component file**,
+`apps/verifier/package-lock.json`, on the strength of canon's phrase *"task-local
+`package-lock.json`"*. That reading is wrong, and the repository says so in three places:
+
+- `scripts/build/component_registry.py:40` defines `NPM_LOCK` as the **root** `package-lock.json`,
+  and `:79` assigns exactly that to **APP-VERIFIER** — described in its own comment as "an explicit
+  repository-owned decision". `:78` assigns the same root lock to **APP-SELFCARE**.
+- The registry actively refuses any unregistered per-component lock, which is precisely the error
+  above.
+- **BGOW-001.53's own plan settles the intent**: the web gate uses the axe-core version and
+  integrity *"already accepted by the verifier task's task-local lock rather than a newly chosen
+  one, **so the two lanes cannot drift apart**, and it **adds nothing to any locked dependency
+  closure beyond that entry**."* One entry, one closure — not a file per component.
+
+So **"task-local" means pinned in the repository's lock rather than fetched, floating or
+runtime-selected.** It is the *entry* this task accepts, and BGOW-001.40 and BGOW-001.53 consume
+that same entry — which is exactly why `.40` phrases it as "the already accepted exact axe-core
+package-lock entry from BGOW-001.27".
+
+### What this task actually owns
+
+**BGOW-001.74 already placed the entry** in the root lock: `axe-core@4.10.3`, integrity
+`sha512-Xm7bpRXnDSX2YE2YFfBk2FnF0ep6tmG7xPh8iHee8MIcrgq762Nkce856dYtJYLkuIoYZvGfTs/PbZhideTcEg==`,
+resolved from `file:/dependencies/web/npm/axe-core-4.10.3.tgz`, with the closure oracles asserting
+that entry exactly.
+
+This task's AC #4 obligation is therefore **acceptance and enforcement, not authorship**: consume
+that pinned entry, and make a floating specification, a runtime selection, or drift from the pinned
+integrity **reject**. No new lock file, no closure change, no registry change.
+
+Attempt 2's AC #1–#3 work and its rejection tests are sound and should be carried forward; only the
+pin's location changes.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -112,13 +158,6 @@ Build the TypeScript verifier UI/BFF integration, exact two RP journeys, accessi
 <!-- SECTION:PLAN:END -->
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-27-attempt-2
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
