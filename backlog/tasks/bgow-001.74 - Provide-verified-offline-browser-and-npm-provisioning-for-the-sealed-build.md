@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.74
 title: Provide verified offline browser and npm provisioning for the sealed build
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-08-23 21:45'
-updated_date: '2026-08-24 08:42'
+updated_date: '2026-08-24 09:58'
 labels:
   - implementation
   - build
@@ -23,6 +23,8 @@ modified_files:
   - Makefile
   - package.json
   - package-lock.json
+  - scripts/release/SECURITY-EXIT.json
+  - infra/key-management/src/test/kotlin/bg/openwallet/infra/keys/OpsKeysTest.kt
 parent_task_id: BGOW-001
 type: task
 ordinal: 27500
@@ -100,19 +102,53 @@ places, both under `scripts/build` and therefore owned by this task:
 Admitting the new pinned entries is in scope. **Weakening the closure is not**: after the change an
 unpinned or floating addition must still refuse, which is what AC #7 exists to prove.
 
+## Attempt 1 completed the work and returned BLOCKED on two gate-owned files — both legitimate
+
+**Every acceptance criterion was proven by execution.** The implementation is complete and remains
+uncommitted in the worktree:
+
+- **AC #1–2**: the sealed `--network none` run resolved `axe-core@4.10.3` offline and launched
+  `chrome-headless-shell 152.0.7977.54`, archive SHA-256
+  `11cedb5568cd374a76eb738e40bd434cd0c9956820fb406b8bd9edca53428d3e`.
+- **AC #3–4**: named refusals for a flipped `ubuntu:libxrender1@0.9.10-1.1build1`, an undeclared
+  `npm:playwright@1.55.0`, a missing browser digest, an absent store, and an incomplete
+  `npm:axe-core@4.10.3` store. **Warm-cache fallback was also refused.**
+- **AC #5**: two fresh stores produced the identical aggregate SHA-256
+  `57c7dfd610420a81866dbad1a598fb746f73b38c093badbb9489055062bc9cc1`, and `packages/rp-sdk` still
+  passed with the web store absent.
+- **AC #6**: with only the digest comparison disabled a mutated artefact passed (`rc 0`); the
+  restored verifier rejected that identical artefact (`rc 1`). The refusal is owned by the
+  enforcement.
+- **AC #7**: both the Python and Node closure oracles reject a floating `playwright: latest`, and
+  **neither oracle was weakened**.
+
+Six focused regression tests pass, each proven to redden when its guard is removed.
+
+### The two blockers, and why the scope is widened rather than the controls bypassed
+
+**1. `scripts/release/SECURITY-EXIT.json:43`** binds the
+`DEPENDENCY_LICENCE_OR_NOTICE_OMISSION` negative fixture to digest `ea6ced…`. The fourth npm row
+this task legitimately adds changes that closure to `57fafe…`. The fixture must move with the
+closure it describes; that is the control working, not failing.
+
+**2. `infra/key-management/.../OpsKeysTest.kt:462`** asserts
+`taskFiles.size == 74`, and the assigned base contains **75**.
+
+**The second is my error, not the worker's.** Chartering BGOW-001.74 added the 75th task and broke a
+control that pins the differential corpus by exact count. The count is *correct design* — deriving
+it from the directory listing would make the assertion vacuous — so it is an independent literal
+that must be maintained whenever a task is chartered. **Any future charter must update it in the
+same commit.**
+
+Both files are added to this task's declared paths as exact file paths rather than whole
+directories, so the widening is the minimum that lets the work be committed and verified.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
 Mirror BGOW-001.58 for the npm and browser lanes. Add a provisioning step that runs outside the sealed container, reads only repository-tracked pinned coordinates and digests, materialises a local npm store and a pinned headless browser, and verifies every artefact against its recorded digest before use. Mount the result read-only into the sealed workload and keep the workload on no network with npm offline. Update the two npm closure oracles to admit exactly the newly pinned entries while still refusing unpinned or floating additions. Prove refusal is owned by the enforcement by flipping one artefact byte, removing a digest and disabling only the digest check, each refusing by name and each restored refusal returning. Prove reproducibility with two provisioning runs producing identical digests, and prove additivity by building with the provisioned store absent.
 <!-- SECTION:PLAN:END -->
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-74-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
