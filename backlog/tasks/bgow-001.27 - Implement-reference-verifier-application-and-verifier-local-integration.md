@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.27
 title: Implement reference verifier application and verifier-local integration
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-24 14:05'
+updated_date: '2026-08-24 23:19'
 labels:
   - feature
   - implementation
@@ -186,6 +186,47 @@ forbade.
 - Do not touch `scripts/build`, the registry, the root closure oracles, or root `workspaces`.
 - AC #1–#3 were implemented and are stashed on the worktree; keep them.
 
+## Attempt 4 FAILED review — the axe reconciliation is accepted; three real defects remain
+
+**The axe-core reconciliation is fully confirmed and must be preserved.** The reviewer verified by
+execution: no `apps/verifier/package-lock.json` (`3 native locks`, preflight clean); the sole pin is
+the root lock; `verify_lock.py` and `node-check.mjs` are unchanged and a root `4.10.3 → ^4.10.3`
+mutation still refuses; `make provision-web-dependencies` verified BGOW-001.74's store and the
+browser/API suite ran against it; disabled channels reject **before** entropy allocation
+(`application.ts:103`); AC #3 assisted-web is decline-capable with equivalent info and no
+wallet/credential/identity state; `:verifier-local` registers with a plain relative `projectDir`
+and its six tests run under `check`; zero external Gradle coordinates; scope and commit hygiene
+clean. Keep all of it.
+
+Three blocking defects — all in the verifier logic and its oracle, all in this task's scope.
+
+### Finding A (BLOCKING) — AC #1 renders only English
+`server.ts:79` always calls `renderTypedResult(result.state, "en")`. A valid request to
+`/api/presentation-results?lang=bg` returned `contains_bg=false, contains_en=true`
+(`<h2>Typed result: VALID</h2>`). AC #1 requires **all** typed result states rendered accessibly in
+**both** Bulgarian and English. Thread the requested locale through the typed-result API, and cover
+every typed state in both locales.
+
+### Finding B (BLOCKING) — AC #2 accepts P-384 as ES256
+`ReaderAuth.kt:78` checks only `publicKey.algorithm == "EC"`, not the curve. A P-384 signer
+self-labelled ES256 was **accepted** (`P-384 signer self-labelled ES256 was accepted`). ES256 is
+ECDSA over **P-256 specifically** — require the P-256 curve (and SHA-256), and reject any other
+curve. The existing null-provider and empty-signature rejections are correct; keep them.
+
+### Finding C (BLOCKING) — the purpose/disclosure oracle derives from production
+`verifier.unit.test.ts:69` takes its expected purpose/disclosure text from production
+`REGISTERED_USE_CASES`, so changing the registered English purpose to
+`MUTATED PURPOSE THAT IS NOT THE REGISTERED FIXTURE` left both AC #1 and AC #3 tests green
+(`# pass 2 # fail 0`). This is the campaign's completeness-from-implementation defect, and it is
+**why Finding A slipped through**. Anchor the expected purpose/disclosure text to an **independent
+literal** (from the canonical fixtures `RP-SYN-EGOV-LOGIN` / `RP-SYN-AGE-CHECK`), plus an equality
+assertion that production equals it — a literal alone catches a wrong value but not a wrong locale,
+so pair it with a per-locale rendering assertion that a mutated purpose OR an English-only render
+reddens.
+
+**Sweep for the sibling pattern**: any test drawing an expected value from production is the same
+defect. Report each and what you did.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -195,13 +236,6 @@ Build the TypeScript verifier UI/BFF integration, exact two RP journeys, accessi
 
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 4
-Worker branch: codex/bgow-001-27-attempt-4
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
