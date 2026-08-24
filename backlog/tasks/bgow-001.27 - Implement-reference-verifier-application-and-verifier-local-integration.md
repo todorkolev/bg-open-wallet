@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.27
 title: Implement reference verifier application and verifier-local integration
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-08-24 23:19'
@@ -236,6 +236,14 @@ Build the TypeScript verifier UI/BFF integration, exact two RP journeys, accessi
 
 
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 5
+Worker branch: codex/bgow-001-27-attempt-5
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
