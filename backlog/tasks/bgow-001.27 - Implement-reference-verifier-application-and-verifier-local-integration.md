@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.27
 title: Implement reference verifier application and verifier-local integration
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-24 14:04'
+updated_date: '2026-08-24 14:05'
 labels:
   - feature
   - implementation
@@ -151,6 +151,41 @@ integrity **reject**. No new lock file, no closure change, no registry change.
 Attempt 2's AC #1–#3 work and its rejection tests are sound and should be carried forward; only the
 pin's location changes.
 
+## Attempt 2 BLOCKED on a duplicate lock — the axe-core pin is the ROOT lock, not a new file
+
+Attempt 2 implemented AC #1–#4 but returned BLOCKED because it created a **separate**
+`apps/verifier/package-lock.json`, which the component registry rejects: `NATIVE_BASENAMES`
+recognises any `package-lock.json` as a native lock, and `component_registry.py:79` attributes
+APP-VERIFIER the **root** `NPM_LOCK`, so an unregistered second lock is drift. The worker was right
+not to change the registry (out of scope) and right to stop.
+
+**The block dissolves on the correct reading of canon.** WAL-014 and ACC-029 say the gate uses the
+axe-core entry from "a task-local `package-lock.json` **accepted by** BGOW-001.27". I verified what
+that resolves to:
+
+- BGOW-001.74 already pinned `axe-core@4.10.3` in the **root** `package-lock.json`
+  (`node_modules/axe-core`, integrity `sha512-Xm7…TcEg==`, `resolved:
+  file:/dependencies/web/npm/axe-core-4.10.3.tgz`) and in root `devDependencies`.
+- BGOW-001.27 **declares the root `package.json` and `package-lock.json`** in its own
+  `modified_files`, and APP-VERIFIER is attributed that root lock by the registry — the same
+  attribution PKG-RP-SDK and the other npm components share.
+- The worker's task-local file carried the **identical** integrity — a pure duplicate.
+
+So "task-local package-lock.json accepted by BGOW-001.27" is the **repository lock this task owns**,
+which BGOW-001.74 populated. "Task-local" means owned/accepted by the task, not a file in the
+component directory. A second copy also **forks** the pin, which the attempt-2 dispatch explicitly
+forbade.
+
+### Attempt 3: consume the root pin, do not create a lock file
+
+- **Delete any `apps/verifier/package-lock.json`.** There is exactly one axe-core pin, in the root
+  lock, owned by this task and provisioned by BGOW-001.74.
+- Re-anchor AC #4's enforcement — floating spec rejects, runtime selection rejects, altered
+  integrity rejects — to the **root** lock's `node_modules/axe-core` entry. The logic already
+  written is reusable; only its target changes.
+- Do not touch `scripts/build`, the registry, the root closure oracles, or root `workspaces`.
+- AC #1–#3 were implemented and are stashed on the worktree; keep them.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -159,13 +194,6 @@ Build the TypeScript verifier UI/BFF integration, exact two RP journeys, accessi
 
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-27-attempt-3
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
