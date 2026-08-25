@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.29
 title: 'Implement Android activation, PID and Proof-of-Age client flows'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-08-25 04:41'
@@ -53,17 +53,17 @@ risk_ids: R-01; R-03; R-06; R-08; R-14; R-18; R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Activation stays non-operational until independent WebAuthn recovery and separate fresh keystore/user-control evidence are confirmed, and accepts no activation-time credential WIA/KA
-- [ ] #2 Execute one PID authorization/token transaction plus ordered mdoc and SD-JWT nonce-bound KA/proof subflows with exact single invalid_nonce recovery and atomic pair receipt activation
-- [ ] #3 Implement dedicated PoA-family DPoP, exact initial/daily fixed-leg epochs, thirty-key batch, barriers, one permitted authenticated nonce restart, byte-idempotent ambiguity recovery and atomic old-generation retirement
-- [ ] #4 Crashes, expiry, cancellation, replay, wrong binding, mixed state, SVC-WUS/generic-attestation routes and insufficient teardown time fail closed without key/token/credential leakage
+- [x] #1 Activation stays non-operational until independent WebAuthn recovery and separate fresh keystore/user-control evidence are confirmed, and accepts no activation-time credential WIA/KA
+- [x] #2 Execute one PID authorization/token transaction plus ordered mdoc and SD-JWT nonce-bound KA/proof subflows with exact single invalid_nonce recovery and atomic pair receipt activation
+- [x] #3 Implement dedicated PoA-family DPoP, exact initial/daily fixed-leg epochs, thirty-key batch, barriers, one permitted authenticated nonce restart, byte-idempotent ambiguity recovery and atomic old-generation retirement
+- [x] #4 Crashes, expiry, cancellation, replay, wrong binding, mixed state, SVC-WUS/generic-attestation routes and insufficient teardown time fail closed without key/token/credential leakage
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Attempt 1 FAILED review — AC #4 leakage: PoA guards throw without terminating
@@ -127,4 +127,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 2
+Assigned base: fb1d8bc8f67b5cd3b6d7729e286b1da7e11ce270
+Candidate commit: 06417dc644adbf0e7fbb24ff37ecbd0a3949d3f4
+Reviewed candidate: 06417dc644adbf0e7fbb24ff37ecbd0a3949d3f4
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 06417dc644adbf0e7fbb24ff37ecbd0a3949d3f4
 <!-- SECTION:SUMMARY:END -->
