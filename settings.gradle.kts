@@ -69,6 +69,9 @@ project(":svc-attest").projectDir = file("services/attestation-provider")
 include(":svc-verifier")
 project(":svc-verifier").projectDir = file("services/verifier")
 
+include(":verifier-local")
+project(":verifier-local").projectDir = file("integration/verifier")
+
 include(":final-review")
 project(":final-review").projectDir = file("integration/control-plane/final-review")
 

@@ -1,0 +1,8 @@
+obligation	test
+AC2_ANDROID_NON_NULL_NON_EXPORTABLE_ES256	android-mandatory-readerauth
+AC2_ANDROID_REJECT_WRONG_CAPABILITY_BEFORE_REQUEST	android-capability-refusals
+AC2_ANDROID_ES256_P256_ONLY	android-capability-refusals
+AC2_ANDROID_SIGNER_FAILURE_NO_UNSIGNED_FALLBACK	android-signer-failure
+AC2_IOS_VALIDATED_ONLY	ios-validated-only
+FAULT_READERAUTH_ORACLE_COMPLETENESS	readerauth-oracle-completeness
+FAULT_OBLIGATION_MAP_COMPLETENESS	obligation-map-completeness

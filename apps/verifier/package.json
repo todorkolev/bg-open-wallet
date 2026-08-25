@@ -1,0 +1,11 @@
+{
+  "name": "@bg-open-wallet/verifier",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": "=24.18.0",
+    "npm": "=11.16.0"
+  }
+}
