@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.29
 title: 'Implement Android activation, PID and Proof-of-Age client flows'
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-25 01:54'
+updated_date: '2026-08-25 04:41'
 labels:
   - feature
   - implementation
@@ -66,19 +66,55 @@ risk_ids: R-01; R-03; R-06; R-08; R-14; R-18; R-29
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
+## Attempt 1 FAILED review — AC #4 leakage: PoA guards throw without terminating
+
+**AC #1, #2, #3 all PASS**, verified by boundary mutation: removing the recovery guard reddens AC1;
+the PID recovery bound 1→2 reddens AC2 at its independent equality; the PoA 30→29 reddens AC3; the
+count/epoch oracles are independent literals with equality back to production (no production-derived
+expectation anywhere); base64 round-trips; facades correctly defer physical evidence to
+BGOW-001.48; disabled SVC-WUS / generic-attestation routes reject before any call or write
+(`externalCallCount=0 durableWriteCount=0`); PoA retirement fires at exactly +120s. Keep all of it.
+
+Two interlocking AC #4 defects remain, both established by the reviewer's own runtime probes.
+
+### Finding A (BLOCKING, implementation) — PoA pre-terminal failures retain the live key set
+`ProofOfAge.kt:87` throws from the **order, binding, deadline and retirement** guards **without
+calling `terminate()`**. The reviewer's probes:
+
+```
+REVIEWER_POA_OUT_OF_ORDER   rejected=true  snapshot=(state=RUNNING, targetKeyCount=30)
+REVIEWER_POA_INSUFFICIENT   rejected=true  snapshot=(state=RUNNING, targetKeyCount=30)
+```
+
+Canon requires other protocol errors and insufficient-time failures to **terminate and destroy the
+target keys**. Rejecting the operation is not enough — the epoch must move to a terminal state and
+its 30-key material must be destroyed. Every PoA guard that throws must terminate first.
+
+### Finding B (BLOCKING, oracle) — the leakage test proves emptiness, not destruction
+The AC #4 test observes only `retainedMaterialCount() == 0` (`ActivationPidPoaTest.kt:360`).
+Removing **only** the byte overwrite `material.forEach { it.fill(0) }` while keeping
+`material.clear()` left AC #4 **green** — the oracle cannot tell destruction from dropping
+references. Also `EphemeralProtocolSecrets` is **disconnected** from the PoA state machine and from
+any physical private-key facade, so the wipe it does perform is not the wipe AC #4 needs.
+
+**Fix the oracle to prove actual destruction**: assert the underlying bytes are zeroed after a
+failure, not merely that a container is empty — removing the byte overwrite must redden. And wire
+`EphemeralProtocolSecrets` (or the real key material) into the PoA state machine so its destruction
+is the one exercised on every AC #4 failure path.
+
+### Why these are one bug seen twice
+Finding A is why the live keys survive; Finding B is why the test didn't catch it. Fixing only one
+leaves the other: terminate the keys **and** make the oracle prove the bytes are gone. Then sweep
+the other AC #4 failure paths (crash, expiry, cancellation, replay, wrong binding, mixed state,
+insufficient teardown) and confirm each both **reaches a terminal state** and **destroys** its
+material — apply the remove-the-wipe mutation to each and confirm it reddens.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement durable Android activation, PID and PoA state machines over the generated client contracts and secure key facade. Add property, crash/restart, virtual-clock, padding/framing, replay, cancellation, mixed-state and disabled-route suites against G2 simulators.
 <!-- SECTION:PLAN:END -->
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-29-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
