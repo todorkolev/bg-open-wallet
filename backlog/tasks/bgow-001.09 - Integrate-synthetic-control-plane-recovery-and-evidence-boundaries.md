@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.09
 title: 'Integrate synthetic control plane, recovery and evidence boundaries'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-25 22:50'
+updated_date: '2026-08-25 22:51'
 labels:
   - feature
   - integration
@@ -190,6 +190,14 @@ Compose the already implemented platform services without duplicating ownership.
 
 
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 4
+Worker branch: codex/bgow-001-09-attempt-4
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
