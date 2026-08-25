@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.09
 title: 'Integrate synthetic control plane, recovery and evidence boundaries'
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-25 17:41'
+updated_date: '2026-08-25 20:18'
 labels:
   - feature
   - integration
@@ -121,6 +121,35 @@ refused by the OPS-KEYS broker identity gate (the second control in that test). 
 Change nothing else in OPS-EVIDENCE. If the production store also needs a change to admit the
 satisfied class, stop and report — do not touch other `infra/evidence` files.
 
+## Attempt 2 FAILED review on one oracle finding — AC #1 scopes derive from production
+
+**11 of 12 review items PASS.** Confirmed by the reviewer's own mutations: the AC #4 startup order
+and the exact three-entry PKCS#11 allowlist redden on reorder / added path / removed edge exception;
+the CTR-038 counterpart transition is correct and the forge-control survives (counterpart-not-
+satisfied reddens, broker-identity-disabled loses `WRONG_IDENTITY` and reddens); all seven fail-
+closed recovery classes redden independently; restore/teardown absence allowlists hold; registration,
+scope and process clean. Keep all of it.
+
+### The finding (BLOCKING) — AC #1 canonical scopes lack an independent oracle
+`Canon.kt:34` defines independent **role** literals but **no scope literals**. The AC #1 test
+(`ControlPlaneTest.kt:102`) constructs approvals from the **production** value `operation.scope`
+(`Privilege.kt:20`), so a wrong production scope stays green. The reviewer changed production
+`SERVICE_RESTART` scope to `service:DRIFTED-COMPONENT:restart` and the "exact-scope" test still
+passed:
+```
+PROOF AC1 operations=6 exact-scopes=accepted wrong-scopes=refused merged-roles=refused
+PASS privileged-operation-matrix assertions=26
+```
+This is the completeness-from-implementation defect: the exact-scope allowlist derives its expected
+values from the implementation it checks.
+
+**Fix:** add an **independent scope literal per operation** to `Canon.kt` — exactly as the roles are
+already done there — and assert production's scope set **equals** that literal set (set equality), so
+a drifted or added/removed production scope reddens. The roles are the model; make the scopes match.
+Prove it: with the fix, changing any production `operation.scope` must redden the AC #1 test.
+
+Only the AC #1 scope oracle is at issue; change nothing else.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -128,13 +157,6 @@ Compose the already implemented platform services without duplicating ownership.
 <!-- SECTION:PLAN:END -->
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-09-attempt-2
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
