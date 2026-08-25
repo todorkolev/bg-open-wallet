@@ -75,6 +75,9 @@ project(":verifier-local").projectDir = file("integration/verifier")
 include(":final-review")
 project(":final-review").projectDir = file("integration/control-plane/final-review")
 
+include(":synthetic-control-plane")
+project(":synthetic-control-plane").projectDir = file("integration/control-plane/synthetic-control-plane")
+
 val pendingProjectDescriptors = java.util.ArrayDeque(rootProject.children)
 val registeredProjectDescriptors = mutableListOf<org.gradle.api.initialization.ProjectDescriptor>()
 while (pendingProjectDescriptors.isNotEmpty()) {

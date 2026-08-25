@@ -1634,12 +1634,33 @@ private fun testGenericClassCounterpartFailClosed() {
         declaration.owningTasks.sorted() == ledgerRows.map { it.second }.distinct().sorted(),
         "declared owning tasks do not match the OPS-OBS deferral ledger",
     )
-    checkThat(!declaration.satisfied, "the counterpart artefact is declared satisfied while OPS-OBS has no runtime")
+    checkThat(declaration.satisfied, "the counterpart artefact is not satisfied after the OPS-OBS runtime delivery")
 
-    val auditStore = composition.store(EvidenceBatchClass.OPERATIONAL_AUDIT)
-    expectStoreRejection(EvidenceStoreRejectionReason.COUNTERPART_ARTEFACT_UNAVAILABLE, "unsatisfied counterpart") {
-        auditStore.submit(submission(seed = 40))
-    }
+    val auditProducer = composition.broker.provisionStaticCatalogue().issue(declaration.producerWorkloadIdentity)
+    val auditStore = EvidenceBatchStore(
+        EvidenceBatchClass.OPERATIONAL_AUDIT,
+        composition.broker,
+        auditProducer,
+        composition.counterparts,
+    )
+    val auditSubmission = PublicEvidenceSubmission(
+        evidenceId = reference(40),
+        runId = reference(0),
+        createdAt = sampleCreatedAt,
+        producer = ComponentId.of(declaration.producerComponentId),
+        evidenceType = EvidenceTypeToken.of("OPERATIONAL_AUDIT_BATCH"),
+        subjectMediaType = SubjectMediaType.of("application/vnd.bg-open-wallet.release-artifact-set.v1+jcs"),
+        subjectDigest = subjectDigest(40),
+        outcome = EvidenceOutcome.PASS,
+        sourceCommit = sampleCommit,
+        supersedes = null,
+        privacyClassification = PrivacyClassification.D0,
+    )
+    val storedAudit = auditStore.submit(auditSubmission)
+    checkThat(
+        storedAudit.contentAddress == Digests.sha256(PublicEvidencePayload.canonicalBytes(auditSubmission)),
+        "the genuine OPS-OBS submission is not stored at its canonical payload content address",
+    )
 
     // Control: the same store code admits the class whose counterpart exists.
     checkThat(
