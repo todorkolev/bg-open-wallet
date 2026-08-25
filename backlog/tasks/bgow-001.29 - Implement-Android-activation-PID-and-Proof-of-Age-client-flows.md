@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.29
 title: 'Implement Android activation, PID and Proof-of-Age client flows'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-08-25 04:41'
@@ -115,6 +115,14 @@ material — apply the remove-the-wipe mutation to each and confirm it reddens.
 Implement durable Android activation, PID and PoA state machines over the generated client contracts and secure key facade. Add property, crash/restart, virtual-clock, padding/framing, replay, cancellation, mixed-state and disabled-route suites against G2 simulators.
 <!-- SECTION:PLAN:END -->
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-29-attempt-2
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
