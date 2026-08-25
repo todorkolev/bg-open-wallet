@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets
 import java.security.Signature
 import java.util.concurrent.atomic.AtomicInteger
 
-private data class Regression(val name: String, val acceptance: Int, val body: () -> Unit)
+internal data class Regression(val name: String, val acceptance: Int, val body: () -> Unit)
 
 private val expectedNetworkAuthorities = listOf(
     "assisted.age-check.rp.bg-open-wallet.test",
@@ -330,7 +330,7 @@ private val regressions = listOf(
             baseline.copy(profile = AdmissionProfile.NON_SYNTHETIC, rootedDevice = true),
         ).forEach { rejected -> check(!MobileBoundaryPolicy.grade(rejected).accepted) }
     },
-)
+) + activationPidPoaRegressions
 
 fun main() {
     val filter = System.getenv("BGOW_TEST_FILTER").orEmpty()
@@ -348,7 +348,10 @@ fun main() {
         }
     }
     if (filter.isBlank()) {
-        check(regressions.map { it.acceptance }.toSet() == (1..7).toSet()) { "acceptance-to-regression mapping is incomplete" }
+        val expectedAcceptanceCoverage = setOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+        check(regressions.map { it.acceptance }.toSet() == expectedAcceptanceCoverage) {
+            "acceptance-to-regression mapping is incomplete"
+        }
     }
     check(failures == 0) { "$failures regression(s) failed" }
     println("Android wallet regressions passed: ${selected.size}")

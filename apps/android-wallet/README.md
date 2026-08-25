@@ -24,3 +24,19 @@ Plaintext export residue is removed by construction: the history codec accepts
 only bounded streams and byte arrays and has no path, temporary-file, cache,
 share-provider, database or WAL API. The platform bridge separately rejects
 any observed residue across success, cancellation and failure outcomes.
+
+BGOW-001.29 adds the portable activation, PID-pair and fixed Proof-of-Age
+clients. `AndroidActivationEvidenceBridge` and the existing
+`PhysicalAndroidKeyBridge` are facades: BGOW-001.48 owns physical Android
+WebAuthn, Keystore/StrongBox, fresh OS user-control and encrypted-store evidence.
+The domain core consumes the exact generated `CTR-001`, `CTR-002`, `CTR-010`,
+`CTR-025`, `CTR-026` and `CTR-043` operation surfaces without adding runtime
+coordinates.
+
+The activation-time WIA/KA hazard and active SVC-WUS/generic-attestation hazards
+are removed by closed wire/route allowlists: those extension points do not
+exist in the admitted surface. State-dependent failures that cannot be removed
+by construction—expiry, replay, wrong binding, mixed state, crashes and
+teardown deadlines—are guarded before call or durable commit and destroy
+ephemeral protocol material on rejection. Public snapshots contain counts,
+states and digests only, never private-key, raw-token or credential bytes.
