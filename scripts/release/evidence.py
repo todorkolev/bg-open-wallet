@@ -13,12 +13,12 @@ an edge.
 has an explicit licence, that SBOM exceptions are justified, and that the
 evidence pack identifies the full proposed evaluation target without claiming
 certification. That is produced here offline over the locked closure, which is
-small and enumerable from committed bytes: five pinned toolchains, one
+small and enumerable from committed bytes: six pinned toolchains, one
 hash-pinned Python dependency and three npm entries, all of which are local.
 
 The named analysis tools did not run and nothing here pretends otherwise --
 see ``NOT-EXECUTABLE-AT-THIS-GATE.md``. Licence facts are taken from bytes the
-repository already verifies rather than asserted: the five toolchain licence
+repository already verifies rather than asserted: the six toolchain licence
 files and their SHA-256 digests are read out of
 ``scripts/build/verify-image-licenses.mjs``, which checks those exact digests
 inside the executed image. Anything that cannot be resolved from committed
@@ -841,9 +841,9 @@ def image_licence_evidence(root: Path | None = None) -> dict[str, dict[str, str]
         }
         for match in _LICENCE_ROW.finditer(text)
     }
-    if len(rows) != 5:
+    if len(rows) != 6:
         raise CanonicalError(
-            f"expected five verified image licence rows, parsed {len(rows)}"
+            f"expected six verified image licence rows, parsed {len(rows)}"
         )
     assembly = _ASSEMBLY_EXCEPTION.search(text)
     if assembly is None:

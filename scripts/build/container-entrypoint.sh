@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly expected_lock_sha256="cf9cd23d75db8bf987655efc51c68e510e3a5d8cf79ac1ca948fb386a71b3bd6"
+readonly expected_lock_sha256="5bf1a77bbab335854da1dae401c49d347266f94f26c610f36a0a217b56742bfd"
 readonly dependency_verification_mode="strict"
 readonly required_targets="bootstrap dependency-probe web-dependency-probe npm-additivity-probe format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
 readonly target="${1:-}"
@@ -31,11 +31,13 @@ image_lock_sha256="$(sha256sum /opt/bgow/toolchains.lock.json | awk '{print $1}'
 [[ "$(node --version)" == "v24.18.0" ]] || fail "Node.js v24.18.0 is required"
 [[ "$(npm --version)" == "11.16.0" ]] || fail "npm 11.16.0 is required"
 [[ "$(go version | awk '{print $3}')" == "go1.26.4" ]] || fail "Go 1.26.4 is required"
+[[ "$(swift --version | awk 'NR == 1 {print $3}')" == "6.2.4" ]] || fail "Swift 6.2.4 is required"
 [[ "$(command -v gradle)" == "/opt/gradle/bin/gradle" ]] || fail "unexpected Gradle executable"
 [[ "$(command -v java)" == "/opt/java/openjdk/bin/java" ]] || fail "unexpected Java executable"
 [[ "$(command -v node)" == "/usr/local/bin/node" ]] || fail "unexpected Node executable"
 [[ "$(command -v npm)" == "/usr/local/bin/npm" ]] || fail "unexpected npm executable"
 [[ "$(command -v go)" == "/usr/local/go/bin/go" ]] || fail "unexpected Go executable"
+[[ "$(command -v swift)" == "/usr/bin/swift" ]] || fail "unexpected Swift executable"
 node /workspace/scripts/build/verify-image-licenses.mjs /opt/bgow/toolchains.lock.json
 
 readonly work_root="/work/bgow-source"
@@ -207,6 +209,36 @@ stage_gradle_projects() {
 
 stage_gradle_projects
 
+swift_package_dirs() {
+  local manifest package_dir relative
+  while IFS= read -r -d '' manifest; do
+    package_dir="${manifest%/Package.swift}"
+    [[ "$package_dir" == "/workspace/apps/"* ]] \
+      || fail "Swift package escaped the apps source root: $package_dir"
+    relative="${package_dir#/workspace/}"
+    [[ "$relative" =~ ^apps/[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] \
+      || fail "unsafe Swift package path: $relative"
+    [[ ! -e "$package_dir/Package.resolved" ]] \
+      || fail "Swift package unexpectedly declares an external resolved dependency: $relative"
+    printf '%s\n' "$relative"
+  done < <(find /workspace/apps -mindepth 2 -maxdepth 2 -type f -name Package.swift -print0 | LC_ALL=C sort -z)
+}
+
+stage_swift_packages() {
+  local relative source_package staged_package
+  local -a package_dirs=()
+  mapfile -t package_dirs < <(swift_package_dirs)
+  [[ "${#package_dirs[@]}" -gt 0 ]] || fail "Swift package enumeration found no modules"
+  for relative in "${package_dirs[@]}"; do
+    source_package="/workspace/$relative"
+    staged_package="$work_root/$relative"
+    mkdir -p "$staged_package"
+    cp -R "$source_package/." "$staged_package/"
+  done
+}
+
+stage_swift_packages
+
 mkdir -p /cache/markers
 if [[ -f "/cache/markers/$target" ]]; then
   printf 'cache_state=warm target=%s\n' "$target"
@@ -291,6 +323,35 @@ run_go_workspace() {
   printf 'go_workspace_modules=%s\n' "${patterns[*]}"
   run_go_workspace_command "$@" "${patterns[@]}"
 }
+
+run_swift_workspace() {
+  local relative package_path scratch_path manifest_json
+  local -a package_dirs=()
+  mapfile -t package_dirs < <(swift_package_dirs)
+  [[ "${#package_dirs[@]}" -gt 0 ]] || fail "Swift package enumeration found no modules"
+  printf 'swift_packages=%s\n' "${package_dirs[*]}"
+  mkdir -p /work/swift-home /work/swift-build /work/swift-tmp
+  for relative in "${package_dirs[@]}"; do
+    package_path="$work_root/$relative"
+    scratch_path="/work/swift-build/${relative#apps/}"
+    manifest_json="$scratch_path/package.json"
+    mkdir -p "$scratch_path"
+    HOME=/work/swift-home TMPDIR=/work/swift-tmp swift package \
+      --package-path "$package_path" dump-package > "$manifest_json"
+    python3 -B - "$manifest_json" "$relative" <<'PY'
+import json
+import sys
+
+manifest = json.load(open(sys.argv[1], encoding="utf-8"))
+if manifest.get("dependencies") != []:
+    raise SystemExit(f"Swift package has an external dependency closure: {sys.argv[2]}")
+PY
+    HOME=/work/swift-home TMPDIR=/work/swift-tmp swift build \
+      --package-path "$package_path" --scratch-path "$scratch_path" --jobs 2 --build-tests
+    HOME=/work/swift-home TMPDIR=/work/swift-tmp swift test \
+      --package-path "$package_path" --scratch-path "$scratch_path" --jobs 2 --skip-build
+  done
+}
 check_go_format() {
   local unformatted
   local -a module_dirs
@@ -336,6 +397,7 @@ case "$target" in
     run_gradle tasks
     run_npm_ci
     run_go_workspace go list
+    run_swift_workspace
     ;;
   format-check)
     run_gradle foundationFormatCheck
@@ -354,6 +416,7 @@ case "$target" in
     run_npm_ci
     run_npm_script test:unit
     run_go_workspace go test -count=1
+    run_swift_workspace
     ;;
   contract-test)
     run_gradle foundationContractTest
@@ -397,5 +460,6 @@ case "$target" in
     check_go_format
     run_go_workspace go vet
     run_go_workspace go test -count=1
+    run_swift_workspace
     ;;
 esac

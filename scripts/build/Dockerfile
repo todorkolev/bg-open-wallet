@@ -2,17 +2,26 @@ ARG SOURCE_DATE_EPOCH=0
 ARG BUILD_INPUT_SHA256
 FROM docker.io/library/node@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d AS node
 FROM docker.io/library/golang@sha256:b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b AS go
-FROM docker.io/library/gradle@sha256:03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6
+FROM docker.io/library/swift@sha256:5660a92e47b0ab41a432952c08914998c5efa22eed74bb5025c3ddd9dd7ed9de AS swift
+FROM docker.io/library/gradle@sha256:03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6 AS gradle
+FROM docker.io/library/swift@sha256:5660a92e47b0ab41a432952c08914998c5efa22eed74bb5025c3ddd9dd7ed9de
 
 ARG BUILD_INPUT_SHA256
 
 USER root
 
+COPY --from=gradle /opt/gradle /opt/gradle
+COPY --from=gradle /opt/java/openjdk /opt/java/openjdk
+COPY --from=gradle /usr/bin/python3 /usr/bin/python3
+COPY --from=gradle /usr/bin/python3.12 /usr/bin/python3.12
+COPY --from=gradle /usr/lib/python3 /usr/lib/python3
+COPY --from=gradle /usr/lib/python3.12 /usr/lib/python3.12
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 COPY --from=node /usr/local/LICENSE /opt/bgow/licenses/node-LICENSE
 COPY --from=go /usr/local/go /usr/local/go
 COPY --from=go /usr/local/go/LICENSE /opt/bgow/licenses/go-LICENSE
+COPY --from=swift /usr/share/swift/LICENSE.txt /opt/bgow/licenses/swift-LICENSE
 
 RUN mkdir -p /cache /opt/bgow/bin /opt/bgow/licenses \
     && chown 1000:1000 /cache \

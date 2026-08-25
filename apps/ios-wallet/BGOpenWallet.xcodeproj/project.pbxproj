@@ -1,0 +1,82 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		100000000000000000000001 /* BGOpenWalletApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000001 /* BGOpenWalletApp.swift */; };
+		100000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000002 /* ContentView.swift */; };
+		100000000000000000000003 /* AnchorsOnlyTrustEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000003 /* AnchorsOnlyTrustEvaluator.swift */; };
+		100000000000000000000004 /* SecureEnclaveOperationFacade.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000004 /* SecureEnclaveOperationFacade.swift */; };
+		100000000000000000000005 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000001 /* Localizable.strings */; };
+		100000000000000000000006 /* IOSWalletCore in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000001 /* IOSWalletCore */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		200000000000000000000001 /* BGOpenWalletApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BGOpenWalletApp.swift; sourceTree = "<group>"; };
+		200000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		200000000000000000000003 /* AnchorsOnlyTrustEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnchorsOnlyTrustEvaluator.swift; sourceTree = "<group>"; };
+		200000000000000000000004 /* SecureEnclaveOperationFacade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureEnclaveOperationFacade.swift; sourceTree = "<group>"; };
+		200000000000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		200000000000000000000006 /* BGOpenWallet.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BGOpenWallet.entitlements; sourceTree = "<group>"; };
+		200000000000000000000007 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		200000000000000000000008 /* bg */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = bg; path = bg.lproj/Localizable.strings; sourceTree = "<group>"; };
+		200000000000000000000009 /* BG Open Wallet.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = "BG Open Wallet.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		20000000000000000000000A /* Synthetic.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Synthetic.xcconfig; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		400000000000000000000001 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000006 /* IOSWalletCore in Frameworks */); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		500000000000000000000001 = {isa = PBXGroup; children = (500000000000000000000002 /* BGOpenWalletApp */, 500000000000000000000003 /* Config */, 500000000000000000000004 /* Products */); sourceTree = "<group>"; };
+		500000000000000000000002 /* BGOpenWalletApp */ = {isa = PBXGroup; path = BGOpenWalletApp; sourceTree = "<group>"; children = (200000000000000000000001, 200000000000000000000002, 200000000000000000000003, 200000000000000000000004, 200000000000000000000005, 200000000000000000000006, 300000000000000000000001); };
+		500000000000000000000003 /* Config */ = {isa = PBXGroup; path = Config; sourceTree = "<group>"; children = (20000000000000000000000A); };
+		500000000000000000000004 /* Products */ = {isa = PBXGroup; name = Products; sourceTree = "<group>"; children = (200000000000000000000009); };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		600000000000000000000001 /* BG Open Wallet */ = {isa = PBXNativeTarget; buildConfigurationList = 700000000000000000000001; buildPhases = (800000000000000000000001, 400000000000000000000001, 800000000000000000000002); buildRules = (); dependencies = (); name = "BG Open Wallet"; packageProductDependencies = (A00000000000000000000001); productName = "BG Open Wallet"; productReference = 200000000000000000000009; productType = "com.apple.product-type.application"; };
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		900000000000000000000001 /* Project object */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 1620; LastUpgradeCheck = 1620; TargetAttributes = {600000000000000000000001 = {CreatedOnToolsVersion = 16.2; }; }; }; buildConfigurationList = 700000000000000000000002; compatibilityVersion = "Xcode 15.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, bg, Base); mainGroup = 500000000000000000000001; packageReferences = (A00000000000000000000002); productRefGroup = 500000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (600000000000000000000001); };
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		800000000000000000000002 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000005); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		800000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000001, 100000000000000000000002, 100000000000000000000003, 100000000000000000000004); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+		300000000000000000000001 /* Localizable.strings */ = {isa = PBXVariantGroup; children = (200000000000000000000007, 200000000000000000000008); name = Localizable.strings; sourceTree = "<group>"; };
+/* End PBXVariantGroup section */
+
+/* Begin XCBuildConfiguration section */
+		B00000000000000000000001 /* Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = 20000000000000000000000A; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = BGOpenWalletApp/Info.plist; MARKETING_VERSION = 1.0; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
+		B00000000000000000000002 /* Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = 20000000000000000000000A; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Manual; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = BGOpenWalletApp/Info.plist; MARKETING_VERSION = 1.0; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SWIFT_COMPILATION_MODE = wholemodule; TARGETED_DEVICE_FAMILY = "1,2"; VALIDATE_PRODUCT = YES; }; name = Release; };
+		B00000000000000000000003 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {}; name = Debug; };
+		B00000000000000000000004 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {}; name = Release; };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		700000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (B00000000000000000000001, B00000000000000000000002); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		700000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (B00000000000000000000003, B00000000000000000000004); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A00000000000000000000002 = {isa = XCLocalSwiftPackageReference; relativePath = .; };
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A00000000000000000000001 /* IOSWalletCore */ = {isa = XCSwiftPackageProductDependency; package = A00000000000000000000002; productName = IOSWalletCore; };
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 900000000000000000000001 /* Project object */;
+}

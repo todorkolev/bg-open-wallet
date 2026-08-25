@@ -21,6 +21,7 @@ EXPECTED_TOOLS = [
     {"artifact_sha256": "03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6", "tool_id": "GRADLE", "version": "9.5.0"},
     {"artifact_sha256": "6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d", "tool_id": "NODE", "version": "24.18.0"},
     {"artifact_sha256": "6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d", "tool_id": "NPM", "version": "11.16.0"},
+    {"artifact_sha256": "5660a92e47b0ab41a432952c08914998c5efa22eed74bb5025c3ddd9dd7ed9de", "tool_id": "SWIFT", "version": "6.2.4"},
     {"artifact_sha256": "03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6", "tool_id": "TEMURIN_JDK", "version": "25.0.3.9"},
 ]
 EXPECTED_MOBILE_INPUTS = {
@@ -35,6 +36,7 @@ BUILD_IMAGES = {
     "docker.io/library/gradle@sha256:03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6",
     "docker.io/library/golang@sha256:b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b",
     "docker.io/library/node@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d",
+    "docker.io/library/swift@sha256:5660a92e47b0ab41a432952c08914998c5efa22eed74bb5025c3ddd9dd7ed9de",
 }
 EXPECTED_MOBSF_MANIFEST = "c3d13ab88f1dff3be11fc44892d2705e85074e4ed9d0e198dc500d345ef4d2c0"
 
@@ -131,7 +133,7 @@ def main() -> None:
     except registry.RegistryError as error:
         fail(f"toolchains schema rejected lock: {error}")
     require(lock.get("baseline_versions_lock_sha256") == digest(ROOT / "baseline/versions.lock"), "baseline versions lock binding drift")
-    require(lock.get("toolchains") == EXPECTED_TOOLS, "exact five toolchain rows drift")
+    require(lock.get("toolchains") == EXPECTED_TOOLS, "exact six toolchain rows drift")
     mobile = lock.get("mobile_static_assessment")
     require(isinstance(mobile, dict), "authoritative MobSF row missing")
     require(mobile.get("tool_id") == "MOBSF" and mobile.get("version") == "4.5.1", "MobSF identity/version drift")
@@ -172,7 +174,7 @@ def main() -> None:
     serialized = lock_raw.decode("utf-8")
     require(all(value not in serialized for value in (":latest", '"PENDING"', '"UNKNOWN"', "SNAPSHOT")), "toolchains lock contains a floating/unresolved value")
     validate_native_workspaces()
-    print("Build lock OK: current G1 owner schema, five toolchains, and authoritative offline MobSF row.")
+    print("Build lock OK: current G1 owner schema, six toolchains, and authoritative offline MobSF row.")
 
 
 if __name__ == "__main__":

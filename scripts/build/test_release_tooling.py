@@ -5204,7 +5204,7 @@ class SupplyChainAndClosureTests(unittest.TestCase):
             by_ecosystem.setdefault(row["ecosystem"], []).append(row["component_id"])
         self.assertEqual(
             sorted(by_ecosystem["CONTAINER_TOOLCHAIN"]),
-            ["GO", "GRADLE", "NODE", "NPM", "TEMURIN_JDK"],
+            ["GO", "GRADLE", "NODE", "NPM", "SWIFT", "TEMURIN_JDK"],
         )
         self.assertEqual(by_ecosystem["PYTHON"], ["PyYAML"])
         self.assertEqual(

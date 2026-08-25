@@ -102,6 +102,7 @@ def artifacts(image_digest: str, config_digest: str, root: Path = ROOT) -> dict[
             {"id": "MOBSF", "license_expression": "GPL-3.0-only"},
             {"id": "NODE", "license_expression": "MIT"},
             {"id": "NPM", "license_expression": "Artistic-2.0"},
+            {"id": "SWIFT", "license_expression": "Apache-2.0"},
             {"id": "TEMURIN_JDK", "license_expression": "GPL-2.0-only WITH Classpath-exception-2.0"},
         ],
         "disposition": "DIAGNOSTIC_ONLY_NOT_RELEASE_EVIDENCE",
