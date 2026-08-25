@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.09
 title: 'Integrate synthetic control plane, recovery and evidence boundaries'
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-25 16:54'
+updated_date: '2026-08-25 17:38'
 labels:
   - feature
   - integration
@@ -42,6 +42,7 @@ references:
 modified_files:
   - integration/control-plane
   - settings.gradle.kts
+  - infra/evidence/src/test/kotlin/bg/openwallet/infra/evidence/OpsEvidenceTest.kt
 parent_task_id: BGOW-001
 type: task
 ordinal: 10000
@@ -77,19 +78,54 @@ risk_ids: R-08–R-13; R-16–R-18; R-21–R-29
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
+## Attempt 1 completed the work and BLOCKED on one cross-task control — legitimate
+
+All four ACs plus CTR-038 are implemented and uncommitted in the worktree:
+- AC #1 exact scope/role approval allowlists with separate approvers; AC #2 independent fail-closed
+  recovery for key/token/IAM/db/telemetry/evidence/witness with no application/key backup; AC #3
+  exact restore/teardown allowlists (no resurrection/shadow/cross-region/egress/HA claim); AC #4 a
+  digest-bound seven-component composition with the exact startup sequence and the exact three-entry
+  PKCS#11 allowlist plus add/remove/reorder/bootstrap-disablement negative probes — proven as a
+  property of the committed composition, no live orchestration attempted.
+- CTR-038: real OPS-OBS identity and `audit-dsse-signer` flow through the OPS-KEYS broker into the
+  OPS-EVIDENCE batch store; the operational-audit counterpart is now satisfied.
+
+`make verify-build-foundation`, `provision-jvm-dependencies`, `git diff --check` all pass. Only
+`./scripts/build/run-target.sh verify` fails, at `:ops-evidence:opsEvidenceTest`.
+
+### The blocker, and why it is a control that must move with the state
+
+`infra/evidence/.../OpsEvidenceTest.kt:1637` asserts `!declaration.satisfied` with the message *"the
+counterpart artefact is declared satisfied while OPS-OBS has no runtime"*, and then proves the audit
+store **rejects** submissions while the counterpart is unsatisfied.
+
+That control was **correct for the prior state**: OPS-OBS had no runtime, so the counterpart had to
+stay unsatisfied and the store had to stay closed. **BGOW-001.09 changes exactly that state** — it
+gives OPS-OBS a real runtime (the CTR-038 audit flow) and satisfies the counterpart. The three
+blocking deferrals it clears — `R-KEY-001`, `R-PRF-001`, `R-STK-006` in
+`infra/observability/deferrals.tsv` — are **owned by BGOW-001.09** and name precisely this delivery.
+
+So the assertion is not obsolete garbage; it is a state-guard that BGOW-001.09 legitimately
+invalidates, exactly as BGOW-001.71/.72 updated controls when the state they guarded changed. The
+worker correctly refused to touch it out of scope or to weaken it.
+
+### Attempt 2 scope
+
+`OpsEvidenceTest.kt` is now a declared path (exact file). Update **only** the now-obsolete
+unsatisfied-state scenario to validate the **satisfied** state: the audit store now **admits** a
+genuine OPS-OBS submission because the counterpart is satisfied by a real producer. **Preserve the
+security control unchanged** — a *forged* `satisfied: true` with no real producer must **still** be
+refused by the OPS-KEYS broker identity gate (the second control in that test). The update flips
+"unsatisfied → rejects" to "satisfied → admits" while keeping "forged flag cannot bypass the broker".
+Change nothing else in OPS-EVIDENCE. If the production store also needs a change to admit the
+satisfied class, stop and report — do not touch other `infra/evidence` files.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
 Compose the already implemented platform services without duplicating ownership. Prove the full active order from seal initialization through OpenBao and OPS-KEYS CA-only bootstrap mode, SPIRE startup/first broker SVID, atomic credential destruction and bootstrap-endpoint disablement, then all realm/transport/run-bootstrap and remaining broker operations over normal SPIFFE before Keycloak, the exact edge and complete control-plane readiness. Admit exactly three direct-PKCS11 boundary classes: the typed OPS-KEYS broker, the isolated edge read/TLS 1.3 CertificateVerify path and the separate seal boundary; reject every G2 fixture, any fourth direct path, direct active-SPIRE CA path and file/JWK/JKS/software fallback. Run role/key/failure-domain matrices and deterministic restore/teardown drills, validate immutable evidence and alert linkage, and prove every production, real-data, certified-custody and external-processor knob is absent or rejected.
 <!-- SECTION:PLAN:END -->
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-09-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
