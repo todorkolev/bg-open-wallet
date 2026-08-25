@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.31
 title: 'Implement iOS wallet shell, secure domain core and distribution identity'
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-25 07:58'
+updated_date: '2026-08-25 09:48'
 labels:
   - feature
   - implementation
@@ -35,6 +35,8 @@ references:
 modified_files:
   - apps/ios-wallet
   - scripts/build
+  - scripts/release/evidence.py
+  - scripts/release/SECURITY-EXIT.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 31000
@@ -74,19 +76,46 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
+## Attempt 1 completed the work and BLOCKED on two release-owned files — both legitimate
+
+**Every part of the implementation is done and green**, uncommitted in the worktree:
+
+- Swift 6.2.4 provisioned; foundation image deterministic
+  (`sha256:501d35…1e36`); derived enumeration `swift_packages=apps/ios-wallet`; **zero external Swift
+  dependencies**.
+- All **seven AC tests pass under the sealed `--network none` gate**, each with a mutation probe that
+  failed as intended followed by a restored 7/7 green run.
+- SBOM carries `swift@6.2.4`; licence evidence carries `SWIFT / Apache-2.0`.
+- `./scripts/build/run-target.sh verify`, `make verify-reproducibility`, `git diff --check`: all PASS.
+- `xcodebuild`/`codesign`/`simctl` reported `UNAVAILABLE` — **no Apple-native evidence was
+  fabricated**; that lane is BGOW-001.49's.
+
+Only `make verify-build-foundation` fails, on two files outside the original scope. I verified both:
+
+**1. `scripts/release/evidence.py:844`** hard-asserts exactly **five** image-licence rows:
+```python
+if len(rows) != 5:
+    raise CanonicalError(f"expected five verified image licence rows, parsed {len(rows)}")
+```
+Swift correctly makes six. Update the literal to 6. **Keep it an exact literal** — deriving it from
+the parsed set would make the assertion vacuous (same reasoning as the `OpsKeysTest` corpus count).
+This is the expected maintenance whenever a toolchain is added, exactly as BGOW-001.74 updated the
+sibling `verify-image-licenses.mjs`.
+
+**2. `scripts/release/SECURITY-EXIT.json`** binds negative-fixture digests to build-tooling artefacts
+the toolchain change invalidates. Recompute the affected `negative_case_id` digests to what the new
+closure actually produces — **recompute, do not paste** — exactly as BGOW-001.74 did for this same
+file. Do not weaken the fixtures; they must stay bound to real digests.
+
+Both files are now in `modified_files` as **exact file paths** (not their directory), the minimum
+that lets the completed work commit and the gate pass.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
 Create the Swift/iOS project, portable secure domain/storage abstractions, exact shared history-export fixtures, release-manifest consumer, device-contract adapters and archive verifiers. Run Swift 6.2 portable logic, schema, archive and static project tests in Docker; defer actual Xcode, codesign, simctl and physical-device execution to the late iOS qualification task.
 <!-- SECTION:PLAN:END -->
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-31-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
