@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.09
 title: 'Integrate synthetic control plane, recovery and evidence boundaries'
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-25 20:18'
+updated_date: '2026-08-25 22:50'
 labels:
   - feature
   - integration
@@ -150,6 +150,38 @@ Prove it: with the fix, changing any production `operation.scope` must redden th
 
 Only the AC #1 scope oracle is at issue; change nothing else.
 
+## Attempt 3 PASSED the scope oracle but FAILED a new item — AC #1 expiry guard unexercised
+
+Attempt 3 (candidate `9e49b406`) **closed the attempt-2 scope-oracle finding**: independent
+review item 2 PASS — `Canon.operationScopes` literal map + `actualScopes == Canon.operationScopes`
+equality, mutation-proven (drift a production scope -> `privileged operation/scope allowlist
+derives from implementation` reddens, revert -> green). Items 1, 3, 5, 6 PASS; the full sealed
+gate is green (`BUILD SUCCESSFUL`, `B10 ... passed`, `git diff --check` clean). Keep all of it.
+
+### The finding (BLOCKING, review item 4) — the expiry guard is not attacked
+Production `Privilege.kt:84-85` rejects any approval that is not still valid with
+`PrivilegedRejectionReason.EXPIRED_APPROVAL`. The AC #1 `privileged-operation-matrix` exercises
+`WRONG_SCOPE`, `MERGED_ROLE_OR_SUBJECT`, `WRONG_ROLE_SET` and `UNKNOWN_OPERATION`, but **never
+`EXPIRED_APPROVAL`**: every approval is built with `expiresAt = now.plusSeconds(300)` and every
+call uses `now`, so the expiry branch is never taken. Confirmed by inspection: no `EXPIRED`,
+`expir`, `minusSeconds` or before-`now` approval anywhere in the test tree. Deleting the
+production expiry check would leave the suite green — the guard is labelled, not attacked.
+
+AC #1 requires *exact scoped approvals*, and expiry validity is part of an approval being exact;
+the matrix must prove every privileged rejection reason.
+
+**Fix (test-only, `ControlPlaneTest.kt`):**
+1. Add an expired-approval probe in the per-operation loop: build the valid approvals but with
+   `expiresAt = now` (or `now.minusSeconds(1)`), and assert
+   `expectPrivilege(PrivilegedRejectionReason.EXPIRED_APPROVAL)`.
+2. Make the oracle self-completing: collect the rejection reasons the matrix exercises and assert
+   that set **equals** `PrivilegedRejectionReason.entries.toSet()`, so a future production reason
+   that has no probe reddens (the same literal+equality shape now used for scopes and roles).
+Prove the two-part bar: with the fix, removing the production expiry check
+(`Privilege.kt:84-85`) must redden the AC #1 test; intact must stay green.
+
+Change nothing else; do not weaken any existing assertion.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -158,13 +190,6 @@ Compose the already implemented platform services without duplicating ownership.
 
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-09-attempt-3
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
