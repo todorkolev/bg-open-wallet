@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.31
 title: 'Implement iOS wallet shell, secure domain core and distribution identity'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-27 22:32'
+updated_date: '2026-08-25 07:58'
 labels:
   - feature
   - implementation
@@ -79,6 +79,14 @@ risk_ids: R-01; R-03; R-08; R-11; R-15; R-18
 <!-- SECTION:PLAN:BEGIN -->
 Create the Swift/iOS project, portable secure domain/storage abstractions, exact shared history-export fixtures, release-manifest consumer, device-contract adapters and archive verifiers. Run Swift 6.2 portable logic, schema, archive and static project tests in Docker; defer actual Xcode, codesign, simctl and physical-device execution to the late iOS qualification task.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-31-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
