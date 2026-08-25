@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.27
 title: Implement reference verifier application and verifier-local integration
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-08-24 23:19'
@@ -57,17 +57,17 @@ risk_ids: R-03; R-04; R-14; R-17; R-19
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Render registered request, disclosure purpose and typed result states accessibly for both exact RP fixtures without persisting raw response/result or a stable cross-session identifier
-- [ ] #2 The Android verifier fork always supplies a non-exportable ES256 ReaderAuth signer instead of null/unset and the iOS adapter accepts only validated ReaderAuth
-- [ ] #3 synthetic-assisted-web-v1 provides an accessible decline-capable route for both fixtures with equivalent purpose and disclosure information
-- [ ] #4 Before the first browser accessibility execution, package.json declares and package-lock.json resolves the exact axe-core version and integrity selected for the active profile; runtime selection or floating install rejects. All disabled channels reject before request/state and local Docker browser/API integration tests cover accessibility, expiry, cancellation, replay, malformed input and privacy leakage
+- [x] #1 Render registered request, disclosure purpose and typed result states accessibly for both exact RP fixtures without persisting raw response/result or a stable cross-session identifier
+- [x] #2 The Android verifier fork always supplies a non-exportable ES256 ReaderAuth signer instead of null/unset and the iOS adapter accepts only validated ReaderAuth
+- [x] #3 synthetic-assisted-web-v1 provides an accessible decline-capable route for both fixtures with equivalent purpose and disclosure information
+- [x] #4 Before the first browser accessibility execution, package.json declares and package-lock.json resolves the exact axe-core version and integrity selected for the active profile; runtime selection or floating install rejects. All disabled channels reject before request/state and local Docker browser/API integration tests cover accessibility, expiry, cancellation, replay, malformed input and privacy leakage
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Attempt 1 returned BLOCKED, correctly — AC #4 needs infrastructure that does not exist
@@ -248,4 +248,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 5
+Assigned base: c665b7af1089ef91575319229cdf0abe944390a0
+Candidate commit: df0c2139c8f8452f0657f168030982faa4ecdfaf
+Reviewed candidate: df0c2139c8f8452f0657f168030982faa4ecdfaf
+Review verdict: PASS
+Verification result: PASS
+Integration commit: df0c2139c8f8452f0657f168030982faa4ecdfaf
 <!-- SECTION:SUMMARY:END -->
