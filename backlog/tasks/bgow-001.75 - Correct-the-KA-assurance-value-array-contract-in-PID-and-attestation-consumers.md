@@ -3,10 +3,10 @@ id: BGOW-001.75
 title: >-
   Correct the KA assurance-value array contract in the PID and attestation
   consumers
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-26 11:40'
-updated_date: '2026-08-26 16:35'
+updated_date: '2026-08-26 19:02'
 labels:
   - feature
   - implementation
@@ -52,7 +52,7 @@ component_ids: SVC-PID; SVC-ATTEST
 - [x] #3 The svc-pid and svc-attest unit-test KA builders emit the one-element arrays rather than scalars, and the BGOW-001.17 onboarding end-to-end drives the real WP-issued KA with no scalar normalize-KA workaround
 - [x] #4 No consumer of these two KA fields reads them as a scalar anywhere in services or integration main sources, proven by grep in the evidence table, and the declared gate passes
 - [x] #5 The KA key_storage_status index is verified as a CSPRNG-allocated per-KA value on the correct status list (uri + runId + valid range), not pinned to a fixed constant, so the real WP-issued distinct per-KA indices (e.g. 11 then 15 for the two credential KAs) verify; the same masked defect in the workaround is removed and no status check is weakened beyond dropping the incorrect fixed-index equality
-- [ ] #6 The WIA client_status index is verified the same CSPRNG-allocated way as the KA (uri + runId + valid range 0 until statusAllocatableCardinality), not pinned to a fixed constant, so a real WP-issued WIA at any allocated index (e.g. 16) verifies; no other status check is weakened
+- [x] #6 The WIA client_status index is verified the same CSPRNG-allocated way as the KA (uri + runId + valid range 0 until statusAllocatableCardinality), not pinned to a fixed constant, so a real WP-issued WIA at any allocated index (e.g. 16) verifies; no other status check is weakened
 <!-- AC:END -->
 
 ## Definition of Done
@@ -181,4 +181,11 @@ Reopened (leaf task, no cascade) to complete the status-index contract: .18's re
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 4
+Assigned base: 206f760d21aaabddf4e61c383c12c64ad465da63
+Candidate commit: 9003d96b5a8b38c28826041082614c6b7bcf5759
+Reviewed candidate: 9003d96b5a8b38c28826041082614c6b7bcf5759
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 9003d96b5a8b38c28826041082614c6b7bcf5759
 <!-- SECTION:SUMMARY:END -->
