@@ -1034,7 +1034,7 @@ class PidIssuanceService(
             jws.payload["wallet_solution_certification_information"].asString() != attestationProfile.walletCertificationUri) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val expires = Instant.ofEpochSecond(jws.payload["exp"].longValue())
         if (!clock.instant().isBefore(expires) || expires.isAfter(clock.instant().plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_TIME)
-        verifyStatus(jws.payload["client_status"], attestationProfile.wiaStatusUri, { it == attestationProfile.wiaStatusIndex }, runId)
+        verifyStatus(jws.payload["client_status"], attestationProfile.wiaStatusUri, { it in 0 until CanonicalPidProfile.statusAllocatableCardinality }, runId)
         Jose.exact(jws.payload["cnf"] as ObjectNode, setOf("jwk"), FailureReason.WRONG_BODY)
         return VerifiedWia(PublicJwk.from(jws.payload["cnf"]["jwk"]), minOf(expires, attestationProfile.statusExpiresAt))
     }
