@@ -3,10 +3,10 @@ id: BGOW-001.75
 title: >-
   Correct the KA assurance-value array contract in the PID and attestation
   consumers
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-26 11:40'
-updated_date: '2026-08-26 12:45'
+updated_date: '2026-08-26 12:48'
 labels:
   - feature
   - implementation
@@ -153,6 +153,14 @@ index still rejects.
 Add a controlled reproduction that drives the real svc-wp array-shaped KA through the PID credential path, the PID PoA grant path and the attestation issuer, and confirm it fails before any production change. Then change services/pid-provider verifyKaProfile and services/attestation-provider to read the KA key_storage and user_authentication fields as a non-empty one-element array whose single string member equals the canonical value, rejecting scalar, empty, extra, duplicate or reordered values with WRONG_BODY, using the existing repo array-aware idiom. Update the svc-pid and svc-attest unit-test KA builders to emit the one-element arrays. Remove the BGOW-001.17 normalizeKaStatus workaround so the real WP-issued KA flows through the onboarding end-to-end, and fix the still-used normalizedKa helper to emit arrays. Prove by grep that no scalar asString read of these two fields remains in services or integration main sources, and run the declared gate.
 <!-- SECTION:PLAN:END -->
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-75-attempt-2
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
