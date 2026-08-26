@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.17
 title: Verify cross-component wallet activation and PID onboarding end to end
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-26 04:21'
+updated_date: '2026-08-26 04:22'
 labels:
   - feature
   - implementation
@@ -114,6 +114,14 @@ the two-part negative bar for every guard.
 Create black-box Docker orchestration and portable client drivers over the implemented services. Run complete happy and fault paths with network/database/process cuts, inspect state/outbox/log/evidence invariants, and assert all disabled boundaries have zero call/state.
 <!-- SECTION:PLAN:END -->
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-17-attempt-2
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
