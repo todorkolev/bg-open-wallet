@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.17
 title: Verify cross-component wallet activation and PID onboarding end to end
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-26 01:42'
+updated_date: '2026-08-26 04:21'
 labels:
   - feature
   - implementation
@@ -64,19 +64,56 @@ risk_ids: R-03–R-05; R-14; R-17; R-22; R-24–R-25; R-29
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
+## Attempt 1 FAILED review — real-code traversal OK, but most ACs asserted not proved
+
+Candidate `59cf8a19` established the RIGHT scaffold and the reviewer confirmed by external-scratch
+mutation: production traversal of real `WalletProviderService` + `PidIssuanceService` reddens on a
+WP/PID guard break; enum completeness (`FailureReason.entries`) reddens on an unprobed added value;
+the topology manifest digest-binds the real compose bytes and its controls redden; the full sealed
+gate is green. **Keep the scaffold, module wiring, topology manifest and the completeness oracles.**
+
+### BLOCKING findings (independent review) — the ACs must be PROVED, not asserted
+1. **AC#6 oracle is self-referential.** `Canon.canonicalClaims` (Canon.kt:67) seeds BOTH the fed
+   `CanonicalPidRecord` (PidFlow.kt:389) AND the expected display value, so mutating the literal
+   moves both sides and stays green. Also `ReviewScreen.from()` (PidFlow.kt:419) HARDCODES issuer
+   and types instead of decoding them from the issued credential. Fix: decouple fed-input from the
+   expected oracle; anchor the yaml-pinned subset to `onboarding-synthetic-v1.yaml` read at test
+   time; decode issuer/type FROM the issued credential and compare to independent canon.
+2. **AC#2 fault matrix is not valid-except-the-property / over-claims.** No dedicated wrong-WIA or
+   wrong-KA probe though the PROOF line claims them; `WRONG_BODY` calls `view("unknown-issuance")`
+   (not a malformed body); the callback probe supplies BOTH `{}` and a zero MAC (multi-fault);
+   `SIGNER_UNAVAILABLE` changes the version AND supplies three empty arrays (multi-fault); "crash"
+   flags throw BEFORE the commit (Support.kt:270/306) so no post-commit ambiguity/partial
+   persistence is tested and the real PID restart support is unused. Fix: one single-fault probe per
+   named fault, each valid except the property under test; add real wrong-WIA/wrong-KA; make
+   crash/recovery a real post-commit cut + restart proving idempotent recovery.
+3. **AC#1 does not drive the portable client fixtures.** Drive the committed
+   `packages/testkit/onboarding/fixtures/onboarding-personas-v1.json` personas as the mobile-neutral
+   clients through the activation+issuance journey.
+4. **AC#3 is not proved.** It only checks method-name absence + WUS repo counts + `Canon` strings.
+   Actually attempt matching/catalogue/real-provider boundary rejections and prove they reject
+   BEFORE egress/durable state; instrument that no external egress occurs; scan the ACTUAL persisted
+   store + emitted logs + evidence for only-reserved (`SYN`/synthetic) data.
+5. **AC#5 mutual auth is one-sided and the SYNTHETIC_ONLY outcome is not a production condition.**
+   Prove BOTH directions of WI<->WP authentication as production paths; couple the explicit
+   SYNTHETIC_ONLY non-LoA-High outcome to the real activation path BEFORE `OPERATIONAL`; the
+   "missing outcome" probe must remove the OUTCOME (not `assurance_claim`).
+6. **AC#4 (manager ruling): the in-process + committed-digest-bound-manifest approach is CORRECT**
+   and matches the accepted `.09` control-plane precedent — the sealed workload runs `--network none`
+   with the Docker socket PROHIBITED (`baseline/test-profiles/onboarding-synthetic-v1.yaml`), so
+   containers cannot be started inside the gate; the actual orchestrated run is a later runner's job.
+   Strengthen AC#4 only by making the module emit an explicit digest-bound integration-results
+   artifact and keep the no-mock-fallback absence proofs. Do NOT try to start containers.
+
+Keep the oracle-completeness bar (independent literals + set-equality, every reason exercised) and
+the two-part negative bar for every guard.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
 Create black-box Docker orchestration and portable client drivers over the implemented services. Run complete happy and fault paths with network/database/process cuts, inspect state/outbox/log/evidence invariants, and assert all disabled boundaries have zero call/state.
 <!-- SECTION:PLAN:END -->
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-17-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
