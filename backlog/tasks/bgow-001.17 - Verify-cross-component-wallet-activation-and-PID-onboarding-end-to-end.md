@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.17
 title: Verify cross-component wallet activation and PID onboarding end to end
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-26 04:22'
+updated_date: '2026-08-26 06:54'
 labels:
   - feature
   - implementation
@@ -108,6 +108,33 @@ gate is green. **Keep the scaffold, module wiring, topology manifest and the com
 Keep the oracle-completeness bar (independent literals + set-equality, every reason exercised) and
 the two-part negative bar for every guard.
 
+## Attempt 2 FAILED on two focused proof defects (5 of 6 finding-areas now PROVED)
+
+Candidate `e137b46a` (528 assertions) fixed nearly everything and the reviewer confirmed by
+external mutation: AC#3 persistence scan reddens on an injected non-reserved value; AC#4 compose-byte
+AND results-artifact controls redden; AC#5 admission gate reddens when relaxed; AC#6 BOTH fed and
+expected mutations redden (oracle no longer self-referential); the wrong-KA and post-commit
+same-store recovery probes bite; reason-completeness bites. Keep all of it.
+
+### Two BLOCKING findings remain
+1. **foreign-authority WIA probe is intercepted by the wrong guard (AC#2 + AC#5).**
+   `foreignResignedWia` (PidFlow.kt:437) re-signs the ORIGINAL header (keeping the trusted `x5c`)
+   with a random key, so rejection is a signature/x5c mismatch, not a foreign authority. Proof:
+   removing `certificate.verify(walletAuthority)` from svc-pid left the probe GREEN. Fix: build a
+   full FOREIGN chain with the existing `leafChain(now, "foreign")` helper (root=null -> fresh
+   foreign root+leaf), put the FOREIGN leaf in the `x5c`, and sign the JWS with the FOREIGN leaf key
+   — so the JWS verifies against its cert but `certificate.verify(walletAuthority)` fails. Then
+   removing that production guard MUST redden the probe. Fix the `foreign-authority-WIA` PROOF claim.
+2. **AC#1 persona initial-phase gates are not driven.** Mutating persona02
+   `UNIT_REGISTERED`->`UNIT_UNREGISTERED` stayed green: the harness builds a fresh greenfield fixture
+   for every persona and ignores the six declared `initial_*_phase` values, so
+   `six_initial_phase_gates=honored` (OnboardingTest.kt:267) overclaims. Fix: actually drive each
+   persona per its declared phases (or assert the flow state against them) so mutating any persona
+   phase reddens — persona01 greenfield full journey, persona02 already-registered, persona03
+   proofing-verified/issuance-authorized. Prove the two-part bar: mutate a persona phase -> reddens.
+
+Everything else PASSED (scope clean, gate green). These are the last two proof gaps.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -115,13 +142,6 @@ Create black-box Docker orchestration and portable client drivers over the imple
 <!-- SECTION:PLAN:END -->
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-17-attempt-2
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
