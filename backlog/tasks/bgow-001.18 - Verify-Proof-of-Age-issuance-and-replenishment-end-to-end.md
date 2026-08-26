@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.18
 title: Verify Proof-of-Age issuance and replenishment end to end
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-26 11:13'
+updated_date: '2026-08-26 15:50'
 labels:
   - feature
   - implementation
@@ -88,6 +88,15 @@ task driving the real WP->PID->attest chain. Do not re-introduce a scalar-KA wor
 Build the black-box attestation saga suite using G2 fault injection and the real WP/PID/ATTEST services. Capture exact wire sizes/timing and durable state at each cut point, validate cleanup/retirement/cascade and preserve only bounded typed evidence.
 <!-- SECTION:PLAN:END -->
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-18-attempt-2
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Resumed after BGOW-001.75 fixed the upstream KA-array + per-KA status-index defects; the real WP->PID->attest KA chain now works, so drive the real chain (no scalar/status workaround).
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
