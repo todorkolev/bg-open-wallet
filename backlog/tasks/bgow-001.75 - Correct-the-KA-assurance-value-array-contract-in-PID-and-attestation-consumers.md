@@ -3,10 +3,10 @@ id: BGOW-001.75
 title: >-
   Correct the KA assurance-value array contract in the PID and attestation
   consumers
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-08-26 11:40'
-updated_date: '2026-08-26 12:48'
+updated_date: '2026-08-26 13:24'
 labels:
   - feature
   - implementation
@@ -25,6 +25,7 @@ modified_files:
   - services/pid-provider
   - services/attestation-provider
   - integration/onboarding
+  - infra/key-management
 parent_task_id: BGOW-001
 type: task
 ordinal: 75000
@@ -147,6 +148,17 @@ checks; only drop the incorrect fixed-index equality for the KA. Keep the array 
 two-credential flow (two KAs, distinct indices) verifies; a wrong-list uri or out-of-range/malformed
 index still rejects.
 
+## Attempt 2 fixes proven; widened for the OpsKeysTest task-count literal
+
+Attempt 2 proved BOTH fixes in the worktree: the KA-array readers, the verifyStatus per-KA index
+predicate (WIA fixed, KA `it in 0 until statusAllocatableCardinality`), the svc-pid suite (46 tests),
+the negative bar (out-of-range 12288/-1 -> WRONG_BODY, wrong list -> WRONG_BODY, wrong run ->
+WRONG_RUN, scalar -> WRONG_BODY), and the array reader-revert two-part bar. Only blocker: the full
+`verify` fails the repository-wide count `OpsKeysTest.kt:462 checkThat(taskFiles.size == 75 ...)`,
+which is off by one because this remediation chartered a new task (now 76 task files). Standard
+resolution: widen this task by the exact path `infra/key-management` and update the literal 75 -> 76
+(it stays an exact literal; the control is not weakened). Carry both proven fixes forward.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -154,13 +166,6 @@ Add a controlled reproduction that drives the real svc-wp array-shaped KA throug
 <!-- SECTION:PLAN:END -->
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-75-attempt-2
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
