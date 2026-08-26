@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.18
 title: Verify Proof-of-Age issuance and replenishment end to end
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-26 15:50'
+updated_date: '2026-08-26 16:17'
 labels:
   - feature
   - implementation
@@ -82,6 +82,15 @@ reject scalar/empty/extra/reordered (per the baseline), fix their unit tests to 
 array-shaped KA, reopen BGOW-001.17 to remove the normalizeKaStatus workaround, THEN resume this
 task driving the real WP->PID->attest chain. Do not re-introduce a scalar-KA workaround here.
 
+## Attempt 2 BLOCKED — coupled WIA status-index defect (same class), fix under .75
+
+The real PoA chain now runs (KA-array + KA-index fixed by .75) but exposed that the WIA status index
+is ALSO CSPRNG-allocated (baseline `wia_status_index: ...CSPRNG_CAS_ALLOCATOR`): the real WP issues a
+WIA at index 16, but PID `verifyWia`->`verifyStatus` still pins the fixed `wiaStatusIndex` (7), so
+`refreshPoa` rejects the real WIA WRONG_BODY. .75 relaxed only the KA. Fix = one line in svc-pid
+(WIA caller uses the same `0 until statusAllocatableCardinality` range), handled by reopening the
+leaf task .75 (no cascade). Resume this task after .75 attempt 4 integrates; drive the real chain.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -89,14 +98,6 @@ Build the black-box attestation saga suite using G2 fault injection and the real
 <!-- SECTION:PLAN:END -->
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-18-attempt-2
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-Resumed after BGOW-001.75 fixed the upstream KA-array + per-KA status-index defects; the real WP->PID->attest KA chain now works, so drive the real chain (no scalar/status workaround).
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
