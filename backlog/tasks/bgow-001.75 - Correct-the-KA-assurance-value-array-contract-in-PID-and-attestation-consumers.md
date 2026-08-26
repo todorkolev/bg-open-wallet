@@ -1,0 +1,134 @@
+---
+id: BGOW-001.75
+title: >-
+  Correct the KA assurance-value array contract in the PID and attestation
+  consumers
+status: To Do
+assignee: []
+created_date: '2026-08-26 11:40'
+labels:
+  - feature
+  - implementation
+  - security
+dependencies:
+  - BGOW-001.14
+  - BGOW-001.16
+  - BGOW-001.17
+milestone: m-0
+references:
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/components/svc-pid.md
+  - docs/components/svc-attest.md
+  - docs/requirements/services.md
+modified_files:
+  - services/pid-provider
+  - services/attestation-provider
+  - integration/onboarding
+type: task
+parent_task_id: BGOW-001
+ordinal: 75000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-90
+Blocking decisions: none
+
+Outcome: make the PID and attestation KA consumers read the key-attestation
+`key_storage` and `user_authentication` fields as the one-element arrays the wallet
+provider emits and the baseline requires, instead of as scalars, so the real
+WP-issued KA verifies end to end. Fixes a masked cross-component defect that blocks
+the real Proof-of-Age chain and was papered over in the onboarding e2e.
+component_ids: SVC-PID; SVC-ATTEST
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 In services/pid-provider verifyKaProfile and services/attestation-provider, the KA key_storage and user_authentication fields are read as a non-empty one-element array whose single string member equals the canonical value, and scalar, empty, extra, duplicate or reordered values are rejected with WRONG_BODY, per the baseline synthetic_wire_assurance_values contract
+- [ ] #2 A controlled reproduction fails before the fix and passes after: the real svc-wp array-shaped KA verifies end to end through the PID credential path, the PID PoA grant path and the attestation issuer, where before the fix the scalar asString read throws on the array node
+- [ ] #3 The svc-pid and svc-attest unit-test KA builders emit the one-element arrays rather than scalars, and the BGOW-001.17 onboarding end-to-end drives the real WP-issued KA with no scalar normalize-KA workaround
+- [ ] #4 No consumer of these two KA fields reads them as a scalar anywhere in services or integration main sources, proven by grep in the evidence table, and the declared gate passes
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Why this task exists
+
+Three `Done` deliverables share one cross-component defect: the wallet provider
+emits the key-attestation assurance fields `key_storage` and `user_authentication`
+as one-element JSON arrays (`["iso_18045_high"]`), which the baseline explicitly
+requires (`onboarding-synthetic-v1.yaml` `synthetic_wire_assurance_values`:
+`json_shape: EACH_IS_A_NON_EMPTY_ARRAY_WITH_EXACTLY_ONE_STRING_MEMBER`,
+`scalar_empty_extra_duplicate_or_reordered_value: REJECT`), but the two consumers
+read them with scalar `.asString()`, which throws on an array node. So the real
+WP-issued KA cannot flow WP->PID->attest; the components' own unit tests only passed
+because they fabricated scalar KAs matching the buggy reader, and BGOW-001.17 masked
+it by driving a re-signed scalar KA. It surfaced when the BGOW-001.18 worker drove
+the real cross-service chain and it threw.
+
+**Owner ruling: a `Done` task found defective is fixed immediately, because `Done`
+must mean working.**
+
+**Why a new task rather than reopening BGOW-001.14/.16/.17.** Reopening `.14` or
+`.16` sets a foundational task back to active, and every `Done` task that depends on
+it then has an unfinished dependency, which `automation/validate.py` correctly
+rejects (BGOW-001.15 depends on `.14`); the serial runtime also permits only one
+active task. The defect spans three components owned by three tasks, and none of
+their original acceptance criteria are affected, so a dedicated task fixed now
+satisfies the ruling without cascading — exactly the pattern of BGOW-001.65.
+
+### The defect
+
+`svc-wp` `issueKa` (`services/wallet-provider/.../WalletProviderService.kt:427`,
+`:438`) emits both fields as arrays. The consumers read scalars:
+
+- `services/pid-provider/.../PidIssuanceService.kt:1084` (`verifyKaProfile`, reached
+  by both the credential path `verifyCredentialProof:1149` and the PoA `grantPoa`
+  path) does `payload["key_storage"].asString() != CanonicalPidProfile.keyStorage`.
+- `services/attestation-provider/.../AttestationService.kt:251` does
+  `ka.payload["key_storage"].asString() != "iso_18045_high"`.
+
+`JsonNode.asString()` (tools.jackson) throws on an `ArrayNode`. The array-aware idiom
+already used in this repo is `services/pid-provider/.../Api.kt:284`
+(`!node.isArray || node.size() != 1 || node[0] !is StringNode`).
+
+BGOW-001.17 masked it in `integration/onboarding/.../PidFlow.kt`: its happy path used
+`issueCredential(..., normalizeKaStatus = true)` and a re-signed scalar `normalizedKa`
+(`:356`) instead of the real `walletIssue.ka.compactJwt`.
+
+### Required fix
+
+Read both fields as a non-empty one-element array whose single string member equals
+the canonical value; reject scalar/empty/extra/duplicate/reordered with `WRONG_BODY`.
+Update the svc-pid and svc-attest unit-test KA builders to emit arrays. Remove the
+BGOW-001.17 `normalizeKaStatus` workaround so the real WP-issued KA flows through
+(and fix the still-used `normalizedKa` helper to emit arrays). Do not weaken any
+other KA check.
+
+### Acceptance
+
+1. **Controlled reproduction first.** Drive the real svc-wp-emitted array KA through
+   the PID credential path, the PoA grant path and the attestation issuer, and show
+   it throws/fails before the fix and verifies after.
+2. Both readers accept exactly the one-element array and reject scalar/empty/extra/
+   reordered.
+3. The onboarding e2e drives the real WP KA with no scalar workaround and stays green.
+4. Grep proves no scalar `.asString()` read of these two fields remains; the declared
+   gate passes.
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Add a controlled reproduction that drives the real svc-wp array-shaped KA through the PID credential path, the PID PoA grant path and the attestation issuer, and confirm it fails before any production change. Then change services/pid-provider verifyKaProfile and services/attestation-provider to read the KA key_storage and user_authentication fields as a non-empty one-element array whose single string member equals the canonical value, rejecting scalar, empty, extra, duplicate or reordered values with WRONG_BODY, using the existing repo array-aware idiom. Update the svc-pid and svc-attest unit-test KA builders to emit the one-element arrays. Remove the BGOW-001.17 normalizeKaStatus workaround so the real WP-issued KA flows through the onboarding end-to-end, and fix the still-used normalizedKa helper to emit arrays. Prove by grep that no scalar asString read of these two fields remains in services or integration main sources, and run the declared gate.
+<!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:SUMMARY:BEGIN -->
+<!-- SECTION:SUMMARY:END -->
