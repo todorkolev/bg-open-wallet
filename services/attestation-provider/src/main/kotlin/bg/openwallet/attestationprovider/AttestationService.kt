@@ -248,7 +248,12 @@ internal class AttestationService(
             kaExpires.isAfter(kaIssued.plusSeconds(900)) || proofIssued.isBefore(now.minusSeconds(60)) || proofIssued.isAfter(now.plusSeconds(5))) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
-        if (ka.payload["key_storage"].asString() != "iso_18045_high" || ka.payload["user_authentication"].asString() != "iso_18045_high") {
+        val keyStorage = ka.payload["key_storage"]
+        val userAuthentication = ka.payload["user_authentication"]
+        if (!keyStorage.isArray || keyStorage.size() != 1 || keyStorage[0] !is StringNode ||
+            keyStorage[0].asString() != "iso_18045_high" ||
+            !userAuthentication.isArray || userAuthentication.size() != 1 || userAuthentication[0] !is StringNode ||
+            userAuthentication[0].asString() != "iso_18045_high") {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
         if (ka.payload["certification"].asString() != CanonicalAttestationProfile.kaCertificationUri) {

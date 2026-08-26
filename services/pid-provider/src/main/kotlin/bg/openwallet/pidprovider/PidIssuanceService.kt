@@ -1,6 +1,7 @@
 package bg.openwallet.pidprovider
 
 import tools.jackson.databind.node.ObjectNode
+import tools.jackson.databind.node.StringNode
 import java.security.KeyPair
 import java.security.SecureRandom
 import java.security.InvalidKeyException
@@ -1033,7 +1034,7 @@ class PidIssuanceService(
             jws.payload["wallet_solution_certification_information"].asString() != attestationProfile.walletCertificationUri) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val expires = Instant.ofEpochSecond(jws.payload["exp"].longValue())
         if (!clock.instant().isBefore(expires) || expires.isAfter(clock.instant().plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_TIME)
-        verifyStatus(jws.payload["client_status"], attestationProfile.wiaStatusUri, attestationProfile.wiaStatusIndex, runId)
+        verifyStatus(jws.payload["client_status"], attestationProfile.wiaStatusUri, { it == attestationProfile.wiaStatusIndex }, runId)
         Jose.exact(jws.payload["cnf"] as ObjectNode, setOf("jwk"), FailureReason.WRONG_BODY)
         return VerifiedWia(PublicJwk.from(jws.payload["cnf"]["jwk"]), minOf(expires, attestationProfile.statusExpiresAt))
     }
@@ -1065,7 +1066,7 @@ class PidIssuanceService(
         return certificate.publicKey
     }
 
-    private fun verifyStatus(node: tools.jackson.databind.JsonNode, expectedUri: String, expectedIndex: Int, runId: String) {
+    private fun verifyStatus(node: tools.jackson.databind.JsonNode, expectedUri: String, indexAllowed: (Int) -> Boolean, runId: String) {
         if (!expectedUri.contains("/$runId/")) throw ProtocolFailure(FailureReason.WRONG_RUN)
         Jose.exact(node as ObjectNode, setOf("exp", "status"), FailureReason.WRONG_BODY)
         if (Instant.ofEpochSecond(node["exp"].longValue()) != attestationProfile.statusExpiresAt ||
@@ -1076,19 +1077,25 @@ class PidIssuanceService(
         val status = node["status"]["status_list"]
         Jose.exact(status as ObjectNode, setOf("idx", "uri"), FailureReason.WRONG_BODY)
         if (!status["uri"].asString().contains("/$runId/")) throw ProtocolFailure(FailureReason.WRONG_RUN)
-        if (status["idx"].asInt() != expectedIndex || status["uri"].asString() != expectedUri) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (!indexAllowed(status["idx"].asInt()) || status["uri"].asString() != expectedUri) throw ProtocolFailure(FailureReason.WRONG_BODY)
     }
 
     private fun verifyKaProfile(payload: ObjectNode, runId: String) {
+        val keyStorage = payload["key_storage"]
+        val userAuthentication = payload["user_authentication"]
         if (payload["certification"].asString() != attestationProfile.keyCertificationUri ||
-            payload["key_storage"].asString() != CanonicalPidProfile.keyStorage || payload["user_authentication"].asString() != CanonicalPidProfile.userAuthentication) {
+            !keyStorage.isArray || keyStorage.size() != 1 || keyStorage[0] !is StringNode ||
+            keyStorage[0].asString() != CanonicalPidProfile.keyStorage ||
+            !userAuthentication.isArray || userAuthentication.size() != 1 || userAuthentication[0] !is StringNode ||
+            userAuthentication[0].asString() != CanonicalPidProfile.userAuthentication) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
         val issued = Instant.ofEpochSecond(payload["iat"].longValue())
         val expires = Instant.ofEpochSecond(payload["exp"].longValue())
         if (issued.isBefore(clock.instant().minusSeconds(60)) || issued.isAfter(clock.instant().plusSeconds(5)) ||
             !clock.instant().isBefore(expires) || expires.isAfter(issued.plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_TIME)
-        verifyStatus(payload["key_storage_status"], attestationProfile.kaStatusUri, attestationProfile.kaStatusIndex, runId)
+        verifyStatus(payload["key_storage_status"], attestationProfile.kaStatusUri,
+            { it in 0 until CanonicalPidProfile.statusAllocatableCardinality }, runId)
     }
 
     private fun verifyWiaPop(compact: String, jwk: PublicJwk, endpoint: String): ReplayReservation {

@@ -625,7 +625,8 @@ private class Fixture(
             JSON.createObjectNode().set("attested_keys", JSON.createArrayNode().add(targetJwk.canonicalNode()))
                 .put("exp", clock.instant().plusSeconds(900).epochSecond).put("iat", clock.instant().epochSecond)
                 .put("nonce", nonce).put("certification", BaselineOracle.keyCertificationUri)
-                .put("key_storage", BaselineOracle.keyStorage).put("user_authentication", BaselineOracle.userAuthentication)
+                .set("key_storage", JSON.createArrayNode().add(BaselineOracle.keyStorage))
+                .set("user_authentication", JSON.createArrayNode().add(BaselineOracle.userAuthentication))
                 .set("key_storage_status", status(canonicalStatusUri(BaselineOracle.kaStatusTemplate, boundRun), 11)), walletCertificates.leafKey,
         )
         val header = JSON.createObjectNode().put("alg", "ES256").set("jwk", targetJwk.canonicalNode())
@@ -645,7 +646,8 @@ private class Fixture(
             keys.forEach { array.add(jwk(it).canonicalNode()) }
         }).put("exp", clock.instant().plusSeconds(900).epochSecond).put("iat", clock.instant().epochSecond)
             .put("nonce", nonce).put("certification", BaselineOracle.keyCertificationUri)
-            .put("key_storage", BaselineOracle.keyStorage).put("user_authentication", BaselineOracle.userAuthentication)
+            .set("key_storage", JSON.createArrayNode().add(BaselineOracle.keyStorage))
+            .set("user_authentication", JSON.createArrayNode().add(BaselineOracle.userAuthentication))
             .set("key_storage_status", status(canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), 11)),
         walletCertificates.leafKey,
     )

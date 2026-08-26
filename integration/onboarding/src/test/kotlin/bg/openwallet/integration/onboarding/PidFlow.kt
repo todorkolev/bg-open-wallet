@@ -255,7 +255,7 @@ internal class PidFixture(
     }
 
     fun issueMdoc(flow: Flow): Flow {
-        issueCredential(flow, PidConfiguration.MDOC, flow.firstNonce, flow.firstWalletIssue, normalizeKaStatus = true)
+        issueCredential(flow, PidConfiguration.MDOC, flow.firstNonce, flow.firstWalletIssue)
         return flow
     }
 
@@ -267,7 +267,7 @@ internal class PidFixture(
         ))
         checkThat(walletIssue.wia.compactJwt == flow.wia, "WP did not retain one-process WIA across PID formats")
         checkThat(walletIssue.ka.targetKeys.single().publicKey == walletJwk(flow.sdJwtKey), "WP KA did not bind the SD-JWT target key")
-        issueCredential(flow, PidConfiguration.SD_JWT, nonce, walletIssue, normalizeKaStatus = true)
+        issueCredential(flow, PidConfiguration.SD_JWT, nonce, walletIssue)
         return flow
     }
 
@@ -276,10 +276,9 @@ internal class PidFixture(
         configuration: PidConfiguration,
         nonce: String,
         walletIssue: IssuanceResult,
-        normalizeKaStatus: Boolean = false,
     ): IssuedCredential {
         val target = if (configuration == PidConfiguration.MDOC) flow.mdocKey else flow.sdJwtKey
-        val ka = if (normalizeKaStatus) normalizedKa(target, nonce, flow.wallet) else walletIssue.ka.compactJwt
+        val ka = walletIssue.ka.compactJwt
         val endpoint = service.credentialEndpoint(Canon.runId)
         val command = CredentialCommand(
             Canon.runId, flow.issuanceId, endpoint, flow.accessToken,
@@ -362,9 +361,9 @@ internal class PidFixture(
                 .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(wallet.kaLeaf.encoded))),
             JSON.createObjectNode().set("attested_keys", JSON.createArrayNode().add(publicJwk(target).canonicalNode()))
                 .put("certification", Canon.keyCertificationUri).put("exp", clock.instant().plusSeconds(900).epochSecond)
-                .put("iat", clock.instant().epochSecond).put("key_storage", "iso_18045_high")
+                .put("iat", clock.instant().epochSecond).set("key_storage", JSON.createArrayNode().add("iso_18045_high"))
                 .set("key_storage_status", status).put("nonce", nonce)
-                .put("user_authentication", "iso_18045_high"), wallet.kaLeafKey,
+                .set("user_authentication", JSON.createArrayNode().add("iso_18045_high")), wallet.kaLeafKey,
         )
     }
 

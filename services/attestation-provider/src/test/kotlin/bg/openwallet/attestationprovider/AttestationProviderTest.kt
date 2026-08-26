@@ -437,8 +437,8 @@ private class Fixture(
         JSON.createObjectNode().set("attested_keys", JSON.createArrayNode().also { array -> keys.forEach { array.add(it.node()) } })
             .put("certification", exactUri(CanonicalAttestationProfile.kaCertificationUri, kaCertificationUriFault))
             .put("exp", clock.instant().plusSeconds(900).epochSecond).put("iat", clock.instant().epochSecond)
-            .put("key_storage", "iso_18045_high").set("key_storage_status", statusNode())
-            .put("nonce", nonce).put("user_authentication", "iso_18045_high"), wallet.leaf)
+            .set("key_storage", JSON.createArrayNode().add("iso_18045_high")).set("key_storage_status", statusNode())
+            .put("nonce", nonce).set("user_authentication", JSON.createArrayNode().add("iso_18045_high")), wallet.leaf)
     private fun proof(key: KeyPair, presentedKey: PublicJwk, ka: String, nonce: String, audience: String): String = Jose.sign(
         JSON.createObjectNode().put("alg", "ES256").set("jwk", presentedKey.node())
             .put("key_attestation", ka).put("typ", CanonicalAttestationProfile.proofType),
