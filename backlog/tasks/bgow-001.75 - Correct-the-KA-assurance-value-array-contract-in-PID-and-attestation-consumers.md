@@ -3,10 +3,10 @@ id: BGOW-001.75
 title: >-
   Correct the KA assurance-value array contract in the PID and attestation
   consumers
-status: Done
+status: To Do
 assignee: []
 created_date: '2026-08-26 11:40'
-updated_date: '2026-08-26 15:46'
+updated_date: '2026-08-26 16:32'
 labels:
   - feature
   - implementation
@@ -52,6 +52,7 @@ component_ids: SVC-PID; SVC-ATTEST
 - [x] #3 The svc-pid and svc-attest unit-test KA builders emit the one-element arrays rather than scalars, and the BGOW-001.17 onboarding end-to-end drives the real WP-issued KA with no scalar normalize-KA workaround
 - [x] #4 No consumer of these two KA fields reads them as a scalar anywhere in services or integration main sources, proven by grep in the evidence table, and the declared gate passes
 - [x] #5 The KA key_storage_status index is verified as a CSPRNG-allocated per-KA value on the correct status list (uri + runId + valid range), not pinned to a fixed constant, so the real WP-issued distinct per-KA indices (e.g. 11 then 15 for the two credential KAs) verify; the same masked defect in the workaround is removed and no status check is weakened beyond dropping the incorrect fixed-index equality
+- [ ] #6 The WIA client_status index is verified the same CSPRNG-allocated way as the KA (uri + runId + valid range 0 until statusAllocatableCardinality), not pinned to a fixed constant, so a real WP-issued WIA at any allocated index (e.g. 16) verifies; no other status check is weakened
 <!-- AC:END -->
 
 ## Definition of Done
@@ -167,22 +168,8 @@ Add a controlled reproduction that drives the real svc-wp array-shaped KA throug
 
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-75-attempt-3
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
-Attempt: 3
-Assigned base: 9019fde324a3d207829fda8cf0cdeb97493637e7
-Candidate commit: 35ec3db1ac72fb4541cf8c42e1a1740e16138795
-Reviewed candidate: 35ec3db1ac72fb4541cf8c42e1a1740e16138795
-Review verdict: PASS
-Verification result: PASS
-Integration commit: 35ec3db1ac72fb4541cf8c42e1a1740e16138795
 <!-- SECTION:SUMMARY:END -->
