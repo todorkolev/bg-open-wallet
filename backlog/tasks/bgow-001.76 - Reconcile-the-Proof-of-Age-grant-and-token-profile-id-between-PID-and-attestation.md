@@ -3,10 +3,10 @@ id: BGOW-001.76
 title: >-
   Reconcile the Proof-of-Age grant and token profile_id between PID and
   attestation
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-26 20:05'
-updated_date: '2026-08-26 19:57'
+updated_date: '2026-08-26 22:30'
 labels:
   - feature
   - implementation
@@ -46,17 +46,17 @@ component_ids: SVC-PID; SVC-ATTEST
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 svc-pid stamps the nested proof-of-age profile_id (synthetic-proof-of-age-mdoc-v1, baseline proof_of_age block) into the PoA access token, the derivation grant, and the grant-request profile_id check, NOT the file-level root profile_id; the global root profileId used by activation/snapshot artifacts is unchanged
-- [ ] #2 A controlled reproduction fails before and passes after: the real svc-pid grantPoa/refreshPoa output verifies through the real svc-attest verifyAccessToken and verifyGrant, where before the fix svc-attest rejects it wrong_body on profile_id
-- [ ] #3 The svc-pid unit tests build the PoA grant request and assert the PoA grant/token profile_id using the nested value, not the root; svc-attest tests are unchanged (already canonical)
-- [ ] #4 No cross-service PoA artifact (access token or grant) carries the root profile_id, proven by grep in the evidence table, and the declared gate passes
+- [x] #1 svc-pid stamps the nested proof-of-age profile_id (synthetic-proof-of-age-mdoc-v1, baseline proof_of_age block) into the PoA access token, the derivation grant, and the grant-request profile_id check, NOT the file-level root profile_id; the global root profileId used by activation/snapshot artifacts is unchanged
+- [x] #2 A controlled reproduction fails before and passes after: the real svc-pid grantPoa/refreshPoa output verifies through the real svc-attest verifyAccessToken and verifyGrant, where before the fix svc-attest rejects it wrong_body on profile_id
+- [x] #3 The svc-pid unit tests build the PoA grant request and assert the PoA grant/token profile_id using the nested value, not the root; svc-attest tests are unchanged (already canonical)
+- [x] #4 No cross-service PoA artifact (access token or grant) carries the root profile_id, proven by grep in the evidence table, and the declared gate passes
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Why this task exists
@@ -109,4 +109,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 1
+Assigned base: b625decc8a525d045c4b65be0f91de2062f60ba6
+Candidate commit: 0558beac203dc1dde941972b67f864373dd571b5
+Reviewed candidate: 0558beac203dc1dde941972b67f864373dd571b5
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 0558beac203dc1dde941972b67f864373dd571b5
 <!-- SECTION:SUMMARY:END -->
