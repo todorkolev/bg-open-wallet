@@ -3,10 +3,10 @@ id: BGOW-001.75
 title: >-
   Correct the KA assurance-value array contract in the PID and attestation
   consumers
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-26 11:40'
-updated_date: '2026-08-26 16:32'
+updated_date: '2026-08-26 16:35'
 labels:
   - feature
   - implementation
@@ -168,6 +168,15 @@ Add a controlled reproduction that drives the real svc-wp array-shaped KA throug
 
 
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 4
+Worker branch: codex/bgow-001-75-attempt-4
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Reopened (leaf task, no cascade) to complete the status-index contract: .18's real PoA chain exposed the WIA status index is also CSPRNG-allocated but PID still pins it fixed. Relax the WIA verifyStatus caller to the same range as the KA.
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
