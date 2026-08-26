@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.18
 title: Verify Proof-of-Age issuance and replenishment end to end
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-26 16:17'
+updated_date: '2026-08-26 19:05'
 labels:
   - feature
   - implementation
@@ -98,6 +98,15 @@ Build the black-box attestation saga suite using G2 fault injection and the real
 <!-- SECTION:PLAN:END -->
 
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 3
+Worker branch: codex/bgow-001-18-attempt-3
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Resumed after BGOW-001.75 completed the full KA+WIA CSPRNG-allocated status-index contract; the real WP->PID->attest PoA chain now flows. Drive the real chain, no workaround.
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
