@@ -3,10 +3,10 @@ id: BGOW-001.75
 title: >-
   Correct the KA assurance-value array contract in the PID and attestation
   consumers
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-08-26 11:40'
-updated_date: '2026-08-26 11:41'
+updated_date: '2026-08-26 12:45'
 labels:
   - feature
   - implementation
@@ -50,6 +50,7 @@ component_ids: SVC-PID; SVC-ATTEST
 - [ ] #2 A controlled reproduction fails before the fix and passes after: the real svc-wp array-shaped KA verifies end to end through the PID credential path, the PID PoA grant path and the attestation issuer, where before the fix the scalar asString read throws on the array node
 - [ ] #3 The svc-pid and svc-attest unit-test KA builders emit the one-element arrays rather than scalars, and the BGOW-001.17 onboarding end-to-end drives the real WP-issued KA with no scalar normalize-KA workaround
 - [ ] #4 No consumer of these two KA fields reads them as a scalar anywhere in services or integration main sources, proven by grep in the evidence table, and the declared gate passes
+- [ ] #5 The KA key_storage_status index is verified as a CSPRNG-allocated per-KA value on the correct status list (uri + runId + valid range), not pinned to a fixed constant, so the real WP-issued distinct per-KA indices (e.g. 11 then 15 for the two credential KAs) verify; the same masked defect in the workaround is removed and no status check is weakened beyond dropping the incorrect fixed-index equality
 <!-- AC:END -->
 
 ## Definition of Done
@@ -123,19 +124,35 @@ other KA check.
 4. Grep proves no scalar `.asString()` read of these two fields remains; the declared
    gate passes.
 
+## Attempt 1 fixed the array shape but exposed a coupled masked defect (KA status index)
+
+Attempt 1 candidate `0ac09a184243a61b62028b23e8a01014f72de767` correctly implemented all nine
+array-shape changes (readers, test builders, workaround removal), with the controlled reproduction
+(real array KA threw `ArrayNode.asString()` before, verified after), the two-part bar (revert a
+reader -> reddens; scalar -> WRONG_BODY), and clean greps. KEEP that.
+
+But removing the `normalizeKaStatus` workaround exposed a SECOND defect it also masked: the workaround
+rewrote every KA `key_storage_status` to index 11, hiding that the real WP `allocateStatus`
+(WalletProviderService.kt:463) allocates a DISTINCT CSPRNG index per KA (first KA 11, second KA 15 on
+the same `ka/.../list-1`), while PID `verifyStatus` (PidIssuanceService.kt:1069) requires
+`idx == attestationProfile.kaStatusIndex` (a fixed 11), so the second real KA is rejected WRONG_BODY.
+Canon confirms the index is dynamic, not fixed: baseline `ka_status_index:
+EXACT_TOKEN_STATUS_LIST_UNUSED_ALLOCATABLE_CSPRNG_CAS_ALLOCATOR` and repeated "per-KA
+key-storage-status index". So PID's fixed-index KA check is wrong for the real multi-KA flow.
+
+Attempt 2 (AC#5): fix the KA status verification to validate uri (correct list + runId) and a
+well-formed in-range index, accepting the WP-signed allocated per-KA index, instead of pinning a
+fixed constant — in svc-pid and, if it pins likewise, svc-attest. Do not weaken the uri/list/range
+checks; only drop the incorrect fixed-index equality for the KA. Keep the array fix. Prove: the real
+two-credential flow (two KAs, distinct indices) verifies; a wrong-list uri or out-of-range/malformed
+index still rejects.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
 Add a controlled reproduction that drives the real svc-wp array-shaped KA through the PID credential path, the PID PoA grant path and the attestation issuer, and confirm it fails before any production change. Then change services/pid-provider verifyKaProfile and services/attestation-provider to read the KA key_storage and user_authentication fields as a non-empty one-element array whose single string member equals the canonical value, rejecting scalar, empty, extra, duplicate or reordered values with WRONG_BODY, using the existing repo array-aware idiom. Update the svc-pid and svc-attest unit-test KA builders to emit the one-element arrays. Remove the BGOW-001.17 normalizeKaStatus workaround so the real WP-issued KA flows through the onboarding end-to-end, and fix the still-used normalizedKa helper to emit arrays. Prove by grep that no scalar asString read of these two fields remains in services or integration main sources, and run the declared gate.
 <!-- SECTION:PLAN:END -->
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-75-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
