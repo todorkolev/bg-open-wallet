@@ -3,18 +3,19 @@ id: BGOW-001.76
 title: >-
   Reconcile the Proof-of-Age grant and token profile_id between PID and
   attestation
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-26 20:05'
+updated_date: '2026-08-26 19:57'
 labels:
   - feature
   - implementation
   - security
+milestone: m-0
 dependencies:
   - BGOW-001.14
   - BGOW-001.15
   - BGOW-001.16
-milestone: m-0
 references:
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
   - docs/components/svc-pid.md
@@ -23,8 +24,8 @@ references:
 modified_files:
   - services/pid-provider
   - infra/key-management
-type: task
 parent_task_id: BGOW-001
+type: task
 ordinal: 76000
 ---
 
@@ -96,6 +97,14 @@ active task); none of their original acceptance criteria change.
 <!-- SECTION:PLAN:BEGIN -->
 Add a distinct poaProfileId to CanonicalPidProfile read from the proof_of_age section of the canonical profile, and use it for the PoA access token profile_id, the derivation grant profile_id, and the grant-request profile_id check in PidIssuanceService, leaving the global root profileId used by activation and snapshot artifacts unchanged. Update the svc-pid unit tests to build the PoA grant request and assert the PoA grant/token profile_id with the nested value. Add a controlled reproduction that drives the real svc-pid grantPoa/refreshPoa output through the real svc-attest verifyAccessToken/verifyGrant and confirm it fails before the fix and passes after. Prove by grep that no cross-service PoA artifact carries the root profile_id, and run the declared gate.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-76-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
