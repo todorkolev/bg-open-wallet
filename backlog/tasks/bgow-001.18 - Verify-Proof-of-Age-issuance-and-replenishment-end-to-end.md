@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.18
 title: Verify Proof-of-Age issuance and replenishment end to end
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-26 19:05'
+updated_date: '2026-08-26 19:38'
 labels:
   - feature
   - implementation
@@ -91,6 +91,18 @@ WIA at index 16, but PID `verifyWia`->`verifyStatus` still pins the fixed `wiaSt
 (WIA caller uses the same `0 until statusAllocatableCardinality` range), handled by reopening the
 leaf task .75 (no cascade). Resume this task after .75 attempt 4 integrates; drive the real chain.
 
+## Attempt 3 BLOCKED — PID<->attest PoA grant/token contract mismatch (profile_id, maybe more)
+
+With the KA/WIA status contract fixed (.75), the real PID->attest PoA handoff now runs but svc-attest
+rejects the PID-emitted PoA access token/grant `wrong_body`: PID stamps the ROOT profile_id
+`onboarding-synthetic-v1` (Profiles.kt:45 -> PidIssuanceService.kt:528) but svc-attest expects the
+nested PoA profile_id `synthetic-proof-of-age-mdoc-v1` (Profile.kt:29 -> AttestationService.kt:175/198).
+Both are canonical (baseline:2 root, :520 nested PoA). The PID PoA grant/token was never driven into
+real svc-attest before (both sides' unit tests fabricated matching inputs), so this and possibly other
+field mismatches were never exercised. Resolve upstream (a new svc-pid/svc-attest reconciliation
+remediation task that makes the REAL PID grantPoa/refreshPoa output accepted by real svc-attest,
+proven by a cross-service test), then resume this task.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -99,14 +111,6 @@ Build the black-box attestation saga suite using G2 fault injection and the real
 
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-18-attempt-3
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-Resumed after BGOW-001.75 completed the full KA+WIA CSPRNG-allocated status-index contract; the real WP->PID->attest PoA chain now flows. Drive the real chain, no workaround.
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
