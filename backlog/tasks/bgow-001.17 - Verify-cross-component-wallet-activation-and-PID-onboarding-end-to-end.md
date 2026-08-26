@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.17
 title: Verify cross-component wallet activation and PID onboarding end to end
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-26 06:54'
+updated_date: '2026-08-26 06:55'
 labels:
   - feature
   - implementation
@@ -142,6 +142,14 @@ Create black-box Docker orchestration and portable client drivers over the imple
 <!-- SECTION:PLAN:END -->
 
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 3
+Worker branch: codex/bgow-001-17-attempt-3
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
