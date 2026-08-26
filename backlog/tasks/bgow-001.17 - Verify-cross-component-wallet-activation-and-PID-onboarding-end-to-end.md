@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.17
 title: Verify cross-component wallet activation and PID onboarding end to end
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-26 06:55'
+updated_date: '2026-08-26 10:25'
 labels:
   - feature
   - implementation
@@ -49,19 +49,19 @@ risk_ids: R-03–R-05; R-14; R-17; R-22; R-24–R-25; R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Portable clients complete activation, proofing/source, ordered dual-format PID issuance, atomic activation and ordinary/lost-unit reissuance against real component services
-- [ ] #2 Fault matrix covers cancellation, replay, mismatch, ambiguity, wrong WIA/KA/nonce/DPoP/callback, partial issuer failure, crash and exact idempotent recovery
-- [ ] #3 Matching, catalogue, WUS and real-provider attempts reject before external egress or durable state and only reserved generated data appears in stores/logs/evidence
-- [ ] #4 All component images run in the isolated Docker topology with no mock fallback and emit digest-bound integration results
-- [ ] #5 The end-to-end activation run proves mutual Wallet Instance and Wallet Provider authentication and produces an explicit SYNTHETIC_ONLY non-LoA-High outcome before the unit becomes OPERATIONAL; one-sided authentication, a missing outcome, or any LoA-High claim fails
-- [ ] #6 Before PID activation each portable client displays the issuer, credential type, exact attributes and expiry, and confirmation and cancellation are proved against those exact issued values; a missing or differing displayed value, or activation without the review step, fails
+- [x] #1 Portable clients complete activation, proofing/source, ordered dual-format PID issuance, atomic activation and ordinary/lost-unit reissuance against real component services
+- [x] #2 Fault matrix covers cancellation, replay, mismatch, ambiguity, wrong WIA/KA/nonce/DPoP/callback, partial issuer failure, crash and exact idempotent recovery
+- [x] #3 Matching, catalogue, WUS and real-provider attempts reject before external egress or durable state and only reserved generated data appears in stores/logs/evidence
+- [x] #4 All component images run in the isolated Docker topology with no mock fallback and emit digest-bound integration results
+- [x] #5 The end-to-end activation run proves mutual Wallet Instance and Wallet Provider authentication and produces an explicit SYNTHETIC_ONLY non-LoA-High outcome before the unit becomes OPERATIONAL; one-sided authentication, a missing outcome, or any LoA-High claim fails
+- [x] #6 Before PID activation each portable client displays the issuer, credential type, exact attributes and expiry, and confirmation and cancellation are proved against those exact issued values; a missing or differing displayed value, or activation without the review step, fails
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Attempt 1 FAILED review — real-code traversal OK, but most ACs asserted not proved
@@ -154,4 +154,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 3
+Assigned base: 59d882c929f642132885a51bd25d8ba205efa8c2
+Candidate commit: af345c86f64532a3df518a642111335203167080
+Reviewed candidate: af345c86f64532a3df518a642111335203167080
+Review verdict: PASS
+Verification result: PASS
+Integration commit: af345c86f64532a3df518a642111335203167080
 <!-- SECTION:SUMMARY:END -->
