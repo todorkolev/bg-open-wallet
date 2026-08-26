@@ -3,10 +3,10 @@ id: BGOW-001.75
 title: >-
   Correct the KA assurance-value array contract in the PID and attestation
   consumers
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-26 11:40'
-updated_date: '2026-08-26 13:27'
+updated_date: '2026-08-26 15:46'
 labels:
   - feature
   - implementation
@@ -47,18 +47,18 @@ component_ids: SVC-PID; SVC-ATTEST
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 In services/pid-provider verifyKaProfile and services/attestation-provider, the KA key_storage and user_authentication fields are read as a non-empty one-element array whose single string member equals the canonical value, and scalar, empty, extra, duplicate or reordered values are rejected with WRONG_BODY, per the baseline synthetic_wire_assurance_values contract
-- [ ] #2 A controlled reproduction fails before the fix and passes after: the real svc-wp array-shaped KA verifies end to end through the PID credential path, the PID PoA grant path and the attestation issuer, where before the fix the scalar asString read throws on the array node
-- [ ] #3 The svc-pid and svc-attest unit-test KA builders emit the one-element arrays rather than scalars, and the BGOW-001.17 onboarding end-to-end drives the real WP-issued KA with no scalar normalize-KA workaround
-- [ ] #4 No consumer of these two KA fields reads them as a scalar anywhere in services or integration main sources, proven by grep in the evidence table, and the declared gate passes
-- [ ] #5 The KA key_storage_status index is verified as a CSPRNG-allocated per-KA value on the correct status list (uri + runId + valid range), not pinned to a fixed constant, so the real WP-issued distinct per-KA indices (e.g. 11 then 15 for the two credential KAs) verify; the same masked defect in the workaround is removed and no status check is weakened beyond dropping the incorrect fixed-index equality
+- [x] #1 In services/pid-provider verifyKaProfile and services/attestation-provider, the KA key_storage and user_authentication fields are read as a non-empty one-element array whose single string member equals the canonical value, and scalar, empty, extra, duplicate or reordered values are rejected with WRONG_BODY, per the baseline synthetic_wire_assurance_values contract
+- [x] #2 A controlled reproduction fails before the fix and passes after: the real svc-wp array-shaped KA verifies end to end through the PID credential path, the PID PoA grant path and the attestation issuer, where before the fix the scalar asString read throws on the array node
+- [x] #3 The svc-pid and svc-attest unit-test KA builders emit the one-element arrays rather than scalars, and the BGOW-001.17 onboarding end-to-end drives the real WP-issued KA with no scalar normalize-KA workaround
+- [x] #4 No consumer of these two KA fields reads them as a scalar anywhere in services or integration main sources, proven by grep in the evidence table, and the declared gate passes
+- [x] #5 The KA key_storage_status index is verified as a CSPRNG-allocated per-KA value on the correct status list (uri + runId + valid range), not pinned to a fixed constant, so the real WP-issued distinct per-KA indices (e.g. 11 then 15 for the two credential KAs) verify; the same masked defect in the workaround is removed and no status check is weakened beyond dropping the incorrect fixed-index equality
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Why this task exists
@@ -178,4 +178,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 3
+Assigned base: 9019fde324a3d207829fda8cf0cdeb97493637e7
+Candidate commit: 35ec3db1ac72fb4541cf8c42e1a1740e16138795
+Reviewed candidate: 35ec3db1ac72fb4541cf8c42e1a1740e16138795
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 35ec3db1ac72fb4541cf8c42e1a1740e16138795
 <!-- SECTION:SUMMARY:END -->
