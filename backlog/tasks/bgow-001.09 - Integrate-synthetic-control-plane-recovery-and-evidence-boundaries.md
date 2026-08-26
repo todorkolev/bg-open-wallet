@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.09
 title: 'Integrate synthetic control plane, recovery and evidence boundaries'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 08:59'
-updated_date: '2026-08-25 22:51'
+updated_date: '2026-08-26 01:17'
 labels:
   - feature
   - integration
@@ -66,17 +66,17 @@ risk_ids: R-08–R-13; R-16–R-18; R-21–R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Privileged operations require exact scoped approvals, separate roles and immutable audit/evidence across service, key and witness administration
-- [ ] #2 Injected key/token/IAM/database/telemetry/evidence/witness failures fail closed and clean synthetic rebuild/reseed/regenerate recovers without application/key backup
-- [ ] #3 Retention, deletion, restore and teardown tests prove no resurrection, shadow copy, cross-region/processor path, hidden external egress or production HA/RTO/RPO claim
-- [ ] #4 The complete active control plane proves the exact startup chain: manager seal-token initialization, OpenBao, OPS-KEYS bootstrap mode, one-use run/profile/audience-bound credential authorized only for spire-upstream-ca CA operations, SPIRE startup and first broker SVID, atomic credential destruction plus bootstrap-endpoint disablement, then realm/transport/run-bootstrap and every remaining typed operation over normal SPIFFE, followed by Keycloak, the exact Nginx/OpenSSL3 edge and all service READY checks; the direct-PKCS11 allowlist contains exactly the typed OPS-KEYS broker plus the seal boundary plus the single-key TLS 1.3 CertificateVerify edge exception, and no G2 fixture, other direct path, file/JWK/JKS fallback or workload Docker socket is admitted
+- [x] #1 Privileged operations require exact scoped approvals, separate roles and immutable audit/evidence across service, key and witness administration
+- [x] #2 Injected key/token/IAM/database/telemetry/evidence/witness failures fail closed and clean synthetic rebuild/reseed/regenerate recovers without application/key backup
+- [x] #3 Retention, deletion, restore and teardown tests prove no resurrection, shadow copy, cross-region/processor path, hidden external egress or production HA/RTO/RPO claim
+- [x] #4 The complete active control plane proves the exact startup chain: manager seal-token initialization, OpenBao, OPS-KEYS bootstrap mode, one-use run/profile/audience-bound credential authorized only for spire-upstream-ca CA operations, SPIRE startup and first broker SVID, atomic credential destruction plus bootstrap-endpoint disablement, then realm/transport/run-bootstrap and every remaining typed operation over normal SPIFFE, followed by Keycloak, the exact Nginx/OpenSSL3 edge and all service READY checks; the direct-PKCS11 allowlist contains exactly the typed OPS-KEYS broker plus the seal boundary plus the single-key TLS 1.3 CertificateVerify edge exception, and no G2 fixture, other direct path, file/JWK/JKS fallback or workload Docker socket is admitted
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Attempt 1 completed the work and BLOCKED on one cross-task control — legitimate
@@ -202,4 +202,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 4
+Assigned base: e4610ad55253a91d8c284043e4632cc6be062ca1
+Candidate commit: 505bdcc7384da587971792017d2e37ee13dac73d
+Reviewed candidate: 505bdcc7384da587971792017d2e37ee13dac73d
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 505bdcc7384da587971792017d2e37ee13dac73d
 <!-- SECTION:SUMMARY:END -->
