@@ -38,11 +38,13 @@ object CanonicalPidProfile {
     private val poaAccessToken = source.section("    proof_of_age_replenishment_access_token:", "    proof_of_age_generation_retirement_authorization_receipt:")
     private val poaKeySet = source.section("    proof_of_age_target_key_set:", "    pid_source_profile_snapshot:")
     private val poaTransport = source.section("    cover_transport:", "    consumed_available_or_reserved_count_disclosure:")
+    private val proofOfAge = source.section("proof_of_age:", "protocols:")
     private val poaPaddedSizes = source.section("      exact_encoded_body_bytes_by_message:", "      content_length:")
     private val poaRequestHeaders = source.section("      request_header_fields_in_order_by_message_class:",
         "      response_header_fields_in_order_by_message_class:")
 
     val profileId = source.scalar(source.lines, "profile_id")
+    val poaProfileId = source.scalar(proofOfAge, "profile_id")
     val authorizationServerIssuer = source.scalar(endpointContract, "authorization_server_issuer")
     val credentialIssuer = source.scalar(endpointContract, "pid_credential_issuer_identifier")
     val clientId = source.scalar(endpointContract, "client_id")

@@ -492,7 +492,7 @@ class PidIssuanceService(
         val epoch = if (replay) transaction.poaEpoch else transaction.poaEpoch + 1
         val epochWiaDigest = sha256Hex(command.wia.toByteArray(Charsets.US_ASCII))
         val bindingNode = JSON.createObjectNode().put("dpop_jkt", transaction.poaDpopJkt)
-            .put("prior_refresh_token_sha256", suppliedDigest).put("profile_id", CanonicalPidProfile.profileId)
+            .put("prior_refresh_token_sha256", suppliedDigest).put("profile_id", CanonicalPidProfile.poaProfileId)
             .put("run_id", command.runId).put("server_resolved_epoch_id", epoch)
             .put("wia_sha256", epochWiaDigest)
         val binding = sha256Hex(Jcs.encode(bindingNode))
@@ -525,7 +525,7 @@ class PidIssuanceService(
             .set("cnf", JSON.createObjectNode().put("jkt", transaction.poaDpopJkt))
             .put("epoch_id", epoch).put("exp", expiresAt.epochSecond).put("iat", now.epochSecond)
             .put("iss", CanonicalPidProfile.authorizationServerIssuer).put("jti", randomB64(16))
-            .put("profile_id", CanonicalPidProfile.profileId).put("run_id", command.runId)
+            .put("profile_id", CanonicalPidProfile.poaProfileId).put("run_id", command.runId)
             .put("scope", CanonicalPidProfile.proofOfAgeScope)
         if (accessPayload.propertyNames().toSet() != CanonicalPidProfile.poaAccessTokenClaims) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val accessHeader = JSON.createObjectNode().put("alg", "ES256")
@@ -580,7 +580,7 @@ class PidIssuanceService(
             command.accessToken, store::replaySeen)
         val request = BgowPad.decodeJcs(command.exactPaddedRequest, CanonicalPidProfile.poaGrantRequestBytes)
         Jose.exact(request, setOf("issuance_request_id", "ka_compact_jwt", "ordered_target_public_keys", "profile_id", "run_id", "wia_compact_jwt"), FailureReason.WRONG_BODY)
-        if (request["profile_id"].asString() != CanonicalPidProfile.profileId || request["run_id"].asString() != command.runId ||
+        if (request["profile_id"].asString() != CanonicalPidProfile.poaProfileId || request["run_id"].asString() != command.runId ||
             !isB64(request["issuance_request_id"].asString(), 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val wiaCompact = request["wia_compact_jwt"].asString()
         val wia = verifyWia(wiaCompact, command.runId)
@@ -605,7 +605,7 @@ class PidIssuanceService(
         val keySetDigest = poaTargetKeySetDigest(keys)
         val bindingNode = JSON.createObjectNode().put("issuance_request_id", request["issuance_request_id"].asString())
             .put("ka_sha256", kaDigest).put("ordered_target_key_set_sha256", keySetDigest)
-            .put("profile_id", CanonicalPidProfile.profileId).put("run_id", command.runId).put("wia_sha256", wiaDigest)
+            .put("profile_id", CanonicalPidProfile.poaProfileId).put("run_id", command.runId).put("wia_sha256", wiaDigest)
         val binding = sha256Hex(Jcs.encode(bindingNode))
         if (transaction.poaGrantBinding != null) {
             if (transaction.poaGrantBinding != binding) throw ProtocolFailure(FailureReason.CONFLICT)
@@ -635,7 +635,7 @@ class PidIssuanceService(
                     .put("iat", now.epochSecond).put("iss", CanonicalPidProfile.authorizationServerIssuer)
                     .put("issuance_request_id", request["issuance_request_id"].asString()).put("jti", jti)
                     .put("ka_sha256", kaDigest).put("ordered_target_key_set_sha256", keySetDigest)
-                    .put("predicate", "age_over_18").put("profile_id", CanonicalPidProfile.profileId)
+                    .put("predicate", "age_over_18").put("profile_id", CanonicalPidProfile.poaProfileId)
                     .put("run_id", command.runId).put("value", true).put("wia_sha256", wiaDigest)
                 if (payload.propertyNames().toSet() != CanonicalPidProfile.poaGrantClaims) {
                     throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -709,7 +709,7 @@ class PidIssuanceService(
         val issuedAt = Instant.ofEpochSecond(token.payload["iat"].longValue())
         if (!audience.isArray || (0 until audience.size()).map { audience[it].asString() } != listOf("SVC-ATTEST", "SVC-PID") ||
             token.payload["iss"].asString() != CanonicalPidProfile.authorizationServerIssuer ||
-            token.payload["profile_id"].asString() != CanonicalPidProfile.profileId ||
+            token.payload["profile_id"].asString() != CanonicalPidProfile.poaProfileId ||
             token.payload["run_id"].asString() != transaction.runId || token.payload["epoch_id"].longValue() != transaction.poaEpoch ||
             token.payload["scope"].asString() != CanonicalPidProfile.proofOfAgeScope ||
             token.payload["cnf"]["jkt"].asString() != transaction.poaDpopJkt || !isB64(token.payload["jti"].asString(), 16) ||
