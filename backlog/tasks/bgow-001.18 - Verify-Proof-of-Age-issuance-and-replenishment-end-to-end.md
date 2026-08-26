@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.18
 title: Verify Proof-of-Age issuance and replenishment end to end
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-26 10:28'
+updated_date: '2026-08-26 11:13'
 labels:
   - feature
   - implementation
@@ -62,19 +62,32 @@ risk_ids: R-03–R-04; R-17; R-19; R-22; R-24–R-26
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
+## Attempt 1 BLOCKED — real upstream KA-array production defect (must fix svc-pid + svc-attest first)
+
+The worker correctly refused to fabricate: the real WP->PID->attest chain cannot pass at this base.
+Verified by the manager:
+- `svc-wp` emits the KA `key_storage`/`user_authentication` as one-element ARRAYS
+  (`["iso_18045_high"]`, WalletProviderService.kt:427), which the baseline REQUIRES
+  (`onboarding-synthetic-v1.yaml` synthetic_wire_assurance_values:
+  `json_shape: EACH_IS_A_NON_EMPTY_ARRAY_WITH_EXACTLY_ONE_STRING_MEMBER`, `scalar...: REJECT`).
+- But `svc-pid` `verifyKaProfile` (PidIssuanceService.kt:1084) and `svc-attest`
+  (AttestationService.kt:251) read them with scalar `.asString()`, which THROWS on an ArrayNode.
+  So the real WP-emitted KA is unconsumable by both PID (credential path .14 AND PoA path .15) and
+  attest (.16).
+- BGOW-001.17 MASKED this by driving a re-signed SCALAR `normalizedKa` (PidFlow.kt normalizeKaStatus)
+  instead of the real WP array-KA, so its "against real component services" KA claim was not honest.
+
+Remediation order (blocking this task): fix the two consumer sites to read one-element arrays and
+reject scalar/empty/extra/reordered (per the baseline), fix their unit tests to drive the REAL
+array-shaped KA, reopen BGOW-001.17 to remove the normalizeKaStatus workaround, THEN resume this
+task driving the real WP->PID->attest chain. Do not re-introduce a scalar-KA workaround here.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
 Build the black-box attestation saga suite using G2 fault injection and the real WP/PID/ATTEST services. Capture exact wire sizes/timing and durable state at each cut point, validate cleanup/retirement/cascade and preserve only bounded typed evidence.
 <!-- SECTION:PLAN:END -->
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-18-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
