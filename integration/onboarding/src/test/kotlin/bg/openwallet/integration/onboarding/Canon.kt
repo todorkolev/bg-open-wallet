@@ -1,0 +1,185 @@
+package bg.openwallet.integration.onboarding
+
+import bg.openwallet.pidprovider.FailureReason
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Instant
+
+internal object Canon {
+    private val sealedWorkspace = Path.of("/workspace")
+    val root: Path = if (Files.isRegularFile(sealedWorkspace.resolve("settings.gradle.kts"))) sealedWorkspace
+        else Path.of("../..").toAbsolutePath().normalize()
+    val composition: Path = Path.of("onboarding-composition-v1.jcs.json").toAbsolutePath().normalize()
+    val obligations: Path = Path.of("onboarding-obligations.tsv").toAbsolutePath().normalize()
+    val expectedResults: Path = Path.of("onboarding-expected-results-v1.jcs.json").toAbsolutePath().normalize()
+    val profile: Path = root.resolve("baseline/test-profiles/onboarding-synthetic-v1.yaml")
+    val personas: Path = root.resolve("packages/testkit/onboarding/fixtures/onboarding-personas-v1.json")
+    val profileWire: ProfileWire by lazy { ProfileWire.load(profile) }
+
+    const val profileId = "onboarding-synthetic-v1"
+    const val runId = "AQIDBAUGBwgJCgsMDQ4PEA"
+    const val issuer = "https://pid.bg-open-wallet.test"
+    const val clientId = "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1"
+    const val walletName = "bg-open-wallet-synthetic"
+    const val walletVersion = "synthetic-e2e-v1"
+    const val walletLink = "https://wallet.bg-open-wallet.test/info"
+    const val walletCertificationUri = "https://certification.bg-open-wallet.test/wallet-solution/v1"
+    const val keyCertificationUri = "https://certification.bg-open-wallet.test/key-storage/v1"
+    const val wiaType = "oauth-client-attestation+jwt"
+    const val wiaPopType = "oauth-client-attestation-pop+jwt"
+    const val kaType = "key-attestation+jwt"
+    const val credentialProofType = "openid4vci-proof+jwt"
+    const val dpopType = "dpop+jwt"
+    const val poaDpopProofType = "application/vnd.bg-open-wallet.proof-of-age-replenishment-dpop-proof+jwt"
+    const val proofOfAgeScope = "proof_of_age_replenishment"
+    const val mdocConfiguration = "pid_mdoc_v1"
+    const val sdJwtConfiguration = "pid_sd_jwt_vc_v1"
+    const val mdocScope = "pid_mdoc"
+    const val sdJwtScope = "pid_sd_jwt_vc"
+    const val mdocType = "eu.europa.ec.eudi.pid.1"
+    const val sdJwtType = "urn:eudi:pid:1"
+    const val mdocNamespace = "eu.europa.ec.eudi.pid.1"
+    const val activationDomain = "BGOW_PID_PAIR_ACTIVATION_V1"
+    const val activationProofType = "application/vnd.bg-open-wallet.pid-pair-activation-proof.v1+jws"
+    const val orderedPairDomain = "BGOW_PID_ORDERED_PAIR_V1"
+    const val initialStatusReference = "NONE_INITIAL"
+    const val consentType = "application/vnd.bg-open-wallet.poa-consent-decision.v1+jwt"
+    const val invalidationType = "application/vnd.bg-open-wallet.unit-invalidation-receipt.v1+jwt"
+    const val cleanupType = "application/vnd.bg-open-wallet.wallet-cleanup-receipt.v1+jwt"
+    const val syntheticOutcome = "SYNTHETIC_ONLY"
+    const val assuranceClaim = "NONE"
+    const val syntheticLane = "SYNTHETIC_TEST"
+    const val technicalValidityDays = 30L
+
+    val now: Instant = Instant.parse("2026-08-24T12:00:00Z")
+    val plannedTeardown: Instant = now.plusSeconds(10 * 24 * 3600L)
+    val statusExpiresAt: Instant = plannedTeardown.plusSeconds(31 * 24 * 3600L)
+    val componentIds = listOf("SVC-WP", "SVC-PID", "SVC-ATTEST", "SVC-STATUS")
+    val disabledBoundaries = setOf(
+        "ADP-MATCH", "REAL_AUTHENTIC_SOURCE_PROVIDER", "REAL_IDENTITY_PROOFING_PROVIDER", "SVC-CATALOG", "WUS",
+    )
+    val personaIds = setOf("PERSONA-ONBOARDING-01", "PERSONA-ONBOARDING-02", "PERSONA-ONBOARDING-03")
+    val personaLocales = mapOf(
+        "PERSONA-ONBOARDING-01" to "bg-BG",
+        "PERSONA-ONBOARDING-02" to "bg-BG",
+        "PERSONA-ONBOARDING-03" to "en-GB",
+    )
+    val orderedConfigurations = listOf("PID_MDOC", "PID_SD_JWT_VC")
+    val activationKinds = setOf("INITIAL", "ORDINARY_REISSUANCE", "LOST_UNIT_REPLACEMENT")
+    /** Production input. This object is never used as the review oracle. */
+    val sourceClaims: Map<String, Any> = linkedMapOf(
+        "family_name" to "Синтетичен",
+        "given_name" to "Тест",
+        "birth_date" to "1990-02-03",
+        "birth_place" to linkedMapOf("country" to "BG", "locality" to "Синтетичен град"),
+        "nationality" to listOf("BG"),
+        "issuing_authority" to "BGOW synthetic issuer",
+        "issuing_country" to "BG",
+        "portrait" to byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0xd9.toByte()),
+        "personal_administrative_number" to "SYN-ISSUANCE",
+    )
+    /** Independent persona literals. This object is never fed to CanonicalPidSource. */
+    val expectedPersonaClaims: Map<String, Any> = linkedMapOf(
+        "family_name" to "Синтетичен",
+        "given_name" to "Тест",
+        "birth_date" to "1990-02-03",
+        "nationality" to listOf("BG"),
+        "issuing_authority" to "BGOW synthetic issuer",
+    )
+    val mdocWireNames = mapOf(
+        "family_name" to "family_name",
+        "given_name" to "given_name",
+        "birth_date" to "birth_date",
+        "birth_place" to "place_of_birth",
+        "nationality" to "nationality",
+        "issuing_authority" to "issuing_authority",
+        "issuing_country" to "issuing_country",
+        "portrait" to "portrait",
+        "personal_administrative_number" to "personal_administrative_number",
+    )
+    val sdJwtWireNames = mapOf(
+        "family_name" to "family_name",
+        "given_name" to "given_name",
+        "birth_date" to "birthdate",
+        "birth_place" to "place_of_birth",
+        "nationality" to "nationalities",
+        "issuing_authority" to "issuing_authority",
+        "issuing_country" to "issuing_country",
+        "portrait" to "picture",
+        "personal_administrative_number" to "personal_administrative_number",
+    )
+    val pidReasons = setOf(
+        FailureReason.WRONG_ENDPOINT, FailureReason.WRONG_KEY, FailureReason.WRONG_JKT,
+        FailureReason.WRONG_TIME, FailureReason.WRONG_ATH, FailureReason.WRONG_HEADER,
+        FailureReason.WRONG_BODY, FailureReason.KEY_REUSE, FailureReason.MIXED_BATCH,
+        FailureReason.REPLAY, FailureReason.WRONG_RUN, FailureReason.INVALID_NONCE,
+        FailureReason.SECOND_INVALID_NONCE, FailureReason.AMBIGUOUS_FAILURE,
+        FailureReason.WRONG_ORDER, FailureReason.EXPIRED, FailureReason.CONFLICT,
+        FailureReason.PARTIAL_ACTIVATION, FailureReason.PENDING, FailureReason.WIA_REUSE,
+        FailureReason.SIGNER_REPLACED, FailureReason.SIGNER_UNAVAILABLE,
+    )
+    val walletFaultCodes = setOf(
+        "WUA_REPLAY", "WUA_BINDING_FAILED", "WUA_DEVICE_EVIDENCE_SIGNATURE_INVALID",
+        "WUA_DEVICE_EVIDENCE_INVALID", "WUA_NON_SYNTHETIC_ADMISSION_REJECTED", "WUA_ISSUER_AUTHENTICATION_FAILED",
+        "WUA_NONCE_BINDING_MISMATCH", "WUA_KEY_BINDING_MISMATCH", "WUA_PID_FORMAT_ORDER_INVALID",
+        "WUA_AMBIGUOUS_RESULT", "WUA_WUS_DISABLED",
+    )
+    val walletPublicMethods = setOf(
+        "activate", "cancelBootstrap", "cleanup", "issue", "ready", "registerIssuerNonce", "rejectWusInvocation", "startBootstrap",
+    )
+    val pidPublicMethods = setOf(
+        "activate", "activationChallenge", "activationEndpoint", "ambiguousFailure", "authorize", "credential",
+        "credentialEndpoint", "decideStatus", "grantPoa", "issuanceIdForRequestUri", "issuanceIdForToken", "metrics",
+        "newTransactionId", "nonce", "nonceEndpoint", "oauthEndpoint", "par", "poaGrantEndpoint", "poaReleaseDelay",
+        "purgeAtTeardown", "refreshPoa", "rejectCredentialRequest", "runId", "storeView", "token", "view",
+    )
+}
+
+internal data class ProfileWire(
+    val issuer: String,
+    val clientId: String,
+    val androidRedirectUri: String,
+    val iosRedirectUri: String,
+    val walletName: String,
+    val mdocConfiguration: String,
+    val mdocScope: String,
+    val mdocType: String,
+    val sdJwtConfiguration: String,
+    val sdJwtScope: String,
+    val sdJwtType: String,
+    val proofOfAgeScope: String,
+) {
+    companion object {
+        fun load(path: Path): ProfileWire {
+            val source = Files.readString(path)
+            fun unique(pattern: Regex, label: String): String {
+                val matches = pattern.findAll(source).map { it.groupValues[1] }.toList()
+                check(matches.size == 1) { "canonical profile $label is missing or ambiguous" }
+                return matches.single()
+            }
+            val wire = source.substringAfter("  wire_profile:\n").substringBefore("  status:\n")
+            fun wireBlock(start: String, end: String): String = wire.substringAfter(start).substringBefore(end)
+            fun scalar(block: String, key: String): String {
+                val matches = Regex("(?m)^\\s+$key: \\\"?([^\\\"\\n]+)\\\"?$").findAll(block)
+                    .map { it.groupValues[1].trim() }.toList()
+                check(matches.size == 1) { "canonical profile wire $key is missing or ambiguous" }
+                return matches.single()
+            }
+            val mdoc = wireBlock("    mdoc:\n", "    sd_jwt_vc:\n")
+            val sdJwt = wireBlock("    sd_jwt_vc:\n", "    canonical_claim_mapping:\n")
+            val proofScopes = Regex("(?m)^\\s+scope: (proof_of_age_replenishment)$").findAll(source)
+                .map { it.groupValues[1] }.toSet()
+            check(proofScopes == setOf("proof_of_age_replenishment")) { "canonical PoA scope is missing" }
+            return ProfileWire(
+                unique(Regex("(?m)^\\s+pid_credential_issuer_identifier: \\\"([^\\\"]+)\\\"$"), "PID issuer"),
+                unique(Regex("(?m)^\\s+client_id: \\\"(https://wallet\\.bg-open-wallet\\.test/oauth-client/synthetic-v1)\\\"$"), "client_id"),
+                unique(Regex("(?m)^\\s+android_redirect_uri: \\\"([^\\\"]+)\\\"$"), "Android redirect"),
+                unique(Regex("(?m)^\\s+ios_redirect_uri: \\\"([^\\\"]+)\\\"$"), "iOS redirect"),
+                unique(Regex("(?m)^\\s+wallet_name: (bg-open-wallet-synthetic)$"), "wallet_name"),
+                scalar(mdoc, "credential_configuration_id"), scalar(mdoc, "scope"), scalar(mdoc, "doc_type"),
+                scalar(sdJwt, "credential_configuration_id"), scalar(sdJwt, "scope"), scalar(sdJwt, "vct"),
+                proofScopes.single(),
+            )
+        }
+    }
+}

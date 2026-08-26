@@ -78,6 +78,9 @@ project(":final-review").projectDir = file("integration/control-plane/final-revi
 include(":synthetic-control-plane")
 project(":synthetic-control-plane").projectDir = file("integration/control-plane/synthetic-control-plane")
 
+include(":onboarding-e2e")
+project(":onboarding-e2e").projectDir = file("integration/onboarding")
+
 val pendingProjectDescriptors = java.util.ArrayDeque(rootProject.children)
 val registeredProjectDescriptors = mutableListOf<org.gradle.api.initialization.ProjectDescriptor>()
 while (pendingProjectDescriptors.isNotEmpty()) {
