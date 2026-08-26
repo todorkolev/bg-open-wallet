@@ -3,10 +3,10 @@ id: BGOW-001.75
 title: >-
   Correct the KA assurance-value array contract in the PID and attestation
   consumers
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-26 11:40'
-updated_date: '2026-08-26 13:24'
+updated_date: '2026-08-26 13:27'
 labels:
   - feature
   - implementation
@@ -166,6 +166,14 @@ Add a controlled reproduction that drives the real svc-wp array-shaped KA throug
 <!-- SECTION:PLAN:END -->
 
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 3
+Worker branch: codex/bgow-001-75-attempt-3
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
