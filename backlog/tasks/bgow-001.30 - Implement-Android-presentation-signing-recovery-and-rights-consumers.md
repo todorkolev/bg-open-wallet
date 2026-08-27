@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.30
 title: 'Implement Android presentation, signing, recovery and rights consumers'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-27 07:34'
+updated_date: '2026-08-27 07:35'
 labels:
   - feature
   - implementation
@@ -103,6 +103,14 @@ Also correct the over-claiming regression names for PAdES and four-key.
 Complete Android presentation, signing and recovery/rights domain flows against G2 simulators and signed local-cache contracts. Add offline packet, disclosure, ReaderAuth, transport, rotation, WYSIWYS, failure, accessibility and disabled-feature tests; later WP-60/WP-70/WP-80 tasks replace simulators in end-to-end runs.
 <!-- SECTION:PLAN:END -->
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-30-attempt-2
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
