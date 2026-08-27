@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.18
 title: Verify Proof-of-Age issuance and replenishment end to end
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-27 02:00'
+updated_date: '2026-08-27 02:01'
 labels:
   - feature
   - implementation
@@ -136,6 +136,14 @@ Build the black-box attestation saga suite using G2 fault injection and the real
 
 
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 5
+Worker branch: codex/bgow-001-18-attempt-5
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
