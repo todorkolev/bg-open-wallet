@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.30
 title: 'Implement Android presentation, signing, recovery and rights consumers'
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-27 07:35'
+updated_date: '2026-08-27 09:46'
 labels:
   - feature
   - implementation
@@ -97,6 +97,26 @@ substance.
 
 Also correct the over-claiming regression names for PAdES and four-key.
 
+## Attempt 2 PASSED AC1/AC2/AC4 + real CMS; FAILED on one AC3 conformance gap (/M)
+
+Attempt 2 candidate `6ed965c4` fixed all three attempt-1 proxy gaps with REAL substance and the
+reviewer confirmed by execution + OpenSSL: AC2 four real P-256 keys bound by RFC7638 thumbprint +
+reader-leaf SPKI (pairwise-distinct, ReaderAuth COSE_Sign1 verified, DeviceSignature verified;
+key-reuse & bad-sig mutations redden); AC3 CMS is a real detached SignedData (SHA-256, ecdsa-with-
+SHA256, embedded cert, signed attrs; OpenSSL "CMS Verification successful"; signature/ByteRange/
+message-digest corruptions redden); AC4 canon transport states (QUEUED..RECEIVED..DELETED,
+HANDED_OFF!=RECEIVED) + separate CTR-042 dispositions, oracle read from canon not the impl. KEEP all
+of it.
+
+### The one BLOCKING gap (AC3) — PDF signature dictionary omits the mandatory PAdES B-B `/M`
+ETSI EN 319 142-1 PAdES Baseline B-B requires the Signature Dictionary `/M` CLAIMED signing time
+(`D:YYYYMMDDHHmmSSZ`), distinct from a trusted timestamp token. Canon forbids only a TRUSTED timestamp
+(`onboarding-synthetic-v1.yaml:5077 NO_TRUSTED_TIMESTAMP`); a claimed `/M` is required and compatible.
+The artifact has `signature_M=absent` and the regression does not assert it (false-positive
+completeness). Fix: add `/M` (claimed UTC signing time from the INJECTED clock, D: format) to the PDF
+signature dictionary; assert its presence + format + that it equals the injected signing time; add a
+mutation bar (omitting/altering `/M` reddens). Do NOT add a trusted timestamp token, DSS, or QES.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -104,13 +124,6 @@ Complete Android presentation, signing and recovery/rights domain flows against 
 <!-- SECTION:PLAN:END -->
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-30-attempt-2
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
