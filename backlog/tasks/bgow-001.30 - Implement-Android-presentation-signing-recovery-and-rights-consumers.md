@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.30
 title: 'Implement Android presentation, signing, recovery and rights consumers'
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-27 05:19'
+updated_date: '2026-08-27 07:34'
 labels:
   - feature
   - implementation
@@ -67,19 +67,42 @@ risk_ids: R-01–R-04; R-08; R-11; R-14–R-15; R-17–R-19; R-24
 - [ ] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
+## Attempt 1 FAILED review on three substantive contract gaps (guards bite a PROXY, not the real property)
+
+Candidate `0b339ec9` has the right structure and every requested mutation reddens, but the reviewer
+found the enforced properties are proxies for the real canon contract. Keep the scaffold; fix the
+substance.
+
+1. **AC3 is not real PAdES Baseline B-B.** `PadesSigning.kt:138` only checks a `%PDF-` prefix, signs a
+   custom digest payload, and appends a `%BGOW-SYNTHETIC-PADES-B-B` comment — NO PDF signature
+   dictionary, `ByteRange`, CMS/PKCS#7 SignedData container, or embedded signer certificate. The
+   regression only checks for the marker. Fix: produce an actual PAdES B-B artifact (a PDF with an
+   incremental-update signature dictionary + `ByteRange`, a CMS SignedData embedding the signer cert
+   and the ECDSA-P256/SHA-256 signature over the ByteRange digest), deterministic and in pure
+   Kotlin/JDK; assert its real structure (dict, ByteRange covering the doc, CMS parses, cert chains to
+   the synthetic CA, signature verifies) — no timestamp/QES/legal-effect claim.
+2. **AC4 uses ACCEPTED instead of the canon RECEIVED, and the oracle aliases the impl.** `RightsHandoff.kt`
+   has no `RECEIVED` disposition; the "independent" Canon set at test:24 repeats the impl's wrong
+   `ACCEPTED`. Baseline `onboarding-synthetic-v1.yaml:7424` requires distinct `HANDED_OFF` and
+   `RECEIVED` (HANDED_OFF != RECEIVED). Fix: implement the canon disposition set (incl. RECEIVED),
+   read the EXPECTED set INDEPENDENTLY from the baseline yaml (not from the impl), and assert
+   HANDED_OFF != RECEIVED != COMPLETED.
+3. **AC2 four-key validates labels, not cryptographic binding.** `Presentation.kt:177` accepts four
+   caller-provided JKT-shaped strings and checks only textual distinctness; `respond` (:228) never
+   binds `readerAuthKeyJkt` to `readerLeafPublicKey` nor validates a credential DeviceAuth
+   signature/key, so arbitrary distinct strings pass despite real key reuse (contra WAL-004's four
+   distinct CRYPTOGRAPHIC purposes). Fix: derive/verify each JKT as the RFC7638 thumbprint of its
+   actual public key, bind `readerAuthKeyJkt` to the verified `readerLeafPublicKey`, validate the
+   credential DeviceAuth signature; two purposes SHARING a key (same thumbprint) must redden.
+
+Also correct the over-claiming regression names for PAdES and four-key.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
 Complete Android presentation, signing and recovery/rights domain flows against G2 simulators and signed local-cache contracts. Add offline packet, disclosure, ReaderAuth, transport, rotation, WYSIWYS, failure, accessibility and disabled-feature tests; later WP-60/WP-70/WP-80 tasks replace simulators in end-to-end runs.
 <!-- SECTION:PLAN:END -->
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-30-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
