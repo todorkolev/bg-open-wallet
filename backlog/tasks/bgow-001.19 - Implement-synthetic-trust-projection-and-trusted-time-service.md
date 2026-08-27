@@ -4,7 +4,7 @@ title: Implement synthetic trust projection and trusted-time service
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-27 18:10'
+updated_date: '2026-08-27 20:35'
 labels:
   - feature
   - implementation
@@ -82,9 +82,15 @@ Implement the trust/time publisher and read APIs with typed key broker operation
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-19-attempt-3
+Attempt: 4
+Worker branch: codex/bgow-001-19-attempt-4
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Attempt 3 (candidate 4f6a65a2) FAILED independent review on AC#2: the trusted-time refresh consumer
+(TrustedTimeRefresh.verifyAndSeed) only digest-matches the captured ProjectionHead against the
+anchor_digest field inside the signed proof; it never verifies the head's own JWS signature or chain
+linkage, so a current signer can bind a fabricated/broken head and seed trusted time. REFRESH_CHAIN_BREAK
+is a catch-all for parse exceptions and is unexercised by any test. Canon requires full head verification
+and an explicit chain-break rejection. Attempt 4 fixes exactly this.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
