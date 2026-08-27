@@ -1,0 +1,389 @@
+package bg.openwallet.trustpublication
+
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.ObjectNode
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLParameters
+
+fun main(args: Array<String>) {
+    val tests = linkedMapOf<String, () -> Unit>(
+        "bootstrap-rotation-finalization-ac1" to ::bootstrapRotationFinalization,
+        "challenge-bound-trusted-time-ac2" to ::challengeBoundTrustedTime,
+        "refresh-head-chain-break-ac2" to ::refreshHeadChainBreak,
+        "bounded-atomic-chain-recovery-ac3" to ::boundedAtomicChainRecovery,
+        "tls-and-disabled-boundaries-ac4" to ::tlsAndDisabledBoundaries,
+        "obligation-map-completeness" to ::obligationMapCompleteness,
+    )
+    val selected = if (args.isEmpty()) tests else {
+        check(args.size == 2 && args[0] == "--test") { "usage: --test NAME" }
+        linkedMapOf(args[1] to requireNotNull(tests[args[1]]) { "unknown test ${args[1]}" })
+    }
+    try {
+        selected.forEach { (name, test) -> test(); println("PASS $name") }
+        println("PROOF trust-publication tests=${selected.size} roots=9 rotation=+24h teardown=744h heartbeat<=15m refresh=challenge32-rtt30-exp60-head-jws-chain chain=jcs-cas-bounded tls=1.3 oracle=compiled-policy")
+    } finally {
+        runCatching { TestTls.cleanup() }
+    }
+}
+
+private fun bootstrapRotationFinalization() {
+    val env = TestEnvironment.create()
+    val profile = env.profile
+    check(profile.rootCardinality == 9 && profile.activeTrustDomainIds.size == 9)
+    check(profile.rotationHours == 24L && profile.projection.signedValidityHours == 24L &&
+        profile.projection.heartbeatMinutes == 15L && profile.finalTeardownValidityHours == 744L)
+    val initial = env.projections.current()
+    check(initial.sequence == 0L && initial.issuedAt == RUN_START && initial.expiresAt == RUN_START.plus(Duration.ofHours(24)))
+    check(initial.signerKeyVersionId == env.currentTrustSigner.keyVersionId)
+    val decision0 = decision(initial)
+    check((decision0["trust_domains"] as ArrayNode).size() == 9)
+    val initialHistory = decision0["key_history"] as ArrayNode
+    val nextRows = (0 until initialHistory.size()).map { initialHistory[it] as ObjectNode }.filter { it.text("state") == "NEXT" }
+    check(nextRows.single().text("key_version_id") == env.successorTrustSigner.keyVersionId)
+
+    env.clock.now = RUN_START.plus(Duration.ofMinutes(15))
+    val winners = AtomicInteger()
+    val ready = CountDownLatch(2)
+    val start = CountDownLatch(1)
+    val threads = List(2) {
+        Thread {
+            ready.countDown(); start.await()
+            if (env.projections.heartbeatIfDue()) winners.incrementAndGet()
+        }.also(Thread::start)
+    }
+    ready.await(); start.countDown(); threads.forEach(Thread::join)
+    check(winners.get() == 1 && env.projections.current().sequence == 1L)
+    check(env.projections.current().decisionPayload == initial.decisionPayload) { "heartbeat changed decision content" }
+
+    env.clock.now = RUN_START.plus(Duration.ofHours(24))
+    val rotated = requireNotNull(env.projections.rotateIfDue())
+    check(rotated.issuedAt == RUN_START.plus(Duration.ofHours(24)) && rotated.signerKeyVersionId == env.successorTrustSigner.keyVersionId)
+    val rotatedHistory = decision(rotated)["key_history"] as ArrayNode
+    val rotatedRows = (0 until rotatedHistory.size()).map { rotatedHistory[it] as ObjectNode }
+    check(rotatedRows.single { it.text("key_version_id") == env.currentTrustSigner.keyVersionId }.text("signing_not_after") == rotated.issuedAt.toString())
+    check(rotatedRows.single { it.text("key_version_id") == env.successorTrustSigner.keyVersionId }.text("signing_not_before") == rotated.issuedAt.toString())
+
+    check(runCatching { TestEnvironment.create(successorNotAfter = RUN_START.plus(Duration.ofHours(24))) }.exceptionOrNull()
+        .isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)) { "zero-length successor interval was accepted" }
+    check(runCatching { TestEnvironment.create(successorNotAfter = TEARDOWN.plusSeconds(1)) }.exceptionOrNull()
+        .isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)) { "post-teardown successor interval was accepted" }
+
+    val missed = TestEnvironment.create()
+    missed.clock.now = RUN_START.plus(Duration.ofHours(24)).plusSeconds(1)
+    check(runCatching { missed.projections.rotateIfDue() }.exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+    check(missed.projections.failedRotationRecorded())
+
+    env.clock.now = TEARDOWN
+    val finalAnchor = env.anchors.finalizeAtTeardown()
+    val final = env.projections.finalizeAtTeardown(listOf("1".repeat(64), "2".repeat(64)), "3".repeat(64),
+        sha256Hex(finalAnchor.compact.bytes()))
+    check(final.issuedAt == TEARDOWN && final.expiresAt == TEARDOWN.plus(Duration.ofHours(744)))
+    val finalBinding = decision(final)["final_teardown_publication"] as ObjectNode
+    check(finalBinding.text("trusted_time_anchor_digest") == sha256Hex(finalAnchor.compact.bytes()))
+    check(runCatching { env.projections.heartbeatIfDue(); env.projections.publishDecisionChange(TEARDOWN.plusSeconds(1), decision(final)) }
+        .exceptionOrNull().isRefusal(RefusalCode.FINALIZED))
+
+    val tamperedPayload = JSON.readTree(env.bootstrap.payload.bytes()) as ObjectNode
+    (tamperedPayload["trust_roots"] as ArrayNode).remove(8)
+    fun bootstrapRejected(payload: ObjectNode) {
+        val tampered = signCompact(profile, env.bootstrapSigner, profile.bootstrapTyp, payload)
+        check(runCatching { BootstrapVerifier(profile).verify(tampered.bytes(), sha256Hex(env.bootstrapSigner.publicKeySpki()),
+            env.bootstrapSigner.pair.public) }.exceptionOrNull().isRefusal(RefusalCode.BOOTSTRAP_INVALID))
+    }
+    bootstrapRejected(tamperedPayload)
+    bootstrapRejected((JSON.readTree(env.bootstrap.payload.bytes()) as ObjectNode).also {
+        it.put("generated_at", RUN_START.minus(Duration.ofMinutes(16)).toString())
+    })
+    bootstrapRejected((JSON.readTree(env.bootstrap.payload.bytes()) as ObjectNode).also {
+        it.put("expires_at", RUN_START.plus(Duration.ofHours(24)).toString())
+    })
+    bootstrapRejected((JSON.readTree(env.bootstrap.payload.bytes()) as ObjectNode).also {
+        val row = (it["key_history"] as ArrayNode)[0] as ObjectNode
+        (row["public_jwk"] as ObjectNode).put("kid", "forbidden")
+    })
+    bootstrapRejected((JSON.readTree(env.bootstrap.payload.bytes()) as ObjectNode).also {
+        ((it["key_history"] as ArrayNode)[0] as ObjectNode).put("state", "NEXT")
+    })
+}
+
+private fun challengeBoundTrustedTime() {
+    val env = TestEnvironment.create()
+    env.clock.now = RUN_START.plusSeconds(10)
+    val challenge = "A".repeat(43).let { B64.encodeToString(ByteArray(32) { 7 }) }
+    check(decodeB64(challenge).size == 32 && '=' !in challenge)
+    val request = refreshRequest(env, challenge)
+    val proof = env.refresh.refresh(request)
+    val consumer = timeConsumer(env)
+    val head = env.anchors.current()
+    val seed = consumer.verifyAndSeed(proof.bytes(), challenge, head, 1_000L, 1_000_000_000L, 2_000_000_000L, "boot-a")
+    check(seed.anchorSequence == head.sequence && seed.anchorDigest == sha256Hex(head.compact.bytes()))
+    check(consumer.trustedNow(seed.monotonicReadingNanos + Duration.ofHours(1).toNanos(), "boot-a", "LOW") == seed.signedUtc.plus(Duration.ofHours(1)))
+    check(runCatching { env.refresh.refresh(request) }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_REPLAY))
+    check(runCatching { consumer.verifyAndSeed(proof.bytes(), challenge, head, 0, 1, 1, "boot-a") }
+        .exceptionOrNull().isRefusal(RefusalCode.REFRESH_REPLAY))
+    check(runCatching { consumer.trustedNow(seed.monotonicReadingNanos + 1, "boot-b", "LOW") }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_REBOOT))
+    check(runCatching { consumer.trustedNow(seed.monotonicReadingNanos + Duration.ofHours(24).plusSeconds(1).toNanos(), "boot-a", "LOW") }
+        .exceptionOrNull().isRefusal(RefusalCode.REFRESH_STALE))
+    check(runCatching { consumer.trustedNow(seed.monotonicReadingNanos, "boot-a", "HIGH") }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_STALE))
+
+    fun fresh(): Triple<TestEnvironment, String, ExactBytes> {
+        val candidate = TestEnvironment.create()
+        candidate.clock.now = RUN_START.plusSeconds(10)
+        val c = B64.encodeToString(ByteArray(32) { 9 })
+        return Triple(candidate, c, candidate.refresh.refresh(refreshRequest(candidate, c)))
+    }
+    fresh().also { (candidate, c, p) ->
+        val client = timeConsumer(candidate)
+        check(runCatching { client.verifyAndSeed(p.bytes(), B64.encodeToString(ByteArray(32) { 8 }), candidate.anchors.current(),
+            0, 1, 1, "boot") }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_WRONG_CHALLENGE))
+        check(client.diagnosticState() == null && c.isNotEmpty())
+    }
+    fresh().also { (candidate, c, p) ->
+        val client = timeConsumer(candidate)
+        check(runCatching { client.verifyAndSeed(p.bytes(), c, candidate.anchors.current(), 0,
+            Duration.ofSeconds(31).toNanos(), Duration.ofSeconds(31).toNanos(), "boot") }
+            .exceptionOrNull().isRefusal(RefusalCode.REFRESH_RTT))
+    }
+    fresh().also { (candidate, c, p) ->
+        candidate.clock.now = candidate.clock.now.minus(Duration.ofMinutes(6))
+        val client = timeConsumer(candidate)
+        check(runCatching { client.verifyAndSeed(p.bytes(), c, candidate.anchors.current(), 0, 1, 1, "boot") }
+            .exceptionOrNull().isRefusal(RefusalCode.REFRESH_SKEW))
+    }
+    fresh().also { (candidate, c, p) ->
+        candidate.clock.now = candidate.clock.now.plusSeconds(61)
+        val client = timeConsumer(candidate)
+        check(runCatching { client.verifyAndSeed(p.bytes(), c, candidate.anchors.current(), 0, 1, 1, "boot") }
+            .exceptionOrNull().isRefusal(RefusalCode.REFRESH_EXPIRED))
+    }
+    fresh().also { (candidate, c, p) ->
+        val real = candidate.anchors.current()
+        val wrong = real.copy(compact = ExactBytes(ascii("wrong-head")))
+        val client = timeConsumer(candidate)
+        check(runCatching { client.verifyAndSeed(p.bytes(), c, wrong, 0, 1, 1, "boot") }
+            .exceptionOrNull().isRefusal(RefusalCode.REFRESH_WRONG_HEAD))
+    }
+    run {
+        val rollbackChallenge = B64.encodeToString(ByteArray(32) { 10 })
+        val rollbackHead = signedTimeHead(env, -1L, "f".repeat(64), env.clock.now)
+        val rollbackProof = refreshProof(env, env.timeSigner, rollbackChallenge, rollbackHead, env.clock.now)
+        check(runCatching { consumer.verifyAndSeed(rollbackProof.bytes(), rollbackChallenge, rollbackHead, 0, 1, 1, "boot-a") }
+            .exceptionOrNull().isRefusal(RefusalCode.REFRESH_ROLLBACK))
+        check(consumer.diagnosticState() == seed)
+    }
+    run {
+        val forkChallenge = B64.encodeToString(ByteArray(32) { 11 })
+        val forkHead = signedTimeHead(env, 0L, "0".repeat(64), env.clock.now.plusSeconds(1))
+        val forkProof = refreshProof(env, env.timeSigner, forkChallenge, forkHead, env.clock.now)
+        check(runCatching { consumer.verifyAndSeed(forkProof.bytes(), forkChallenge, forkHead, 0, 1, 1, "boot-a") }
+            .exceptionOrNull().isRefusal(RefusalCode.REFRESH_FORK))
+        check(consumer.diagnosticState() == seed)
+    }
+    run {
+        val wrongSigner = TestSigner(env.profile.trustedTime.logicalKeyId)
+        val wrongChallenge = B64.encodeToString(ByteArray(32) { 12 })
+        val wrongProof = refreshProof(env, wrongSigner, wrongChallenge, head, env.clock.now)
+        val client = timeConsumer(env)
+        check(runCatching { client.verifyAndSeed(wrongProof.bytes(), wrongChallenge, head, 0, 1, 1, "boot") }
+            .exceptionOrNull().isRefusal(RefusalCode.REFRESH_WRONG_SIGNER))
+    }
+    run {
+        val staleChallenge = B64.encodeToString(ByteArray(32) { 13 })
+        val staleHead = signedTimeHead(env, 1L, seed.anchorDigest,
+            env.clock.now.minus(Duration.ofHours(24)), env.clock.now)
+        val staleProof = refreshProof(env, env.timeSigner, staleChallenge, staleHead, env.clock.now)
+        check(runCatching { consumer.verifyAndSeed(staleProof.bytes(), staleChallenge, staleHead, 0, 1, 1, "boot-a") }
+            .exceptionOrNull().isRefusal(RefusalCode.REFRESH_STALE))
+        check(consumer.diagnosticState() == seed)
+    }
+}
+
+private fun refreshHeadChainBreak() {
+    val env = TestEnvironment.create()
+    env.clock.now = RUN_START.plusSeconds(10)
+    val consumer = timeConsumer(env)
+    val initialChallenge = B64.encodeToString(ByteArray(32) { 21 })
+    val initialHead = env.anchors.current()
+    val initialProof = refreshProof(env, env.timeSigner, initialChallenge, initialHead, env.clock.now)
+    val seed = consumer.verifyAndSeed(initialProof.bytes(), initialChallenge, initialHead, 0L, 1L, 1L, "boot-chain")
+
+    val forgedChallenge = B64.encodeToString(ByteArray(32) { 22 })
+    val signedSuccessor = signedTimeHead(env, 1L, seed.anchorDigest, RUN_START.plusSeconds(10))
+    val signedBytes = signedSuccessor.compact.bytes()
+    val signatureStart = signedBytes.indexOfLast { it == '.'.code.toByte() } + 1
+    check(signatureStart > 0)
+    val forgedBytes = signedBytes.copyOf().also {
+        it[signatureStart] = if (it[signatureStart] == 'A'.code.toByte()) 'B'.code.toByte() else 'A'.code.toByte()
+    }
+    val forgedHead = signedSuccessor.copy(compact = ExactBytes(forgedBytes))
+    val forgedProof = refreshProof(env, env.timeSigner, forgedChallenge, forgedHead, env.clock.now)
+    check(runCatching { consumer.verifyAndSeed(forgedProof.bytes(), forgedChallenge, forgedHead, 0L, 1L, 1L, "boot-chain") }
+        .exceptionOrNull().isRefusal(RefusalCode.REFRESH_CHAIN_BREAK)) { "forged captured-head JWS was accepted" }
+    check(consumer.diagnosticState() == seed) { "forged head changed trusted time/head state" }
+
+    val brokenChallenge = B64.encodeToString(ByteArray(32) { 23 })
+    val brokenHead = signedTimeHead(env, 1L, "f".repeat(64), RUN_START.plusSeconds(10))
+    val brokenProof = refreshProof(env, env.timeSigner, brokenChallenge, brokenHead, env.clock.now)
+    check(runCatching { consumer.verifyAndSeed(brokenProof.bytes(), brokenChallenge, brokenHead, 0L, 1L, 1L, "boot-chain") }
+        .exceptionOrNull().isRefusal(RefusalCode.REFRESH_CHAIN_BREAK)) { "signed non-contiguous captured head was accepted" }
+    check(consumer.diagnosticState() == seed) { "broken chain changed trusted time/head state" }
+}
+
+private fun boundedAtomicChainRecovery() {
+    val env = TestEnvironment.create()
+    repeat(121) { index ->
+        env.clock.now = RUN_START.plus(Duration.ofMinutes(15L * (index + 1)))
+        check(env.anchors.heartbeatIfDue())
+    }
+    val target = env.anchors.current()
+    check(target.sequence == 121L)
+    val firstPage = Jcs.encode(env.anchors.chainPage(0, target.sequence))
+    val secondPage = Jcs.encode(env.anchors.chainPage(120, target.sequence))
+    val firstNode = JSON.readTree(firstPage) as ObjectNode
+    check((firstNode["objects"] as ArrayNode).size() == 120 && firstNode["has_more"].asBoolean())
+    val genesis = env.bootstrap.genesisDigests.getValue(env.profile.trustedTime.artifactId)
+    val recovery = ChainRecovery(env.profile, env.profile.trustedTime, env.context, listOf(env.timeSigner), genesis, env.clock)
+    val accepted = recovery.accept(listOf(firstPage, secondPage), target.sequence, sha256Hex(target.compact.bytes()))
+    check(accepted.sequence == target.sequence)
+
+    fun rejected(pages: List<ByteArray>, sequence: Long = target.sequence, digest: String = sha256Hex(target.compact.bytes())) {
+        val candidate = ChainRecovery(env.profile, env.profile.trustedTime, env.context, listOf(env.timeSigner), genesis, env.clock)
+        check(runCatching { candidate.accept(pages, sequence, digest) }.exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+        check(candidate.acceptedHead() == null)
+        check(recovery.acceptedHead()?.sequence == accepted.sequence && recovery.acceptedHead()?.compact == accepted.compact)
+    }
+    val wrongNamespace = (JSON.readTree(firstPage) as ObjectNode).also { it.put("run_id", "BBBBBBBBBBBBBBBBBBBBBB") }
+    rejected(listOf(Jcs.encode(wrongNamespace), secondPage))
+    val missing = (JSON.readTree(firstPage) as ObjectNode).also { (it["objects"] as ArrayNode).remove(10) }
+    rejected(listOf(Jcs.encode(missing), secondPage))
+    val gap = (JSON.readTree(firstPage) as ObjectNode).also { it.put("first_sequence", 1) }
+    rejected(listOf(Jcs.encode(gap), secondPage))
+    val wrongTarget = (JSON.readTree(firstPage) as ObjectNode).also { it.put("target_head_sequence", target.sequence - 1) }
+    rejected(listOf(Jcs.encode(wrongTarget), secondPage))
+    val fork = (JSON.readTree(firstPage) as ObjectNode).also { it.put("target_head_digest", "f".repeat(64)) }
+    rejected(listOf(Jcs.encode(fork), secondPage))
+    val oversize = (JSON.readTree(firstPage) as ObjectNode).also {
+        (it["objects"] as ArrayNode).set(0, "A".repeat(env.profile.chainObjectMaximumBytes + 1))
+    }
+    rejected(listOf(Jcs.encode(oversize), secondPage))
+    val invalidSignature = (JSON.readTree(firstPage) as ObjectNode).also {
+        val objects = it["objects"] as ArrayNode
+        val value = objects[0].asString()
+        objects.set(0, value.dropLast(1) + if (value.last() == 'A') "B" else "A")
+    }
+    rejected(listOf(Jcs.encode(invalidSignature), secondPage))
+    val chainBreak = (JSON.readTree(firstPage) as ObjectNode).also {
+        val objects = it["objects"] as ArrayNode
+        objects.set(0, chainObject(env, 0, "f".repeat(64), RUN_START))
+    }
+    rejected(listOf(Jcs.encode(chainBreak), secondPage))
+
+    check(runCatching { recovery.accept(listOf(firstPage, secondPage), target.sequence, sha256Hex(target.compact.bytes())) }
+        .exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+    check(recovery.acceptedHead()?.sequence == accepted.sequence)
+
+    val partial = ChainRecovery(env.profile, env.profile.trustedTime, env.context, listOf(env.timeSigner), genesis, env.clock)
+    check(runCatching { partial.accept(listOf(firstPage), target.sequence, sha256Hex(target.compact.bytes())) }
+        .exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+    check(partial.acceptedHead() == null)
+    val expired = ChainRecovery(env.profile, env.profile.trustedTime, env.context, listOf(env.timeSigner), genesis, env.clock)
+    val genesisPage = Jcs.encode(env.anchors.chainPage(0, 0))
+    check(runCatching { expired.accept(listOf(genesisPage), 0, genesis) }.exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+    check(expired.acceptedHead() == null) { "expired historical anchor became current decision data" }
+}
+
+private fun tlsAndDisabledBoundaries() {
+    val env = TestEnvironment.create()
+    HttpHarness(env).use { harness ->
+        val projection = harness.exchange("GET", "/projection/$RUN_ID/current.jws")
+        check(projection.statusCode() == 200 && projection.sslSession().orElseThrow().protocol == "TLSv1.3")
+        check(projection.headers().firstValue("cache-control").orElse("") == env.profile.currentResponseCacheControl)
+        check(harness.exchange("GET", "/trusted-time/$RUN_ID/current.jws").statusCode() == 200)
+        val challenge = B64.encodeToString(ByteArray(32) { 4 })
+        val refresh = harness.exchange("POST", "/trusted-time/$RUN_ID/refresh", refreshRequest(env, challenge), mapOf(
+            "Content-Type" to env.profile.refreshRequestMediaType, "Accept" to env.profile.refreshResponseMediaType,
+        ))
+        check(refresh.statusCode() == 200 && refresh.headers().firstValue("cache-control").orElse("") == "no-store")
+        check(harness.exchange("GET", "/projection/$RUN_ID/current.jws", headers = mapOf("Authorization" to "Bearer x")).statusCode() == 403)
+        check(harness.exchange("GET", "/projection/$RUN_ID/current.jws?business_id=x").statusCode() == 403)
+        listOf("/v1/external-trust", "/v1/catalogue", "/v1/provider-registry", "/v1/presentation/trusted-time").forEach {
+            check(harness.exchange("POST", it, ByteArray(0), mapOf("Content-Type" to "application/json")).statusCode() == 404)
+        }
+        val tls12 = HttpClient.newBuilder().sslContext(harness.sslContext())
+            .sslParameters(SSLParameters().also { it.protocols = arrayOf("TLSv1.2") }).build()
+        check(runCatching { tls12.send(HttpRequest.newBuilder(URI("https://$HOST:${harness.port()}/projection/$RUN_ID/current.jws"))
+            .GET().build(), HttpResponse.BodyHandlers.discarding()) }.isFailure)
+        tls12.close()
+    }
+    val compose = Files.readString(Path.of("services/trust-publication/compose.yaml"))
+    check("network_mode: \"none\"" in compose && "credential" !in compose.lowercase() && "fetch-worker" !in compose.lowercase())
+    check(runCatching { ProductionTrustRuntime.load(mapOf("BGOW_EU_TRUST_CREDENTIAL" to "forbidden")) }.isFailure)
+    val source = Files.walk(Path.of("services/trust-publication/src/main")).use { paths -> paths.filter(Files::isRegularFile)
+        .filter { it.toString().endsWith(".kt") }.map(Files::readString).toList().joinToString("\n") }
+    listOf("qualified_timestamp_claim", "external_conformity_claim", "production_root_claim").forEach { check(it !in source.lowercase()) }
+}
+
+private fun obligationMapCompleteness() {
+    val expected = listOf(
+        "AC1_BOOTSTRAP_ROTATION_FINAL\tbootstrap-rotation-finalization-ac1",
+        "AC2_CHALLENGE_TRUSTED_TIME\tchallenge-bound-trusted-time-ac2",
+        "AC2_REFRESH_HEAD_CHAIN\trefresh-head-chain-break-ac2",
+        "AC3_ATOMIC_CHAIN_RECOVERY\tbounded-atomic-chain-recovery-ac3",
+        "AC4_DISABLED_BOUNDARIES\ttls-and-disabled-boundaries-ac4",
+        "FAULT_OBLIGATION_MAP\tobligation-map-completeness",
+    )
+    val rows = Files.readAllLines(Path.of("services/trust-publication/verification-obligations.tsv"))
+    check(rows.first() == "obligation\ttest" && rows.drop(1) == expected)
+}
+
+private fun refreshRequest(env: TestEnvironment, challenge: String): ByteArray = Jcs.encode(JSON.createObjectNode()
+    .put("profile_id", env.profile.profileId).put("run_id", env.context.runId).put("client_challenge", challenge))
+
+private fun timeConsumer(env: TestEnvironment): TrustedTimeConsumer = TrustedTimeConsumer(
+    env.profile, env.context, env.timeSigner.keyVersionId, mapOf(env.timeSigner.keyVersionId to env.timeSigner.pair.public),
+    env.bootstrap.genesisDigests.getValue(env.profile.trustedTime.artifactId), env.clock,
+)
+
+private fun decision(head: ProjectionHead): ObjectNode = JSON.readTree(requireNotNull(head.decisionPayload).bytes()) as ObjectNode
+
+private fun refreshProof(env: TestEnvironment, signer: TestSigner, challenge: String, head: ProjectionHead, serverTime: Instant): ExactBytes {
+    val payload = JSON.createObjectNode().put("profile_id", env.context.profileId).put("run_id", env.context.runId)
+        .put("client_challenge", challenge).put("anchor_sequence", head.sequence).put("anchor_digest", sha256Hex(head.compact.bytes()))
+        .put("server_time", serverTime.toString()).put("expires_at", serverTime.plusSeconds(env.profile.refreshExpirySeconds).toString())
+    return signCompact(env.profile, signer, env.profile.refreshTyp, payload)
+}
+
+private fun chainObject(env: TestEnvironment, sequence: Long, previousDigest: String, issuedAt: Instant): String {
+    val payload = JSON.createObjectNode().put("profile_id", env.context.profileId).put("run_id", env.context.runId)
+        .put("sequence", sequence).put("issued_at", issuedAt.toString())
+        .put("expires_at", issuedAt.plus(Duration.ofHours(env.profile.trustedTime.signedValidityHours)).toString())
+        .put("previous_digest", previousDigest)
+    return ProjectionCodec(env.profile, env.profile.trustedTime, listOf(env.timeSigner)).sign(payload, env.timeSigner)
+        .bytes().toString(StandardCharsets.US_ASCII)
+}
+
+private fun signedTimeHead(
+    env: TestEnvironment,
+    sequence: Long,
+    previousDigest: String,
+    issuedAt: Instant,
+    expiresAt: Instant = issuedAt.plus(Duration.ofHours(24)),
+): ProjectionHead {
+    val payload = JSON.createObjectNode().put("profile_id", env.context.profileId).put("run_id", env.context.runId)
+        .put("sequence", sequence).put("issued_at", issuedAt.toString()).put("expires_at", expiresAt.toString())
+        .put("previous_digest", previousDigest)
+    val compact = signCompact(env.profile, env.timeSigner, env.profile.trustedTime.typ, payload)
+    return ProjectionHead(sequence, issuedAt, expiresAt, compact, null, env.timeSigner.keyVersionId)
+}
+
+private fun Throwable?.isRefusal(code: RefusalCode): Boolean = this is TrustRefusal && this.code == code

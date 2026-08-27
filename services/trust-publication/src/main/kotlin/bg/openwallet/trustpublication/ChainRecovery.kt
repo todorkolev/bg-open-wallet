@@ -1,0 +1,199 @@
+package bg.openwallet.trustpublication
+
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.ObjectNode
+import java.nio.charset.StandardCharsets
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
+internal class ChainEngine(
+    private val profile: CanonicalTrustProfile,
+    private val contract: ArtifactContract,
+    private val context: RunContext,
+    signers: Collection<ProjectionSigner>,
+    private val persistence: ChainPersistence,
+    private val clock: Clock,
+) {
+    private val namespace = ProjectionNamespace(contract.artifactId, context.profileId, context.runId)
+    private val codec = ProjectionCodec(profile, contract, signers)
+    private var persisted: PersistedChain? = persistence.load(namespace)
+    private var heads: List<ProjectionHead> = persisted?.let(::recoverStored).orEmpty()
+    private var conflicted = false
+
+    fun isEmpty(): Boolean = heads.isEmpty()
+    fun isFinalized(): Boolean = persisted?.finalized == true
+    fun all(): List<ProjectionHead> = heads.map { it.copied() }
+
+    @Synchronized fun append(at: Instant, decision: ObjectNode?, signer: ProjectionSigner, validityHours: Long = contract.signedValidityHours,
+        finalize: Boolean = false): ProjectionHead {
+        requireHealthy()
+        if (isFinalized()) throw TrustRefusal(RefusalCode.FINALIZED)
+        val issued = at.truncatedTo(ChronoUnit.SECONDS)
+        if (at != issued || heads.lastOrNull()?.issuedAt?.let { issued < it } == true ||
+            issued > clock.instant().plus(Duration.ofMinutes(profile.issuedAtSkewMinutes))
+        ) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val sequence = heads.size.toLong()
+        val previous = heads.lastOrNull()?.compact?.bytes()?.let(::sha256Hex) ?: profile.emptyChainValue
+        val payload = JSON.createObjectNode().put("profile_id", context.profileId).put("run_id", context.runId)
+            .put("sequence", sequence).put("issued_at", issued.toString())
+            .put("expires_at", issued.plus(Duration.ofHours(validityHours)).toString()).put("previous_digest", previous)
+        val decisionBytes = decision?.let(Jcs::encode)
+        if (decision != null) payload.put("payload_digest", sha256Hex(requireNotNull(decisionBytes))).set("payload", decision)
+        val compact = codec.sign(payload, signer)
+        if (compact.bytes().size > profile.chainObjectMaximumBytes) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        val nextHead = ProjectionHead(sequence, issued, issued.plus(Duration.ofHours(validityHours)), compact,
+            decisionBytes?.let(::ExactBytes), signer.keyVersionId)
+        val nextHeads = heads + nextHead
+        val nextState = PersistedChain(nextHeads.map { ExactBytes(it.compact.bytes()) }, finalize)
+        val expectedDigest = persisted?.objects?.lastOrNull()?.bytes()?.let(::sha256Hex)
+        if (!persistence.compareAndSwap(namespace, expectedDigest, persisted, nextState)) {
+            conflicted = true
+            throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        }
+        persisted = nextState
+        heads = nextHeads
+        return nextHead.copied()
+    }
+
+    @Synchronized fun current(): ProjectionHead {
+        requireHealthy()
+        val head = heads.lastOrNull() ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        if (clock.instant() >= head.expiresAt || head.compact.bytes().size > profile.currentResponseMaximumBytes) {
+            throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        }
+        return head.copied()
+    }
+
+    @Synchronized fun chainPage(firstSequence: Long, targetSequence: Long): ObjectNode {
+        requireHealthy()
+        if (firstSequence < 0 || targetSequence < firstSequence || targetSequence >= heads.size) {
+            throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        }
+        val target = heads[targetSequence.toInt()]
+        val page = JSON.createObjectNode().put("schema_version", 1).put("artifact_id", contract.artifactId)
+            .put("profile_id", context.profileId).put("run_id", context.runId).put("first_sequence", firstSequence)
+            .put("last_sequence", firstSequence).put("target_head_sequence", targetSequence)
+            .put("target_head_digest", sha256Hex(target.compact.bytes())).put("has_more", firstSequence < targetSequence)
+            .set("objects", JSON.createArrayNode())
+        val objects = page["objects"] as ArrayNode
+        val maximumLast = minOf(targetSequence, firstSequence + profile.chainObjectCardinalityMaximum - 1)
+        for (sequence in firstSequence..maximumLast) {
+            val compact = heads[sequence.toInt()].compact.bytes()
+            if (compact.size > profile.chainObjectMaximumBytes) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+            objects.add(compact.toString(StandardCharsets.US_ASCII))
+            page.put("last_sequence", sequence).put("has_more", sequence < targetSequence)
+            if (Jcs.encode(page).size > profile.chainResponseMaximumBytesPerPage) {
+                objects.remove(objects.size() - 1)
+                if (objects.isEmpty) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+                page.put("last_sequence", sequence - 1).put("has_more", true)
+                break
+            }
+        }
+        if (page.propertyNames().toList() != profile.chainResponseFields) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        return page
+    }
+
+    private fun recoverStored(stored: PersistedChain): List<ProjectionHead> {
+        if (stored.objects.isEmpty()) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+        var previous: ByteArray? = null
+        var priorIssued: Instant? = null
+        return stored.objects.mapIndexed { index, exact ->
+            val compact = exact.bytes()
+            if (compact.size > profile.chainObjectMaximumBytes) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+            val (payload, kid) = codec.verify(compact)
+            if (payload.text("profile_id") != context.profileId || payload.text("run_id") != context.runId ||
+                payload["sequence"]?.asLong() != index.toLong()) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+            val issued = payload.instant("issued_at")
+            val expires = payload.instant("expires_at")
+            if (priorIssued?.let { issued < it } == true || issued > clock.instant().plus(Duration.ofMinutes(profile.issuedAtSkewMinutes)) ||
+                expires <= issued || expires > issued.plus(Duration.ofHours(profile.finalTeardownValidityHours))
+            ) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+            val expectedPrior = previous?.let(::sha256Hex) ?: profile.emptyChainValue
+            if (payload.text("previous_digest") != expectedPrior || (index == 0) != (expectedPrior == profile.emptyChainValue)) {
+                throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+            }
+            val decision = payload["payload"]?.let(Jcs::encode)
+            if ((contract.artifactId == profile.projection.artifactId) != (decision != null) ||
+                decision != null && payload.text("payload_digest") != sha256Hex(decision)
+            ) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+            previous = compact.copyOf()
+            priorIssued = issued
+            ProjectionHead(index.toLong(), issued, expires, ExactBytes(compact), decision?.let(::ExactBytes), kid)
+        }
+    }
+
+    private fun requireHealthy() { if (conflicted) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID) }
+    private fun ProjectionHead.copied() = ProjectionHead(sequence, issuedAt, expiresAt, ExactBytes(compact.bytes()),
+        decisionPayload?.let { ExactBytes(it.bytes()) }, signerKeyVersionId)
+}
+
+/** Consumer-side all-or-nothing bounded-page recovery. Expired links authenticate history only. */
+class ChainRecovery(
+    private val profile: CanonicalTrustProfile,
+    private val contract: ArtifactContract,
+    private val context: RunContext,
+    signers: Collection<ProjectionSigner>,
+    private val expectedGenesisDigest: String,
+    private val clock: Clock,
+) {
+    private val codec = ProjectionCodec(profile, contract, signers)
+    @Volatile private var accepted: ProjectionHead? = null
+
+    fun acceptedHead(): ProjectionHead? = accepted
+
+    @Synchronized fun accept(pageBytes: List<ByteArray>, capturedSequence: Long, capturedDigest: String): ProjectionHead {
+        val prior = accepted
+        try {
+            if (pageBytes.isEmpty() || !capturedDigest.matches(Regex("^[0-9a-f]{64}$"))) invalid()
+            var expectedSequence = prior?.sequence?.plus(1) ?: 0L
+            var previousDigest = prior?.compact?.bytes()?.let(::sha256Hex) ?: profile.emptyChainValue
+            var final: ProjectionHead? = null
+            pageBytes.forEachIndexed { pageIndex, raw ->
+                if (raw.size > profile.chainResponseMaximumBytesPerPage || !raw.contentEquals(Jcs.encodeRaw(raw))) invalid()
+                val page = parseExactObject(raw, profile.chainResponseFields.toSet())
+                if (page["schema_version"].asLong() != 1L || page.text("artifact_id") != contract.artifactId ||
+                    page.text("profile_id") != context.profileId || page.text("run_id") != context.runId ||
+                    page["first_sequence"].asLong() != expectedSequence || page["target_head_sequence"].asLong() != capturedSequence ||
+                    page.text("target_head_digest") != capturedDigest
+                ) invalid()
+                val objects = page["objects"] as? ArrayNode ?: invalid()
+                val last = page["last_sequence"].asLong()
+                if (objects.isEmpty || objects.size() > profile.chainObjectCardinalityMaximum ||
+                    last != expectedSequence + objects.size() - 1 || page["has_more"].asBoolean() != (last < capturedSequence) ||
+                    page["has_more"].asBoolean() != (pageIndex < pageBytes.lastIndex)
+                ) invalid()
+                objects.forEach { node ->
+                    val compact = node.takeIf { it.isString }?.asString()?.toByteArray(StandardCharsets.US_ASCII) ?: invalid()
+                    if (compact.size > profile.chainObjectMaximumBytes) invalid()
+                    val (payload, kid) = codec.verify(compact)
+                    if (payload.text("profile_id") != context.profileId || payload.text("run_id") != context.runId ||
+                        payload["sequence"].asLong() != expectedSequence || payload.text("previous_digest") != previousDigest) invalid()
+                    val issued = payload.instant("issued_at")
+                    val expires = payload.instant("expires_at")
+                    if (expires <= issued || expires > issued.plus(Duration.ofHours(profile.finalTeardownValidityHours))) invalid()
+                    val decision = payload["payload"]?.let(Jcs::encode)
+                    if (decision != null && payload.text("payload_digest") != sha256Hex(decision)) invalid()
+                    final = ProjectionHead(expectedSequence, issued, expires, ExactBytes(compact), decision?.let(::ExactBytes), kid)
+                    if (expectedSequence == 0L && sha256Hex(compact) != expectedGenesisDigest) invalid()
+                    previousDigest = sha256Hex(compact)
+                    expectedSequence++
+                }
+            }
+            val result = final ?: invalid()
+            if (result.sequence != capturedSequence || sha256Hex(result.compact.bytes()) != capturedDigest || clock.instant() >= result.expiresAt) invalid()
+            accepted = result
+            return result
+        } catch (failure: TrustRefusal) {
+            accepted = prior
+            if (failure.code == RefusalCode.RECOVERY_CHAIN_INVALID) throw failure
+            throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
+        } catch (failure: Exception) {
+            accepted = prior
+            throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
+        }
+    }
+
+    private fun invalid(): Nothing = throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+}

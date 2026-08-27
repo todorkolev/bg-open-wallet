@@ -63,6 +63,9 @@ project(":svc-pid").projectDir = file("services/pid-provider")
 include(":svc-rpreg")
 project(":svc-rpreg").projectDir = file("services/rp-registry")
 
+include(":svc-trust")
+project(":svc-trust").projectDir = file("services/trust-publication")
+
 include(":svc-attest")
 project(":svc-attest").projectDir = file("services/attestation-provider")
 

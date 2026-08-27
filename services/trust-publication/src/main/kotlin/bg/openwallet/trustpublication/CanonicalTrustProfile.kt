@@ -1,0 +1,214 @@
+package bg.openwallet.trustpublication
+
+import java.io.InputStream
+import java.net.URI
+
+data class ArtifactContract(
+    val artifactId: String,
+    val logicalKeyId: String,
+    val typ: String,
+    val payloadFields: List<String>,
+    val signedValidityHours: Long,
+    val heartbeatMinutes: Long,
+    val currentPathTemplate: String,
+    val chainPagePathTemplate: String,
+    val successorsPagePathTemplate: String,
+)
+
+data class CanonicalTrustProfile(
+    val profileId: String,
+    val executionOverlay: String,
+    val projection: ArtifactContract,
+    val trustedTime: ArtifactContract,
+    val bootstrapArtifactId: String,
+    val bootstrapLogicalKeyId: String,
+    val bootstrapTyp: String,
+    val bootstrapPayloadFields: List<String>,
+    val refreshArtifactId: String,
+    val refreshLogicalKeyId: String,
+    val refreshTyp: String,
+    val refreshPayloadFields: List<String>,
+    val refreshPathTemplate: String,
+    val runIdOctets: Int,
+    val runDurationMinimumExclusiveHours: Long,
+    val runDurationMaximumDays: Long,
+    val preparationGapMinutes: Long,
+    val rotationHours: Long,
+    val finalTeardownValidityHours: Long,
+    val issuedAtSkewMinutes: Long,
+    val refreshRttSeconds: Long,
+    val refreshExpirySeconds: Long,
+    val challengeOctets: Int,
+    val lowFreshnessHours: Long,
+    val elevatedFreshnessHours: Long,
+    val highOfflineProhibited: Boolean,
+    val rootCardinality: Int,
+    val activeTrustDomainIds: List<String>,
+    val trustRootFields: List<String>,
+    val keyHistoryFields: List<String>,
+    val genesisDigestFields: List<String>,
+    val projectionDecisionFields: List<String>,
+    val chainResponseFields: List<String>,
+    val chainObjectCardinalityMaximum: Int,
+    val chainObjectMaximumBytes: Int,
+    val chainResponseMaximumBytesPerPage: Int,
+    val currentResponseMaximumBytes: Int,
+    val currentResponseMediaType: String,
+    val chainResponseMediaType: String,
+    val currentResponseCacheControl: String,
+    val refreshRequestMediaType: String,
+    val refreshResponseMediaType: String,
+    val refreshResponseMaximumBytes: Int,
+    val retrievalOrigin: URI,
+    val retrievalTransport: String,
+    val emptyChainValue: String,
+    val jwsHeaderFields: List<String>,
+    val jwsAlgorithm: String,
+    val signatureEncoding: String,
+    val highSRule: String,
+    val keyVersionFormula: String,
+) {
+    init {
+        require(rootCardinality == activeTrustDomainIds.size) { "bootstrap roots must derive from active templates" }
+        require(activeTrustDomainIds == activeTrustDomainIds.sorted() && activeTrustDomainIds.toSet().size == rootCardinality)
+        require(rootCardinality == 9) { "selected synthetic profile must contain nine active trust roots" }
+        require(rotationHours == 24L && finalTeardownValidityHours == 744L)
+        require(jwsHeaderFields.toSet() == setOf("alg", "kid", "typ"))
+        require(emptyChainValue == "0".repeat(64))
+    }
+
+    companion object {
+        fun load(): CanonicalTrustProfile {
+            val stream = CanonicalTrustProfile::class.java.classLoader
+                .getResourceAsStream("canonical/onboarding-synthetic-v1.yaml")
+                ?: error("embedded canonical machine profile is absent")
+            return stream.use(::parse)
+        }
+
+        internal fun parse(stream: InputStream): CanonicalTrustProfile = TrustYaml(stream.bufferedReader().readLines()).profile()
+    }
+}
+
+private data class YLine(val indent: Int, val text: String)
+
+private class TrustYaml(rawLines: List<String>) {
+    private val lines = rawLines.filter { it.trim().isNotEmpty() && !it.trimStart().startsWith('#') }
+        .map { raw -> YLine(raw.indexOfFirst { it != ' ' }.let { if (it < 0) raw.length else it }, raw.trim()) }
+
+    fun profile(): CanonicalTrustProfile {
+        val projectWire = section(lines, 0, "project_wire_formats")
+        val compact = section(projectWire, 2, "compact_jws")
+        val sha = section(projectWire, 2, "sha256")
+        val chain = section(projectWire, 2, "monotonic_signed_chain_contract")
+        val validity = section(chain, 4, "signed_validity_hours_by_artifact_id")
+        val intervals = section(chain, 4, "publisher_successor_max_interval_minutes_by_artifact_id")
+        val retrieval = section(chain, 4, "retrieval")
+        val endpoints = section(retrieval, 6, "endpoints")
+        val signedArtifacts = section(projectWire, 2, "signed_artifacts")
+        val projection = section(signedArtifacts, 4, "trust_projection")
+        val time = section(signedArtifacts, 4, "trusted_time_anchor")
+        val bootstrap = section(signedArtifacts, 4, "synthetic_run_trust_bootstrap")
+        val refresh = section(signedArtifacts, 4, "trusted_time_refresh_proof")
+        val horizon = section(lines, 0, "synthetic_run_horizon")
+        val trustedTime = section(lines, 0, "trusted_time")
+        val liveRefresh = section(trustedTime, 2, "live_refresh_bootstrap")
+        val trustAndStatus = section(lines, 0, "trust_and_status")
+        val runBootstrap = section(trustAndStatus, 2, "synthetic_run_bootstrap")
+        val trustPayload = section(trustAndStatus, 2, "trust_projection_payload")
+        val keyHistory = section(trustAndStatus, 2, "key_history")
+        val projectionEnvelope = section(trustAndStatus, 2, "projection_envelope")
+        val activeTemplates = section(trustPayload, 4, "active_trust_domain_templates")
+        val domainIds = listItemScalars(activeTemplates, 6, "trust_domain_id")
+        val duration = Regex("^PLANNED_ENVIRONMENT_TEARDOWN_AT_STRICTLY_MORE_THAN_([0-9]+)_HOURS_AND_NO_MORE_THAN_([0-9]+)_DAYS_AFTER_RUN_START$")
+            .matchEntire(scalar(horizon, 2, "duration_rule")) ?: error("unsupported run horizon")
+        val runId = Regex("^BASE64URL_NO_PADDING_EXACTLY_([0-9]+)_OS_CSPRNG_OCTETS$")
+            .matchEntire(scalar(chain, 4, "run_id_encoding")) ?: error("unsupported run-id encoding")
+        val challenge = Regex("^BASE64URL_NO_PADDING_EXACTLY_([0-9]+)_OS_CSPRNG_OCTETS$")
+            .matchEntire(scalar(refresh, 6, "client_challenge_encoding")) ?: error("unsupported challenge encoding")
+        val projectionEndpoint = itemByScalar(endpoints, 8, "artifact_id", "PROJECTION_TRUST")
+        val timeEndpoint = itemByScalar(endpoints, 8, "artifact_id", "TRUSTED_TIME_SIGNED_ANCHOR")
+        fun artifact(source: List<YLine>, endpoint: List<YLine>, id: String) = ArtifactContract(
+            scalar(source, 6, "artifact_id"), scalar(source, 6, "key_id"), scalar(source, 6, "typ"),
+            list(section(source, 6, "payload_fields"), 8), scalar(validity, 6, id).toLong(),
+            scalar(intervals, 6, id).toLong(), scalar(endpoint, 10, "current_path_template"),
+            scalar(endpoint, 10, "chain_page_path_template"), scalar(endpoint, 10, "successors_page_path_template"),
+        )
+        require(scalar(chain, 4, "publication") == "ATOMIC_SINGLE_WRITER_COMPARE_AND_SWAP_ON_NAMESPACE_AND_PRIOR_DIGEST")
+        require(scalar(chain, 4, "stale_object_use") == "HISTORICAL_CHAIN_VERIFICATION_ONLY_NEVER_CURRENT_DECISION_DATA")
+        require(scalar(retrieval, 6, "partial_page_acceptance") == "PROHIBITED_RETAIN_PRIOR_COMPLETE_LOCALLY_ACCEPTED_HEAD_UNTIL_ALL_PAGES_VERIFY")
+        require(scalar(liveRefresh, 4, "cache_control") == "no-store")
+        require(scalar(liveRefresh, 4, "authentication_cookies_query_fragment_redirect_or_business_identifier") == "PROHIBITED")
+        require(scalar(keyHistory, 4, "old_signing_overlap_after_cutover_hours") == "0")
+        return CanonicalTrustProfile(
+            scalar(lines, 0, "profile_id"), scalar(lines, 0, "execution_overlay"),
+            artifact(projection, projectionEndpoint, "PROJECTION_TRUST"),
+            artifact(time, timeEndpoint, "TRUSTED_TIME_SIGNED_ANCHOR"),
+            scalar(bootstrap, 6, "artifact_id"), scalar(bootstrap, 6, "key_id"), scalar(bootstrap, 6, "typ"),
+            list(section(bootstrap, 6, "payload_fields"), 8),
+            scalar(refresh, 6, "artifact_id"), scalar(refresh, 6, "key_id"), scalar(refresh, 6, "typ"),
+            list(section(refresh, 6, "payload_fields"), 8), endpointPath(scalar(liveRefresh, 4, "endpoint")),
+            runId.groupValues[1].toInt(), duration.groupValues[1].toLong(), duration.groupValues[2].toLong(),
+            scalar(horizon, 2, "pre_run_preparation_max_minutes").toLong(), scalar(keyHistory, 4, "next_prepublication_hours").toLong(),
+            scalar(projectionEnvelope, 4, "final_teardown_projection_validity_hours").toLong(),
+            5L, scalar(liveRefresh, 4, "maximum_monotonic_round_trip_seconds").toLong(),
+            parseSeconds(scalar(refresh, 6, "expires_at_rule")), challenge.groupValues[1].toInt(),
+            scalar(trustedTime, 2, "low_anchor_max_age_hours").toLong(), scalar(trustedTime, 2, "elevated_anchor_max_age_hours").toLong(),
+            scalar(section(lines, 0, "offline_policy"), 2, "high_risk_offline") == "PROHIBITED",
+            scalar(runBootstrap, 4, "trust_root_cardinality").toInt(), domainIds.sorted(),
+            list(section(runBootstrap, 4, "trust_root_row_exact_fields"), 6),
+            list(section(keyHistory, 4, "row_exact_fields"), 6),
+            list(section(runBootstrap, 4, "initial_monotonic_chain_genesis_digests_exact_fields"), 6),
+            list(section(trustPayload, 4, "exact_fields"), 6), list(section(retrieval, 6, "chain_response_exact_fields"), 8),
+            scalar(retrieval, 6, "chain_object_cardinality_maximum").toInt(), scalar(retrieval, 6, "chain_object_maximum_bytes").toInt(),
+            scalar(retrieval, 6, "chain_response_maximum_bytes_per_page").toInt(), scalar(retrieval, 6, "current_response_maximum_bytes").toInt(),
+            scalar(retrieval, 6, "current_response_media_type"), scalar(retrieval, 6, "chain_response_media_type"),
+            scalar(retrieval, 6, "current_response_cache_control"), scalar(liveRefresh, 4, "request_media_type"),
+            scalar(liveRefresh, 4, "response_media_type"), scalar(liveRefresh, 4, "response_maximum_bytes").toInt(),
+            URI(scalar(projectionEndpoint, 10, "origin")), scalar(retrieval, 6, "transport"),
+            if (scalar(sha, 4, "empty_chain_value") == "SIXTY_FOUR_ASCII_ZEROES") "0".repeat(64) else error("unsupported genesis"),
+            list(section(compact, 4, "protected_header_exact_fields"), 6), scalar(compact, 4, "alg"),
+            scalar(compact, 4, "signature_encoding"), scalar(compact, 4, "high_s_signature"), scalar(compact, 4, "key_version_id_formula"),
+        )
+    }
+
+    private fun endpointPath(endpoint: String): String {
+        val origin = "https://trust.bg-open-wallet.test"
+        require(endpoint.startsWith(origin)) { "trusted-time refresh origin changed" }
+        return endpoint.removePrefix(origin).also { require(it.startsWith('/')) }
+    }
+    private fun parseSeconds(rule: String): Long = Regex("^SERVER_TIME_PLUS_EXACTLY_([0-9]+)_SECONDS$")
+        .matchEntire(rule)?.groupValues?.get(1)?.toLong() ?: error("unsupported refresh expiry")
+
+    private fun section(source: List<YLine>, indent: Int, key: String): List<YLine> {
+        val start = source.indexOfFirst { it.indent == indent && it.text == "$key:" }
+        require(start >= 0) { "missing canonical section: $key" }
+        val end = (start + 1 until source.size).firstOrNull { source[it].indent <= indent } ?: source.size
+        return source.subList(start + 1, end)
+    }
+
+    private fun scalar(source: List<YLine>, indent: Int, key: String): String {
+        val matches = source.filter { it.indent == indent && it.text.startsWith("$key:") }
+        require(matches.size == 1) { "canonical scalar is missing or duplicate: $key" }
+        return unquote(matches.single().text.substringAfter(':').trim())
+    }
+
+    private fun list(source: List<YLine>, indent: Int): List<String> = source
+        .filter { it.indent == indent && it.text.startsWith("- ") }
+        .map { unquote(it.text.removePrefix("- ")) }
+
+    private fun listItemScalars(source: List<YLine>, indent: Int, key: String): List<String> = source
+        .filter { it.indent == indent && it.text.startsWith("- $key:") }
+        .map { unquote(it.text.substringAfter(':').trim()) }
+
+    private fun itemByScalar(source: List<YLine>, indent: Int, key: String, value: String): List<YLine> {
+        val starts = source.indices.filter { source[it].indent == indent && source[it].text.startsWith("- $key:") }
+        val start = starts.singleOrNull { unquote(source[it].text.substringAfter(':').trim()) == value }
+            ?: error("missing canonical list row $key=$value")
+        val end = (start + 1 until source.size).firstOrNull { source[it].indent <= indent } ?: source.size
+        return listOf(YLine(indent + 2, source[start].text.removePrefix("- "))) + source.subList(start + 1, end)
+    }
+
+    private fun unquote(raw: String): String = if (raw.length >= 2 && raw.first() == '"' && raw.last() == '"') {
+        raw.substring(1, raw.length - 1).replace("\\\"", "\"").replace("\\\\", "\\")
+    } else raw
+}

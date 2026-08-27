@@ -1,0 +1,146 @@
+package bg.openwallet.trustpublication
+
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.ObjectNode
+import java.security.PublicKey
+import java.security.AlgorithmParameters
+import java.security.KeyFactory
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
+import java.security.spec.X509EncodedKeySpec
+import java.math.BigInteger
+import java.time.Duration
+import java.time.Instant
+
+class BootstrapVerifier(private val profile: CanonicalTrustProfile) {
+    fun verify(compact: ByteArray, expectedSignerSpkiSha256: String, signerPublicKey: PublicKey): VerifiedBootstrap {
+        val expectedKid = "${profile.bootstrapLogicalKeyId}.${B64.encodeToString(sha256(signerPublicKey.encoded))}"
+        if (expectedSignerSpkiSha256 != sha256Hex(signerPublicKey.encoded)) invalid()
+        val (payload, kid) = verifyCompact(
+            compact, profile.jwsHeaderFields.toSet(), profile.bootstrapPayloadFields.toSet(), profile.jwsAlgorithm,
+            profile.bootstrapTyp, mapOf(expectedKid to signerPublicKey), RefusalCode.BOOTSTRAP_INVALID,
+        )
+        if (kid != expectedKid || payload.text("bootstrap_signer_spki_sha256") != expectedSignerSpkiSha256) invalid()
+        if (payload["schema_version"]?.takeIf(JsonNode::isIntegralNumber)?.asLong() != 1L ||
+            payload.text("profile_id") != profile.profileId || payload.text("execution_overlay") != profile.executionOverlay
+        ) invalid()
+        val runId = payload.text("run_id")
+        val runBytes = runCatching { decodeB64(runId) }.getOrNull()
+        if (runBytes?.size != profile.runIdOctets) invalid()
+        val generatedAt = payload.instant("generated_at")
+        val runStart = payload.instant("run_start")
+        val teardown = payload.instant("expires_at")
+        val preparation = Duration.between(generatedAt, runStart)
+        val duration = Duration.between(runStart, teardown)
+        if (!generatedAt.isBefore(runStart) || !runStart.isBefore(teardown) || preparation > Duration.ofMinutes(profile.preparationGapMinutes) ||
+            duration <= Duration.ofHours(profile.runDurationMinimumExclusiveHours) || duration > Duration.ofDays(profile.runDurationMaximumDays)
+        ) invalid()
+        val roots = payload["trust_roots"] as? ArrayNode ?: invalid()
+        verifyRoots(roots)
+        val history = payload["key_history"] as? ArrayNode ?: invalid()
+        verifyKeyHistory(history, payload.text("initial_trust_projection_signer_key_version_id"), expectedKid)
+        val genesis = payload["initial_monotonic_chain_genesis_digests"] as? ObjectNode ?: invalid()
+        if (genesis.propertyNames().toSet() != profile.genesisDigestFields.toSet() ||
+            profile.genesisDigestFields.any { !genesis.text(it).matches(Regex("^[0-9a-f]{64}$")) }
+        ) invalid()
+        return VerifiedBootstrap(
+            RunContext(profile.profileId, runId, runStart, teardown), sha256Hex(compact), ExactBytes(Jcs.encode(payload)),
+            ExactBytes(Jcs.encode(roots)), ExactBytes(Jcs.encode(history)),
+            profile.genesisDigestFields.associateWith(genesis::text), payload.text("initial_trust_projection_signer_key_version_id"),
+        )
+    }
+
+    private fun verifyRoots(roots: ArrayNode) {
+        if (roots.size() != profile.rootCardinality) invalid()
+        val ids = (0 until roots.size()).map { index ->
+            val row = roots[index] as? ObjectNode ?: invalid()
+            if (row.propertyNames().toSet() != profile.trustRootFields.toSet()) invalid()
+            listOf("root_der_sha256", "root_spki_sha256").forEach { if (!row.text(it).matches(Regex("^[0-9a-f]{64}$"))) invalid() }
+            if (row.text("status") != "CURRENT" || !row.instant("valid_from").isBefore(row.instant("valid_until"))) invalid()
+            val purposes = row["purposes"] as? ArrayNode ?: invalid()
+            val values = (0 until purposes.size()).map { purposes[it].takeIf(JsonNode::isString)?.asString() ?: invalid() }
+            if (values.isEmpty() || values != values.sorted() || values.size != values.toSet().size) invalid()
+            row.text("trust_domain_id")
+        }
+        if (ids != profile.activeTrustDomainIds) invalid()
+    }
+
+    private fun verifyKeyHistory(history: ArrayNode, initialProjectionVersion: String, bootstrapVersion: String) {
+        if (history.isEmpty) invalid()
+        var prior: Pair<String, Long>? = null
+        val rows = (0 until history.size()).map { index ->
+            val row = history[index] as? ObjectNode ?: invalid()
+            if (row.propertyNames().toSet() != profile.keyHistoryFields.toSet()) invalid()
+            val logical = row.text("logical_key_id")
+            val sequence = row["activation_sequence"]?.takeIf(JsonNode::isIntegralNumber)?.asLong() ?: invalid()
+            val ordering = logical to sequence
+            if (prior?.let { it.first > logical || it.first == logical && it.second >= sequence } == true) invalid()
+            prior = ordering
+            val artifacts = row["artifact_ids"] as? ArrayNode ?: invalid()
+            val artifactValues = (0 until artifacts.size()).map { artifacts[it].takeIf(JsonNode::isString)?.asString() ?: invalid() }
+            if (artifactValues.isEmpty() || artifactValues != artifactValues.sorted() || artifactValues.size != artifactValues.toSet().size) invalid()
+            val jwkSpki = verifyJwk(row["public_jwk"] as? ObjectNode ?: invalid())
+            if (!row.text("spki_sha256").matches(Regex("^[0-9a-f]{64}$")) ||
+                row.text("spki_sha256") != sha256Hex(jwkSpki) ||
+                row.text("certificate_der_sha256") != "NONE" && !row.text("certificate_der_sha256").matches(Regex("^[0-9a-f]{64}$")) ||
+                !row.instant("valid_from").isBefore(row.instant("valid_until")) ||
+                !row.instant("signing_not_before").isBefore(row.instant("signing_not_after")) ||
+                row.instant("signing_not_before") < row.instant("valid_from") ||
+                row.instant("signing_not_after") > row.instant("valid_until") ||
+                row.text("state") !in setOf("CURRENT", "NEXT", "RETIRED_VALIDATION_ONLY", "REVOKED")
+            ) invalid()
+            row
+        }
+        val grouped = rows.groupBy { it.text("logical_key_id") }
+        if (grouped.any { (_, values) -> values.count { it.text("state") == "CURRENT" } != 1 || values.any { it.text("state") == "NEXT" } }) invalid()
+        val projectionRows = grouped[profile.projection.logicalKeyId] ?: invalid()
+        if (projectionRows.singleOrNull { it.text("state") == "CURRENT" }?.text("key_version_id") != initialProjectionVersion) invalid()
+        val bootstrapRows = grouped[profile.bootstrapLogicalKeyId] ?: invalid()
+        if (bootstrapRows.singleOrNull { it.text("state") == "CURRENT" }?.text("key_version_id") != bootstrapVersion) invalid()
+        rows.forEach { row ->
+            val expected = "${row.text("logical_key_id")}.${B64.encodeToString(hexToBytes(row.text("spki_sha256")))}"
+            if (row.text("key_version_id") != expected) invalid()
+        }
+    }
+
+    private fun verifyJwk(jwk: ObjectNode): ByteArray {
+        val fields = jwk.propertyNames().toSet()
+        return when (jwk.text("kty")) {
+            "EC" -> {
+                if (fields != setOf("kty", "crv", "x", "y") || jwk.text("crv") != "P-256" ||
+                    decodeB64(jwk.text("x")).size != 32 || decodeB64(jwk.text("y")).size != 32
+                ) invalid()
+                val parameters = AlgorithmParameters.getInstance("EC").also { it.init(ECGenParameterSpec("secp256r1")) }
+                    .getParameterSpec(ECParameterSpec::class.java)
+                KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(
+                    ECPoint(BigInteger(1, decodeB64(jwk.text("x"))), BigInteger(1, decodeB64(jwk.text("y")))), parameters,
+                )).encoded
+            }
+            "OKP" -> {
+                if (fields != setOf("kty", "crv", "x") || jwk.text("crv") != "Ed25519" || decodeB64(jwk.text("x")).size != 32) invalid()
+                val prefix = byteArrayOf(0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00)
+                KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(prefix + decodeB64(jwk.text("x")))).encoded
+            }
+            else -> invalid()
+        }
+    }
+
+    private fun hexToBytes(value: String): ByteArray {
+        if (!value.matches(Regex("^[0-9a-f]{64}$"))) invalid()
+        return ByteArray(32) { index -> value.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
+    }
+
+    private fun invalid(): Nothing = throw TrustRefusal(RefusalCode.BOOTSTRAP_INVALID)
+}
+
+internal fun ObjectNode.text(name: String): String = this[name]?.takeIf(JsonNode::isString)?.asString()
+    ?: throw TrustRefusal(RefusalCode.WRONG_BODY)
+
+internal fun ObjectNode.instant(name: String): Instant = try {
+    Instant.parse(text(name)).also { value -> if (value.nano != 0 || !text(name).endsWith("Z")) throw IllegalArgumentException() }
+} catch (failure: Exception) {
+    throw TrustRefusal(RefusalCode.WRONG_BODY, failure)
+}

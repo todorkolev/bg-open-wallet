@@ -1,0 +1,79 @@
+package bg.openwallet.trustpublication
+
+import org.springframework.beans.factory.SmartInitializingSingleton
+import org.springframework.boot.autoconfigure.SpringBootApplication
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+import org.springframework.boot.runApplication
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.core.env.Environment
+import org.springframework.scheduling.annotation.EnableScheduling
+import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.web.reactive.function.server.RouterFunction
+import org.springframework.web.reactive.function.server.RouterFunctions
+import org.springframework.web.reactive.function.server.ServerResponse
+import org.springframework.web.reactive.function.server.RequestPredicates.path
+import java.time.Clock
+
+data class TrustRuntimeInputs(
+    val bootstrap: VerifiedBootstrap,
+    val currentTrustSigner: ProjectionSigner,
+    val successorTrustSigner: ProjectionSigner,
+    val trustedTimeSigner: ProjectionSigner,
+    val initialTrustDecision: tools.jackson.databind.node.ObjectNode,
+    val projectionPersistence: ChainPersistence,
+    val timePersistence: ChainPersistence,
+    val clock: Clock,
+)
+
+@SpringBootApplication
+@EnableScheduling
+class TrustPublicationApplication
+
+@Configuration(proxyBeanMethods = false)
+class TrustPublicationConfiguration {
+    @Bean fun canonicalTrustProfile(): CanonicalTrustProfile = CanonicalTrustProfile.load()
+
+    @ConditionalOnMissingBean(TrustRuntimeInputs::class)
+    @Bean fun trustRuntimeInputs(): TrustRuntimeInputs = ProductionTrustRuntime.load(System.getenv())
+
+    @Bean fun trustProjectionService(profile: CanonicalTrustProfile, inputs: TrustRuntimeInputs): TrustProjectionService = TrustProjectionService(
+        profile, inputs.bootstrap, inputs.currentTrustSigner, inputs.successorTrustSigner, inputs.initialTrustDecision,
+        inputs.projectionPersistence, inputs.clock,
+    )
+
+    @Bean fun trustedTimeAnchorService(profile: CanonicalTrustProfile, inputs: TrustRuntimeInputs): TrustedTimeAnchorService = TrustedTimeAnchorService(
+        profile, inputs.bootstrap.context, inputs.trustedTimeSigner, inputs.timePersistence, inputs.clock,
+    )
+
+    @Bean fun trustedTimeRefreshService(profile: CanonicalTrustProfile, inputs: TrustRuntimeInputs, anchors: TrustedTimeAnchorService): TrustedTimeRefreshService =
+        TrustedTimeRefreshService(profile, inputs.bootstrap.context, anchors, inputs.trustedTimeSigner, inputs.clock)
+
+    @Bean fun trustHttpHandler(profile: CanonicalTrustProfile, inputs: TrustRuntimeInputs, projections: TrustProjectionService,
+        anchors: TrustedTimeAnchorService, refresh: TrustedTimeRefreshService): TrustPublicationHttpHandler =
+        TrustPublicationHttpHandler(profile, inputs.bootstrap.context, projections, anchors, refresh)
+
+    @Bean fun trustRoutes(profile: CanonicalTrustProfile, handler: TrustPublicationHttpHandler): RouterFunction<ServerResponse> =
+        RouterFunctions.route(path(profile.projection.currentPathTemplate), handler::projectionCurrent)
+            .andRoute(path(profile.projection.chainPagePathTemplate), handler::projectionChain)
+            .andRoute(path(profile.projection.successorsPagePathTemplate), handler::projectionSuccessors)
+            .andRoute(path(profile.trustedTime.currentPathTemplate), handler::timeCurrent)
+            .andRoute(path(profile.trustedTime.chainPagePathTemplate), handler::timeChain)
+            .andRoute(path(profile.trustedTime.successorsPagePathTemplate), handler::timeSuccessors)
+            .andRoute(path(profile.refreshPathTemplate), handler::refresh)
+
+    @Bean fun transportBinding(profile: CanonicalTrustProfile, environment: Environment): SmartInitializingSingleton = SmartInitializingSingleton {
+        require(profile.retrievalOrigin.scheme == "https" && profile.retrievalTransport == "TLS_1_3_NORMAL_HOSTNAME_VALIDATION")
+        require(environment.getProperty("server.ssl.enabled") == "true") { "trust publication requires TLS" }
+        require(environment.getProperty("server.ssl.enabled-protocols") == "TLSv1.3") { "trust publication requires TLS 1.3 only" }
+    }
+
+    @Bean fun trustSchedulers(projections: TrustProjectionService, anchors: TrustedTimeAnchorService): TrustSchedulers = TrustSchedulers(projections, anchors)
+}
+
+class TrustSchedulers(private val projections: TrustProjectionService, private val anchors: TrustedTimeAnchorService) {
+    @Scheduled(fixedDelay = 250) fun projectionHeartbeat() { projections.heartbeatIfDue() }
+    @Scheduled(fixedDelay = 250) fun trustedTimeHeartbeat() { anchors.heartbeatIfDue() }
+}
+
+fun main(args: Array<String>) { runApplication<TrustPublicationApplication>(*args) }
