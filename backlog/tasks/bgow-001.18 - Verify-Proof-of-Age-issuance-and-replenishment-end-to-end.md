@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.18
 title: Verify Proof-of-Age issuance and replenishment end to end
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-27 02:01'
+updated_date: '2026-08-27 05:15'
 labels:
   - feature
   - implementation
@@ -49,17 +49,17 @@ risk_ids: R-03–R-04; R-17; R-19; R-22; R-24–R-26
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Initial and daily admitted-true epochs issue exactly 30 credentials with exact 5/6 connection shapes, all padding/timing/proof bindings and no presentation-triggered refill
-- [ ] #2 False/unknown stops after grant leg four, returns fixed typed no-grant, destroys sensitive family/pool state and cannot create dummy credentials or a privacy oracle
-- [ ] #3 Every documented connection/commit/crash cut point, invalid_nonce restart, UTC retry gate, status association, generation cutover and all-30 retirement is deterministic and at most once
-- [ ] #4 Generic, real, catalogue, matching and qualification paths have zero calls/queues/state and the suite emits only digest plus typed outcome evidence
+- [x] #1 Initial and daily admitted-true epochs issue exactly 30 credentials with exact 5/6 connection shapes, all padding/timing/proof bindings and no presentation-triggered refill
+- [x] #2 False/unknown stops after grant leg four, returns fixed typed no-grant, destroys sensitive family/pool state and cannot create dummy credentials or a privacy oracle
+- [x] #3 Every documented connection/commit/crash cut point, invalid_nonce restart, UTC retry gate, status association, generation cutover and all-30 retirement is deterministic and at most once
+- [x] #4 Generic, real, catalogue, matching and qualification paths have zero calls/queues/state and the suite emits only digest plus typed outcome evidence
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Attempt 1 BLOCKED — real upstream KA-array production defect (must fix svc-pid + svc-attest first)
@@ -148,4 +148,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 5
+Assigned base: 8396794b3e5881ff500efe76b15c138bf132408a
+Candidate commit: aedf6ecb7425e3dbd904772e0dcb660be4b06e21
+Reviewed candidate: aedf6ecb7425e3dbd904772e0dcb660be4b06e21
+Review verdict: PASS
+Verification result: PASS
+Integration commit: aedf6ecb7425e3dbd904772e0dcb660be4b06e21
 <!-- SECTION:SUMMARY:END -->
