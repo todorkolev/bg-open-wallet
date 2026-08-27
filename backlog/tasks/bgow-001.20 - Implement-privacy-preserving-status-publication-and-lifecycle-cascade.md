@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.20
 title: Implement privacy-preserving status publication and lifecycle cascade
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-07-27 19:07'
+updated_date: '2026-08-27 23:08'
 labels:
   - feature
   - implementation
@@ -76,6 +76,15 @@ risk_ids: R-04; R-17; R-19; R-21; R-24–R-26; R-29
 <!-- SECTION:PLAN:BEGIN -->
 Implement the PostgreSQL allocation/outbox/association models and signed list/snapshot publication with typed key operations, monotonic heartbeat and final tombstone transaction. Add concurrency, rollover, mixed-epoch, cascade, omission, retry, teardown and privacy/no-phone-home tests.
 <!-- SECTION:PLAN:END -->
+
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-20-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
