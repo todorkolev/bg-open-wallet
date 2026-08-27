@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.18
 title: Verify Proof-of-Age issuance and replenishment end to end
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-26 22:32'
+updated_date: '2026-08-27 02:00'
 labels:
   - feature
   - implementation
@@ -103,6 +103,30 @@ field mismatches were never exercised. Resolve upstream (a new svc-pid/svc-attes
 remediation task that makes the REAL PID grantPoa/refreshPoa output accepted by real svc-attest,
 proven by a cross-service test), then resume this task.
 
+## Attempt 4 FAILED review on two focused proof gaps (real chain works)
+
+Candidate `1fd36ca5` drives the REAL WP->PID->attest chain and the reviewer PASSED: real drives
+(breaking the attest 30-count reddens), the MdocOracle decodes real issued bytes (value mutation
+reddens), AC#4 absence (catalogue route reddens), Canon completeness (enum reddens), durable-intent
+ordering, cutover, all-30 retirement, and the full sealed gate green. Keep all of it.
+
+### Two BLOCKING findings (same missing-property/over-claim class as .17)
+1. **AC#2 byte-identity not load-bearing.** `AttestationE2eTest.kt:94` compares only decoded
+   `grantInner` bytes between false and unknown, NOT the RAW response bytes, and does no same-binding
+   replay or release-time comparison with the TRUE branch. Proof: XOR the last stored response byte in
+   the replay path -> the AC#2 test stayed green. Fix: assert the RAW no-grant response bytes are
+   byte-identical to the true-branch PoA-grant response (and false==unknown), and add the same-binding
+   replay + release-window comparison, so a response-byte/timing mutation reddens (the no-privacy-oracle
+   property must be load-bearing in THIS e2e, not only in svc-pid's own suite).
+2. **AC#3 invalid_nonce does not restart.** `AttestationE2eTest.kt:185` calls `chain.replay(epoch)` with
+   the OLD request instead of restarting and executing a fresh five-leg flow after the invalid_nonce.
+   Proof: making every nonce request on a reconstructed service return status_unavailable left the AC#3
+   test green, so `invalid_nonce_single_restart=true` over-claims. Fix: after the invalid_nonce, actually
+   RESTART the chain and drive a fresh five-leg issuance (new nonce-bound KA + proof), asserting the
+   single permitted restart succeeds and a broken post-restart nonce path reddens; correct the PROOF token.
+
+Everything else PASSED. These are the last two proof gaps.
+
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
@@ -112,14 +136,6 @@ Build the black-box attestation saga suite using G2 fault injection and the real
 
 
 
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 4
-Worker branch: codex/bgow-001-18-attempt-4
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-Resumed after BGOW-001.75 (KA+WIA status contract) and BGOW-001.76 (PoA profile_id) fixed all upstream PID<->attest contract mismatches; the real WP->PID->attest PoA chain now flows. Drive the real chain, no workaround.
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
