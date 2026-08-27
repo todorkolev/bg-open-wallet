@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.19
 title: Implement synthetic trust projection and trusted-time service
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-26 01:23'
+updated_date: '2026-08-27 17:40'
 labels:
   - feature
   - implementation
@@ -78,6 +78,14 @@ risk_ids: R-04; R-17; R-19; R-21; R-24–R-26
 Implement the trust/time publisher and read APIs with typed key broker operations, immutable object storage, chain/CAS recovery and final-head preparation. Add virtual-clock boundary, rotation, challenge, page-limit, fork, reboot, stale and external-ingestion no-route tests.
 <!-- SECTION:PLAN:END -->
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-19-attempt-2
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
