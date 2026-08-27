@@ -185,7 +185,7 @@ crypto/status/retention horizons.
 keys/certificates и zero `NEXT`, както и immutable sequence-zero RP-registry,
 PID-status и trusted-time bytes с effective `issued_at=run_start`; тези bytes не
 са public/приемливи преди start. После platform-ът използва
-`synthetic-run-bootstrap-signer` точно веднъж за exact eight-root/key-history
+`synthetic-run-bootstrap-signer` точно веднъж за exact nine-root/key-history
 bootstrap в exact `generated_at`, който bind-ва genesis digests и explicit
 future `run_start`/`expires_at`. След durable JWS write и strictly before run start
 private key се унищожава и history row atomic

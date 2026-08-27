@@ -34,7 +34,7 @@ and every other covered logical key have exactly one `CURRENT` and zero `NEXT`.
 After the bootstrap JWS is durably stored, the bootstrap private key is destroyed
 and that row atomically becomes `RETIRED_VALIDATION_ONLY` with zero `CURRENT`/
 `NEXT`; no further private operation or replacement is permitted in the run.
-The bootstrap contains the eight ordered active roots and exact public key
+The bootstrap contains the nine ordered active roots and exact public key
 history, including exactly one `CURRENT` `trust-projection-signer` version.
 Only after the durable bootstrap-signer destruction/terminal transition does
 `OPS-PLATFORM` generate the trust successor and stage it as the sole `NEXT`;
@@ -291,7 +291,7 @@ fresh challenge/current-signer/head binding, ≤30-second RTT, 60-second proof,
 atomic time+head acceptance, LOW/ELEVATED/HIGH boundaries, ±5-minute skew,
 expiry, signing outage, rollback, chain break, reboot/lost monotonic state and
 proof of zero presentation-time network or telemetry calls. G1/G3 additionally prove
-  the one-use bootstrap generation order, eight exact roots/purposes, strict JWK
+  the one-use bootstrap generation order, nine exact roots/purposes, strict JWK
   schema, bootstrap signer durable-write→destroy→retired terminal transition,
   zero post-transition current/next and initial-projection terminal row, initial
   signer-version lookup, embedded
