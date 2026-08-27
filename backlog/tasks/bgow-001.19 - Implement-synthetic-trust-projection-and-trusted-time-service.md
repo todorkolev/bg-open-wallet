@@ -4,7 +4,7 @@ title: Implement synthetic trust projection and trusted-time service
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-27 17:40'
+updated_date: '2026-08-27 18:10'
 labels:
   - feature
   - implementation
@@ -82,8 +82,8 @@ Implement the trust/time publisher and read APIs with typed key broker operation
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-19-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-19-attempt-3
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
 <!-- SECTION:NOTES:END -->
 
