@@ -190,6 +190,7 @@ public protocol SecureKeyAdapter: AnyObject {
     var lane: KeyLane { get }
     var assuranceClaim: AssuranceClaim { get }
     func createSigningKey(id: String) throws -> OpaqueKeyHandle
+    func publicKey(for handle: OpaqueKeyHandle) throws -> Data
     func freshAuthorization(for handle: OpaqueKeyHandle, operation: String, sequence: UInt64) throws -> FreshAuthorization
     func sign(_ payload: Data, with handle: OpaqueKeyHandle, authorization: FreshAuthorization) throws -> Data
     func destroy(_ handle: OpaqueKeyHandle) throws
@@ -239,7 +240,7 @@ public enum KeyAdapterSelector {
 public final class SyntheticOpaqueKeyAdapter: SecureKeyAdapter {
     public let lane = KeyLane.syntheticOpaque
     public let assuranceClaim = AssuranceClaim.none
-    private var keys: [OpaqueKeyHandle: Data] = [:]
+    private var keys: [OpaqueKeyHandle: WalletECDSAKey] = [:]
     private var authorizations: [String: FreshAuthorization] = [:]
     private var issuedTokens: Set<String> = []
 
@@ -251,9 +252,13 @@ public final class SyntheticOpaqueKeyAdapter: SecureKeyAdapter {
         try WalletEncoding.requireVisibleASCII(id, bytes: 1...96, field: "key id")
         let handle = OpaqueKeyHandle("synthetic-" + WalletEncoding.lowercaseHex(try WalletCrypto.sha256(Data(id.utf8))).prefix(32))
         try requireContract(keys[handle] == nil, "duplicate key id")
-        var generator = SystemRandomNumberGenerator()
-        keys[handle] = Data((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
+        keys[handle] = try WalletECDSA.generate()
         return handle
+    }
+
+    public func publicKey(for handle: OpaqueKeyHandle) throws -> Data {
+        guard let key = keys[handle] else { throw WalletContractError.rejected("unknown key handle") }
+        return Data(key.publicKey.spkiDER)
     }
 
     public func freshAuthorization(
@@ -263,7 +268,7 @@ public final class SyntheticOpaqueKeyAdapter: SecureKeyAdapter {
         try WalletEncoding.requireVisibleASCII(operation, bytes: 1...64, field: "operation")
         try requireContract(sequence > 0, "authorization sequence must be positive")
         let binding = Data("BGOW_SYNTHETIC_FRESH_AUTH_V1\0\(handle.rawValue)\0\(operation)\0\(sequence)".utf8)
-        let token = WalletEncoding.base64URL(try WalletCrypto.hmacSHA256(key: key, data: binding))
+        let token = WalletEncoding.base64URL(try WalletCrypto.sha256(binding + key.publicKey.spkiDER))
         try requireContract(!issuedTokens.contains(token), "authorization is not fresh")
         issuedTokens.insert(token)
         let authorization = FreshAuthorization(handle: handle, operation: operation, sequence: sequence, token: token)
@@ -278,7 +283,7 @@ public final class SyntheticOpaqueKeyAdapter: SecureKeyAdapter {
         try requireContract(authorization.operation == "SIGN", "authorization operation mismatch")
         try requireContract(authorizations.removeValue(forKey: authorization.token) == authorization, "authorization is stale or already used")
         guard let key = keys[handle] else { throw WalletContractError.rejected("unknown key handle") }
-        return try WalletCrypto.hmacSHA256(key: key, data: payload)
+        return try WalletECDSA.signDER(payload, with: key)
     }
 
     public func destroy(_ handle: OpaqueKeyHandle) throws {
