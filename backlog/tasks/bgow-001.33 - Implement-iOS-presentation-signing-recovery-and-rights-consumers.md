@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.33
 title: 'Implement iOS presentation, signing, recovery and rights consumers'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-27 14:27'
+updated_date: '2026-08-27 17:37'
 labels:
   - feature
   - implementation
@@ -54,17 +54,17 @@ risk_ids: R-01–R-04; R-08; R-11; R-14–R-15; R-17–R-19; R-24
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Authorize and minimize online and QR/BLE disclosure from complete signed local caches with fresh user choice, no presentation-triggered network/telemetry and no hidden/disabled channel route
-- [ ] #2 Implement mandatory validated ReaderAuth, one-use PoA consumption ordering, boolean-only age disclosure, exact transport termination and privacy-preserving local history
-- [ ] #3 Implement generated-PDF synthetic PAdES signing client with exactly one manifest lane, fresh authorization, non-exportable handle, final typed validation and no timestamp/QES/legal-effect claim
-- [ ] #4 Expose only purpose-bound self-care, support and controller-rights handoffs; no central history, returned-data cache, key restore, migration or simultaneous-unit behavior is invented
+- [x] #1 Authorize and minimize online and QR/BLE disclosure from complete signed local caches with fresh user choice, no presentation-triggered network/telemetry and no hidden/disabled channel route
+- [x] #2 Implement mandatory validated ReaderAuth, one-use PoA consumption ordering, boolean-only age disclosure, exact transport termination and privacy-preserving local history
+- [x] #3 Implement generated-PDF synthetic PAdES signing client with exactly one manifest lane, fresh authorization, non-exportable handle, final typed validation and no timestamp/QES/legal-effect claim
+- [x] #4 Expose only purpose-bound self-care, support and controller-rights handoffs; no central history, returned-data cache, key restore, migration or simultaneous-unit behavior is invented
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -84,4 +84,11 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 1
+Assigned base: 1bb1f0449afc219c0be52571fe767b0b204ae450
+Candidate commit: 16a89f15e2b8f17f4fe2f275a6263b8bcdf0ff12
+Reviewed candidate: 16a89f15e2b8f17f4fe2f275a6263b8bcdf0ff12
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 16a89f15e2b8f17f4fe2f275a6263b8bcdf0ff12
 <!-- SECTION:SUMMARY:END -->
