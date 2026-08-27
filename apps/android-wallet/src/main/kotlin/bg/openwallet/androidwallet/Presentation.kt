@@ -1,0 +1,338 @@
+package bg.openwallet.androidwallet
+
+import java.security.KeyPair
+import java.security.PublicKey
+import java.security.cert.X509Certificate
+import java.security.interfaces.ECPublicKey
+
+enum class OnlinePresentationState { REQUEST_FETCHED, AUTHORIZED, RESPONDED, TERMINATED }
+enum class PresentationFetchStatus(val httpStatus: Int) { OK(200), GONE(410) }
+enum class DisclosureValueKind { TEXT, BOOLEAN }
+enum class ProximityTransport { QR_BLE_GATT, NFC, WIFI_AWARE, BLE_L2CAP, REVERSE_RETRIEVAL }
+
+sealed interface DisclosureValue {
+    val kind: DisclosureValueKind
+}
+
+data class TextDisclosureValue(val value: String) : DisclosureValue {
+    override val kind = DisclosureValueKind.TEXT
+
+    init {
+        Encoding.requireVisibleAscii(value, 1, 256, "disclosure text")
+    }
+}
+
+data class BooleanDisclosureValue(val value: Boolean) : DisclosureValue {
+    override val kind = DisclosureValueKind.BOOLEAN
+}
+
+data class LocalDisclosureCache(
+    val activationReceipt: PidPairActivationReceipt,
+    val signedPolicyDigest: String,
+    val attributes: Map<String, DisclosureValue>,
+) {
+    init {
+        requireDigest(signedPolicyDigest, "signed disclosure policy")
+        require(activationReceipt.gateLiftCount == 1) { "PID pair cache is not atomically activated" }
+        require(attributes.isNotEmpty()) { "signed local disclosure cache is empty" }
+        attributes.keys.forEach { Encoding.requireVisibleAscii(it, 1, 128, "attribute name") }
+    }
+}
+
+class DisclosureAuthorization(
+    val authorizationId: String,
+    val policyDigest: String,
+    val chosenAttributes: Set<String>,
+    val issuedAt: Long,
+    val expiresAt: Long,
+    val userSelected: Boolean,
+) {
+    private var consumed = false
+
+    init {
+        requireId128(authorizationId, "disclosure authorization")
+        requireDigest(policyDigest, "disclosure authorization policy")
+        require(chosenAttributes.isNotEmpty()) { "fresh disclosure choice is empty" }
+        require(chosenAttributes.size == chosenAttributes.toSet().size) { "duplicate disclosure choice" }
+        chosenAttributes.forEach { Encoding.requireVisibleAscii(it, 1, 128, "chosen attribute") }
+        require(issuedAt < expiresAt && expiresAt - issuedAt <= 300) { "disclosure authorization lifetime is invalid" }
+        require(userSelected) { "fresh user choice is required" }
+    }
+
+    internal fun consume(expectedPolicyDigest: String, requestedAttributes: Set<String>, trustedNow: Long) {
+        require(!consumed) { "disclosure authorization was already used" }
+        require(policyDigest == expectedPolicyDigest) { "disclosure policy changed after authorization" }
+        require(chosenAttributes == requestedAttributes) { "fresh choice does not match the exact disclosure" }
+        require(trustedNow in issuedAt until expiresAt) { "disclosure authorization is stale" }
+        consumed = true
+    }
+}
+
+data class MinimizedDisclosure(
+    val policyDigest: String,
+    val attributes: Map<String, DisclosureValue>,
+)
+
+data class PresentationFetchResult(
+    val status: PresentationFetchStatus,
+    val body: ByteArray,
+) {
+    init {
+        require((status == PresentationFetchStatus.OK) == body.isNotEmpty()) { "presentation fetch body/status mismatch" }
+    }
+}
+
+object DisclosureMinimizer {
+    const val AGE_ATTRIBUTE = "age_over_18"
+    const val AGE_DOCUMENT_TYPE = "eu.europa.ec.av.1"
+
+    fun authorize(
+        cache: LocalDisclosureCache,
+        requestedAttributes: Set<String>,
+        allowlistedAttributes: Set<String>,
+        authorization: DisclosureAuthorization,
+        trustedNow: Long,
+    ): MinimizedDisclosure {
+        require(trustedNow in cache.activationReceipt.activatedAt until cache.activationReceipt.expiresAt) {
+            "signed local PID-pair cache is not active"
+        }
+        require(requestedAttributes.isNotEmpty()) { "empty disclosure is prohibited" }
+        require(requestedAttributes.all { it in allowlistedAttributes }) { "request exceeds the attribute allowlist" }
+        require(requestedAttributes.all { it in cache.attributes }) { "complete signed local cache does not satisfy the request" }
+        if (AGE_ATTRIBUTE in requestedAttributes) {
+            require(cache.attributes[AGE_ATTRIBUTE] is BooleanDisclosureValue) { "age_over_18 must be Boolean" }
+        }
+        authorization.consume(cache.signedPolicyDigest, requestedAttributes, trustedNow)
+        return MinimizedDisclosure(
+            cache.signedPolicyDigest,
+            requestedAttributes.sorted().associateWith { requireNotNull(cache.attributes[it]) },
+        )
+    }
+}
+
+class OnlinePresentationClient {
+    companion object {
+        const val REQUEST_URI_TTL_SECONDS = 300L
+    }
+
+    var state: OnlinePresentationState? = null
+        private set
+    private var requestUri: String? = null
+    private var jar: ByteArray? = null
+    private var expiresAt = 0L
+
+    fun fetch(requestUri: String, jarBytes: ByteArray, issuedAt: Long, trustedNow: Long): PresentationFetchResult {
+        Encoding.requireVisibleAscii(requestUri, 1, 512, "request_uri")
+        require(jarBytes.isNotEmpty()) { "JAR is absent" }
+        val currentState = state
+        if (currentState == OnlinePresentationState.RESPONDED || currentState == OnlinePresentationState.TERMINATED) {
+            return gone()
+        }
+        if (currentState != null && trustedNow >= expiresAt) return gone()
+        if (currentState == null) {
+            require(issuedAt <= trustedNow) { "request_uri was issued in the future" }
+            if (trustedNow >= issuedAt + REQUEST_URI_TTL_SECONDS) return gone()
+            this.requestUri = requestUri
+            jar = jarBytes.copyOf()
+            expiresAt = issuedAt + REQUEST_URI_TTL_SECONDS
+            state = OnlinePresentationState.REQUEST_FETCHED
+            return PresentationFetchResult(PresentationFetchStatus.OK, jarBytes.copyOf())
+        }
+        if (this.requestUri != requestUri || !requireNotNull(jar).contentEquals(jarBytes)) return gone()
+        return PresentationFetchResult(PresentationFetchStatus.OK, requireNotNull(jar).copyOf())
+    }
+
+    fun authorize(
+        cache: LocalDisclosureCache,
+        requestedAttributes: Set<String>,
+        allowlistedAttributes: Set<String>,
+        authorization: DisclosureAuthorization,
+        trustedNow: Long,
+    ): MinimizedDisclosure {
+        require(state == OnlinePresentationState.REQUEST_FETCHED && trustedNow < expiresAt) {
+            "online presentation request is not authorizable"
+        }
+        return DisclosureMinimizer.authorize(cache, requestedAttributes, allowlistedAttributes, authorization, trustedNow)
+            .also { state = OnlinePresentationState.AUTHORIZED }
+    }
+
+    fun acceptResponse(presentationDigest: String) {
+        require(state == OnlinePresentationState.AUTHORIZED) { "online presentation is not authorized" }
+        requireDigest(presentationDigest, "presentation response")
+        state = OnlinePresentationState.RESPONDED
+    }
+
+    fun terminate() {
+        require(state == OnlinePresentationState.RESPONDED) { "online response has not been accepted" }
+        jar?.fill(0)
+        jar = null
+        state = OnlinePresentationState.TERMINATED
+    }
+
+    private fun gone(): PresentationFetchResult {
+        jar?.fill(0)
+        jar = null
+        state = OnlinePresentationState.TERMINATED
+        return PresentationFetchResult(PresentationFetchStatus.GONE, ByteArray(0))
+    }
+}
+
+class ProximitySessionBinding(
+    val walletSessionPublicKey: PublicKey,
+    val readerSessionPublicKey: PublicKey,
+    val readerLeafCertificate: X509Certificate,
+    val credentialDeviceAuthPublicKey: PublicKey,
+) {
+    val walletSessionKeyJkt = rfc7638Thumbprint(walletSessionPublicKey)
+    val readerSessionKeyJkt = rfc7638Thumbprint(readerSessionPublicKey)
+    val readerAuthLeafSpkiSha256 = Encoding.lowercaseHex(Encoding.sha256(readerLeafCertificate.publicKey.encoded))
+    val credentialDeviceAuthKeyJkt = rfc7638Thumbprint(credentialDeviceAuthPublicKey)
+
+    init {
+        val keys = listOf(
+            walletSessionPublicKey,
+            readerSessionPublicKey,
+            readerLeafCertificate.publicKey,
+            credentialDeviceAuthPublicKey,
+        )
+        keys.forEach(X509Certificates::requireP256)
+        val spkiIdentities = keys.map { Encoding.lowercaseHex(Encoding.sha256(it.encoded)) }
+        require(spkiIdentities.toSet().size == 4) { "cryptographic key purposes are not pairwise distinct" }
+    }
+
+    companion object {
+        fun rfc7638Thumbprint(publicKey: PublicKey): String {
+            X509Certificates.requireP256(publicKey)
+            val ec = publicKey as ECPublicKey
+            fun coordinate(value: java.math.BigInteger): String {
+                val raw = value.toByteArray()
+                val unsigned = if (raw.size == 33 && raw[0] == 0.toByte()) raw.copyOfRange(1, raw.size) else raw
+                require(unsigned.size <= 32) { "P-256 coordinate is too large" }
+                return Encoding.base64Url(ByteArray(32 - unsigned.size) + unsigned)
+            }
+            val canonicalJwk = "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"${coordinate(ec.w.affineX)}\",\"y\":\"${coordinate(ec.w.affineY)}\"}"
+            return Encoding.base64Url(Encoding.sha256(canonicalJwk.toByteArray(Charsets.US_ASCII)))
+        }
+    }
+}
+
+class DeviceAuthenticationKey private constructor(private val keyPair: KeyPair) {
+    val publicKey: PublicKey get() = keyPair.public
+
+    fun sign(deviceAuthenticationBytes: ByteArray): ByteArray = CoseSign1.signDetached(keyPair.private, deviceAuthenticationBytes)
+
+    companion object {
+        fun generate(): DeviceAuthenticationKey = DeviceAuthenticationKey(
+            java.security.KeyPairGenerator.getInstance("EC").run {
+                initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+                generateKeyPair()
+            },
+        )
+
+        internal fun fromKeyPair(keyPair: KeyPair): DeviceAuthenticationKey = DeviceAuthenticationKey(keyPair)
+    }
+}
+
+data class ProximityPresentationRequest(
+    val sessionBinding: ProximitySessionBinding,
+    val readerBinding: HolderReaderBinding,
+    val readerAuthenticationBytes: ByteArray,
+    val detachedReaderAuthCoseSign1: ByteArray,
+    val acceptedRpAccessRoot: X509Certificate,
+    val deviceAuthenticationBytes: ByteArray,
+    val transport: ProximityTransport,
+    val documentType: String,
+    val namespace: String,
+    val requestedAttributes: Set<String>,
+    val intentToRetain: Boolean,
+    val roundTrips: Int,
+    val roundTripMillis: Long,
+    val releaseMillis: Long,
+    val requestedDeviceResponseStatus: Int,
+    val requestedFinalSessionStatus: Int,
+)
+
+data class ProximityResponseSnapshot(
+    val documentType: String,
+    val disclosedAttributes: Set<String>,
+    val deviceResponseStatus: Int,
+    val finalSessionStatus: Int,
+    val readerAuthTranscriptDigest: String,
+    val deviceSignatureCoseSign1: ByteArray,
+)
+
+class ProximityPresentationClient {
+    companion object {
+        const val DEVICE_RESPONSE_STATUS = 0
+        const val FINAL_SESSION_STATUS = 20
+        const val MINIMUM_RELEASE_MILLIS = 5_000L
+        const val MAXIMUM_RELEASE_MILLIS = 5_100L
+        const val MAXIMUM_ROUND_TRIP_MILLIS = 30_000L
+    }
+
+    private var terminal = false
+
+    fun respond(
+        request: ProximityPresentationRequest,
+        cache: LocalDisclosureCache,
+        authorization: DisclosureAuthorization,
+        pool: ProofOfAgeGenerationStore,
+        ordinal: Int,
+        trustedNow: Long,
+        deviceAuthenticationKey: DeviceAuthenticationKey,
+    ): ProximityResponseSnapshot {
+        require(!terminal) { "proximity presentation permits only one round trip" }
+        require(request.transport == ProximityTransport.QR_BLE_GATT) { "proximity transport downgrade is prohibited" }
+        require(request.documentType == DisclosureMinimizer.AGE_DOCUMENT_TYPE &&
+            request.namespace == DisclosureMinimizer.AGE_DOCUMENT_TYPE) { "wrong proof-of-age document type or namespace" }
+        require(request.requestedAttributes == setOf(DisclosureMinimizer.AGE_ATTRIBUTE)) { "proximity request is not minimal" }
+        require(!request.intentToRetain) { "proximity retention intent is prohibited" }
+        require(request.roundTrips == 1) { "proximity presentation permits one request and response" }
+        require(request.roundTripMillis in 0..MAXIMUM_ROUND_TRIP_MILLIS) { "proximity round trip exceeded 30 seconds" }
+        require(request.releaseMillis in MINIMUM_RELEASE_MILLIS..MAXIMUM_RELEASE_MILLIS) {
+            "proximity release is outside 5000..5100 ms"
+        }
+        require(request.requestedDeviceResponseStatus == DEVICE_RESPONSE_STATUS &&
+            request.requestedFinalSessionStatus == FINAL_SESSION_STATUS) { "wrong proximity termination status" }
+        require(request.deviceAuthenticationBytes.isNotEmpty()) { "DeviceAuthentication bytes are absent" }
+        require(deviceAuthenticationKey.publicKey.encoded.contentEquals(request.sessionBinding.credentialDeviceAuthPublicKey.encoded)) {
+            "DeviceAuthentication signer is not the credential target key"
+        }
+
+        val readerAuth = HolderReaderAuthVerifier.verify(
+            request.readerBinding,
+            request.readerAuthenticationBytes,
+            request.detachedReaderAuthCoseSign1,
+            request.sessionBinding.readerLeafCertificate,
+            request.acceptedRpAccessRoot,
+        )
+        val deviceSignature = deviceAuthenticationKey.sign(request.deviceAuthenticationBytes)
+        require(CoseSign1.verifyDetached(
+            request.sessionBinding.credentialDeviceAuthPublicKey,
+            request.deviceAuthenticationBytes,
+            deviceSignature,
+        )) { "DeviceSignature COSE_Sign1 verification failed" }
+        val disclosure = DisclosureMinimizer.authorize(
+            cache,
+            request.requestedAttributes,
+            setOf(DisclosureMinimizer.AGE_ATTRIBUTE),
+            authorization,
+            trustedNow,
+        )
+        require((disclosure.attributes[DisclosureMinimizer.AGE_ATTRIBUTE] as BooleanDisclosureValue).value) {
+            "age_over_18 false cannot be disclosed as success"
+        }
+        pool.reserve(ordinal)
+        pool.beginConsuming(ordinal)
+        terminal = true
+        pool.crashRecovery(ordinal)
+        return ProximityResponseSnapshot(
+            request.documentType,
+            disclosure.attributes.keys,
+            DEVICE_RESPONSE_STATUS,
+            FINAL_SESSION_STATUS,
+            readerAuth.transcriptDigest,
+            deviceSignature,
+        )
+    }
+}
