@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.30
 title: 'Implement Android presentation, signing, recovery and rights consumers'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-08-27 09:46'
@@ -124,6 +124,14 @@ Complete Android presentation, signing and recovery/rights domain flows against 
 <!-- SECTION:PLAN:END -->
 
 
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 3
+Worker branch: codex/bgow-001-30-attempt-3
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
