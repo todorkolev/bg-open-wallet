@@ -1,0 +1,1 @@
+{"acceptance_proofs":["AC1_REAL_WP_PID_ATTEST_CHAIN","AC2_FALSE_UNKNOWN_NO_GRANT_CLEANUP","AC3_DETERMINISTIC_AT_MOST_ONCE_RECOVERY","AC4_DISABLED_BOUNDARIES_AND_TYPED_EVIDENCE"],"normal_epoch_connections":{"daily":6,"initial":5},"profile_id":"synthetic-proof-of-age-mdoc-v1","schema_version":1}
