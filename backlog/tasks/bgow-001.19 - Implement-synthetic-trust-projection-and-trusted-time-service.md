@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.19
 title: Implement synthetic trust projection and trusted-time service
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-27 20:35'
+updated_date: '2026-08-27 23:05'
 labels:
   - feature
   - implementation
@@ -96,4 +96,22 @@ and an explicit chain-break rejection. Attempt 4 fixes exactly this.
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 4
+Assigned base: c495e22fb60fbd8fc93cec72db587969b5ca7e50
+Candidate commit: ebef4ca29703a64cd6802fab923f631c24a88eaa
+Reviewed candidate: ebef4ca29703a64cd6802fab923f631c24a88eaa
+Review verdict: PASS
+Verification result: PASS
+Integration commit: ebef4ca29703a64cd6802fab923f631c24a88eaa
+
+Candidate == reviewed == integration commit. Attempt 3 (4f6a65a2) failed independent review on AC#2
+(the trusted-time refresh consumer verified the captured head only by digest against the signed proof,
+not the head's own JWS signature or chain linkage, and REFRESH_CHAIN_BREAK was unexercised); attempt 4
+adds real head JWS + chain-linkage verification and a load-bearing refresh-head-chain-break-ac2 probe
+(reverting the fix fails the test at TrustPublicationTest.kt:230). Independent review PASS; expected
+constants (roots=9, +24h, 744h, challenge 32) confirmed compiled literals, not production-derived. Full
+sealed gate green on the exact commit in the main tree: BUILD SUCCESSFUL in 28m 12s, 77 tasks executed,
+B10 build-foundation passed, production-bean-closure missing=0, git diff --check clean. Canon corrected
+during this task (commit dc343d21): docs bootstrap trust-root count eight -> nine to match baseline
+trust_root_cardinality: 9 (nine active_trust_domain_templates).
 <!-- SECTION:SUMMARY:END -->
