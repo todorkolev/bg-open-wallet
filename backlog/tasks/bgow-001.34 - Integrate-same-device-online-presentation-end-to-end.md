@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.34
 title: Integrate same-device online presentation end to end
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-08-28 18:45'
 labels:
   - feature
   - implementation
@@ -74,6 +74,15 @@ risk_ids: R-03; R-04; R-14; R-17; R-19; R-24
 <!-- SECTION:PLAN:BEGIN -->
 Build the deterministic online E2E driver, start the real synthetic services and both wallet protocol cores, execute the exact RP fixture and collect packet/evidence assertions. Add replay, expiry, cancellation, wrong-policy, mixed-cache and disabled-channel matrices.
 <!-- SECTION:PLAN:END -->
+
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-34-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
