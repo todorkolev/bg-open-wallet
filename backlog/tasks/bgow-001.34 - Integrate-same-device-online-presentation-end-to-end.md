@@ -4,7 +4,7 @@ title: Integrate same-device online presentation end to end
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-28 18:45'
+updated_date: '2026-08-28 21:05'
 labels:
   - feature
   - implementation
@@ -79,9 +79,20 @@ Build the deterministic online E2E driver, start the real synthetic services and
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-34-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-34-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Attempt 1 (candidate 81e63e23) passed the gate + all mutations but FAILED review: the drives are
+DISCONNECTED (same class as .21 attempt 2), not genuine end-to-end. (AC1) acceptResponse->receive->process
+->deliver are real calls but the disclosed payload does not actually travel wallet->verifier. (AC3)
+PresentationConnectionLedger.leg() has NO caller — the reviewer injected a real UDP send in
+OnlinePresentationClient.acceptResponse and presentation_legs still read 0 (tautological). (AC2) the full
+encrypted flow succeeds WITHOUT constructing or consulting AtomicTrustStatusCache; the "wrong-purpose" case
+only removes a claim (PresentationIntent has no purpose field) — a missing-claim mismatch, not a
+wrong-purpose attack. (AC5) the pre-disclosure review validates the 8 values but is NOT required by
+authorization — removing the acknowledgement still authorizes (dead gate). Attempt 2 makes the flow
+genuinely connected: ledger wired so injecting a network call reddens; disclosed payload travels
+wallet->verifier; the real cache gates authorization; the review acknowledgement is a required precondition.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
