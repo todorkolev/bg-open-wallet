@@ -57,18 +57,18 @@ risk_ids: R-01; R-06; R-09; R-11; R-16; R-18; R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Enforce exact WebAuthn RP ID/origin, ES256, required user verification, attestation none, single-use 256-bit five-minute challenge, fifteen-minute session and fixed account/source rate limits
-- [ ] #2 Authenticate independently of a lost unit and expose only opaque unit status/action receipts without credentials, history, reusable keys, factor secrets or anti-enumeration leakage
-- [ ] #3 Route notice, support and controller-specific rights receipts without a cross-controller identity/activity graph, returned-data cache, broad aggregation or hidden analytics/referrer state
-- [ ] #4 Migration and simultaneous multi-unit routes remain absent; accessible bilingual browser and API tests consume the already accepted exact axe-core package-lock entry from BGOW-001.27 without floating reselection and cover CSRF, phishing/replay, lockout, expiry, cancellation and payload leakage
-- [ ] #5 Factor loss, replacement, revocation and high-risk reset are exercised, and SMS, e-mail, a static code, the lost unit, or any combination lacking the independent WebAuthn credential cannot complete recovery; any path that completes a high-risk reset without that credential fails
+- [x] #1 Enforce exact WebAuthn RP ID/origin, ES256, required user verification, attestation none, single-use 256-bit five-minute challenge, fifteen-minute session and fixed account/source rate limits
+- [x] #2 Authenticate independently of a lost unit and expose only opaque unit status/action receipts without credentials, history, reusable keys, factor secrets or anti-enumeration leakage
+- [x] #3 Route notice, support and controller-specific rights receipts without a cross-controller identity/activity graph, returned-data cache, broad aggregation or hidden analytics/referrer state
+- [x] #4 Migration and simultaneous multi-unit routes remain absent; accessible bilingual browser and API tests consume the already accepted exact axe-core package-lock entry from BGOW-001.27 without floating reselection and cover CSRF, phishing/replay, lockout, expiry, cancellation and payload leakage
+- [x] #5 Factor loss, replacement, revocation and high-risk reset are exercised, and SMS, e-mail, a static code, the lost unit, or any combination lacking the independent WebAuthn credential cannot complete recovery; any path that completes a high-risk reset without that credential fails
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan

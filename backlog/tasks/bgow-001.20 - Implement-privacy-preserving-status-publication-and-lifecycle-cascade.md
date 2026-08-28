@@ -57,18 +57,18 @@ risk_ids: R-04; R-17; R-19; R-21; R-24–R-26; R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each 16,384-entry type-separated list reserves exactly 4,096 decoys, allocates only 12,288 UNUSED slots with CSPRNG CAS and seals/rolls over at assignment 9,216
-- [ ] #2 PID publishes both complete list sets before one equal-epoch pair-snapshot CAS; consumers never accept mixed, missing or unpublished epochs
-- [ ] #3 Identity-free associations drive exact WIA/KA plus ordered 30 PoA cascade and retirement; omission/conflict/partial state blocks terminal completion or new generation; a lost offline unit invalidates every unexpired Proof-of-Age status within 24 hours and without any contact with the device, and completion later than 24 hours or dependent on device contact fails
-- [ ] #4 Exact teardown freezes allocation, invalidates every assigned index, preserves decoys and publishes immutable final status/PID snapshot through teardown+31d with mapping deletion; on a maximum 30-day run the final tombstone is valid and its root, leaf, key interval, iat and exp all cover the full final 31 days, and any of those five failing to cover it fails
-- [ ] #5 The mdoc document-signer certificate revocation list publishes within 15 minutes of a change with nextUpdate at most 24 hours, and a stale or unavailable list fails closed for every consumer validating an issued mdoc
+- [x] #1 Each 16,384-entry type-separated list reserves exactly 4,096 decoys, allocates only 12,288 UNUSED slots with CSPRNG CAS and seals/rolls over at assignment 9,216
+- [x] #2 PID publishes both complete list sets before one equal-epoch pair-snapshot CAS; consumers never accept mixed, missing or unpublished epochs
+- [x] #3 Identity-free associations drive exact WIA/KA plus ordered 30 PoA cascade and retirement; omission/conflict/partial state blocks terminal completion or new generation; a lost offline unit invalidates every unexpired Proof-of-Age status within 24 hours and without any contact with the device, and completion later than 24 hours or dependent on device contact fails
+- [x] #4 Exact teardown freezes allocation, invalidates every assigned index, preserves decoys and publishes immutable final status/PID snapshot through teardown+31d with mapping deletion; on a maximum 30-day run the final tombstone is valid and its root, leaf, key interval, iat and exp all cover the full final 31 days, and any of those five failing to cover it fails
+- [x] #5 The mdoc document-signer certificate revocation list publishes within 15 minutes of a change with nextUpdate at most 24 hours, and a stale or unavailable list fails closed for every consumer validating an issued mdoc
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan

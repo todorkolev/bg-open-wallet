@@ -59,17 +59,17 @@ risk_ids: R-04; R-17; R-19; R-21; R-24–R-26
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Sequence-zero, sole NEXT, exact +24h rotation, chained heartbeat and final teardown projection follow authenticated run times and atomic current-head CAS; the prepublished successor's signing interval is strictly positive and ends before teardown, and a zero-length or post-teardown successor interval fails
-- [ ] #2 Challenge-bound online trusted-time refresh seeds signed UTC plus monotonic state only after full key/head/time verification and rejects replay, skew, rollback, fork, reboot-loss and stale input
-- [ ] #3 Bounded byte-aware chain recovery validates contiguous JCS pages and never uses expired historical decision data as current
-- [ ] #4 No external trust/status ingestion worker, credential or egress exists and no qualified timestamp, external conformity or production-root claim is made
+- [x] #1 Sequence-zero, sole NEXT, exact +24h rotation, chained heartbeat and final teardown projection follow authenticated run times and atomic current-head CAS; the prepublished successor's signing interval is strictly positive and ends before teardown, and a zero-length or post-teardown successor interval fails
+- [x] #2 Challenge-bound online trusted-time refresh seeds signed UTC plus monotonic state only after full key/head/time verification and rejects replay, skew, rollback, fork, reboot-loss and stale input
+- [x] #3 Bounded byte-aware chain recovery validates contiguous JCS pages and never uses expired historical decision data as current
+- [x] #4 No external trust/status ingestion worker, credential or egress exists and no qualified timestamp, external conformity or production-root claim is made
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
