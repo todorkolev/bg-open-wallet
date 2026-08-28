@@ -4,7 +4,7 @@ title: 'Integrate active synthetic trust, status and time for issuance lifecycle
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-28 12:22'
+updated_date: '2026-08-28 16:00'
 labels:
   - feature
   - implementation
@@ -76,9 +76,18 @@ Create integration drivers for publication, cache acquisition/recovery and lifec
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-21-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-21-attempt-3
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Attempt 2 (candidate acb1b08b) passed the gate + all mutations but FAILED review: AC2-AC4 evidence is
+disconnected/tautological/fabricated, not genuine end-to-end. (AC2/AC7) ConnectionLedger is instantiated
+but never wired into any route/client, and the forbidden-route sweep only compares a constant list, so
+network_legs=0 is tautological — not no-phone-home evidence. (AC3) the WP and status halves run
+independently: the status outbox is never consumed to acknowledge/gate the WP successor, downstreamReceipt
+locally fabricates HMAC receipts fed to WP, and device_contact=absent is only printed — so the composite
+WP->status->WP durable lifecycle is unproven. (AC4) post-seal allocation/association/retirement
+short-circuit at requirePrivateOperationAllowed()/error("unreachable") without reaching the real beans, and
+the retained anonymous static material is never exercised. Attempt 3 makes the drives genuinely end-to-end.
 Attempt 1 BLOCKED (no candidate): the worker misread the seam and tried to back the :svc-attest
 StatusLifecycleCounterpart/EpochTerminalizer SPI (a test-only collaborator doubled by .18, not in .21's
 references) with :svc-status. Investigation established .21 drives the real :svc-status/:svc-trust/:svc-wp
