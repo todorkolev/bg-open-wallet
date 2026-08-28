@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.20
 title: Implement privacy-preserving status publication and lifecycle cascade
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-28 05:00'
+updated_date: '2026-08-28 07:20'
 labels:
   - feature
   - implementation
@@ -110,4 +110,24 @@ wrapper is accepted. Attempt 2 fixes exactly these five.
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 3
+Assigned base: 150804ffae57cbe216a2f2ba3ac54a997d38f9b2
+Candidate commit: d6df96f0f614a2f8519bb51a7fce7e8d42328950
+Reviewed candidate: d6df96f0f614a2f8519bb51a7fce7e8d42328950
+Review verdict: PASS
+Verification result: PASS
+Integration commit: d6df96f0f614a2f8519bb51a7fce7e8d42328950
+
+Candidate == reviewed == integration commit. SVC-STATUS (PostgreSQL-backed signed status-list +
+PID-pair-snapshot + identity-free lifecycle associations + 30-PoA cascade with production @Scheduled bean +
+durable teardown-tombstone + mdoc CRLv2 per-namespace consumer). Converged in 3 attempts: attempt 1
+(09d6d615) failed review on five blocking defects (impl-derived AC#1 oracle; after-24h late-completion
+accepted; no production @Scheduled cascade bean; test-double teardown; CRL bound to the unsigned wrapper);
+attempt 2 (db9c7cee) closed four and was returned only on the AC#5 per-namespace consumer-state gap
+(baseline yaml:4207); attempt 3 implemented the per-namespace CRL consumer state (namespace as a signed
+DER extension; HIGHEST_ACCEPTED_CRL_NUMBER_AND_SHA256_EXACT_DER_CRL; identical-DER replay accepted,
+same-number-different-DER / lower-number / wrong-namespace declined; independent per-namespace state). All
+guards proven load-bearing. Independent review PASS on the exact commit; full sealed gate green in the main
+tree: BUILD SUCCESSFUL in 28m 55s, 82 tasks, B10 build-foundation passed, production-bean-closure missing=0,
+offline npm(axe-core@4.10.3)/browser(chrome-headless-shell@152) verified, git diff --check clean.
 <!-- SECTION:SUMMARY:END -->
