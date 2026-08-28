@@ -4,7 +4,7 @@ title: Implement privacy-preserving status publication and lifecycle cascade
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-27 23:08'
+updated_date: '2026-08-28 02:30'
 labels:
   - feature
   - implementation
@@ -81,9 +81,19 @@ Implement the PostgreSQL allocation/outbox/association models and signed list/sn
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-20-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-20-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Attempt 1 (candidate 09d6d615) failed independent review with five blocking defects (sealed gate was
+green but escapes exposed): AC#1 oracle derives geometry/iteration from production STATUS_ENTRY_COUNT/
+STATUS_ROLLOVER_ASSIGNMENTS and never independently asserts 12288; AC#3a a fresh association first
+checked after 24h is accepted+cascaded instead of declined (no late-completion refusal); AC#3b no
+production lifecycle-cascade @Scheduled bean (only the PID-snapshot heartbeat), so autonomous
+no-device-contact completion is unproven; AC#4 TeardownService takes arbitrary bytes as the final PID
+snapshot, hardcodes epoch 0, and does no PostgreSQL final-status/snapshot/outbox transaction (only a
+test-double boolean commit); AC#5 the CRL consumer checks freshness/crlNumber against the unsigned
+wrapper, not the signed DER thisUpdate/nextUpdate/CRLNumber, so a stale signed DER relabeled with fresh
+wrapper is accepted. Attempt 2 fixes exactly these five.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
