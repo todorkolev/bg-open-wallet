@@ -4,7 +4,7 @@ title: Implement independent WebAuthn self-care portal
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-28 07:25'
+updated_date: '2026-08-28 08:10'
 labels:
   - feature
   - implementation
@@ -81,9 +81,19 @@ Build the accessible TypeScript portal and short-lived BFF/session boundary, exa
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-40-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-40-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Attempt 1 (candidate 20f08acb) passed AC1/AC3/AC4 but FAILED review on two runtime-enforcement escapes
+(TypeScript type != runtime): AC5 a recovery session can be created WITHOUT any verified WebAuthn
+assertion — store is publicly exposed (application.ts:26), createSession(accountReference) is public
+(challenge-session-store.ts:120) and carries no verified-assertion provenance, and application.ts:103
+converts any store session into authorizeRecovery(request, true), so hasValidIndependentWebAuthn=true is
+reachable without a real assertion (reproduced: pre-created session -> HTTP 202 AUTHORIZED). AC2
+application.ts:91 Object.freeze({...unit}) spreads the authority runtime object with no allowlist, so
+forbidden fields (credential/history/secret) cross the BFF unchanged after a real login. Attempt 2 fixes
+exactly these two: session verified-assertion provenance gating recovery, and an explicit output
+allowlist (or reject over-broad authority payload), each with an attacked over-broad/unverified negative.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
