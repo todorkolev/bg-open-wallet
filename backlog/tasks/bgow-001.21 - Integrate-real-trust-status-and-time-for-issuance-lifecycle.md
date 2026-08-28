@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.21
 title: 'Integrate active synthetic trust, status and time for issuance lifecycle'
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-28 12:00'
+updated_date: '2026-08-28 12:20'
 labels:
   - feature
   - implementation
@@ -28,6 +28,8 @@ references:
   - docs/requirements/wallet.md
 modified_files:
   - integration/presentation/trust-status
+  - services/status-service
+  - services/trust-publication
   - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
@@ -69,15 +71,6 @@ risk_ids: R-03–R-04; R-14; R-17; R-19; R-24–R-25; R-29
 <!-- SECTION:PLAN:BEGIN -->
 Create integration drivers for publication, cache acquisition/recovery and lifecycle invalidation. Replace simulators with the implemented synthetic endpoints, inject clock/network/process/database failures, assert atomic cache/head behavior and verify exact final teardown plus no-phone-home packet traces.
 <!-- SECTION:PLAN:END -->
-
-
-## Implementation Notes
-
-<!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-21-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
