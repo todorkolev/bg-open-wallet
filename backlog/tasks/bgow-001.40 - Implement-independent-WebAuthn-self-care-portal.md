@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.40
 title: Implement independent WebAuthn self-care portal
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-28 08:10'
+updated_date: '2026-08-28 11:55'
 labels:
   - feature
   - implementation
@@ -99,4 +99,25 @@ allowlist (or reject over-broad authority payload), each with an attacked over-b
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 2
+Assigned base: e29c9b8e866f1d98c9d4a2d8dbdca7541e14f976
+Candidate commit: 628ce5d07bfd61c64eedb3c56190298961124f2b
+Reviewed candidate: 628ce5d07bfd61c64eedb3c56190298961124f2b
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 628ce5d07bfd61c64eedb3c56190298961124f2b
+
+Candidate == reviewed == integration commit. APP-SELFCARE (Node/TS zero-dep independent WebAuthn self-care
+portal mirroring apps/verifier; real node:crypto ES256/P-256 WebAuthn, opaque unit receipts, notice/support/
+rights routing, recovery gated on the independent WebAuthn credential). Attempt 1 (20f08acb) passed
+AC1/AC3/AC4 but failed review on two runtime-enforcement escapes (TypeScript type != runtime guard): an
+unverified session could authorize recovery, and an authority object-spread leaked forbidden fields across
+the BFF. Attempt 2 fixed both: sessions carry verifiedWebAuthnAssertion provenance stamped only by a real
+completeAuthentication (private store) and recovery derives from that provenance; authority-originated DTOs
+use an explicit field-by-name allowlist (unitReference/state) with no spread. Both guards proven
+load-bearing (provenance-bypass mutation -> 202 not 400; spread mutation -> forbidden fields leak).
+Verification is the independent reviewer's full sealed gate on the exact commit: BUILD SUCCESSFUL in 28m 44s,
+self-care 15/15 unit + 9/9 integration + bilingual axe over the offline pinned browser (network=none), B10
+build-foundation passed, git diff --check clean. Build wiring minimal: package-lock.json byte-unchanged, no
+workspace added, axe-core consumed via the root pin.
 <!-- SECTION:SUMMARY:END -->
