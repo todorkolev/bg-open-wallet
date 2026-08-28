@@ -4,7 +4,7 @@ title: Implement privacy-preserving status publication and lifecycle cascade
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-28 02:30'
+updated_date: '2026-08-28 05:00'
 labels:
   - feature
   - implementation
@@ -81,9 +81,20 @@ Implement the PostgreSQL allocation/outbox/association models and signed list/sn
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-20-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-20-attempt-3
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Attempt 2 (candidate db9c7cee) closed four of the five attempt-1 defects (confirmed by independent
+review) but FAILED on a narrower AC#5 gap: the CRL consumer now correctly binds freshness/CRLNumber to
+the signed DER, but keeps only one global highest:Long instead of the canon per-namespace state
+(baseline yaml:4207 x509_crl_v2: namespace_exact_fields = profile_id/run_id/issuer_root_key_version_id/
+distribution_point_uri; consumer_state = HIGHEST_ACCEPTED_CRL_NUMBER_AND_SHA256_EXACT_DER_CRL;
+same_crl_number = ACCEPT_ONLY_EXACT_SAME_DER_DIGEST; lower_number_or_same_number_different_digest =
+REJECT_AS_ROLLBACK_OR_FORK). Consequences: (a) validating the identical signed DER twice with the same
+consumer wrongly rejects the second as CRL_STALE (canon requires identical-DER replay accepted); (b) a
+valid signed DER copied under another documentType/distribution_point is wrongly accepted (no namespace
+binding); the committed repeat test masks (a) by building a fresh consumer per iteration. Attempt 3
+fixes exactly this AC#5 per-namespace consumer state and its test.
 Attempt 1 (candidate 09d6d615) failed independent review with five blocking defects (sealed gate was
 green but escapes exposed): AC#1 oracle derives geometry/iteration from production STATUS_ENTRY_COUNT/
 STATUS_ROLLOVER_ASSIGNMENTS and never independently asserts 12288; AC#3a a fresh association first
