@@ -1,0 +1,184 @@
+package bg.openwallet.statusservice
+
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.transaction.reactive.TransactionalOperator
+import reactor.core.publisher.Mono
+import java.time.Instant
+
+class R2dbcStatusRepository(
+    private val database: DatabaseClient,
+    private val transactions: TransactionalOperator,
+) : AssociationRepository {
+    fun allocate(listId: String, candidates: Iterable<Int>, assignedAt: Instant): Int {
+        for (candidate in candidates) {
+            if (candidate !in 0 until STATUS_ENTRY_COUNT) continue
+            val allocated = transactions.execute { _ ->
+                database.sql(
+                    """UPDATE status_index_allocation SET index_state='ASSIGNED', status_value=0, assigned_at=:at
+                       WHERE list_id=:list AND status_index=:idx AND index_state='UNUSED_ALLOCATABLE'
+                         AND EXISTS (SELECT 1 FROM status_list WHERE list_id=:list AND allocation_frozen=FALSE)
+                       RETURNING status_index""",
+                ).bind("at", assignedAt).bind("list", listId).bind("idx", candidate).map { row, _ -> row.get("status_index", Int::class.javaObjectType)!! }.one()
+                    .flatMap { index ->
+                        database.sql(
+                            """UPDATE status_list SET assigned_count=assigned_count+1,
+                               allocation_frozen=(assigned_count+1=9216) WHERE list_id=:list
+                               RETURNING assigned_count""",
+                        ).bind("list", listId).map { row, _ -> row.get("assigned_count", Int::class.javaObjectType)!! }.one()
+                            .map { index }
+                    }
+            }.singleOrEmpty().block()
+            if (allocated != null) return allocated
+        }
+        throw StatusRefusal(RefusalCode.ALLOCATION_EXHAUSTED)
+    }
+
+    override fun register(association: LifecycleAssociation): LifecycleAssociation {
+        validateAssociation(association)
+        val existing = loadAssociation(association.associationId)
+        if (existing != null) {
+            if (existing != association) throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
+            return existing
+        }
+        try {
+            transactions.execute { _ ->
+                database.sql(
+                    """INSERT INTO poa_association(profile_id,run_id,association_id,wia_status_uri,wia_status_index,wia_status_exp,
+                       ka_status_uri,ka_status_index,ka_status_exp,created_at,expires_at,last_upstream_check_at)
+                       VALUES(:profile,:run,:id,:wu,:wi,:we,:ku,:ki,:ke,:created,:expires,:created)""",
+                ).bind("profile", association.profileId).bind("run", association.runId).bind("id", association.associationId)
+                    .bind("wu", association.wia.listUri).bind("wi", association.wia.statusIndex).bind("we", association.wiaStatusExp)
+                    .bind("ku", association.ka.listUri).bind("ki", association.ka.statusIndex).bind("ke", association.kaStatusExp)
+                    .bind("created", association.createdAt).bind("expires", association.expiresAt).fetch().rowsUpdated()
+                    .thenMany(reactor.core.publisher.Flux.fromIterable(association.poa).concatMap { row ->
+                        database.sql(
+                            """INSERT INTO poa_status_reference(association_id,credential_ordinal,list_uri,status_index,credential_valid_until,status_value)
+                               VALUES(:id,:ordinal,:uri,:idx,:until,0)""",
+                        ).bind("id", association.associationId).bind("ordinal", row.credentialOrdinal).bind("uri", row.listUri)
+                            .bind("idx", row.statusIndex).bind("until", row.credentialValidUntil).fetch().rowsUpdated()
+                    }).then(database.sql(
+                        "INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at) VALUES('ASSOCIATION_REGISTERED',:id,:payload,:at)",
+                    ).bind("id", association.associationId).bind("payload", "30").bind("at", association.createdAt).fetch().rowsUpdated())
+            }.then().block()
+        } catch (failure: Exception) {
+            loadAssociation(association.associationId)?.let { committed ->
+                if (committed == association) return committed
+            }
+            throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT, failure)
+        }
+        return loadAssociation(association.associationId) ?: throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
+    }
+
+    override fun due(at: Instant): List<DueAssociation> {
+        val rows = database.sql(
+            """SELECT association_id,last_upstream_check_at FROM poa_association WHERE cascaded_at IS NULL AND expires_at>:at
+               AND last_upstream_check_at<=:deadline ORDER BY association_id""",
+        ).bind("at", at).bind("deadline", at.minusSeconds(86_400)).map { row, _ ->
+            row.get("association_id", String::class.java)!! to row.get("last_upstream_check_at", Instant::class.java)!!
+        }.all()
+            .collectList().block().orEmpty()
+        return rows.mapNotNull { (id, lastCheck) -> loadAssociation(id)?.let { DueAssociation(it, lastCheck.plusSeconds(86_400)) } }
+    }
+
+    override fun completeValidCheck(associationId: String, at: Instant) {
+        val updated = database.sql(
+            "UPDATE poa_association SET last_upstream_check_at=:at WHERE association_id=:id AND cascaded_at IS NULL",
+        ).bind("at", at).bind("id", associationId).fetch().rowsUpdated().block() ?: 0L
+        if (updated != 1L) throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
+    }
+
+    override fun cascade(association: LifecycleAssociation, at: Instant): CascadeResult {
+        val refs = association.poa.filter { it.credentialValidUntil > at }.map { StatusReference(it.listUri, it.statusIndex) }
+        val changed = transactions.execute { _ ->
+            database.sql("UPDATE poa_association SET cascaded_at=:at,last_upstream_check_at=:at WHERE association_id=:id AND cascaded_at IS NULL")
+                .bind("at", at).bind("id", association.associationId).fetch().rowsUpdated().flatMap { updated ->
+                    if (updated == 0L) Mono.just(0L) else database.sql(
+                        "UPDATE poa_status_reference SET status_value=1 WHERE association_id=:id AND credential_valid_until>:at",
+                    ).bind("id", association.associationId).bind("at", at).fetch().rowsUpdated().flatMap { count ->
+                        database.sql(
+                            "INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at) VALUES('POA_CASCADE_INVALID',:id,:payload,:at)",
+                        ).bind("id", association.associationId).bind("payload", count.toString()).bind("at", at).fetch().rowsUpdated().map { count }
+                    }
+                }
+        }.single().block() ?: 0L
+        return CascadeResult(association.associationId, refs, changed > 0)
+    }
+
+    override fun retire(associationId: String, ordered: List<PoaStatusReference>, at: Instant): CascadeResult {
+        val association = loadAssociation(associationId) ?: throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
+        if (association.poa != ordered) throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
+        return cascade(association, at)
+    }
+
+    fun outboxCount(aggregateId: String, eventType: String): Long = database.sql(
+        "SELECT count(*) AS n FROM status_outbox WHERE aggregate_id=:id AND event_type=:type",
+    ).bind("id", aggregateId).bind("type", eventType).map { row, _ -> row.get("n", Long::class.javaObjectType)!! }.one().block() ?: 0L
+
+    fun poaInvalidCount(associationId: String): Long = database.sql(
+        "SELECT count(*) AS n FROM poa_status_reference WHERE association_id=:id AND status_value=1",
+    ).bind("id", associationId).map { row, _ -> row.get("n", Long::class.javaObjectType)!! }.one().block() ?: 0L
+
+    private fun loadAssociation(id: String): LifecycleAssociation? {
+        val head = database.sql("SELECT * FROM poa_association WHERE association_id=:id").bind("id", id).map { row, _ ->
+            LifecycleAssociation(
+                row.get("profile_id", String::class.java)!!, row.get("run_id", String::class.java)!!,
+                row.get("association_id", String::class.java)!!,
+                StatusReference(row.get("wia_status_uri", String::class.java)!!, row.get("wia_status_index", Int::class.javaObjectType)!!),
+                row.get("wia_status_exp", Instant::class.java)!!,
+                StatusReference(row.get("ka_status_uri", String::class.java)!!, row.get("ka_status_index", Int::class.javaObjectType)!!),
+                row.get("ka_status_exp", Instant::class.java)!!, emptyList(), row.get("created_at", Instant::class.java)!!,
+                row.get("expires_at", Instant::class.java)!!,
+            )
+        }.one().block() ?: return null
+        val rows = database.sql("SELECT * FROM poa_status_reference WHERE association_id=:id ORDER BY credential_ordinal")
+            .bind("id", id).map { row, _ -> PoaStatusReference(
+                row.get("credential_ordinal", Int::class.javaObjectType)!!, row.get("list_uri", String::class.java)!!,
+                row.get("status_index", Int::class.javaObjectType)!!, row.get("credential_valid_until", Instant::class.java)!!,
+            ) }.all().collectList().block().orEmpty()
+        return head.copy(poa = rows)
+    }
+}
+
+class R2dbcSnapshotPersistence(
+    private val profileId: String,
+    private val runId: String,
+    private val database: DatabaseClient,
+    private val transactions: TransactionalOperator,
+) : SnapshotPersistence {
+    override fun load(): List<PairSnapshotHead> = database.sql(
+        """SELECT sequence,previous_digest,exact_compact_jws,issued_at,expires_at FROM pair_snapshot_head
+           WHERE profile_id=:profile AND run_id=:run ORDER BY sequence""",
+    ).bind("profile", profileId).bind("run", runId).map { row, _ ->
+        PairSnapshotHead(
+            row.get("sequence", Long::class.javaObjectType)!!,
+            row.get("issued_at", Instant::class.java)!!,
+            row.get("expires_at", Instant::class.java)!!,
+            row.get("previous_digest", String::class.java)!!,
+            ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!),
+        )
+    }.all().collectList().block().orEmpty()
+
+    override fun compareAndSwap(expectedPriorDigest: String?, next: PairSnapshotHead): Boolean {
+        val expected = expectedPriorDigest ?: "0".repeat(64)
+        if (next.previousDigest != expected) return false
+        return try {
+            transactions.execute { _ ->
+                database.sql(
+                    """INSERT INTO pair_snapshot_head(profile_id,run_id,sequence,previous_digest,compact_jws_sha256,exact_compact_jws,issued_at,expires_at)
+                       SELECT :profile,:run,:sequence,:prior,:digest,:compact,:issued,:expires
+                       WHERE (:sequence=0 AND NOT EXISTS (
+                           SELECT 1 FROM pair_snapshot_head WHERE profile_id=:profile AND run_id=:run
+                       )) OR (:sequence>0 AND EXISTS (
+                           SELECT 1 FROM pair_snapshot_head WHERE profile_id=:profile AND run_id=:run AND sequence=:sequence-1
+                             AND compact_jws_sha256=:prior
+                       ))""",
+                ).bind("profile", profileId).bind("run", runId).bind("sequence", next.sequence).bind("prior", expected)
+                    .bind("digest", sha256Hex(next.compact.bytes())).bind("compact", next.compact.bytes())
+                    .bind("issued", next.issuedAt).bind("expires", next.expiresAt)
+                    .fetch().rowsUpdated()
+            }.singleOrEmpty().block() == 1L
+        } catch (_: Exception) {
+            false
+        }
+    }
+}

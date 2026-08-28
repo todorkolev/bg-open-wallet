@@ -1,0 +1,222 @@
+package bg.openwallet.statusservice
+
+import io.r2dbc.spi.ConnectionFactories
+import org.springframework.r2dbc.connection.R2dbcTransactionManager
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.transaction.reactive.TransactionalOperator
+import org.springframework.context.annotation.Bean
+import org.springframework.scheduling.annotation.Scheduled
+import java.security.SecureRandom
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+fun main() {
+    val scratch = Path.of(requireNotNull(System.getProperty("bgow.status-service.postgres-scratch")))
+    EmbeddedPostgres.withStarted(scratch) { postgres ->
+        postgres.migrate()
+        val factory = ConnectionFactories.get(postgres.r2dbcUrl)
+        val database = DatabaseClient.create(factory)
+        val repository = R2dbcStatusRepository(database, TransactionalOperator.create(R2dbcTransactionManager(factory)))
+        allocationProof(database, repository)
+        associationCascadeProof(repository)
+        scheduledAssociationCascadeProof(repository)
+        snapshotCasProof(database, factory)
+        durableTeardownProof(database, factory)
+        productionCompositionProbe(postgres)
+    }
+}
+
+private fun snapshotCasProof(database: DatabaseClient, factory: io.r2dbc.spi.ConnectionFactory) {
+    val at = Instant.parse("2026-08-01T00:00:00Z")
+    val clock = MutableClock(at)
+    val transactions = TransactionalOperator.create(R2dbcTransactionManager(factory))
+    val persistence = R2dbcSnapshotPersistence("onboarding-synthetic-v1", "run", database, transactions)
+    val chain = PairSnapshotChain("onboarding-synthetic-v1", "run", persistence, clock)
+    val first = PairSnapshotHead(0, at, at.plusSeconds(86_400), "0".repeat(64), ExactBytes(ascii("head-zero")))
+    check(chain.compareAndSwap(null, first))
+    check(!R2dbcSnapshotPersistence("onboarding-synthetic-v1", "run", database, transactions).compareAndSwap(null, first))
+    val recovered = PairSnapshotChain("onboarding-synthetic-v1", "run", persistence, clock)
+    check(recovered.current().compact == first.compact)
+    val prior = sha256Hex(first.compact.bytes())
+    val second = PairSnapshotHead(1, at.plusSeconds(900), at.plusSeconds(87_300), prior, ExactBytes(ascii("head-one")))
+    check(recovered.compareAndSwap(prior, second))
+    val wrongPrior = PairSnapshotHead(2, at.plusSeconds(1_800), at.plusSeconds(88_200), "f".repeat(64), ExactBytes(ascii("head-two")))
+    check(!persistence.compareAndSwap("f".repeat(64), wrongPrior))
+    check(persistence.load().map(PairSnapshotHead::sequence) == listOf(0L, 1L))
+    println("PASS POSTGRES_AC2_MONOTONIC_SNAPSHOT_CAS")
+    println("PROOF AC#2-postgres attack=duplicate-sequence,wrong-prior red=cas-false recovery=byte-identical sequence=0,1")
+}
+
+private fun allocationProof(database: DatabaseClient, repository: R2dbcStatusRepository) {
+    val at = Instant.parse("2026-08-01T00:00:00Z")
+    database.sql(
+        """INSERT INTO status_list(list_id,profile_id,run_id,list_type,list_uri,bits,created_at)
+           VALUES('list','onboarding-synthetic-v1','run','WIA_CLIENT_STATUS','https://status/list',1,:at)""",
+    ).bind("at", at).fetch().rowsUpdated().block()
+    database.sql(
+        """INSERT INTO status_index_allocation(list_id,status_index,index_state,status_value,assigned_at)
+           SELECT 'list',i,CASE WHEN i<4096 THEN 'RESERVED_DECOY' ELSE 'UNUSED_ALLOCATABLE' END,
+           CASE WHEN i<4096 THEN 1 ELSE 0 END,NULL FROM generate_series(0,16383) i""",
+    ).fetch().rowsUpdated().block()
+    val pool = Executors.newFixedThreadPool(2)
+    val results = try {
+        pool.invokeAll(listOf(
+            Callable { repository.allocate("list", listOf(4096, 4097), at) },
+            Callable { repository.allocate("list", listOf(4096, 4097), at) },
+        )).map { it.get() }
+    } finally { pool.shutdownNow() }
+    check(results.toSet() == setOf(4096, 4097))
+    check(runCatching { repository.allocate("list", listOf(0, 1, 2), at) }.exceptionOrNull() is StatusRefusal)
+    println("PASS POSTGRES_AC1_CSPRNG_CAS")
+    println("PROOF AC#1-postgres attack=same-candidate-race,decoy-only red=unique-4096-4097+ALLOCATION_EXHAUSTED")
+}
+
+private fun associationCascadeProof(repository: R2dbcStatusRepository) {
+    val created = Instant.parse("2026-08-01T00:00:00Z")
+    val item = association(created)
+    repository.register(item)
+    val result = repository.cascade(item, created.plusSeconds(86_400))
+    check(result.newlyCommitted && repository.poaInvalidCount(item.associationId) == 30L)
+    check(repository.outboxCount(item.associationId, "POA_CASCADE_INVALID") == 1L)
+    val retry = repository.cascade(item, created.plusSeconds(86_401))
+    check(!retry.newlyCommitted && repository.outboxCount(item.associationId, "POA_CASCADE_INVALID") == 1L)
+    println("PASS POSTGRES_AC3_ATOMIC_CASCADE")
+    println("PROOF AC#3-postgres attack=duplicate-cascade red=one-outbox-transaction invalidated=30 device_contact=absent")
+}
+
+private fun scheduledAssociationCascadeProof(repository: R2dbcStatusRepository) {
+    val created = Instant.parse("2026-08-03T00:00:00Z")
+    val item = association(created).copy(associationId = B64.encodeToString(ByteArray(16) { 9 }))
+    repository.register(item)
+    val clock = MutableClock(created)
+    val scheduler = LifecycleCascadeScheduler(
+        LifecycleCascadeService(repository, UpstreamStatusReader { UpstreamState.INVALID }), clock,
+    )
+    val scheduled = LifecycleCascadeScheduler::class.java.getDeclaredMethod("observeDue").getAnnotation(Scheduled::class.java)
+    check(scheduled != null && scheduled.fixedDelay == 250L)
+    val beanMethod = StatusServiceConfiguration::class.java.getDeclaredMethod(
+        "lifecycleCascadeScheduler", LifecycleCascadeService::class.java, StatusRuntimeInputs::class.java,
+    )
+    check(beanMethod.getAnnotation(Bean::class.java) != null)
+    clock.advanceSeconds(86_400)
+    scheduler.observeDue()
+    check(repository.poaInvalidCount(item.associationId) == 30L)
+    check(repository.outboxCount(item.associationId, "POA_CASCADE_INVALID") == 1L)
+
+    val late = association(created).copy(associationId = B64.encodeToString(ByteArray(16) { 10 }))
+    repository.register(late)
+    clock.advanceSeconds(1)
+    expectRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED) { scheduler.observeDue() }
+    check(repository.poaInvalidCount(late.associationId) == 0L)
+    check(repository.outboxCount(late.associationId, "POA_CASCADE_INVALID") == 0L)
+    println("PASS POSTGRES_AC3_PRODUCTION_SCHEDULED_CASCADE")
+    println("PROOF AC#3-scheduler bean=production-@Scheduled repository=PostgreSQL device_contact=absent invalidated=30 outbox=one attack=late-first-completion red=LIFECYCLE_DEADLINE_MISSED")
+}
+
+private fun durableTeardownProof(database: DatabaseClient, factory: io.r2dbc.spi.ConnectionFactory) {
+    val profileId = "onboarding-synthetic-v1"
+    val runId = "teardown-run"
+    val start = Instant.parse("2026-08-01T00:00:00Z")
+    val teardown = start.plus(Duration.ofDays(30))
+    val horizon = teardown.plus(Duration.ofDays(31))
+    val priorBytes = ascii("durable-prior-head")
+    database.sql(
+        """INSERT INTO pair_snapshot_head(profile_id,run_id,sequence,previous_digest,compact_jws_sha256,
+           exact_compact_jws,issued_at,expires_at) VALUES(:profile,:run,6,:zero,:digest,:compact,:issued,:expires)""",
+    ).bind("profile", profileId).bind("run", runId).bind("zero", "0".repeat(64))
+        .bind("digest", sha256Hex(priorBytes)).bind("compact", priorBytes).bind("issued", start)
+        .bind("expires", teardown).fetch().rowsUpdated().block()
+    val authority = TestAuthority()
+    val signers = listOf("wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer").map(::TestSigner)
+    val pidSigner = signers.single { it.logicalKeyId == "pid-status-signer" }
+    val publisher = StatusListPublisher(profileId, runId, "https://status.bg-open-wallet.test", signers, authority)
+    val types = listOf(
+        StatusListType.WIA_CLIENT_STATUS, StatusListType.KA_KEY_STORAGE_STATUS, StatusListType.PID_MDOC,
+        StatusListType.PID_SD_JWT_VC, StatusListType.PROOF_OF_AGE_MDOC,
+    )
+    val lists = types.mapIndexed { index, type ->
+        StatusList.create("final-$index", type, SecureRandom()).also { list ->
+            val allocatable = (0 until 16_384).first { list.stateAt(it) == IndexState.UNUSED_ALLOCATABLE }
+            list.allocate(RandomIndexSource { allocatable })
+        }
+    }
+    val uris = lists.associate { it.id to "https://status.bg-open-wallet.test/final/$runId/${it.id}" }
+    val coverage = TombstoneCoverage(start, horizon, start, horizon, start, horizon, teardown, horizon)
+    val coverages = signers.associate { it.logicalKeyId to coverage }
+    val transactions = TransactionalOperator.create(R2dbcTransactionManager(factory))
+    val persistence = R2dbcFinalPublicationPersistence(profileId, runId, database, transactions)
+    val epoch = persistence.currentEpoch()
+    check(epoch == FinalEpoch(7, sha256Hex(priorBytes)))
+    val builder = FinalPidSnapshotBuilder(profileId, runId, pidSigner, authority)
+    val stagedMdoc = publisher.publish(lists[2].stagedFinalization(), uris.getValue(lists[2].id), teardown, 7, horizon)
+    val stagedSd = publisher.publish(lists[3].stagedFinalization(), uris.getValue(lists[3].id), teardown, 7, horizon)
+    expectRefusal(RefusalCode.SNAPSHOT_INCOMPLETE) {
+        builder.build(teardown, horizon, epoch, listOf(stagedMdoc), emptyList())
+    }
+    val unequalSd = publisher.publish(lists[3].stagedFinalization(), uris.getValue(lists[3].id), teardown, 8, horizon)
+    expectRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH) {
+        builder.build(teardown, horizon, epoch, listOf(stagedMdoc), listOf(unequalSd))
+    }
+    val service = TeardownService(start, teardown, lists, publisher, builder, persistence)
+    val tombstone = service.createFinal(teardown, uris, coverages)
+
+    val durableLists = database.sql(
+        """SELECT list_uri,pid_status_epoch,exact_compact_jws FROM final_status_publication
+           WHERE profile_id=:profile AND run_id=:run ORDER BY list_uri""",
+    ).bind("profile", profileId).bind("run", runId).map { row, _ ->
+        Triple(
+            row.get("list_uri", String::class.java)!!,
+            row.get("pid_status_epoch", Long::class.javaObjectType),
+            row.get("exact_compact_jws", ByteArray::class.java)!!,
+        )
+    }.all().collectList().block().orEmpty()
+    check(durableLists.size == 5)
+    check(durableLists.associate { it.first to ExactBytes(it.third) } == tombstone.statusObjects)
+    check(durableLists.mapNotNull { it.second } == listOf(7L, 7L))
+    val durableSnapshot = database.sql(
+        """SELECT epoch,previous_digest,exact_compact_jws,issued_at,expires_at FROM final_pid_snapshot
+           WHERE profile_id=:profile AND run_id=:run""",
+    ).bind("profile", profileId).bind("run", runId).map { row, _ ->
+        PairSnapshotHead(
+            row.get("epoch", Long::class.javaObjectType)!!, row.get("issued_at", Instant::class.java)!!,
+            row.get("expires_at", Instant::class.java)!!, row.get("previous_digest", String::class.java)!!,
+            ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!),
+        )
+    }.one().block()!!
+    check(durableSnapshot.sequence == 7L && durableSnapshot.previousDigest == sha256Hex(priorBytes))
+    check(durableSnapshot.compact == tombstone.finalPidSnapshot && durableSnapshot.expiresAt == horizon)
+    val payload = CompactJwsCodec(pidSigner).verify(
+        durableSnapshot.compact.bytes(), "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws",
+        setOf("profile_id", "run_id", "sequence", "issued_at", "expires_at", "previous_digest", "pid_mdoc_lists", "pid_sd_jwt_vc_lists"),
+        statusHeader = false,
+    )
+    check(payload["sequence"].asLong() == 7L && payload["pid_mdoc_lists"].size() == 1 && payload["pid_sd_jwt_vc_lists"].size() == 1)
+    check(repositoryCount(database, runId, "FINAL_STATUS_PUBLICATION") == 1L)
+    println("PASS POSTGRES_AC4_DURABLE_FINAL_PUBLICATION")
+    println("PROOF AC#4-postgres final-lists=5 pid-epoch=7 equal-epoch=true snapshot=signed durable-transaction=status+snapshot+one-outbox attack=missing-list,unequal-epoch red=SNAPSHOT_INCOMPLETE+SNAPSHOT_EPOCH_MISMATCH")
+}
+
+private fun repositoryCount(database: DatabaseClient, aggregateId: String, eventType: String): Long = database.sql(
+    "SELECT count(*) AS n FROM status_outbox WHERE aggregate_id=:id AND event_type=:type",
+).bind("id", aggregateId).bind("type", eventType).map { row, _ -> row.get("n", Long::class.javaObjectType)!! }.one().block() ?: 0L
+
+private fun productionCompositionProbe(postgres: EmbeddedPostgres) {
+    val classpath = requireNotNull(System.getProperty("bgow.status-service.main-classpath"))
+    check(classpath.split(System.getProperty("path.separator")).none { it.contains("classes/test") })
+    val process = ProcessBuilder(
+        Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp", classpath,
+        "bg.openwallet.statusservice.MainKt", "--spring.main.web-application-type=none",
+        "--server.ssl.enabled=true", "--server.ssl.enabled-protocols=TLSv1.3",
+    ).redirectErrorStream(true).apply { environment().putAll(postgres.environment()) }.start()
+    check(process.waitFor(60, TimeUnit.SECONDS)) { process.destroyForcibly(); "production entrypoint did not fail closed" }
+    val output = process.inputStream.bufferedReader().readText()
+    check(process.exitValue() != 0)
+    check("production composition must inject typed OPS-KEYS StatusRuntimeInputs" in output)
+    check("Could not enhance configuration class" !in output)
+    println("PASS PRODUCTION_COMPOSITION_MAIN_CLASSES_ONLY")
+    println("PROOF production-entrypoint main-classes-only=true postgres=migrated lite-mode=cglib-hazard-absent typed-ops-keys=fail-closed")
+}

@@ -1,0 +1,111 @@
+package bg.openwallet.statusservice
+
+import io.r2dbc.spi.ConnectionFactories
+import io.r2dbc.spi.ConnectionFactory
+import org.flywaydb.core.Flyway
+import org.springframework.beans.factory.SmartInitializingSingleton
+import org.springframework.boot.autoconfigure.SpringBootApplication
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+import org.springframework.boot.runApplication
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.core.env.Environment
+import org.springframework.r2dbc.connection.R2dbcTransactionManager
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.scheduling.annotation.EnableScheduling
+import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.transaction.reactive.TransactionalOperator
+import org.springframework.web.reactive.function.server.RouterFunction
+import org.springframework.web.reactive.function.server.RouterFunctions
+import org.springframework.web.reactive.function.server.ServerResponse
+import org.springframework.web.reactive.function.server.RequestPredicates.path
+import java.time.Clock
+import java.time.Instant
+
+data class StatusRuntimeInputs(
+    val profileId: String,
+    val runId: String,
+    val runStart: Instant,
+    val plannedTeardown: Instant,
+    val signers: List<ProjectionSigner>,
+    val authority: TrustProjectionAuthority,
+    val snapshotPersistence: SnapshotPersistence,
+    val objectStore: PublishedObjectStore,
+    val heartbeatPublisher: PairSnapshotHeartbeatPublisher,
+    val upstreamStatusReader: UpstreamStatusReader,
+    val clock: Clock,
+)
+
+@SpringBootApplication(proxyBeanMethods = false)
+@EnableScheduling
+class StatusServiceApplication
+
+@Configuration(proxyBeanMethods = false)
+class StatusServiceConfiguration {
+    @Bean fun canonicalStatusProfile(): CanonicalStatusProfile = CanonicalStatusProfile.load()
+    @Bean fun connectionFactory(): ConnectionFactory = ConnectionFactories.get(required("BGOW_STATUS_R2DBC_URL"))
+    @Bean fun databaseClient(connectionFactory: ConnectionFactory): DatabaseClient = DatabaseClient.create(connectionFactory)
+    @Bean fun transactions(connectionFactory: ConnectionFactory): TransactionalOperator =
+        TransactionalOperator.create(R2dbcTransactionManager(connectionFactory))
+    @Bean fun statusRepository(databaseClient: DatabaseClient, transactions: TransactionalOperator): R2dbcStatusRepository =
+        R2dbcStatusRepository(databaseClient, transactions)
+    @Bean fun statusStateStore(repository: R2dbcStatusRepository): StatusStateStore = StatusStateStore(repository)
+
+    @ConditionalOnMissingBean(StatusRuntimeInputs::class)
+    @Bean fun statusRuntimeInputs(): StatusRuntimeInputs = ProductionStatusRuntime.load()
+
+    @Bean fun snapshotChain(inputs: StatusRuntimeInputs): PairSnapshotChain = PairSnapshotChain(
+        inputs.profileId, inputs.runId, inputs.snapshotPersistence, inputs.clock,
+    )
+    @Bean fun statusHttpHandler(chain: PairSnapshotChain, inputs: StatusRuntimeInputs): StatusHttpHandler =
+        StatusHttpHandler(chain, inputs.runId)
+    @Bean fun statusRoutes(handler: StatusHttpHandler): RouterFunction<ServerResponse> = RouterFunctions
+        .route(path("/pid-pair-snapshot/v1/{run_id}/current.jws"), handler::current)
+        .andRoute(path("/pid-pair-snapshot/v1/{run_id}/chain-page/{first_sequence}/through/{target_head_sequence}.json"), handler::chainPage)
+
+    @Bean fun transportBinding(environment: Environment): SmartInitializingSingleton = SmartInitializingSingleton {
+        require(environment.getProperty("server.ssl.enabled") == "true") { "status publication requires TLS" }
+        require(environment.getProperty("server.ssl.enabled-protocols") == "TLSv1.3") { "status publication requires TLS 1.3 only" }
+    }
+
+    @Bean fun heartbeat(chain: PairSnapshotChain, inputs: StatusRuntimeInputs): StatusHeartbeat =
+        StatusHeartbeat(chain, inputs.heartbeatPublisher, inputs.clock)
+    @Bean fun lifecycleCascade(repository: R2dbcStatusRepository, inputs: StatusRuntimeInputs): LifecycleCascadeService =
+        LifecycleCascadeService(repository, inputs.upstreamStatusReader)
+    @Bean fun lifecycleCascadeScheduler(service: LifecycleCascadeService, inputs: StatusRuntimeInputs): LifecycleCascadeScheduler =
+        LifecycleCascadeScheduler(service, inputs.clock)
+    @Bean fun finalPublicationPersistence(
+        databaseClient: DatabaseClient,
+        transactions: TransactionalOperator,
+        inputs: StatusRuntimeInputs,
+    ): R2dbcFinalPublicationPersistence = R2dbcFinalPublicationPersistence(
+        inputs.profileId, inputs.runId, databaseClient, transactions,
+    )
+
+    @Bean(initMethod = "migrate")
+    fun migrations(): Flyway = Flyway.configure().dataSource(
+        required("BGOW_STATUS_JDBC_URL"), required("BGOW_STATUS_DATABASE_USER"), required("BGOW_STATUS_DATABASE_PASSWORD"),
+    ).locations("classpath:db/migration").load()
+
+    private fun required(name: String): String = System.getenv(name)?.takeIf(String::isNotBlank)
+        ?: error("required environment variable is missing: $name")
+}
+
+class StatusHeartbeat(
+    private val chain: PairSnapshotChain,
+    private val publisher: PairSnapshotHeartbeatPublisher,
+    private val clock: Clock,
+) {
+    @Scheduled(fixedDelay = 250)
+    fun observeDue() { if (chain.heartbeatDue()) publisher.publish(clock.instant()) }
+}
+
+class LifecycleCascadeScheduler(
+    private val service: LifecycleCascadeService,
+    private val clock: Clock,
+) {
+    @Scheduled(fixedDelay = 250)
+    fun observeDue() { service.checkDue(clock.instant()) }
+}
+
+fun main(args: Array<String>) { runApplication<StatusServiceApplication>(*args) }

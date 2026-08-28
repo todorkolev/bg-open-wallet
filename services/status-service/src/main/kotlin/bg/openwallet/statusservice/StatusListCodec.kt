@@ -1,0 +1,190 @@
+package bg.openwallet.statusservice
+
+import java.io.ByteArrayOutputStream
+import java.security.SecureRandom
+import java.time.Instant
+import java.util.zip.Deflater
+import java.util.zip.Inflater
+
+fun interface RandomIndexSource { fun nextIndex(bound: Int): Int }
+
+class StatusList private constructor(
+    val id: String,
+    val type: StatusListType,
+    private val states: Array<IndexState>,
+    private val values: IntArray,
+) {
+    private var assignments = 0
+    private var allocationFrozen = false
+    private var successorOpened = false
+
+    val assignedCount: Int get() = synchronized(this) { assignments }
+    val sealed: Boolean get() = synchronized(this) { allocationFrozen }
+
+    @Synchronized
+    fun allocate(random: RandomIndexSource): Int {
+        if (allocationFrozen) throw StatusRefusal(RefusalCode.ALLOCATION_SEALED)
+        repeat(STATUS_ENTRY_COUNT * 4) {
+            val index = random.nextIndex(STATUS_ENTRY_COUNT)
+            require(index in 0 until STATUS_ENTRY_COUNT)
+            if (states[index] == IndexState.UNUSED_ALLOCATABLE) {
+                states[index] = IndexState.ASSIGNED
+                values[index] = StatusCode.VALID.code
+                assignments += 1
+                if (assignments == STATUS_ROLLOVER_ASSIGNMENTS) allocationFrozen = true
+                return index
+            }
+        }
+        throw StatusRefusal(RefusalCode.ALLOCATION_EXHAUSTED)
+    }
+
+    @Synchronized
+    fun openSuccessor(factory: () -> StatusList): StatusList {
+        if (!allocationFrozen || assignments != STATUS_ROLLOVER_ASSIGNMENTS || successorOpened) {
+            throw StatusRefusal(RefusalCode.ALLOCATION_SEALED)
+        }
+        successorOpened = true
+        return factory()
+    }
+
+    @Synchronized
+    fun set(reference: Int, code: StatusCode) {
+        require(reference in 0 until STATUS_ENTRY_COUNT)
+        if (states[reference] == IndexState.RESERVED_DECOY) throw StatusRefusal(RefusalCode.DECOY_REFERENCE)
+        if (states[reference] != IndexState.ASSIGNED) throw StatusRefusal(RefusalCode.INVALID_WIRE)
+        values[reference] = code.code
+    }
+
+    @Synchronized
+    fun validateCredentialReference(index: Int) {
+        if (index !in 0 until STATUS_ENTRY_COUNT || states[index] != IndexState.ASSIGNED || values[index] != StatusCode.VALID.code) {
+            throw StatusRefusal(if (index in states.indices && states[index] == IndexState.RESERVED_DECOY) RefusalCode.DECOY_REFERENCE else RefusalCode.INVALID_WIRE)
+        }
+    }
+
+    @Synchronized
+    fun freezeAndInvalidateAssigned() {
+        allocationFrozen = true
+        states.indices.filter { states[it] == IndexState.ASSIGNED }.forEach { values[it] = StatusCode.INVALID.code }
+    }
+
+    @Synchronized
+    internal fun stagedFinalization(): StatusList = StatusList(id, type, states.copyOf(), values.copyOf()).also { staged ->
+        staged.assignments = assignments
+        staged.allocationFrozen = allocationFrozen
+        staged.successorOpened = successorOpened
+        staged.freezeAndInvalidateAssigned()
+    }
+
+    @Synchronized fun packed(): ByteArray = pack(type.bits, values)
+    @Synchronized fun stateAt(index: Int): IndexState = states[index]
+    @Synchronized fun valueAt(index: Int): Int = values[index]
+    @Synchronized fun decoySnapshot(): Map<Int, Int> = states.indices.filter { states[it] == IndexState.RESERVED_DECOY }
+        .associateWith { values[it] }
+
+    companion object {
+        fun create(id: String, type: StatusListType, random: SecureRandom): StatusList {
+            val states = Array(STATUS_ENTRY_COUNT) { IndexState.UNUSED_ALLOCATABLE }
+            val values = IntArray(STATUS_ENTRY_COUNT)
+            val decoys = linkedSetOf<Int>()
+            while (decoys.size < STATUS_DECOY_COUNT) decoys += random.nextInt(STATUS_ENTRY_COUNT)
+            val shuffled = decoys.toMutableList().also { java.util.Collections.shuffle(it, random) }
+            shuffled.forEachIndexed { offset, index ->
+                states[index] = IndexState.RESERVED_DECOY
+                values[index] = if (type.bits == 1 || offset < STATUS_DECOY_COUNT / 2) {
+                    StatusCode.INVALID.code
+                } else {
+                    StatusCode.SUSPENDED.code
+                }
+            }
+            return StatusList(id, type, states, values)
+        }
+    }
+}
+
+internal fun pack(bits: Int, values: IntArray): ByteArray {
+    require(bits == 1 || bits == 2)
+    val result = ByteArray(STATUS_ENTRY_COUNT * bits / 8)
+    values.forEachIndexed { index, value ->
+        require(value in 0 until (1 shl bits))
+        val bit = index * bits
+        result[bit / 8] = (result[bit / 8].toInt() or (value shl (bit % 8))).toByte()
+    }
+    return result
+}
+
+internal fun zlibBase64Url(uncompressed: ByteArray): String {
+    val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, false)
+    deflater.setInput(uncompressed.copyOf())
+    deflater.finish()
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(4096)
+    while (!deflater.finished()) output.write(buffer, 0, deflater.deflate(buffer))
+    deflater.end()
+    return B64.encodeToString(output.toByteArray())
+}
+
+internal fun decodeStatusList(bits: Int, encoded: String): IntArray {
+    if (bits != 1 && bits != 2) throw StatusRefusal(RefusalCode.INVALID_WIRE)
+    val compressed = decodeB64(encoded)
+    val expected = STATUS_ENTRY_COUNT * bits / 8
+    val inflater = Inflater(false)
+    return try {
+        inflater.setInput(compressed)
+        val packed = ByteArray(expected)
+        var offset = 0
+        while (!inflater.finished() && offset < packed.size) {
+            val read = inflater.inflate(packed, offset, packed.size - offset)
+            if (read == 0 && (inflater.needsDictionary() || inflater.needsInput())) break
+            offset += read
+        }
+        if (!inflater.finished() || inflater.needsDictionary() || inflater.remaining != 0 || offset != expected) {
+            throw StatusRefusal(RefusalCode.INVALID_WIRE)
+        }
+        IntArray(STATUS_ENTRY_COUNT) { index ->
+            val bit = index * bits
+            (packed[bit / 8].toInt().ushr(bit % 8)) and ((1 shl bits) - 1)
+        }.also { values ->
+            if (bits == 2 && values.any { it == 3 }) throw StatusRefusal(RefusalCode.INVALID_WIRE)
+        }
+    } catch (failure: StatusRefusal) {
+        throw failure
+    } catch (failure: Exception) {
+        throw StatusRefusal(RefusalCode.INVALID_WIRE, failure)
+    } finally { inflater.end() }
+}
+
+class StatusListPublisher(
+    private val profileId: String,
+    private val runId: String,
+    private val issuer: String,
+    signers: Collection<ProjectionSigner>,
+    private val authority: TrustProjectionAuthority,
+    private val operationSeal: PrivateOperationSeal = PrivateOperationSeal(),
+) {
+    private val signerByLogical = signers.associateBy(ProjectionSigner::logicalKeyId)
+
+    fun publish(list: StatusList, uri: String, at: Instant, epoch: Long? = null, expiry: Instant = at.plusSeconds(STATUS_EXPIRY_SECONDS)): PublishedStatusList {
+        operationSeal.requireOpen()
+        val signer = signerByLogical[list.type.logicalSigner] ?: throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
+        authority.requireCurrent(signer.logicalKeyId, signer.keyVersionId)
+        if ((list.type == StatusListType.PID_MDOC || list.type == StatusListType.PID_SD_JWT_VC) != (epoch != null)) {
+            throw StatusRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH)
+        }
+        val status = JSON.createObjectNode().put("bits", list.type.bits).put("lst", zlibBase64Url(list.packed()))
+        val payload = JSON.createObjectNode().put("iss", issuer).put("sub", uri).put("iat", at.epochSecond)
+            .put("exp", expiry.epochSecond).put("ttl", STATUS_TTL_SECONDS).set("status_list", status)
+            .put("profile_id", profileId).put("run_id", runId)
+        epoch?.let { payload.put("pid_status_epoch", it) }
+        val compact = CompactJwsCodec(signer).sign(payload, "statuslist+jwt", statusHeader = true)
+        return PublishedStatusList(list.type, uri, epoch, at, expiry, compact)
+    }
+
+    internal fun sealPrivateOperations() = operationSeal.seal()
+}
+
+class PrivateOperationSeal {
+    @Volatile private var sealed = false
+    fun requireOpen() { if (sealed) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED) }
+    @Synchronized fun seal() { sealed = true }
+}

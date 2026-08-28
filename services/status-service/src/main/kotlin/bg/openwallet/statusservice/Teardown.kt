@@ -1,0 +1,194 @@
+package bg.openwallet.statusservice
+
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.transaction.reactive.TransactionalOperator
+import reactor.core.publisher.Flux
+import reactor.core.publisher.Mono
+import java.time.Duration
+import java.time.Instant
+
+interface FinalPublicationPersistence {
+    fun currentEpoch(): FinalEpoch
+    fun commit(statusLists: List<PublishedStatusList>, snapshot: PairSnapshotHead)
+}
+
+class FinalPidSnapshotBuilder(
+    private val profileId: String,
+    private val runId: String,
+    private val signer: ProjectionSigner,
+    private val authority: TrustProjectionAuthority,
+) {
+    init { require(signer.logicalKeyId == "pid-status-signer") }
+
+    fun build(
+        at: Instant,
+        expiresAt: Instant,
+        epoch: FinalEpoch,
+        mdoc: List<PublishedStatusList>,
+        sdJwt: List<PublishedStatusList>,
+    ): PairSnapshotHead {
+        authority.requireCurrent(signer.logicalKeyId, signer.keyVersionId)
+        if (mdoc.isEmpty() || sdJwt.isEmpty()) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        val all = mdoc + sdJwt
+        if (mdoc.any { it.type != StatusListType.PID_MDOC } ||
+            sdJwt.any { it.type != StatusListType.PID_SD_JWT_VC } ||
+            all.any { it.epoch != epoch.sequence || it.issuedAt != at || it.expiresAt != expiresAt }
+        ) throw StatusRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH)
+        all.forEach { published ->
+            val payload = CompactJwsCodec(signer).verify(
+                published.compact.bytes(), "statuslist+jwt",
+                setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id", "pid_status_epoch"),
+                statusHeader = true,
+            )
+            if (payload["sub"]?.asString() != published.uri || payload["profile_id"]?.asString() != profileId ||
+                payload["run_id"]?.asString() != runId || payload["pid_status_epoch"]?.asLong() != epoch.sequence ||
+                payload["iat"]?.asLong() != at.epochSecond || payload["exp"]?.asLong() != expiresAt.epochSecond
+            ) throw StatusRefusal(RefusalCode.SNAPSHOT_EPOCH_MISMATCH)
+        }
+        val payload = JSON.createObjectNode().put("profile_id", profileId).put("run_id", runId)
+            .put("sequence", epoch.sequence).put("issued_at", at.toString()).put("expires_at", expiresAt.toString())
+            .put("previous_digest", epoch.previousDigest)
+            .set("pid_mdoc_lists", rows(mdoc)).set("pid_sd_jwt_vc_lists", rows(sdJwt))
+        val compact = CompactJwsCodec(signer).sign(
+            payload, "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", statusHeader = false,
+        )
+        return PairSnapshotHead(epoch.sequence, at, expiresAt, epoch.previousDigest, compact)
+    }
+
+    private fun rows(lists: List<PublishedStatusList>) = JSON.createArrayNode().also { array ->
+        val sorted = lists.sortedBy(PublishedStatusList::uri)
+        if (sorted.map(PublishedStatusList::uri).distinct().size != sorted.size) {
+            throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        }
+        sorted.forEach { list ->
+            array.add(JSON.createObjectNode().put("uri", list.uri).put("compact_jws_sha256", sha256Hex(list.compact.bytes())))
+        }
+    }
+}
+
+class TeardownService(
+    private val runStart: Instant,
+    private val plannedTeardown: Instant,
+    private val lists: Collection<StatusList>,
+    private val publisher: StatusListPublisher,
+    private val snapshotBuilder: FinalPidSnapshotBuilder,
+    private val persistence: FinalPublicationPersistence,
+) {
+    private var final: FinalTombstone? = null
+    private var privateOperationsSealed = false
+
+    @Synchronized
+    fun createFinal(
+        at: Instant,
+        uris: Map<String, String>,
+        coverages: Map<String, TombstoneCoverage>,
+    ): FinalTombstone {
+        final?.let { return copy(it) }
+        if (at != plannedTeardown || coverages.keys != setOf(
+                "wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer",
+            )
+        ) throw StatusRefusal(RefusalCode.TOMBSTONE_COVERAGE)
+        val horizon = plannedTeardown.plus(Duration.ofDays(31))
+        coverages.forEach { (logical, coverage) -> requireFiveCover(logical, coverage, horizon) }
+        val epoch = persistence.currentEpoch()
+        val stagedLists = lists.map(StatusList::stagedFinalization)
+        val published = stagedLists.map { staged ->
+            val uri = uris[staged.id] ?: throw StatusRefusal(RefusalCode.INVALID_WIRE)
+            val pidEpoch = if (staged.type == StatusListType.PID_MDOC || staged.type == StatusListType.PID_SD_JWT_VC) {
+                epoch.sequence
+            } else null
+            publisher.publish(staged, uri, at, pidEpoch, horizon)
+        }
+        val snapshot = snapshotBuilder.build(
+            at, horizon, epoch,
+            published.filter { it.type == StatusListType.PID_MDOC },
+            published.filter { it.type == StatusListType.PID_SD_JWT_VC },
+        )
+        val tombstone = FinalTombstone(
+            plannedTeardown, horizon, coverages.keys.sorted(),
+            published.associate { it.uri to ExactBytes(it.compact.bytes()) }, ExactBytes(snapshot.compact.bytes()),
+        )
+        persistence.commit(published, snapshot)
+        lists.forEach(StatusList::freezeAndInvalidateAssigned)
+        final = tombstone
+        publisher.sealPrivateOperations()
+        privateOperationsSealed = true
+        return copy(tombstone)
+    }
+
+    @Synchronized fun replay(): FinalTombstone = final?.let(::copy) ?: throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+
+    @Synchronized fun requirePrivateOperationAllowed() {
+        if (privateOperationsSealed) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+    }
+
+    private fun copy(value: FinalTombstone): FinalTombstone = value.copy(
+        statusObjects = value.statusObjects.mapValues { ExactBytes(it.value.bytes()) },
+        finalPidSnapshot = ExactBytes(value.finalPidSnapshot.bytes()),
+    )
+
+    private fun requireFiveCover(logical: String, coverage: TombstoneCoverage, horizon: Instant) {
+        if (coverage.rootNotBefore != runStart || coverage.leafNotBefore != runStart || coverage.keyNotBefore != runStart ||
+            coverage.rootNotAfter < horizon || coverage.leafNotAfter < horizon || coverage.keyNotAfter < horizon ||
+            coverage.iat != plannedTeardown || coverage.exp < horizon
+        ) throw StatusRefusal(RefusalCode.TOMBSTONE_COVERAGE, IllegalArgumentException(logical))
+    }
+}
+
+class R2dbcFinalPublicationPersistence(
+    private val profileId: String,
+    private val runId: String,
+    private val database: DatabaseClient,
+    private val transactions: TransactionalOperator,
+) : FinalPublicationPersistence {
+    override fun currentEpoch(): FinalEpoch {
+        val row = database.sql(
+            """SELECT sequence,exact_compact_jws FROM pair_snapshot_head
+               WHERE profile_id=:profile AND run_id=:run ORDER BY sequence DESC LIMIT 1""",
+        ).bind("profile", profileId).bind("run", runId).map { row, _ ->
+            row.get("sequence", Long::class.javaObjectType)!! to row.get("exact_compact_jws", ByteArray::class.java)!!
+        }.one().block()
+        return if (row == null) FinalEpoch(0, "0".repeat(64)) else FinalEpoch(row.first + 1, sha256Hex(row.second))
+    }
+
+    override fun commit(statusLists: List<PublishedStatusList>, snapshot: PairSnapshotHead) {
+        if (statusLists.isEmpty() || statusLists.map(PublishedStatusList::uri).distinct().size != statusLists.size) {
+            throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
+        }
+        transactions.execute { _ ->
+            database.sql(
+                """INSERT INTO final_pid_snapshot(profile_id,run_id,epoch,previous_digest,exact_compact_jws,issued_at,expires_at)
+                   SELECT :profile,:run,:epoch,:prior,:compact,:issued,:expires
+                   WHERE NOT EXISTS (SELECT 1 FROM final_pid_snapshot WHERE profile_id=:profile AND run_id=:run)
+                     AND ((:epoch=0 AND NOT EXISTS (SELECT 1 FROM pair_snapshot_head WHERE profile_id=:profile AND run_id=:run))
+                       OR (:epoch>0 AND EXISTS (SELECT 1 FROM pair_snapshot_head WHERE profile_id=:profile AND run_id=:run
+                           AND sequence=(:epoch - 1) AND compact_jws_sha256=:prior)))""",
+            ).bind("profile", profileId).bind("run", runId).bind("epoch", snapshot.sequence)
+                .bind("prior", snapshot.previousDigest).bind("compact", snapshot.compact.bytes())
+                .bind("issued", snapshot.issuedAt).bind("expires", snapshot.expiresAt).fetch().rowsUpdated().flatMap { inserted ->
+                    if (inserted != 1L) Mono.error(StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT))
+                    else Flux.fromIterable(statusLists).concatMap { published ->
+                        database.sql(
+                            """INSERT INTO final_status_publication(profile_id,run_id,list_uri,list_type,pid_status_epoch,
+                               exact_compact_jws,issued_at,expires_at) VALUES(:profile,:run,:uri,:type,:epoch,:compact,:issued,:expires)""",
+                        ).bind("profile", profileId).bind("run", runId).bind("uri", published.uri)
+                            .bind("type", published.type.name).let { spec ->
+                                if (published.epoch == null) spec.bindNull("epoch", Long::class.javaObjectType)
+                                else spec.bind("epoch", published.epoch)
+                            }.bind("compact", published.compact.bytes()).bind("issued", published.issuedAt)
+                            .bind("expires", published.expiresAt).fetch().rowsUpdated()
+                    }.then(database.sql(
+                        """INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at)
+                           VALUES('FINAL_STATUS_PUBLICATION',:run,:payload,:at)""",
+                    ).bind("run", runId).bind("payload", snapshot.sequence.toString()).bind("at", snapshot.issuedAt)
+                        .fetch().rowsUpdated())
+                }
+        }.then().block()
+    }
+}
+
+class MappingDeletionDeadline(private val teardown: Instant) {
+    fun requireDeleted(deletedAt: Instant?) {
+        if (deletedAt == null || deletedAt > teardown.plus(Duration.ofHours(24))) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+    }
+}
