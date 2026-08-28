@@ -73,9 +73,28 @@ class TeardownService(
     private val publisher: StatusListPublisher,
     private val snapshotBuilder: FinalPidSnapshotBuilder,
     private val persistence: FinalPublicationPersistence,
+    private val operationSeal: PrivateOperationSeal = publisher.privateOperationSeal(),
 ) {
     private var final: FinalTombstone? = null
-    private var privateOperationsSealed = false
+    private var earlyShutdown: Instant? = null
+
+    /**
+     * Closes the ordinary private-operation plane immediately without creating or
+     * changing any signed publication. The exact planned-teardown finalizer below
+     * remains the only exceptional signing path after this one-way seal.
+     */
+    @Synchronized
+    fun earlyOperationalShutdown(at: Instant) {
+        if (at < runStart || at >= plannedTeardown) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+        earlyShutdown?.let { sealedAt ->
+            if (sealedAt != at) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+            return
+        }
+        earlyShutdown = at
+        operationSeal.seal()
+    }
+
+    @Synchronized fun earlyShutdownAt(): Instant? = earlyShutdown
 
     @Synchronized
     fun createFinal(
@@ -97,7 +116,7 @@ class TeardownService(
             val pidEpoch = if (staged.type == StatusListType.PID_MDOC || staged.type == StatusListType.PID_SD_JWT_VC) {
                 epoch.sequence
             } else null
-            publisher.publish(staged, uri, at, pidEpoch, horizon)
+            publisher.publishFinalTombstone(staged, uri, at, pidEpoch, horizon)
         }
         val snapshot = snapshotBuilder.build(
             at, horizon, epoch,
@@ -111,15 +130,14 @@ class TeardownService(
         persistence.commit(published, snapshot)
         lists.forEach(StatusList::freezeAndInvalidateAssigned)
         final = tombstone
-        publisher.sealPrivateOperations()
-        privateOperationsSealed = true
+        operationSeal.seal()
         return copy(tombstone)
     }
 
     @Synchronized fun replay(): FinalTombstone = final?.let(::copy) ?: throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
 
     @Synchronized fun requirePrivateOperationAllowed() {
-        if (privateOperationsSealed) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+        operationSeal.requireOpen()
     }
 
     private fun copy(value: FinalTombstone): FinalTombstone = value.copy(
@@ -133,6 +151,25 @@ class TeardownService(
             coverage.iat != plannedTeardown || coverage.exp < horizon
         ) throw StatusRefusal(RefusalCode.TOMBSTONE_COVERAGE, IllegalArgumentException(logical))
     }
+}
+
+class R2dbcFinalPublicationReader(
+    private val profileId: String,
+    private val runId: String,
+    private val database: DatabaseClient,
+) {
+    fun statusObjects(): Map<String, ExactBytes> = database.sql(
+        """SELECT list_uri,exact_compact_jws FROM final_status_publication
+           WHERE profile_id=:profile AND run_id=:run ORDER BY list_uri""",
+    ).bind("profile", profileId).bind("run", runId).map { row, _ ->
+        row.get("list_uri", String::class.java)!! to ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!)
+    }.all().collectList().block().orEmpty().associate { it }
+
+    fun pidSnapshot(): ExactBytes = database.sql(
+        """SELECT exact_compact_jws FROM final_pid_snapshot WHERE profile_id=:profile AND run_id=:run""",
+    ).bind("profile", profileId).bind("run", runId)
+        .map { row, _ -> ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!) }.one().block()
+        ?: throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
 }
 
 class R2dbcFinalPublicationPersistence(

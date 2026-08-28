@@ -118,6 +118,29 @@ class R2dbcStatusRepository(
         "SELECT count(*) AS n FROM poa_status_reference WHERE association_id=:id AND status_value=1",
     ).bind("id", associationId).map { row, _ -> row.get("n", Long::class.javaObjectType)!! }.one().block() ?: 0L
 
+    fun cascadeCommit(associationId: String): DurableCascadeCommit {
+        val outbox = database.sql(
+            """SELECT payload,created_at FROM status_outbox
+               WHERE aggregate_id=:id AND event_type='POA_CASCADE_INVALID' ORDER BY outbox_id""",
+        ).bind("id", associationId).map { row, _ ->
+            row.get("payload", String::class.java)!! to row.get("created_at", Instant::class.java)!!
+        }.all().collectList().block().orEmpty()
+        val committed = outbox.singleOrNull() ?: throw StatusRefusal(RefusalCode.OUTBOX_COMMIT_INVALID)
+        val association = loadAssociation(associationId) ?: throw StatusRefusal(RefusalCode.OUTBOX_COMMIT_INVALID)
+        val invalidated = database.sql(
+            """SELECT list_uri,status_index FROM poa_status_reference
+               WHERE association_id=:id AND status_value=1 ORDER BY credential_ordinal""",
+        ).bind("id", associationId).map { row, _ -> StatusReference(
+            row.get("list_uri", String::class.java)!!, row.get("status_index", Int::class.javaObjectType)!!,
+        ) }.all().collectList().block().orEmpty()
+        val expected = association.poa.filter { it.credentialValidUntil > committed.second }
+            .map { StatusReference(it.listUri, it.statusIndex) }
+        if (committed.first.toIntOrNull() != invalidated.size || invalidated != expected) {
+            throw StatusRefusal(RefusalCode.OUTBOX_COMMIT_INVALID)
+        }
+        return DurableCascadeCommit(associationId, invalidated, committed.second)
+    }
+
     private fun loadAssociation(id: String): LifecycleAssociation? {
         val head = database.sql("SELECT * FROM poa_association WHERE association_id=:id").bind("id", id).map { row, _ ->
             LifecycleAssociation(

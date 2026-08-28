@@ -49,7 +49,9 @@ class StatusServiceConfiguration {
         TransactionalOperator.create(R2dbcTransactionManager(connectionFactory))
     @Bean fun statusRepository(databaseClient: DatabaseClient, transactions: TransactionalOperator): R2dbcStatusRepository =
         R2dbcStatusRepository(databaseClient, transactions)
-    @Bean fun statusStateStore(repository: R2dbcStatusRepository): StatusStateStore = StatusStateStore(repository)
+    @Bean fun privateOperationSeal(): PrivateOperationSeal = PrivateOperationSeal()
+    @Bean fun statusStateStore(repository: R2dbcStatusRepository, seal: PrivateOperationSeal): StatusStateStore =
+        StatusStateStore(repository, seal)
 
     @ConditionalOnMissingBean(StatusRuntimeInputs::class)
     @Bean fun statusRuntimeInputs(): StatusRuntimeInputs = ProductionStatusRuntime.load()
@@ -70,8 +72,11 @@ class StatusServiceConfiguration {
 
     @Bean fun heartbeat(chain: PairSnapshotChain, inputs: StatusRuntimeInputs): StatusHeartbeat =
         StatusHeartbeat(chain, inputs.heartbeatPublisher, inputs.clock)
-    @Bean fun lifecycleCascade(repository: R2dbcStatusRepository, inputs: StatusRuntimeInputs): LifecycleCascadeService =
-        LifecycleCascadeService(repository, inputs.upstreamStatusReader)
+    @Bean fun lifecycleCascade(
+        repository: R2dbcStatusRepository,
+        inputs: StatusRuntimeInputs,
+        seal: PrivateOperationSeal,
+    ): LifecycleCascadeService = LifecycleCascadeService(repository, inputs.upstreamStatusReader, seal)
     @Bean fun lifecycleCascadeScheduler(service: LifecycleCascadeService, inputs: StatusRuntimeInputs): LifecycleCascadeScheduler =
         LifecycleCascadeScheduler(service, inputs.clock)
     @Bean fun finalPublicationPersistence(

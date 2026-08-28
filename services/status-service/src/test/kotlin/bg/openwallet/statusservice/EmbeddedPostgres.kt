@@ -38,6 +38,16 @@ internal class EmbeddedPostgres private constructor(
         "BGOW_STATUS_DATABASE_PASSWORD" to password,
     )
 
+    fun restart() {
+        val control = root.resolve("postgres/bin/pg_ctl")
+        runCommand(control, "-D", data.toString(), "-w", "stop")
+        val started = runCommand(
+            control, "-D", data.toString(), "-l", root.resolve("postgres.log").toString(),
+            "-o", "-h 127.0.0.1 -k $root -p $port", "-w", "start",
+        )
+        check("server started" in started)
+    }
+
     override fun close() {
         runCommand(root.resolve("postgres/bin/pg_ctl"), "-D", data.toString(), "-w", "stop")
         deleteTree(root)

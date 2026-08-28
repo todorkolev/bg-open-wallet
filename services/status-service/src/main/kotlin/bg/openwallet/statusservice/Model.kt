@@ -34,6 +34,7 @@ enum class RefusalCode {
     CHAIN_INVALID,
     ASSOCIATION_PARTIAL,
     ASSOCIATION_CONFLICT,
+    OUTBOX_COMMIT_INVALID,
     LIFECYCLE_DEADLINE_MISSED,
     RETIREMENT_INVALID,
     TEARDOWN_SEALED,
@@ -92,6 +93,23 @@ data class LifecycleAssociation(
 )
 
 data class CascadeResult(val associationId: String, val invalidated: List<StatusReference>, val newlyCommitted: Boolean)
+@ConsistentCopyVisibility
+data class DurableCascadeCommit internal constructor(
+    val associationId: String,
+    val invalidated: List<StatusReference>,
+    val committedAt: Instant,
+)
+class StatusLifecycleAcknowledgement internal constructor(
+    val receiptId: String,
+    val commandId: String,
+    val kind: String,
+    val subject: String,
+    val observedAt: Instant,
+    mac: ByteArray,
+) {
+    private val storedMac = mac.copyOf()
+    val mac: ByteArray get() = storedMac.copyOf()
+}
 data class DueAssociation(val association: LifecycleAssociation, val deadline: Instant)
 
 data class SigningInterval(val logicalKeyId: String, val notBefore: Instant, val notAfter: Instant)

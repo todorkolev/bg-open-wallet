@@ -164,8 +164,26 @@ class StatusListPublisher(
 ) {
     private val signerByLogical = signers.associateBy(ProjectionSigner::logicalKeyId)
 
-    fun publish(list: StatusList, uri: String, at: Instant, epoch: Long? = null, expiry: Instant = at.plusSeconds(STATUS_EXPIRY_SECONDS)): PublishedStatusList {
-        operationSeal.requireOpen()
+    fun publish(list: StatusList, uri: String, at: Instant, epoch: Long? = null, expiry: Instant = at.plusSeconds(STATUS_EXPIRY_SECONDS)): PublishedStatusList =
+        publish(list, uri, at, epoch, expiry, requireOpen = true)
+
+    internal fun publishFinalTombstone(
+        list: StatusList,
+        uri: String,
+        at: Instant,
+        epoch: Long?,
+        expiry: Instant,
+    ): PublishedStatusList = publish(list, uri, at, epoch, expiry, requireOpen = false)
+
+    private fun publish(
+        list: StatusList,
+        uri: String,
+        at: Instant,
+        epoch: Long?,
+        expiry: Instant,
+        requireOpen: Boolean,
+    ): PublishedStatusList {
+        if (requireOpen) operationSeal.requireOpen()
         val signer = signerByLogical[list.type.logicalSigner] ?: throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
         authority.requireCurrent(signer.logicalKeyId, signer.keyVersionId)
         if ((list.type == StatusListType.PID_MDOC || list.type == StatusListType.PID_SD_JWT_VC) != (epoch != null)) {
@@ -181,6 +199,7 @@ class StatusListPublisher(
     }
 
     internal fun sealPrivateOperations() = operationSeal.seal()
+    internal fun privateOperationSeal(): PrivateOperationSeal = operationSeal
 }
 
 class PrivateOperationSeal {

@@ -19,6 +19,7 @@ class TrustedTimeRefreshService(
     init { require(signer.logicalKeyId == profile.refreshLogicalKeyId && signer.keyVersionId.startsWith("${profile.refreshLogicalKeyId}.")) }
 
     @Synchronized fun refresh(rawRequest: ByteArray): ExactBytes {
+        anchors.requirePrivateSigningAllowed()
         val request = parseExactObject(rawRequest, setOf("profile_id", "run_id", "client_challenge"))
         if (!rawRequest.contentEquals(Jcs.encode(request)) || request.text("profile_id") != context.profileId ||
             request.text("run_id") != context.runId) reject(RefusalCode.WRONG_BODY)

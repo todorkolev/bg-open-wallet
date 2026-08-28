@@ -1,0 +1,214 @@
+package bg.openwallet.integration.truststatus
+
+import bg.openwallet.statusservice.PairSnapshotHead
+import bg.openwallet.statusservice.StatusListType
+import bg.openwallet.trustpublication.ProjectionHead
+import bg.openwallet.trustpublication.TrustedTimeState
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.time.Clock
+import java.time.Instant
+import java.util.Base64
+
+enum class CacheRejectionReason {
+    PARTIAL,
+    MIXED_EPOCH,
+    CROSS_RUN,
+    ROLLBACK,
+    FORK,
+    INVALID_WIRE,
+    STALE,
+}
+
+class CacheRejected(val reason: CacheRejectionReason) : RuntimeException(reason.name)
+
+data class CandidateStatusList(
+    val type: StatusListType,
+    val uri: String,
+    private val compactBytes: ByteArray,
+) {
+    val compact: ByteArray get() = compactBytes.copyOf()
+}
+
+data class TrustStatusCandidate(
+    val profileId: String,
+    val runId: String,
+    val trustHead: ProjectionHead,
+    val trustedTimeHead: ProjectionHead,
+    val trustedTimeSeed: TrustedTimeState,
+    val pidSnapshotHead: PairSnapshotHead,
+    val pidMdocLists: List<CandidateStatusList>,
+    val pidSdJwtVcLists: List<CandidateStatusList>,
+)
+
+class TrustStatusCacheSnapshot internal constructor(
+    val profileId: String,
+    val runId: String,
+    val trustSequence: Long,
+    trustCompact: ByteArray,
+    val trustedTimeSequence: Long,
+    trustedTimeCompact: ByteArray,
+    val trustedTimeSeed: TrustedTimeState,
+    val pidSnapshotSequence: Long,
+    pidSnapshotCompact: ByteArray,
+    pidMdoc: Map<String, ByteArray>,
+    pidSdJwtVc: Map<String, ByteArray>,
+) {
+    private val trustBytes = trustCompact.copyOf()
+    private val timeBytes = trustedTimeCompact.copyOf()
+    private val pidBytes = pidSnapshotCompact.copyOf()
+    private val mdocBytes = pidMdoc.mapValues { it.value.copyOf() }
+    private val sdBytes = pidSdJwtVc.mapValues { it.value.copyOf() }
+
+    fun trustCompact(): ByteArray = trustBytes.copyOf()
+    fun trustedTimeCompact(): ByteArray = timeBytes.copyOf()
+    fun pidSnapshotCompact(): ByteArray = pidBytes.copyOf()
+    fun pidMdocLists(): Map<String, ByteArray> = mdocBytes.mapValues { it.value.copyOf() }
+    fun pidSdJwtVcLists(): Map<String, ByteArray> = sdBytes.mapValues { it.value.copyOf() }
+}
+
+/**
+ * Final atomic commit point after the real chain, time and status consumers have
+ * independently authenticated their inputs. No field from a candidate aliases
+ * committed cache storage.
+ */
+class AtomicTrustStatusCache(
+    private val profileId: String,
+    private val runId: String,
+    private val clock: Clock,
+) {
+    private var accepted: TrustStatusCacheSnapshot? = null
+
+    @Synchronized fun current(): TrustStatusCacheSnapshot? = accepted
+
+    @Synchronized fun commit(candidate: TrustStatusCandidate): TrustStatusCacheSnapshot {
+        val prior = accepted
+        try {
+            if (candidate.profileId != profileId || candidate.runId != runId) reject(CacheRejectionReason.CROSS_RUN)
+            val trust = payload(candidate.trustHead.compact.bytes())
+            val time = payload(candidate.trustedTimeHead.compact.bytes())
+            val pid = payload(candidate.pidSnapshotHead.compact.bytes())
+            requireNamespace(trust)
+            requireNamespace(time)
+            requireNamespace(pid)
+            requireHead(trust, candidate.trustHead.sequence, candidate.trustHead.issuedAt, candidate.trustHead.expiresAt)
+            requireHead(time, candidate.trustedTimeHead.sequence, candidate.trustedTimeHead.issuedAt, candidate.trustedTimeHead.expiresAt)
+            requireHead(pid, candidate.pidSnapshotHead.sequence, candidate.pidSnapshotHead.issuedAt, candidate.pidSnapshotHead.expiresAt)
+            if (clock.instant() >= candidate.trustHead.expiresAt || clock.instant() >= candidate.trustedTimeHead.expiresAt ||
+                clock.instant() >= candidate.pidSnapshotHead.expiresAt
+            ) reject(CacheRejectionReason.STALE)
+            if (candidate.trustedTimeSeed.anchorSequence != candidate.trustedTimeHead.sequence ||
+                candidate.trustedTimeSeed.anchorDigest != sha256(candidate.trustedTimeHead.compact.bytes())
+            ) reject(CacheRejectionReason.FORK)
+            val mdoc = verifyLists(candidate.pidMdocLists, StatusListType.PID_MDOC, candidate.pidSnapshotHead.sequence)
+            val sd = verifyLists(candidate.pidSdJwtVcLists, StatusListType.PID_SD_JWT_VC, candidate.pidSnapshotHead.sequence)
+            if (mdoc.isEmpty() || sd.isEmpty()) reject(CacheRejectionReason.PARTIAL)
+            val expectedMdoc = snapshotRows(pid["pid_mdoc_lists"])
+            val expectedSd = snapshotRows(pid["pid_sd_jwt_vc_lists"])
+            if (expectedMdoc != mdoc.mapValues { sha256(it.value) } || expectedSd != sd.mapValues { sha256(it.value) }) {
+                reject(CacheRejectionReason.PARTIAL)
+            }
+            prior?.let {
+                rejectRollbackOrFork(it.trustSequence, it.trustCompact(), candidate.trustHead.sequence, candidate.trustHead.compact.bytes())
+                rejectRollbackOrFork(
+                    it.trustedTimeSequence, it.trustedTimeCompact(), candidate.trustedTimeHead.sequence,
+                    candidate.trustedTimeHead.compact.bytes(),
+                )
+                rejectRollbackOrFork(
+                    it.pidSnapshotSequence, it.pidSnapshotCompact(), candidate.pidSnapshotHead.sequence,
+                    candidate.pidSnapshotHead.compact.bytes(),
+                )
+            }
+            val next = TrustStatusCacheSnapshot(
+                profileId, runId, candidate.trustHead.sequence, candidate.trustHead.compact.bytes(),
+                candidate.trustedTimeHead.sequence, candidate.trustedTimeHead.compact.bytes(), candidate.trustedTimeSeed.copy(),
+                candidate.pidSnapshotHead.sequence, candidate.pidSnapshotHead.compact.bytes(), mdoc, sd,
+            )
+            accepted = next
+            return next
+        } catch (failure: CacheRejected) {
+            accepted = prior
+            throw failure
+        } catch (failure: Exception) {
+            accepted = prior
+            throw CacheRejected(CacheRejectionReason.INVALID_WIRE)
+        }
+    }
+
+    private fun verifyLists(
+        lists: List<CandidateStatusList>,
+        expectedType: StatusListType,
+        expectedEpoch: Long,
+    ): Map<String, ByteArray> {
+        if (lists.any { it.type != expectedType } || lists.map(CandidateStatusList::uri).distinct().size != lists.size) {
+            reject(CacheRejectionReason.MIXED_EPOCH)
+        }
+        return lists.sortedBy(CandidateStatusList::uri).associate { list ->
+            val raw = list.compact
+            val body = payload(raw)
+            requireNamespace(body)
+            if (body.text("sub") != list.uri || body.long("pid_status_epoch") != expectedEpoch) {
+                reject(CacheRejectionReason.MIXED_EPOCH)
+            }
+            if (Instant.ofEpochSecond(body.long("exp")) <= clock.instant()) reject(CacheRejectionReason.STALE)
+            list.uri to raw.copyOf()
+        }
+    }
+
+    private fun snapshotRows(node: JsonNode?): Map<String, String> {
+        if (node == null || !node.isArray || node.isEmpty) reject(CacheRejectionReason.PARTIAL)
+        val rows = linkedMapOf<String, String>()
+        node.forEach { row ->
+            if (!row.isObject || row.propertyNames().asSequence().toSet() != setOf("uri", "compact_jws_sha256")) {
+                reject(CacheRejectionReason.INVALID_WIRE)
+            }
+            val uri = row.text("uri")
+            if (rows.put(uri, row.text("compact_jws_sha256")) != null) reject(CacheRejectionReason.PARTIAL)
+        }
+        if (rows.keys.toList() != rows.keys.sorted()) reject(CacheRejectionReason.INVALID_WIRE)
+        return rows
+    }
+
+    private fun requireNamespace(payload: JsonNode) {
+        if (payload.text("profile_id") != profileId || payload.text("run_id") != runId) reject(CacheRejectionReason.CROSS_RUN)
+    }
+
+    private fun requireHead(payload: JsonNode, sequence: Long, issuedAt: Instant, expiresAt: Instant) {
+        if (payload.long("sequence") != sequence || payload.text("issued_at") != issuedAt.toString() ||
+            payload.text("expires_at") != expiresAt.toString()
+        ) reject(CacheRejectionReason.INVALID_WIRE)
+    }
+
+    private fun rejectRollbackOrFork(priorSequence: Long, priorBytes: ByteArray, sequence: Long, bytes: ByteArray) {
+        if (sequence < priorSequence) reject(CacheRejectionReason.ROLLBACK)
+        if (sequence == priorSequence && !bytes.contentEquals(priorBytes)) reject(CacheRejectionReason.FORK)
+    }
+
+    private fun payload(compact: ByteArray): JsonNode {
+        val parts = compact.toString(StandardCharsets.US_ASCII).split('.')
+        if (parts.size != 3) reject(CacheRejectionReason.INVALID_WIRE)
+        val raw = runCatching { Base64.getUrlDecoder().decode(parts[1]) }.getOrElse { reject(CacheRejectionReason.INVALID_WIRE) }
+        return runCatching { JSON.readTree(raw) }.getOrElse { reject(CacheRejectionReason.INVALID_WIRE) }
+    }
+
+    private fun JsonNode.text(name: String): String = this[name]?.takeIf(JsonNode::isString)?.asString()
+        ?: reject(CacheRejectionReason.INVALID_WIRE)
+    private fun JsonNode.long(name: String): Long = this[name]?.takeIf(JsonNode::isIntegralNumber)?.asLong()
+        ?: reject(CacheRejectionReason.INVALID_WIRE)
+    private fun reject(reason: CacheRejectionReason): Nothing = throw CacheRejected(reason)
+
+    private companion object {
+        val JSON = ObjectMapper()
+        fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+}
+
+object CacheGeometry {
+    const val ENTRIES_PER_LIST = 16_384
+    const val DECOY_ENTRIES = 4_096
+    const val ALLOCATABLE_ENTRIES = 12_288
+    const val ROLLOVER_ASSIGNMENTS = 9_216
+}

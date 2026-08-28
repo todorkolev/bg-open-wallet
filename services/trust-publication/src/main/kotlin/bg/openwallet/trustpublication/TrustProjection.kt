@@ -19,6 +19,7 @@ class TrustProjectionService(
     private val context = bootstrap.context
     private val cutover = context.runStart.plus(Duration.ofHours(profile.rotationHours))
     private val engine = ChainEngine(profile, profile.projection, context, listOf(currentSigner, successorSigner), persistence, clock)
+    private val operationSeal = PrivateSigningSeal(context.runStart, context.teardown, clock)
     private var decision: ObjectNode = initialDecision.deepCopy()
     @Volatile private var failedRotationEvidence = false
 
@@ -44,8 +45,12 @@ class TrustProjectionService(
     fun current(): ProjectionHead = engine.current()
     fun chainPage(first: Long, target: Long): ObjectNode = engine.chainPage(first, target)
     fun failedRotationRecorded(): Boolean = failedRotationEvidence
+    fun earlyShutdownAt(): Instant? = operationSeal.sealedAt()
+
+    fun earlyOperationalShutdown(at: Instant) = operationSeal.seal(at)
 
     @Synchronized fun publishDecisionChange(at: Instant, nextDecision: ObjectNode): ProjectionHead {
+        operationSeal.requireOpen()
         requireMutable(at)
         val preCutover = at < cutover
         validateDecision(nextDecision, preCutover)
@@ -58,7 +63,7 @@ class TrustProjectionService(
 
     @Synchronized fun heartbeatIfDue(): Boolean {
         val now = clock.instant()
-        if (now < context.runStart || now >= context.teardown || engine.isFinalized()) return false
+        if (operationSeal.isSealed() || now < context.runStart || now >= context.teardown || engine.isFinalized()) return false
         if (now == cutover) { rotateIfDue(); return true }
         val head = engine.all().last()
         if (now < head.issuedAt.plus(Duration.ofMinutes(profile.projection.heartbeatMinutes))) return false
@@ -67,6 +72,7 @@ class TrustProjectionService(
     }
 
     @Synchronized fun rotateIfDue(): ProjectionHead? {
+        operationSeal.requireOpen()
         val now = clock.instant()
         if (engine.all().any { it.issuedAt >= cutover && it.signerKeyVersionId == successorSigner.keyVersionId }) return null
         if (now < cutover) return null
@@ -151,4 +157,25 @@ class TrustProjectionService(
 
     private fun parseDecision(head: ProjectionHead): ObjectNode = JSON.readTree(requireNotNull(head.decisionPayload).bytes()) as? ObjectNode ?: invalid()
     private fun invalid(): Nothing = throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
+}
+
+internal class PrivateSigningSeal(
+    private val runStart: Instant,
+    private val plannedTeardown: Instant,
+    private val clock: Clock,
+) {
+    @Volatile private var value: Instant? = null
+
+    @Synchronized fun seal(at: Instant) {
+        if (at != clock.instant() || at < runStart || at >= plannedTeardown) throw TrustRefusal(RefusalCode.FINALIZED)
+        value?.let { sealedAt ->
+            if (sealedAt != at) throw TrustRefusal(RefusalCode.FINALIZED)
+            return
+        }
+        value = at
+    }
+
+    fun requireOpen() { if (value != null) throw TrustRefusal(RefusalCode.FINALIZED) }
+    fun isSealed(): Boolean = value != null
+    fun sealedAt(): Instant? = value
 }

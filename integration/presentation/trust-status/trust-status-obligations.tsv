@@ -1,0 +1,9 @@
+obligation	test
+AC1_ATOMIC_COMPLETE_CACHE	atomic-cache-real-services
+AC1_PARTIAL_MIXED_CROSS_RUN_RETAIN_PRIOR	atomic-cache-real-services
+AC2_LOW_ELEVATED_HIGH_SKEW_RTT_PROOF	trusted-time-freshness-and-no-network
+AC2_REBOOT_STALE_UNKNOWN_ROLLBACK_FORK_ROUTE_ABSENT	trusted-time-freshness-and-no-network
+AC3_REAL_WP_WIA_KA_AND_STATUS_POA_CASCADE	real-terminal-cascade
+AC3_OMITTED_PENDING_ONE_OUTBOX_RESTART_ROTATION_ROLLBACK	real-terminal-cascade
+AC4_EARLY_SHUTDOWN_REFUSES_EVERY_PRIVATE_OPERATION	early-shutdown-original-horizon
+AC4_NO_REWRITE_IDENTITY_PURGED_ANONYMOUS_RETAINED	early-shutdown-original-horizon

@@ -3,6 +3,8 @@ package bg.openwallet.statusservice
 import java.security.SecureRandom
 import java.time.Duration
 import java.time.Instant
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 interface AssociationRepository {
     fun register(association: LifecycleAssociation): LifecycleAssociation
@@ -77,8 +79,12 @@ fun interface UpstreamStatusReader {
 class LifecycleCascadeService(
     private val repository: AssociationRepository,
     private val upstream: UpstreamStatusReader,
+    private val operationSeal: PrivateOperationSeal = PrivateOperationSeal(),
 ) {
-    fun register(association: LifecycleAssociation): LifecycleAssociation = repository.register(association)
+    fun register(association: LifecycleAssociation): LifecycleAssociation {
+        operationSeal.requireOpen()
+        return repository.register(association)
+    }
 
     fun checkDue(at: Instant): List<CascadeResult> = repository.due(at).mapNotNull { due ->
         if (at > due.deadline) throw StatusRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED)
@@ -102,6 +108,7 @@ class PoaRetirementService(
     private val repository: AssociationRepository,
     private val verifier: RetirementReceiptVerifier,
     private val plannedTeardown: Instant,
+    private val operationSeal: PrivateOperationSeal = PrivateOperationSeal(),
 ) {
     fun retire(
         paddedRequest: ByteArray,
@@ -112,6 +119,7 @@ class PoaRetirementService(
         cutover: Instant,
         at: Instant,
     ): Pair<CascadeResult, ByteArray> {
+        operationSeal.requireOpen()
         val marker = ascii("bgow-pad-v1")
         if (paddedRequest.size != 32_768 || !paddedRequest.copyOfRange(0, marker.size).contentEquals(marker) ||
             paddedRequest.copyOfRange(marker.size, paddedRequest.size).any { it != 0.toByte() } ||
@@ -125,5 +133,55 @@ class PoaRetirementService(
         val response = ByteArray(32_768)
         marker.copyInto(response)
         return result to response
+    }
+}
+
+/**
+ * Authenticates acknowledgements only from commits produced by the two real
+ * lifecycle owners. The caller cannot mint a PoA acknowledgement without the
+ * exact durable SVC-STATUS cascade commit.
+ */
+class StatusLifecycleAcknowledgementService(secret: ByteArray) {
+    private val key = secret.copyOf()
+    init { require(key.size >= 32) }
+
+    fun acknowledgeWalletSourceCommit(
+        commandId: String,
+        committedSubjects: List<String>,
+        observedAt: Instant,
+    ): List<StatusLifecycleAcknowledgement> {
+        require(committedSubjects.isNotEmpty() && committedSubjects.distinct().size == committedSubjects.size)
+        return committedSubjects.mapIndexed { index, subject ->
+            acknowledgement("status-source-$index", commandId, "SOURCE_INVALIDATED", subject, observedAt)
+        }
+    }
+
+    fun acknowledgeCascadeCommit(
+        commandId: String,
+        commit: DurableCascadeCommit,
+        expectedSubjects: List<String>,
+    ): List<StatusLifecycleAcknowledgement> {
+        val committedSubjects = commit.invalidated.map { "PROOF_OF_AGE_STATUS:${it.listUri}#${it.statusIndex}" }
+        if (committedSubjects != expectedSubjects || committedSubjects.size != 30 || committedSubjects.distinct().size != 30) {
+            throw StatusRefusal(RefusalCode.OUTBOX_COMMIT_INVALID)
+        }
+        return committedSubjects.mapIndexed { index, subject ->
+            acknowledgement("status-poa-$index", commandId, "POA_INVALIDATED", subject, commit.committedAt)
+        }
+    }
+
+    private fun acknowledgement(
+        receiptId: String,
+        commandId: String,
+        kind: String,
+        subject: String,
+        observedAt: Instant,
+    ): StatusLifecycleAcknowledgement {
+        val authenticated = "$receiptId\n$commandId\n$kind\n$subject\n$observedAt".toByteArray(Charsets.UTF_8)
+        val mac = Mac.getInstance("HmacSHA256").run {
+            init(SecretKeySpec(key, "HmacSHA256"))
+            doFinal(authenticated)
+        }
+        return StatusLifecycleAcknowledgement(receiptId, commandId, kind, subject, observedAt, mac)
     }
 }
