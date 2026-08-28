@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.21
 title: 'Integrate active synthetic trust, status and time for issuance lifecycle'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:01'
-updated_date: '2026-08-28 12:20'
+updated_date: '2026-08-28 12:22'
 labels:
   - feature
   - implementation
@@ -71,6 +71,24 @@ risk_ids: R-03–R-04; R-14; R-17; R-19; R-24–R-25; R-29
 <!-- SECTION:PLAN:BEGIN -->
 Create integration drivers for publication, cache acquisition/recovery and lifecycle invalidation. Replace simulators with the implemented synthetic endpoints, inject clock/network/process/database failures, assert atomic cache/head behavior and verify exact final teardown plus no-phone-home packet traces.
 <!-- SECTION:PLAN:END -->
+
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-21-attempt-2
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Attempt 1 BLOCKED (no candidate): the worker misread the seam and tried to back the :svc-attest
+StatusLifecycleCounterpart/EpochTerminalizer SPI (a test-only collaborator doubled by .18, not in .21's
+references) with :svc-status. Investigation established .21 drives the real :svc-status/:svc-trust/:svc-wp
+beans directly; four of five claimed gaps are misattributions (WIA-digest lookup forbidden in svc-status;
+WIA/KA invalidation owned by svc-wp; epoch terminalization by svc-pid/svc-wp; signed receipts are the
+doubled svc-attest seam). The one real gap is early operational shutdown, assigned to .21 AC#4 by
+bgow-001.05:534; modified_files widened to add services/status-service + services/trust-publication so
+attempt 2 exposes the immediate early-shutdown seal (PrivateOperationSeal.seal / analogous on svc-trust)
+without rewriting any signed time.
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
