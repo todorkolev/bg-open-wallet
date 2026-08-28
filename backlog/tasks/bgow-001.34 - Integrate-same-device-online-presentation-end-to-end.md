@@ -4,7 +4,7 @@ title: Integrate same-device online presentation end to end
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-28 21:05'
+updated_date: '2026-08-28 22:15'
 labels:
   - feature
   - implementation
@@ -79,9 +79,17 @@ Build the deterministic online E2E driver, start the real synthetic services and
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-34-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-34-attempt-3
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Attempt 2 (candidate 4d2b27c3) genuinely connected AC1/AC2/AC5 (reddened correctly) but FAILED review on
+AC3: the ConnectionLedger counts explicit ledger.connect{} calls, NOT real sockets. The reviewer injected a
+real UDP send into the actual Android acceptResponse path (REVIEW_INJECTED_REAL_UDP_SEND local_port=40018)
+and the AC3 test stayed green at presentation_legs=0; injected_legs=1 came only from the synthetic
+ledger.connect call. AC#3 requires PACKET evidence of no callback, so a synthetic in-code ledger is
+insufficient — a real socket bypasses it. Attempt 3 fixes AC3 to observe REAL sockets around the presentation
+phase (snapshot /proc/self/fd socket entries or /proc/self/net/{udp,tcp,udp6,tcp6} before/after; any real
+socket open is detected and reddens; the injected UDP send must be caught). Keep AC1/AC2/AC4/AC5.
 Attempt 1 (candidate 81e63e23) passed the gate + all mutations but FAILED review: the drives are
 DISCONNECTED (same class as .21 attempt 2), not genuine end-to-end. (AC1) acceptResponse->receive->process
 ->deliver are real calls but the disclosed payload does not actually travel wallet->verifier. (AC3)
