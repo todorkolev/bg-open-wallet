@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.35
 title: Integrate QR/BLE proximity presentation end to end
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-08-29 01:25'
 labels:
   - feature
   - implementation
@@ -75,6 +75,15 @@ risk_ids: R-03; R-04; R-14; R-17; R-19; R-24
 <!-- SECTION:PLAN:BEGIN -->
 Implement the exact QR/BLE transport harness and ReaderAuth adapters, run both wallet domain cores and the verifier fixture, and capture byte/packet/process evidence. Exercise success plus disclosure, consumption, transport, replay and no-phone-home negatives.
 <!-- SECTION:PLAN:END -->
+
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-35-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
