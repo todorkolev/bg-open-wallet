@@ -4,7 +4,7 @@ title: Implement typed validation service
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-29 13:35'
+updated_date: '2026-08-29 17:15'
 labels:
   - feature
   - implementation
@@ -75,10 +75,31 @@ Implement the Kotlin validation API, isolated engines, compiled profile policies
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-37-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-37-attempt-3
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-Attempt 1 (candidate e7436be8) passed the full sealed gate; independent review confirmed AC1 (four-outcome
+Attempt 2 (candidate 241a100b) passed the sealed gate; independent review confirmed Gap 1 (exact-24h release
+validity) and Gap 3 (partial-PID-snapshot rejection) GENUINELY ENFORCED + load-bearing, Risks A (per-projection
+24h) and B (x5c already rejects ROOT_INCLUDED) handled, no crypto regression, and the caller-supplied
+rollback-origin boundary CANON-LEGITIMATE. FAILED on ONE remaining deep Gap-2 escape: the candidate-cut TIME
+PROOF is only SHA-256-bound (never parsed/verified as a JWS) and feed-freshness is checked against
+CALLER-SUPPLIED feedFetchedAt metadata rather than the cryptographically-bound feed bundle — so opaque non-JWS
+proof bytes + a zero-row feed bundle + caller-forged "fresh" timestamps pass as VALID (canon: svc-val.md:159,
+conformance-profile.md:169 require re-verifying the exact cut record/PROOF and feed closure). Attempt 3 closes it
+IN-SCOPE within services/validation-service: in ReleaseEngine.validateClosure, VERIFY candidate_cut_time_proof_jws
+as a trusted-time-refresh-proof.v1+jws (ES256 against the trusted-time-signer key resolved from the already-
+verified trust decision key_history — no new caller input; reuse Primitives decodeJws/verifyEs256/validateHistoryKey),
+assert its payload (profile_id==synthetic-trusted-time-v1, run_id, 32-octet client_challenge, expires_at==
+server_time+60s, server_time==candidate_cut_at); PARSE the digest-bound vulnerability feed bundle (exactly 3
+ordered rows OSV/TRIVY_DB/TRIVY_JAVA_DB, exact fields, ≤900s acquisition window, generated_at ordering) and DERIVE
+each fetched_at from it; apply fetched_at ≤ candidate_cut_at < fetched_at+86400 to the DERIVED times; and REMOVE
+ReleaseRequest.feedFetchedAt. Reference rules: scripts/release/publication.py::_validate_time_proof +
+supply_chain.validate_feed_bundle (static form; NOT the runtime TrustedTimeConsumer, which is out of scope for a
+stateless validator). No committed real cut-proof/feed-bundle exists (producers owned by unbuilt .44/.45) — the
+verification is against the canon schema with a conforming test vector (mint a trusted-time-signer keypair, put
+its JWK in a test decision key_history row, sign a proof with server_time==candidate_cut_at, build a 3-row
+bundle). Gaps 1/3, Risks A/B, the seven crypto engines and AC1/AC4 are retained unchanged.
+HISTORY — Attempt 1 (candidate e7436be8) passed the full sealed gate; independent review confirmed AC1 (four-outcome
 typing, no boolean/HTTP/persistence/reusable-signer, D4 preflight), AC4 (unknown/disabled → typed UNSUPPORTED),
 scope/hygiene, and that ALL SEVEN engines' cryptographic guards are GENUINE + load-bearing (status/WIA-KA/PoA/
 mdoc/SD-JWT/PAdES + the transparency engine's Kotlin Rekor-v2/Merkle/C2SP re-implementation, verified to match
