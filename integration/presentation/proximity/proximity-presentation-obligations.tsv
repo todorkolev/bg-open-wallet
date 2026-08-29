@@ -1,0 +1,12 @@
+obligation	test
+AC1_REAL_QR_BLE_SUITE1_FOUR_KEYS_READERAUTH	qr-ble-four-keys-readerauth-ac1
+AC1_IOS_PAYLOAD_FREE_TYPED_PARITY	qr-ble-four-keys-readerauth-ac1
+AC2_MINIMAL_TRUE_DEVICE_SIGNATURE_STATUS	minimal-device-signature-poa-ac2
+AC2_POA_CONSUMED_BEFORE_RESPONSE	minimal-device-signature-poa-ac2
+AC3_REAL_SOCKET_ZERO_AND_INJECTION	zero-network-termination-guards-ac3
+AC3_SUCCESS_CANCEL_TIMEOUT_MALFORMED	zero-network-termination-guards-ac3
+AC3_CACHE_AND_REVIEW_GUARDS_LOAD_BEARING	zero-network-termination-guards-ac3
+AC4_NEGATIVES_AND_VERIFIER_NO_ROUTE	negative-and-no-route-ac4
+FAULT_COMPOSITION_DIGEST_BINDINGS	qr-ble-four-keys-readerauth-ac1
+FAULT_OBLIGATION_MAP_COMPLETENESS	obligation-map-completeness
+FAULT_REFUSAL_REASON_COMPLETENESS	refusal-reason-completeness

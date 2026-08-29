@@ -96,6 +96,9 @@ project(":trust-status-e2e").projectDir = file("integration/presentation/trust-s
 include(":online-presentation-e2e")
 project(":online-presentation-e2e").projectDir = file("integration/presentation/online")
 
+include(":proximity-presentation-e2e")
+project(":proximity-presentation-e2e").projectDir = file("integration/presentation/proximity")
+
 val pendingProjectDescriptors = java.util.ArrayDeque(rootProject.children)
 val registeredProjectDescriptors = mutableListOf<org.gradle.api.initialization.ProjectDescriptor>()
 while (pendingProjectDescriptors.isNotEmpty()) {
