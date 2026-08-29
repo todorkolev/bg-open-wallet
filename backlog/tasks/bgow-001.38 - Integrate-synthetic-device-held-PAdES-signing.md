@@ -4,7 +4,7 @@ title: Integrate synthetic device-held PAdES signing
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-29 19:00'
+updated_date: '2026-08-29 22:05'
 labels:
   - feature
   - implementation
@@ -78,9 +78,25 @@ Implement the cross-platform signing orchestration, synthetic signing-CA test bo
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-38-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-38-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Attempt 1 (candidate e91c6a20) passed the full sealed gate; independent review confirmed AC1-AC4 and the ANDROID
+side of AC5 GENUINE + load-bearing (forged CSR/challenge/JWS each rejected with distinct codes; real Postgres
+crash-before/after-commit recovery with a device_signing_one_active unique constraint; real SVC-VAL INVALID+REVOKED;
+WYSIWYS signature-over-unrendered-data rejected). FAILED on ONE narrow AC5 sub-point: the iOS "parity" evidence is
+ALIASED/rubber-stamped — DeviceSigningE2eTest.kt:235 constructs the iOS result directly from the Android flow's own
+values (prepared.permit.renderedDigest, completed.typedValidation) and compares the adapter output to those SAME
+objects, and IosDeviceSigningAdapter (DeviceSigningFlow.kt:167) only trusts two supplied booleans + checks digest
+syntax + requires VALID — it never independently renders/canonicalizes/hashes, so a consistently-wrong Android
+rendered digest would not be caught. The AC5 "both wallets" independent JCS/digest oracle is an echo, not genuine
+(oracle-must-not-import-implementation, iOS side). Attempt 2 fixes ONLY this, IN-SCOPE within
+integration/qes/device-signing: make the iOS parity an INDEPENDENT oracle that recomputes the canonical WYSIWYS
+rendered digest from the DTBS/document (payload-free — the document is what is signed, not a secret) via an
+implementation that does NOT reuse the production DeviceSigningFlow renderer, and assert the iOS-computed digest
+equals the SIGNED content digest (byteRangeContent) and Android's — so that a mutation to the Android renderer
+makes the iOS parity FAIL. Mirror the .34/.35 IndependentPresentationOracle pattern. AC1-AC4 and the Android AC5
+are retained unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
