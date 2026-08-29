@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.36
 title: Verify coordinated teardown and post-run static publication
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-29 09:25'
+updated_date: '2026-08-29 11:30'
 labels:
   - feature
   - implementation
@@ -56,19 +56,19 @@ risk_ids: R-04; R-17; R-19; R-21; R-24–R-26
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Exact-teardown all-invalid lists, PID snapshot, trusted-time anchor and final trust successor become current atomically only after every referenced byte is durable and fetchable. Current-head compare-and-swap is the only public atomic commit point, and a commit attempted from a wrong predecessor, or through any other public path, is refused.
-- [ ] #2 Crash matrices around prepare, outbox and head CAS either recover the same complete candidate or retain the prior complete unexpired snapshot without partial visibility.
-- [ ] #3 Dynamic routes and identity state disappear at teardown while byte-identical anonymous GET/HEAD final/history material remains only through the signed teardown-plus-31-day horizon.
-- [ ] #4 Backdating, resigning, a nonidentical successor, post-teardown allocation/reactivation and retained listener/key custody after expiry all fail.
-- [ ] #5 Implement the immutable automatic teardown controller and canonical release-teardown-controller-closure-v1 JCS manifest under the declared task path. The manifest bijectively binds every executable file and surface-specific controller adapter, exact DELETE/INSPECT_ABSENCE/RESTART_PROBE/RESTORE_PROBE operation set, entrypoint digest, ordering and candidate byte closure. The trigger is immutable and automatic at accepted bootstrap expires_at: task progress, operator delay, restart or clock/backdating attempt cannot postpone it. Disposable cloned projects exercise the exact one-shot inventory seal, controller/export and capability-destruction lifecycle plus the unsealed exact-project fail-safe path, but all clone bytes are fixture-only and never accepted by .47.
-- [ ] #6 Build generator/verifier tooling for the exact release teardown inventory, controller closure and four post-teardown evidence schemas. Fixture inventories are finite and bijective with fixture routes/data surfaces and controller adapters; tests enforce exact order/cardinality, fixed 410 body/headers, no state mutation, embedded non-identity absence/restart/restore receipts, internal-access destruction, separate external create-if-absent upload capabilities, offline purge/archive verification, content addressing and 180-day retention. Accelerated clone evidence alone proves the separate plus-31-day listener/key termination without touching the accepted run.
+- [x] #1 Exact-teardown all-invalid lists, PID snapshot, trusted-time anchor and final trust successor become current atomically only after every referenced byte is durable and fetchable. Current-head compare-and-swap is the only public atomic commit point, and a commit attempted from a wrong predecessor, or through any other public path, is refused.
+- [x] #2 Crash matrices around prepare, outbox and head CAS either recover the same complete candidate or retain the prior complete unexpired snapshot without partial visibility.
+- [x] #3 Dynamic routes and identity state disappear at teardown while byte-identical anonymous GET/HEAD final/history material remains only through the signed teardown-plus-31-day horizon.
+- [x] #4 Backdating, resigning, a nonidentical successor, post-teardown allocation/reactivation and retained listener/key custody after expiry all fail.
+- [x] #5 Implement the immutable automatic teardown controller and canonical release-teardown-controller-closure-v1 JCS manifest under the declared task path. The manifest bijectively binds every executable file and surface-specific controller adapter, exact DELETE/INSPECT_ABSENCE/RESTART_PROBE/RESTORE_PROBE operation set, entrypoint digest, ordering and candidate byte closure. The trigger is immutable and automatic at accepted bootstrap expires_at: task progress, operator delay, restart or clock/backdating attempt cannot postpone it. Disposable cloned projects exercise the exact one-shot inventory seal, controller/export and capability-destruction lifecycle plus the unsealed exact-project fail-safe path, but all clone bytes are fixture-only and never accepted by .47.
+- [x] #6 Build generator/verifier tooling for the exact release teardown inventory, controller closure and four post-teardown evidence schemas. Fixture inventories are finite and bijective with fixture routes/data surfaces and controller adapters; tests enforce exact order/cardinality, fixed 410 body/headers, no state mutation, embedded non-identity absence/restart/restore receipts, internal-access destruction, separate external create-if-absent upload capabilities, offline purge/archive verification, content addressing and 180-day retention. Accelerated clone evidence alone proves the separate plus-31-day listener/key termination without touching the accepted run.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -109,4 +109,35 @@ change and no out-of-scope file are required; the other three fixes are retained
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 3
+Assigned base: 73fd942f23681f1adcda1506a060289d7f3be3da
+Candidate commit: 3de42942429cfcd5866ac3b960e6028997be13c4
+Reviewed candidate: 3de42942429cfcd5866ac3b960e6028997be13c4
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 3de42942429cfcd5866ac3b960e6028997be13c4
+
+Candidate == reviewed == integration commit. :lifecycle-teardown-e2e (integration/presentation/lifecycle)
+verifies the coordinated exact-teardown + post-run static publication by driving the REAL
+svc-status/svc-trust/svc-pid/ops-keys teardown surfaces read-only, and builds an immutable automatic teardown
+controller (executable bin/teardown-controller + Kotlin runtime), its canonical release-teardown-controller-
+closure-v1 JCS manifest, and generator/verifier tooling for the teardown inventory + four post-teardown evidence
+schemas. Converged over three attempts under independent review. AC1 atomic cutover drives the real
+R2dbcFinalPublicationPersistence.commit (current-head CAS the sole commit point; wrong-predecessor refused).
+AC2 real EmbeddedPostgres crash/head-CAS/fork-CAS matrix — the fork loser is rejected by the real
+final_pid_snapshot primary key (SQLSTATE 23505) with exact single-winner state (1 snapshot / 5 status / 1
+outbox) and prior-complete retention. AC3/AC4: dynamic/write plane is one-way sealed (real PrivateOperationSeal
+→ TEARDOWN_SEALED on the literal StatusStateStore.allocate and publisher.publish), while the read route serves
+byte-identical GET through the signed head and 503s only at expiry (CHAIN_INVALID) — seal/expiry orthogonality
+proven (seal engaged + snapshot unexpired ⇒ read still 200); identity/subject-index deletion via real
+poa_association ON DELETE CASCADE (row-count→0, MappingDeletionDeadline); listener/key custody via real
+TypedKeyBroker.destroy (DESTROYED, reuse refused); the 410-GONE/edge routing is fixture-only, delegated to
+BGOW-001.47. AC5 durable immutable single-fire trigger via real R2dbcTeardownTriggerStateStore (external
+Postgres row keyed by profile/run/trigger/controller-digest; survives postgres.restart(); reconstructed
+identical trigger refuses reseal/refire — INVENTORY_ALREADY_SEALED / ALREADY_FIRED). AC6 four evidence verifiers
+enforce closed JSON schemas (additionalProperties:false + required + outcome==PASS); unknown-member / outcome:
+FAIL / missing-required all rejected. All guards proven load-bearing via destructive-copy mutations (each broke
+its assertion). Independent review PASS on the exact commit; full sealed gate green (BUILD SUCCESSFUL 30m26s,
+331 tests OK, B10 build-foundation passed, git diff --check clean). Verification is the reviewer's independent
+full sealed gate on the exact integration commit.
 <!-- SECTION:SUMMARY:END -->
