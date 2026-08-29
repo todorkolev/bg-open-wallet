@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.37
 title: Implement typed validation service
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-29 17:15'
+updated_date: '2026-08-29 18:55'
 labels:
   - feature
   - implementation
@@ -52,17 +52,17 @@ risk_ids: R-03; R-04; R-08; R-14; R-17; R-19; R-24
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Return only VALID, INVALID, INDETERMINATE or UNSUPPORTED with stable typed findings; no caller URL fetch, report persistence, reusable signature or boolean coercion exists
-- [ ] #2 Use distinct exact policies for PID mdoc, PID SD-JWT, WIA/KA, PoA, status/trust/time, release capsule/transparency and synthetic device signing
-- [ ] #3 Apply bounded sandbox/resource controls and exact project-wire JCS/DSSE/JOSE/COSE/X.509/CRL/PDF rules; reject algorithm, key, profile, digest and cross-format downgrade
-- [ ] #4 Unknown local release-bound profiles and disabled qualified capabilities are typed non-success, never a certification, legal/business decision or inferred validity
+- [x] #1 Return only VALID, INVALID, INDETERMINATE or UNSUPPORTED with stable typed findings; no caller URL fetch, report persistence, reusable signature or boolean coercion exists
+- [x] #2 Use distinct exact policies for PID mdoc, PID SD-JWT, WIA/KA, PoA, status/trust/time, release capsule/transparency and synthetic device signing
+- [x] #3 Apply bounded sandbox/resource controls and exact project-wire JCS/DSSE/JOSE/COSE/X.509/CRL/PDF rules; reject algorithm, key, profile, digest and cross-format downgrade
+- [x] #4 Unknown local release-bound profiles and disabled qualified capabilities are typed non-success, never a certification, legal/business decision or inferred validity
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -125,4 +125,36 @@ not merely length==1, risk B). The seven crypto engines are retained unchanged.
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 3
+Assigned base: 4ed0841c4db0d292c83fb6742e538650ecbbad1e
+Candidate commit: 746d8e81e2b47c191b116982a85328cd0285ef08
+Reviewed candidate: 746d8e81e2b47c191b116982a85328cd0285ef08
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 746d8e81e2b47c191b116982a85328cd0285ef08
+
+Candidate == reviewed == integration commit. SVC-VAL (services/validation-service) is a NEW stateless typed
+validation service returning exactly VALID/INVALID/INDETERMINATE/UNSUPPORTED typed findings (never a boolean),
+with format-separated validation across seven scopes — status/trust/time, WIA/KA, PoA, PID mdoc, PID SD-JWT,
+PAdES B-B device signing, and release capsule/transparency — sandboxed, no caller URL fetch, no persistence, no
+reusable signature. Converged over three attempts under independent review. AC1: four-outcome typed model +
+outcome mapper (no boolean/HTTP/persistence/reusable-signer; D4 secret preflight). AC2/AC3: seven distinct
+engines on pinned crypto (COSE-JAVA, BouncyCastle CMS, JCS, DSSE via :ops-evidence, key custody via :ops-keys),
+each rejecting algorithm/key/profile/digest/cross-format downgrade for its named reason; the transparency engine
+re-implements the Go Rekor-v2/Merkle/C2SP verification in Kotlin (verified against the Go VerifyInclusion
+byte-for-byte); PAdES B-B built on BouncyCastle CMS. Release-closure re-verification: exact-24h manifest +
+per-projection validity, digest-closure (cut record/index/baseline/indexed-locks/transitive objects),
+successor-XOR tuple, and — the deep fix — the candidate-cut trusted-time PROOF is cryptographically ES256-verified
+against the trusted-time-signer key resolved from the verified trust decision key_history, the digest-bound
+3-row vulnerability feed bundle is exact-JCS parsed with each fetched_at DERIVED from it and bound to its own
+trusted-time proof, and freshness (fetched_at ≤ candidate_cut_at < +86400) applies to those derived times (the
+bounded caller-supplied rollback-origin re-verification is canon-legitimate; autonomous origin resolution and
+runtime trusted-time liveness are correctly out of scope). PID snapshot requires BOTH mso_mdoc and dc+sd-jwt list
+sets (partial → MIXED_STATUS_EPOCH); status-list x5c rejects root-injection. AC4: unknown/disabled qualified
+capabilities → typed UNSUPPORTED, never a certification. All guards proven load-bearing by destructive-copy
+mutations (each weakening flips its negative to VALID); the independent oracle does not import the implementation.
+Full sealed gate green (BUILD SUCCESSFUL 31m20s, 97 tasks, 331 build-foundation tests, B10 passed, git diff
+--check clean); scope confined to services/validation-service + settings.gradle.kts (COMPONENT.yaml/compose.yaml/
+verification-metadata untouched, no Dockerfile, no new library). Verification is the reviewer's independent full
+sealed gate on the exact integration commit.
 <!-- SECTION:SUMMARY:END -->
