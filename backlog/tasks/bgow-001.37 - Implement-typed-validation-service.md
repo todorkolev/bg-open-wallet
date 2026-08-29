@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.37
 title: Implement typed validation service
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-08-29 11:35'
 labels:
   - feature
   - implementation
@@ -70,6 +70,15 @@ risk_ids: R-03; R-04; R-08; R-14; R-17; R-19; R-24
 <!-- SECTION:PLAN:BEGIN -->
 Implement the Kotlin validation API, isolated engines, compiled profile policies and typed report schema. Add known-answer, malformed, hostile-parser, SSRF/no-fetch, size/time, stale/revoked, downgrade and no-storage tests in Docker.
 <!-- SECTION:PLAN:END -->
+
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-37-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
