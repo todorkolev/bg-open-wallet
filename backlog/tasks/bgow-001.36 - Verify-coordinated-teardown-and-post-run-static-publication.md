@@ -4,7 +4,7 @@ title: Verify coordinated teardown and post-run static publication
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-29 05:30'
+updated_date: '2026-08-29 09:25'
 labels:
   - feature
   - implementation
@@ -81,21 +81,29 @@ Build virtual-clock teardown integration with an immutable exact-expires_at sche
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-36-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-36-attempt-3
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-Attempt 1 (candidate 4e97af42) passed AC1 + the gate but FAILED review on four blocking defects (AC1
-atomic cutover is genuine; boundary/scope pass): (AC2) the crash matrix injects only on final_pid_snapshot
-and status_outbox with fresh run ids — it does NOT inject at head CAS, does NOT retain a prior complete
-snapshot, and does NOT run the fork-CAS probe, yet the obligation ledger declares them covered (over-claim).
-(AC3/AC4) status/trust SEALING uses production classes, but dynamic routing (test-local AcceleratedStaticEdge),
-identity deletion (a local linkedMapOf), and expiry listener/key destruction (boolean toggles before throwing
-LISTENER_TERMINATED) are DISCONNECTED local substitutes — they do not prove those behaviors against real route/
-identity/listener/key-custody implementations. (AC5) the trigger one-way state (fired + inventory slot) is
-process-local; reconstructing the identical installation after one fire resets it and accepts a second fire
-(REVIEW_PROBE restart_refire ACCEPTED) — not restart-durable/single-fire. (AC6) the static evidence verifier
-does not enforce its closed JSON schema — a canonical object with an unknown member + outcome:FAIL was accepted.
-Attempt 2 fixes all four with real/durable substance.
+Attempt 2 (candidate 78b8a2fd) passed the full sealed gate and independent review confirmed three of the
+four attempt-1 fixes GENUINE + load-bearing: (AC2) real Postgres crash/head-CAS/fork-CAS matrix — the fork
+loser is rejected by the real final_pid_snapshot primary key (SQLSTATE 23505) with exact single-winner state
+(1 snapshot / 5 status / 1 outbox) and prior-complete retention; (AC5) real Postgres-backed durable single-
+fire trigger (R2dbcTeardownTriggerStateStore) that survives restart and refuses reseal/refire; (AC6) all four
+evidence verifiers enforce closed schemas + outcome==PASS; plus the AC3/AC4 identity-cascade (real
+poa_association ON DELETE CASCADE) and key-custody (real TypedKeyBroker.destroy) halves. FAILED review on ONE
+blocking point: the post-teardown read-route 503 is asserted as "post-seal" but is actually driven by snapshot
+EXPIRY (routeClock advanced to head.expiresAt → PairSnapshotChain.current() → CHAIN_INVALID). StatusHttpHandler/
+PairSnapshotChain have NO seal dependency, and the seal engaged in the test is on a different composition than
+liveRoute — so the seal is not load-bearing on the read route. Canon reconciliation (investigated): production
+has no seal→read-route wiring and none is required — the teardown seal governs WRITES only (PrivateOperationSeal.
+requireOpen → TEARDOWN_SEALED), while the read route ceases serving via signed-head expiry (CHAIN_INVALID) at the
++31d horizon; AC#3 requires only that dynamic routes/identity disappear and byte-identical GET/HEAD survive to
++31d, and AC#4 owns the seal-caused refusal (post-teardown allocation/reactivation → TEARDOWN_SEALED). Attempt 3
+corrects the mislabel: present the read-503 as the expiry/horizon (CHAIN_INVALID) mechanism it truly is (serve-
+before-expiry 200 + byte-identical vs at-expiry 503 on the same liveRoute), anchor the seal proof on the real
+sealed write path (add the literal StatusStateStore.allocate → TEARDOWN_SEALED alongside the existing publish
+refusal), and assert seal/expiry orthogonality (engaging the seal alone does not change the read route). No canon
+change and no out-of-scope file are required; the other three fixes are retained unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
