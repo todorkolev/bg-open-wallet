@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.38
 title: Integrate synthetic device-held PAdES signing
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-08-29 19:00'
 labels:
   - feature
   - implementation
@@ -73,6 +73,15 @@ risk_ids: R-01; R-03; R-08; R-15; R-18
 <!-- SECTION:PLAN:BEGIN -->
 Implement the cross-platform signing orchestration, synthetic signing-CA test boundary, PDF/PAdES fixtures and rotation journal. Run both wallet cores through success, cancel, tamper, stale, lane mismatch, crash and post-revocation validation matrices.
 <!-- SECTION:PLAN:END -->
+
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-38-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
