@@ -69,6 +69,9 @@ project(":svc-trust").projectDir = file("services/trust-publication")
 include(":svc-status")
 project(":svc-status").projectDir = file("services/status-service")
 
+include(":svc-val")
+project(":svc-val").projectDir = file("services/validation-service")
+
 include(":svc-attest")
 project(":svc-attest").projectDir = file("services/attestation-provider")
 

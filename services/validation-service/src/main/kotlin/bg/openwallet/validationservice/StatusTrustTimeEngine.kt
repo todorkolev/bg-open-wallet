@@ -1,0 +1,159 @@
+package bg.openwallet.validationservice
+
+import bg.openwallet.infra.keys.JsonArray
+import bg.openwallet.infra.keys.JsonObject
+import bg.openwallet.infra.keys.KeyStatus
+import java.time.Instant
+
+internal object StatusTrustTimeEngine {
+    fun validate(
+        request: StatusTrustTimeRequest,
+        budget: Budget,
+        signerStatus: KeyStatus = request.signerStatus,
+    ): List<ValidationFinding> {
+        budget.check()
+        val root = parseCertificate(request.trustedRootDer)
+        validateCertificateTime(root, request.trustedNow)
+        val jws = decodeJws(request.statusListJwt)
+        jws.header.exact("alg", "kid", "typ", "x5c")
+        requireRule(jws.header.string("alg") == "ES256", FindingDimension.SIGNATURE, FindingCode.WRONG_ALGORITHM,
+            ValidationObservation.SIGNATURE_INVALID, "status list requires ES256")
+        requireRule(jws.header.string("typ") == "statuslist+jwt", FindingDimension.POLICY, FindingCode.WRONG_TYPE,
+            ValidationObservation.POLICY_INVALID, "status list typ mismatch")
+        requireRule(jws.header.string("kid") == request.expectedKid, FindingDimension.SIGNATURE, FindingCode.WRONG_KEY_ID,
+            ValidationObservation.SIGNATURE_INVALID, "status signer key version mismatch")
+        val leaf = x5c(jws.header, root, exactlyOne = true).single()
+        validateCertificateTime(leaf, request.trustedNow)
+        verifyEs256(jws, leaf.publicKey)
+        requireRule(signerStatus == KeyStatus.CURRENT || signerStatus == KeyStatus.RETIRED_VALIDATION_ONLY,
+            FindingDimension.STATUS, FindingCode.WRONG_KEY, ValidationObservation.STATUS_INVALID,
+            "status signer state is not validation-capable")
+
+        val hasEpoch = "pid_status_epoch" in jws.payload.members
+        val expectedMembers = mutableListOf("exp", "iat", "iss", "profile_id", "run_id", "status_list", "sub", "ttl")
+        if (hasEpoch) expectedMembers += "pid_status_epoch"
+        jws.payload.exact(*expectedMembers.toTypedArray())
+        val issuedAt = epoch(jws.payload.integer("iat"), "status iat")
+        val expiresAt = epoch(jws.payload.integer("exp"), "status exp")
+        validateAntiRollback(request, issuedAt, jws.compact)
+        requireRule(jws.payload.string("iss") == request.expectedIssuer &&
+            jws.payload.string("profile_id") == request.context.profileId &&
+            jws.payload.string("run_id") == request.expectedRunId,
+            FindingDimension.BINDING, FindingCode.BINDING_FAILED, ValidationObservation.BINDING_INVALID,
+            "status issuer/profile/run binding mismatch")
+        requireRule(jws.payload.integer("ttl") == 900L && expiresAt == issuedAt.plusSeconds(2_678_400),
+            FindingDimension.POLICY, FindingCode.STATUS_LIST_PROFILE, ValidationObservation.POLICY_INVALID,
+            "status TTL or hard expiry mismatch")
+        requireRule(!request.trustedNow.isBefore(issuedAt) && request.trustedNow.isBefore(expiresAt) &&
+            !request.trustedNow.isAfter(issuedAt.plusSeconds(2_678_400)), FindingDimension.TIME, FindingCode.EXPIRED,
+            ValidationObservation.TIME_INVALID, "status list expired or not yet valid")
+        requireRule(!issuedAt.isBefore(request.signingNotBefore) && issuedAt.isBefore(request.signingNotAfter),
+            FindingDimension.TIME, FindingCode.TIME_ORDER, ValidationObservation.TIME_INVALID,
+            "status signature time outside key interval")
+
+        val status = jws.payload.obj("status_list")
+        status.exact("bits", "lst")
+        requireRule(status.integer("bits") == request.bits.toLong(), FindingDimension.STATUS,
+            FindingCode.STATUS_LIST_PROFILE, ValidationObservation.STATUS_INVALID, "status bit width mismatch")
+        requireRule(request.index in 0 until 16_384, FindingDimension.STATUS, FindingCode.STATUS_INVALID,
+            ValidationObservation.STATUS_INVALID, "status index outside list")
+        val values = inflateStatus(status.string("lst"), request.bits)
+        when (values[request.index]) {
+            0 -> Unit
+            1 -> refuse(FindingDimension.STATUS, FindingCode.STATUS_INVALID, ValidationObservation.REVOKED,
+                "status entry is INVALID")
+            2 -> refuse(FindingDimension.STATUS, FindingCode.STATUS_SUSPENDED, ValidationObservation.STATUS_INVALID,
+                "status entry is SUSPENDED")
+            else -> refuse(FindingDimension.STATUS, FindingCode.STATUS_INVALID, ValidationObservation.STATUS_INVALID,
+                "status entry is reserved")
+        }
+
+        if (request.bits == 2) validateSnapshot(request, jws, budget)
+        return successFindings("status/trust/time exact JWT, chain, time, status and snapshot policy")
+    }
+
+    private fun validateAntiRollback(request: StatusTrustTimeRequest, issuedAt: Instant, compact: ByteArray) {
+        val priorAt = request.priorAcceptedIssuedAt
+        val priorDigest = request.priorAcceptedCompactSha256
+        requireRule((priorAt == null) == (priorDigest == null), FindingDimension.STATUS,
+            FindingCode.STATUS_ROLLBACK, ValidationObservation.STATUS_UNKNOWN,
+            "status anti-rollback state is incomplete")
+        if (priorAt == null || priorDigest == null) return
+        requireRule(priorDigest.matches(Regex("^[0-9a-f]{64}$")), FindingDimension.STATUS,
+            FindingCode.STATUS_ROLLBACK, ValidationObservation.STATUS_UNKNOWN,
+            "status anti-rollback digest is malformed")
+        requireRule(!issuedAt.isBefore(priorAt) &&
+            (issuedAt != priorAt || priorDigest == Digests.sha256Hex(compact)), FindingDimension.STATUS,
+            FindingCode.STATUS_ROLLBACK, ValidationObservation.STATUS_INVALID,
+            "status list is a lower-iat rollback or same-iat fork")
+    }
+
+    private fun validateSnapshot(request: StatusTrustTimeRequest, listJws: CompactJws, budget: Budget) {
+        val compact = request.pidSnapshotJws ?: refuse(FindingDimension.STATUS, FindingCode.MIXED_STATUS_EPOCH,
+            ValidationObservation.STATUS_INVALID, "PID list requires one complete signed snapshot")
+        val spki = request.snapshotSignerSpki ?: refuse(FindingDimension.CHAIN,
+            FindingCode.WRONG_KEY, ValidationObservation.TRUST_UNKNOWN, "snapshot signer unavailable")
+        budget.check()
+        val snapshot = decodeJws(compact)
+        snapshot.header.exact("alg", "kid", "typ")
+        requireRule(snapshot.header.string("alg") == "ES256" &&
+            snapshot.header.string("typ") == "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws",
+            FindingDimension.POLICY, FindingCode.WRONG_TYPE, ValidationObservation.POLICY_INVALID,
+            "PID snapshot header mismatch")
+        val expectedKid = "pid-status-signer.${Encoding.b64Url(Digests.sha256(spki))}"
+        requireRule(snapshot.header.string("kid") == expectedKid, FindingDimension.SIGNATURE, FindingCode.WRONG_KEY_ID,
+            ValidationObservation.SIGNATURE_INVALID, "snapshot signer mismatch")
+        verifyEs256(snapshot, publicKey(spki))
+        snapshot.payload.exact("expires_at", "issued_at", "pid_mdoc_lists", "pid_sd_jwt_vc_lists",
+            "previous_digest", "profile_id", "run_id", "sequence")
+        val sequence = snapshot.payload.integer("sequence")
+        requireRule(sequence == request.expectedSnapshotEpoch && listJws.payload.integer("pid_status_epoch") == sequence,
+            FindingDimension.STATUS, FindingCode.MIXED_STATUS_EPOCH, ValidationObservation.STATUS_INVALID,
+            "PID snapshot/list epoch mismatch")
+        requireRule(snapshot.payload.string("profile_id") == request.context.profileId &&
+            snapshot.payload.string("run_id") == request.expectedRunId,
+            FindingDimension.BINDING, FindingCode.BINDING_FAILED, ValidationObservation.BINDING_INVALID,
+            "snapshot profile/run mismatch")
+        val issued = instant(snapshot.payload.string("issued_at"), "snapshot issued_at")
+        val expires = instant(snapshot.payload.string("expires_at"), "snapshot expires_at")
+        requireRule(expires == issued.plusSeconds(86_400) && !request.trustedNow.isBefore(issued) && request.trustedNow.isBefore(expires),
+            FindingDimension.TIME, FindingCode.EXPIRED, ValidationObservation.TIME_INVALID, "snapshot stale")
+        val digest = Digests.sha256Hex(listJws.compact)
+        val mdocRows = rows(snapshot.payload.array("pid_mdoc_lists"))
+        val sdJwtRows = rows(snapshot.payload.array("pid_sd_jwt_vc_lists"))
+        requireRule(mdocRows.isNotEmpty() && sdJwtRows.isNotEmpty(), FindingDimension.STATUS,
+            FindingCode.MIXED_STATUS_EPOCH, ValidationObservation.STATUS_INVALID,
+            "PID snapshot is partial: both mso_mdoc and dc+sd-jwt list sets must be present")
+        val allRows = mdocRows + sdJwtRows
+        requireRule(allRows.count { it.second == digest && it.first == listJws.payload.string("sub") } == 1,
+            FindingDimension.STATUS, FindingCode.MIXED_STATUS_EPOCH, ValidationObservation.STATUS_INVALID,
+            "snapshot does not bind exact status-list member")
+    }
+
+    private fun rows(array: JsonArray): List<Pair<String, String>> {
+        val result = array.values.map { value ->
+            val row = value as? JsonObject ?: refuse(FindingDimension.SYNTAX, FindingCode.MALFORMED_ENCODING,
+                ValidationObservation.SYNTAX_INVALID, "snapshot row is not an object")
+            row.exact("compact_jws_sha256", "uri")
+            row.string("uri") to row.string("compact_jws_sha256")
+        }
+        requireRule(result == result.sortedBy { it.first } && result.distinct() == result,
+            FindingDimension.STATUS, FindingCode.MIXED_STATUS_EPOCH, ValidationObservation.STATUS_INVALID,
+            "snapshot rows are not sorted unique")
+        return result
+    }
+}
+
+internal fun epoch(value: Long, member: String): Instant = try { Instant.ofEpochSecond(value) } catch (_: Exception) {
+    refuse(FindingDimension.TIME, FindingCode.TIME_ORDER, ValidationObservation.TIME_INVALID, "$member invalid")
+}
+
+internal fun instant(value: String, member: String): Instant = try {
+    Instant.parse(value).also { require(it.nano == 0 && value.endsWith("Z")) }
+} catch (_: Exception) {
+    refuse(FindingDimension.TIME, FindingCode.TIME_ORDER, ValidationObservation.TIME_INVALID, "$member invalid")
+}
+
+internal fun successFindings(detail: String): List<ValidationFinding> = FindingDimension.entries.map {
+    ValidationFinding(it, FindingCode.VALIDATED, ValidationObservation.SUCCESS, detail)
+}

@@ -1,0 +1,345 @@
+package bg.openwallet.validationservice
+
+import bg.openwallet.infra.evidence.Dsse
+import bg.openwallet.infra.evidence.DsseVerification
+import bg.openwallet.infra.evidence.EvidenceBatchClass
+import bg.openwallet.infra.keys.JsonArray
+import bg.openwallet.infra.keys.JsonBoolean
+import bg.openwallet.infra.keys.JsonInteger
+import bg.openwallet.infra.keys.JsonObject
+import bg.openwallet.infra.keys.JsonString
+import bg.openwallet.infra.keys.JsonValue
+import bg.openwallet.infra.keys.StrictJson
+import org.bouncycastle.asn1.ASN1Integer
+import org.bouncycastle.asn1.ASN1OctetString
+import org.bouncycastle.asn1.x509.Extension
+import org.erdtman.jcs.JsonCanonicalizer
+import java.math.BigInteger
+import java.nio.charset.StandardCharsets
+import java.security.AlgorithmParameters
+import java.security.KeyFactory
+import java.security.MessageDigest
+import java.security.PublicKey
+import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.security.cert.X509CRL
+import java.security.cert.X509Certificate
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
+import java.security.spec.X509EncodedKeySpec
+import java.time.Duration
+import java.time.Instant
+import java.util.Base64
+import java.util.HexFormat
+import java.util.zip.Inflater
+
+internal object Limits {
+    const val JWT = 262_144
+    const val MDOC = 1_048_576
+    const val CAPSULE = 1_048_576
+    const val PROJECTION = 262_144
+    const val BUNDLE = 4_194_304
+    const val PDF = 8_388_608
+    const val CERTIFICATE = 65_536
+    const val CRL = 1_048_576
+    const val MAX_JSON_DEPTH = 64
+    val CPU: Duration = Duration.ofSeconds(3)
+}
+
+internal class Budget(private val started: Long = System.nanoTime()) {
+    fun check() {
+        if (Duration.ofNanos(System.nanoTime() - started) > Limits.CPU) {
+            refuse(FindingDimension.POLICY, FindingCode.INPUT_TIMEOUT, ValidationObservation.DEPENDENCY_FAILURE,
+                "validation CPU budget exceeded")
+        }
+    }
+}
+
+internal object Digests {
+    private val hex = HexFormat.of().withLowerCase()
+    fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes.copyOf())
+    fun sha256Hex(bytes: ByteArray): String = hex.formatHex(sha256(bytes))
+    fun hex(bytes: ByteArray): String = hex.formatHex(bytes)
+    fun matches(left: String, right: String): Boolean = MessageDigest.isEqual(
+        left.toByteArray(StandardCharsets.US_ASCII), right.toByteArray(StandardCharsets.US_ASCII),
+    )
+}
+
+internal object Encoding {
+    private val urlEncoder = Base64.getUrlEncoder().withoutPadding()
+    private val urlDecoder = Base64.getUrlDecoder()
+    private val stdEncoder = Base64.getEncoder()
+    private val stdDecoder = Base64.getDecoder()
+
+    fun b64Url(bytes: ByteArray): String = urlEncoder.encodeToString(bytes)
+    fun decodeB64Url(value: String, maximum: Int): ByteArray = try {
+        require(value.isNotEmpty() && '=' !in value && '+' !in value && '/' !in value)
+        urlDecoder.decode(value).also { require(it.size <= maximum && b64Url(it) == value) }
+    } catch (_: IllegalArgumentException) {
+        refuse(FindingDimension.SYNTAX, FindingCode.MALFORMED_ENCODING, ValidationObservation.SYNTAX_INVALID,
+            "non-canonical base64url")
+    }
+
+    fun decodeB64(value: String, maximum: Int): ByteArray = try {
+        stdDecoder.decode(value).also { require(it.size <= maximum && stdEncoder.encodeToString(it) == value) }
+    } catch (_: IllegalArgumentException) {
+        refuse(FindingDimension.SYNTAX, FindingCode.MALFORMED_ENCODING, ValidationObservation.SYNTAX_INVALID,
+            "non-canonical padded base64")
+    }
+}
+
+internal fun exactJcs(bytes: ByteArray, maximum: Int): JsonObject {
+    requireRule(bytes.isNotEmpty(), FindingDimension.SYNTAX, FindingCode.INPUT_EMPTY,
+        ValidationObservation.SYNTAX_INVALID, "empty JSON")
+    requireRule(bytes.size <= maximum, FindingDimension.POLICY, FindingCode.INPUT_OVERSIZE,
+        ValidationObservation.POLICY_INVALID, "JSON exceeds $maximum bytes")
+    val canonical = try { JsonCanonicalizer(bytes.copyOf()).encodedUTF8 } catch (_: Exception) {
+        refuse(FindingDimension.SYNTAX, FindingCode.MALFORMED_ENCODING, ValidationObservation.SYNTAX_INVALID,
+            "invalid RFC 8785 JSON")
+    }
+    requireRule(canonical.contentEquals(bytes), FindingDimension.SYNTAX, FindingCode.HEADER_NOT_JCS,
+        ValidationObservation.SYNTAX_INVALID, "JSON is not exact RFC 8785 JCS")
+    val parsed = try { StrictJson.parse(bytes.copyOf()) } catch (failure: IllegalArgumentException) {
+        val code = if (failure.message?.contains("duplicate") == true) FindingCode.DUPLICATE_MEMBER else FindingCode.MALFORMED_ENCODING
+        refuse(FindingDimension.SYNTAX, code, ValidationObservation.SYNTAX_INVALID, "strict JSON rejected")
+    }
+    requireRule(jsonDepth(parsed) <= Limits.MAX_JSON_DEPTH, FindingDimension.POLICY, FindingCode.INPUT_OVERSIZE,
+        ValidationObservation.POLICY_INVALID, "JSON nesting exceeds bound")
+    return parsed as? JsonObject ?: refuse(FindingDimension.SYNTAX, FindingCode.MALFORMED_ENCODING,
+        ValidationObservation.SYNTAX_INVALID, "top-level JSON is not an object")
+}
+
+private fun jsonDepth(value: JsonValue): Int = when (value) {
+    is JsonObject -> 1 + (value.members.values.maxOfOrNull(::jsonDepth) ?: 0)
+    is JsonArray -> 1 + (value.values.maxOfOrNull(::jsonDepth) ?: 0)
+    else -> 1
+}
+
+internal fun JsonObject.exact(vararg names: String) {
+    requireRule(members.keys == names.toSet(), FindingDimension.SYNTAX, FindingCode.HEADER_NOT_EXACT,
+        ValidationObservation.SYNTAX_INVALID, "members are not exact: expected ${names.toList()}")
+}
+
+internal fun JsonObject.string(name: String): String = (members[name] as? JsonString)?.value
+    ?: refuse(FindingDimension.SYNTAX, FindingCode.MALFORMED_ENCODING, ValidationObservation.SYNTAX_INVALID,
+        "$name is not a string")
+internal fun JsonObject.integer(name: String): Long = (members[name] as? JsonInteger)?.value
+    ?: refuse(FindingDimension.SYNTAX, FindingCode.MALFORMED_ENCODING, ValidationObservation.SYNTAX_INVALID,
+        "$name is not an integer")
+internal fun JsonObject.obj(name: String): JsonObject = members[name] as? JsonObject
+    ?: refuse(FindingDimension.SYNTAX, FindingCode.MALFORMED_ENCODING, ValidationObservation.SYNTAX_INVALID,
+        "$name is not an object")
+internal fun JsonObject.array(name: String): JsonArray = members[name] as? JsonArray
+    ?: refuse(FindingDimension.SYNTAX, FindingCode.MALFORMED_ENCODING, ValidationObservation.SYNTAX_INVALID,
+        "$name is not an array")
+internal fun JsonObject.boolean(name: String): Boolean = (members[name] as? JsonBoolean)?.value
+    ?: refuse(FindingDimension.SYNTAX, FindingCode.MALFORMED_ENCODING, ValidationObservation.SYNTAX_INVALID,
+        "$name is not a boolean")
+internal fun JsonArray.strings(): List<String> = values.map { (it as? JsonString)?.value
+    ?: refuse(FindingDimension.SYNTAX, FindingCode.MALFORMED_ENCODING, ValidationObservation.SYNTAX_INVALID,
+        "array member is not a string") }
+
+internal data class CompactJws(
+    val compact: ByteArray,
+    val encodedHeader: String,
+    val encodedPayload: String,
+    val headerBytes: ByteArray,
+    val payloadBytes: ByteArray,
+    val signature: ByteArray,
+    val header: JsonObject,
+    val payload: JsonObject,
+) {
+    fun signingInput(): ByteArray = "$encodedHeader.$encodedPayload".toByteArray(StandardCharsets.US_ASCII)
+}
+
+internal fun decodeJws(compact: ByteArray, maximum: Int = Limits.JWT): CompactJws {
+    requireRule(compact.isNotEmpty(), FindingDimension.SYNTAX, FindingCode.INPUT_EMPTY,
+        ValidationObservation.SYNTAX_INVALID, "compact JWS is empty")
+    requireRule(compact.size <= maximum, FindingDimension.POLICY, FindingCode.INPUT_OVERSIZE,
+        ValidationObservation.POLICY_INVALID, "compact JWS exceeds bound")
+    val text = try { StandardCharsets.US_ASCII.newDecoder().decode(java.nio.ByteBuffer.wrap(compact.copyOf())).toString() }
+    catch (_: Exception) { refuse(FindingDimension.SYNTAX, FindingCode.MALFORMED_ENCODING,
+        ValidationObservation.SYNTAX_INVALID, "compact JWS is not ASCII") }
+    val parts = text.split('.')
+    requireRule(parts.size == 3 && parts.none(String::isEmpty), FindingDimension.SYNTAX,
+        FindingCode.MALFORMED_ENCODING, ValidationObservation.SYNTAX_INVALID, "compact JWS needs three segments")
+    val headerBytes = Encoding.decodeB64Url(parts[0], maximum)
+    val payloadBytes = Encoding.decodeB64Url(parts[1], maximum)
+    val signature = Encoding.decodeB64Url(parts[2], 256)
+    return CompactJws(compact.copyOf(), parts[0], parts[1], headerBytes, payloadBytes, signature,
+        exactJcs(headerBytes, 65_536), exactJcs(payloadBytes, maximum))
+}
+
+private data class JoseCurve(val bits: Int, val octets: Int, val signature: String, val order: BigInteger)
+private val joseCurves = mapOf(
+    "ES256" to JoseCurve(256, 32, "SHA256withECDSAinP1363Format",
+        BigInteger("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16)),
+    "ES384" to JoseCurve(384, 48, "SHA384withECDSAinP1363Format",
+        BigInteger("ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973", 16)),
+    "ES512" to JoseCurve(521, 66, "SHA512withECDSAinP1363Format",
+        BigInteger("01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebB6fb71e91386409", 16)),
+)
+
+internal fun verifyEs256(jws: CompactJws, key: PublicKey) {
+    requireRule(jws.header.string("alg") == "ES256", FindingDimension.SIGNATURE,
+        FindingCode.WRONG_ALGORITHM, ValidationObservation.SIGNATURE_INVALID, "ES256 algorithm required")
+    verifyEcJose(jws, key, setOf("ES256"))
+}
+
+internal fun verifyEcJose(jws: CompactJws, key: PublicKey, allowed: Set<String>) {
+    val algorithm = jws.header.string("alg")
+    val curve = joseCurves[algorithm] ?: refuse(FindingDimension.SIGNATURE,
+        FindingCode.WRONG_ALGORITHM, ValidationObservation.SIGNATURE_INVALID,
+        "JOSE algorithm is not supported")
+    requireRule(algorithm in allowed, FindingDimension.SIGNATURE,
+        FindingCode.WRONG_ALGORITHM, ValidationObservation.SIGNATURE_INVALID,
+        "JOSE algorithm is not in the exact validation allowlist")
+    requireRule(key is ECPublicKey && key.params.curve.field.fieldSize == curve.bits, FindingDimension.SIGNATURE,
+        FindingCode.WRONG_KEY, ValidationObservation.SIGNATURE_INVALID, "$algorithm key curve mismatch")
+    requireRule(jws.signature.size == curve.octets * 2, FindingDimension.SIGNATURE, FindingCode.SIGNATURE_FAILED,
+        ValidationObservation.SIGNATURE_INVALID, "$algorithm signature is not exact P1363")
+    val r = BigInteger(1, jws.signature.copyOfRange(0, curve.octets))
+    val s = BigInteger(1, jws.signature.copyOfRange(curve.octets, curve.octets * 2))
+    requireRule(r.signum() > 0 && s.signum() > 0 && s <= curve.order.shiftRight(1), FindingDimension.SIGNATURE,
+        FindingCode.HIGH_S_SIGNATURE, ValidationObservation.SIGNATURE_INVALID,
+        "$algorithm signature is invalid or high-S")
+    val verifier = Signature.getInstance(curve.signature)
+    verifier.initVerify(key)
+    verifier.update(jws.signingInput())
+    val valid = try { verifier.verify(jws.signature.copyOf()) } catch (_: Exception) { false }
+    requireRule(valid, FindingDimension.SIGNATURE, FindingCode.SIGNATURE_FAILED,
+        ValidationObservation.SIGNATURE_INVALID, "ES256 signature verification failed")
+}
+
+internal fun publicKey(spki: ByteArray, algorithm: String = "EC"): PublicKey = try {
+    KeyFactory.getInstance(algorithm).generatePublic(X509EncodedKeySpec(spki.copyOf()))
+} catch (_: Exception) {
+    refuse(FindingDimension.SIGNATURE, FindingCode.WRONG_KEY, ValidationObservation.SIGNATURE_INVALID,
+        "public key SPKI is invalid")
+}
+
+internal fun publicJwk(jwk: JsonObject): PublicKey {
+    jwk.exact("crv", "kty", "x", "y")
+    requireRule(jwk.string("kty") == "EC" && jwk.string("crv") == "P-256", FindingDimension.SIGNATURE,
+        FindingCode.WRONG_KEY, ValidationObservation.SIGNATURE_INVALID, "JWK is not exact public P-256")
+    val x = Encoding.decodeB64Url(jwk.string("x"), 32)
+    val y = Encoding.decodeB64Url(jwk.string("y"), 32)
+    requireRule(x.size == 32 && y.size == 32, FindingDimension.SIGNATURE, FindingCode.WRONG_KEY,
+        ValidationObservation.SIGNATURE_INVALID, "P-256 coordinates are not 32 octets")
+    return try {
+        val parameters = AlgorithmParameters.getInstance("EC").also { it.init(ECGenParameterSpec("secp256r1")) }
+            .getParameterSpec(ECParameterSpec::class.java)
+        KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(
+            ECPoint(BigInteger(1, x), BigInteger(1, y)), parameters,
+        ))
+    } catch (_: Exception) {
+        refuse(FindingDimension.SIGNATURE, FindingCode.WRONG_KEY, ValidationObservation.SIGNATURE_INVALID,
+            "P-256 point is invalid")
+    }
+}
+
+internal fun parseCertificate(der: ByteArray): X509Certificate {
+    requireRule(der.isNotEmpty() && der.size <= Limits.CERTIFICATE, FindingDimension.CHAIN,
+        FindingCode.WRONG_CERTIFICATE_PROFILE, ValidationObservation.CHAIN_INVALID, "certificate size invalid")
+    return try { CertificateFactory.getInstance("X.509").generateCertificate(der.copyOf().inputStream()) as X509Certificate }
+    catch (_: Exception) { refuse(FindingDimension.CHAIN, FindingCode.CHAIN_FAILED,
+        ValidationObservation.CHAIN_INVALID, "certificate DER invalid") }
+}
+
+internal fun parseCrl(der: ByteArray): X509CRL {
+    requireRule(der.isNotEmpty() && der.size <= Limits.CRL, FindingDimension.STATUS, FindingCode.CRL_MISSING,
+        ValidationObservation.STATUS_UNKNOWN, "CRL absent or oversize")
+    return try { CertificateFactory.getInstance("X.509").generateCRL(der.copyOf().inputStream()) as X509CRL }
+    catch (_: Exception) { refuse(FindingDimension.STATUS, FindingCode.CRL_FAILED,
+        ValidationObservation.STATUS_UNKNOWN, "CRL DER invalid") }
+}
+
+internal fun x5c(header: JsonObject, root: X509Certificate, exactlyOne: Boolean = false): List<X509Certificate> {
+    val values = header.array("x5c").strings()
+    requireRule(values.isNotEmpty() && (!exactlyOne || values.size == 1), FindingDimension.CHAIN,
+        FindingCode.CHAIN_FAILED, ValidationObservation.CHAIN_INVALID, "x5c cardinality invalid")
+    val chain = values.map { parseCertificate(Encoding.decodeB64(it, Limits.CERTIFICATE)) }
+    requireRule(chain.none { it.encoded.contentEquals(root.encoded) || it.subjectX500Principal == it.issuerX500Principal },
+        FindingDimension.CHAIN, FindingCode.ROOT_INCLUDED, ValidationObservation.CHAIN_INVALID,
+        "trust root is included in x5c")
+    chain.zipWithNext().forEach { (child, issuer) ->
+        requireRule(child.issuerX500Principal == issuer.subjectX500Principal, FindingDimension.CHAIN,
+            FindingCode.CHAIN_FAILED, ValidationObservation.CHAIN_INVALID, "x5c order invalid")
+        try { child.verify(issuer.publicKey) } catch (_: Exception) { refuse(FindingDimension.CHAIN,
+            FindingCode.CHAIN_FAILED, ValidationObservation.CHAIN_INVALID, "x5c signature invalid") }
+    }
+    val last = chain.last()
+    requireRule(last.issuerX500Principal == root.subjectX500Principal, FindingDimension.CHAIN,
+        FindingCode.CHAIN_FAILED, ValidationObservation.CHAIN_INVALID, "x5c does not terminate at root")
+    try { last.verify(root.publicKey) } catch (_: Exception) { refuse(FindingDimension.CHAIN,
+        FindingCode.CHAIN_FAILED, ValidationObservation.CHAIN_INVALID, "root path invalid") }
+    return chain
+}
+
+internal fun validateCertificateTime(certificate: X509Certificate, at: Instant) {
+    requireRule(!at.isBefore(certificate.notBefore.toInstant()), FindingDimension.TIME, FindingCode.NOT_YET_VALID,
+        ValidationObservation.TIME_INVALID, "certificate not yet valid")
+    requireRule(at.isBefore(certificate.notAfter.toInstant()), FindingDimension.TIME, FindingCode.EXPIRED,
+        ValidationObservation.TIME_INVALID, "certificate expired")
+}
+
+internal fun validateCrl(crl: X509CRL, issuer: X509Certificate, leaf: X509Certificate, at: Instant, maximum: Duration) {
+    try { crl.verify(issuer.publicKey) } catch (_: Exception) { refuse(FindingDimension.STATUS, FindingCode.CRL_FAILED,
+        ValidationObservation.STATUS_UNKNOWN, "CRL signature invalid") }
+    val thisUpdate = crl.thisUpdate.toInstant()
+    val nextUpdate = crl.nextUpdate?.toInstant() ?: refuse(FindingDimension.STATUS, FindingCode.CRL_STALE,
+        ValidationObservation.STALE, "CRL nextUpdate absent")
+    requireRule(!at.isBefore(thisUpdate) && at.isBefore(nextUpdate) && !nextUpdate.isAfter(thisUpdate.plus(maximum)),
+        FindingDimension.STATUS, FindingCode.CRL_STALE, ValidationObservation.STALE, "CRL is stale or overlong")
+    val number = try {
+        val wrapped = crl.getExtensionValue(Extension.cRLNumber.id) ?: throw IllegalArgumentException()
+        ASN1Integer.getInstance(ASN1OctetString.getInstance(wrapped).octets).positiveValue
+    } catch (_: Exception) { refuse(FindingDimension.STATUS, FindingCode.CRL_FAILED,
+        ValidationObservation.STATUS_INVALID, "CRLNumber is missing or invalid") }
+    requireRule(number.signum() >= 0, FindingDimension.STATUS, FindingCode.CRL_FAILED,
+        ValidationObservation.STATUS_INVALID, "CRLNumber negative")
+    requireRule(!crl.isRevoked(leaf), FindingDimension.STATUS, FindingCode.REVOKED,
+        ValidationObservation.REVOKED, "leaf certificate revoked")
+}
+
+internal fun inflateStatus(encoded: String, bits: Int): IntArray {
+    requireRule(bits == 1 || bits == 2, FindingDimension.STATUS, FindingCode.STATUS_LIST_PROFILE,
+        ValidationObservation.STATUS_INVALID, "status bits must be one or two")
+    val compressed = Encoding.decodeB64Url(encoded, 65_536)
+    val expected = 16_384 * bits / 8
+    val inflater = Inflater(false)
+    return try {
+        inflater.setInput(compressed)
+        val packed = ByteArray(expected)
+        var offset = 0
+        while (!inflater.finished() && offset < packed.size) {
+            val count = inflater.inflate(packed, offset, packed.size - offset)
+            if (count == 0) break
+            offset += count
+        }
+        require(inflater.finished() && inflater.remaining == 0 && offset == expected)
+        IntArray(16_384) { index ->
+            val bit = index * bits
+            (packed[bit / 8].toInt().ushr(bit % 8)) and ((1 shl bits) - 1)
+        }.also { require(bits != 2 || it.none { value -> value == 3 }) }
+    } catch (_: Exception) {
+        refuse(FindingDimension.STATUS, FindingCode.STATUS_LIST_DECOMPRESSION,
+            ValidationObservation.STATUS_INVALID, "bounded status-list decompression failed")
+    } finally { inflater.end() }
+}
+
+internal fun verifyDsse(batchClass: EvidenceBatchClass, envelope: ByteArray, spki: ByteArray): DsseVerification =
+    try { Dsse.verify(batchClass, envelope.copyOf(), spki.copyOf()) } catch (_: Exception) {
+        refuse(FindingDimension.SIGNATURE, FindingCode.SIGNATURE_FAILED,
+            ValidationObservation.SIGNATURE_INVALID, "DSSE verification failed")
+    }
+
+internal fun containsD4(bytes: ByteArray): Boolean {
+    val limit = minOf(bytes.size, 1_048_576)
+    val text = String(bytes, 0, limit, StandardCharsets.ISO_8859_1).lowercase()
+    return listOf("-----begin private key-----", "-----begin ec private key-----", "\"private_key\"",
+        "\"provider_credentials\"", "\"recovery_secret\"", "\"pkcs8\"", "\"client_secret\"").any(text::contains)
+}
