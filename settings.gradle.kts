@@ -105,6 +105,9 @@ project(":online-presentation-e2e").projectDir = file("integration/presentation/
 include(":proximity-presentation-e2e")
 project(":proximity-presentation-e2e").projectDir = file("integration/presentation/proximity")
 
+include(":device-signing-e2e")
+project(":device-signing-e2e").projectDir = file("integration/qes/device-signing")
+
 val pendingProjectDescriptors = java.util.ArrayDeque(rootProject.children)
 val registeredProjectDescriptors = mutableListOf<org.gradle.api.initialization.ProjectDescriptor>()
 while (pendingProjectDescriptors.isNotEmpty()) {

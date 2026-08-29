@@ -1,0 +1,25 @@
+obligation	test	expected_reason
+AC1.manifest_fields_and_digests	ac1-manifest-lane-parity	MANIFEST_LOCAL_PROFILE_DIGEST_REJECTED
+AC1.exactly_one_lane	ac1-manifest-lane-parity	MANIFEST_EXACTLY_ONE_LANE_REJECTED
+AC1.no_runtime_lane_swap	ac1-manifest-lane-parity	LANE_RUNTIME_SWAP_REJECTED
+AC1.android_real_selector_ios_typed_parity	ac1-manifest-lane-parity	runtime fallback is prohibited
+AC2.exact_challenge_csr_pop	ac2-ca-pades-validation	CHALLENGE_REPLAY_CONFLICT_REJECTED
+AC2.replay_idempotency_24h	ac2-ca-pades-validation	byte-idempotent
+AC2.identity_free_30d_leaf	ac2-ca-pades-validation	identity-free
+AC2.pades_bb_p256_sha256_no_timestamp	ac2-ca-pades-validation	VALID
+AC3.final_typed_valid_only	ac3-typed-validation-history	synthetic signing success requires VALID
+AC3.truthful_negative_history	ac3-typed-validation-history	named-history-reasons
+AC3.disabled_flows_no_success	ac3-typed-validation-history	DISABLED_QES_FLOW
+AC4.renewal_and_120s_drain	ac4-rotation-crash-revocation	DRAIN_TIMEOUT_ABORTED
+AC4.atomic_single_active_and_destroy	ac4-rotation-crash-revocation	CUTOVER_SINGLE_ACTIVE_REJECTED
+AC4.idempotent_outbox_fresh_crl	ac4-rotation-crash-revocation	outbox=idempotent
+AC4.revoked_old_signature_mapping	ac4-rotation-crash-revocation	FINAL_VALIDATION_INVALID_REVOKED
+AC4.crash_before_commit	ac4-rotation-crash-revocation	CRASH_BEFORE_ATOMIC_COMMIT
+AC4.crash_after_commit	ac4-rotation-crash-revocation	CRASH_AFTER_ATOMIC_COMMIT
+AC5.canonical_android_ios_parity	ac5-wysiwys-both-wallets	IOS_RENDERED_SIGNED_DIGEST_REJECTED
+AC5.compromised_display	ac5-wysiwys-both-wallets	COMPROMISED_DISPLAY_REJECTED
+AC5.overlay	ac5-wysiwys-both-wallets	DISPLAY_OVERLAY_REJECTED
+AC5.truncation	ac5-wysiwys-both-wallets	DISPLAY_TRUNCATION_REJECTED
+AC5.substitution	ac5-wysiwys-both-wallets	DOCUMENT_SUBSTITUTION_REJECTED
+AC5.rendered_signed_mismatch	ac5-wysiwys-both-wallets	RENDERED_VS_SIGNED_DIGEST_MISMATCH
+AC5.signature_over_other_data	ac5-wysiwys-both-wallets	SIGNATURE_OVER_UNRENDERED_DATA_REJECTED
