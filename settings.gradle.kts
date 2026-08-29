@@ -93,6 +93,9 @@ project(":attest-e2e").projectDir = file("integration/attestation")
 include(":trust-status-e2e")
 project(":trust-status-e2e").projectDir = file("integration/presentation/trust-status")
 
+include(":lifecycle-teardown-e2e")
+project(":lifecycle-teardown-e2e").projectDir = file("integration/presentation/lifecycle")
+
 include(":online-presentation-e2e")
 project(":online-presentation-e2e").projectDir = file("integration/presentation/online")
 
