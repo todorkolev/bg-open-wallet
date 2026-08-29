@@ -4,7 +4,7 @@ title: Verify coordinated teardown and post-run static publication
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-29 03:50'
+updated_date: '2026-08-29 05:30'
 labels:
   - feature
   - implementation
@@ -81,9 +81,21 @@ Build virtual-clock teardown integration with an immutable exact-expires_at sche
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-36-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-36-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Attempt 1 (candidate 4e97af42) passed AC1 + the gate but FAILED review on four blocking defects (AC1
+atomic cutover is genuine; boundary/scope pass): (AC2) the crash matrix injects only on final_pid_snapshot
+and status_outbox with fresh run ids — it does NOT inject at head CAS, does NOT retain a prior complete
+snapshot, and does NOT run the fork-CAS probe, yet the obligation ledger declares them covered (over-claim).
+(AC3/AC4) status/trust SEALING uses production classes, but dynamic routing (test-local AcceleratedStaticEdge),
+identity deletion (a local linkedMapOf), and expiry listener/key destruction (boolean toggles before throwing
+LISTENER_TERMINATED) are DISCONNECTED local substitutes — they do not prove those behaviors against real route/
+identity/listener/key-custody implementations. (AC5) the trigger one-way state (fired + inventory slot) is
+process-local; reconstructing the identical installation after one fire resets it and accepts a second fire
+(REVIEW_PROBE restart_refire ACCEPTED) — not restart-durable/single-fire. (AC6) the static evidence verifier
+does not enforce its closed JSON schema — a canonical object with an unknown member + outcome:FAIL was accepted.
+Attempt 2 fixes all four with real/durable substance.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
