@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.34
 title: Integrate same-device online presentation end to end
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-28 22:15'
+updated_date: '2026-08-29 01:20'
 labels:
   - feature
   - implementation
@@ -55,18 +55,18 @@ risk_ids: R-03; R-04; R-14; R-17; R-19; R-24
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Android and iOS complete exact RP-SYN-EGOV-LOGIN same-device flow only after atomic PID-pair activation with explicit purpose, attribute minimisation and disclosure choice
-- [ ] #2 Only registered policy and fresh complete local trust/status/time caches authorize disclosure; stale, revoked, wrong-purpose, replay, downgrade and partial/mixed state fail closed
-- [ ] #3 Encrypted wallet response and RP result are delivered exactly once within their bounds and packet evidence proves no per-use WP, issuer, registry, status or telemetry callback
-- [ ] #4 Browser, combined, intermediary, ZKP and representation branches remain absent/no-route and every negative path emits payload-free typed evidence
-- [ ] #5 Before fresh disclosure authorization both clients display the verified RP identity, purpose, exact attributes, controller, lawful-basis field, recipients, retention declaration and the explicit NOT_APPLICABLE_SYNTHETIC marker, and no disclosure occurs before that review completes; a missing element, or any disclosure preceding review, fails
+- [x] #1 Android and iOS complete exact RP-SYN-EGOV-LOGIN same-device flow only after atomic PID-pair activation with explicit purpose, attribute minimisation and disclosure choice
+- [x] #2 Only registered policy and fresh complete local trust/status/time caches authorize disclosure; stale, revoked, wrong-purpose, replay, downgrade and partial/mixed state fail closed
+- [x] #3 Encrypted wallet response and RP result are delivered exactly once within their bounds and packet evidence proves no per-use WP, issuer, registry, status or telemetry callback
+- [x] #4 Browser, combined, intermediary, ZKP and representation branches remain absent/no-route and every negative path emits payload-free typed evidence
+- [x] #5 Before fresh disclosure authorization both clients display the verified RP identity, purpose, exact attributes, controller, lawful-basis field, recipients, retention declaration and the explicit NOT_APPLICABLE_SYNTHETIC marker, and no disclosure occurs before that review completes; a missing element, or any disclosure preceding review, fails
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -106,4 +106,25 @@ wallet->verifier; the real cache gates authorization; the review acknowledgement
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 3
+Assigned base: 67c7070967cc2bd5c73d4f91bf10f4f8be375652
+Candidate commit: d76088a5f409d2602f93153e2cab8204d089e7a0
+Reviewed candidate: d76088a5f409d2602f93153e2cab8204d089e7a0
+Review verdict: PASS
+Verification result: PASS
+Integration commit: d76088a5f409d2602f93153e2cab8204d089e7a0
+
+Candidate == reviewed == integration commit. :online-presentation-e2e drives the same-device
+RP-SYN-EGOV-LOGIN government-login presentation across the REAL beans (:app-and Android wallet core,
+:svc-verifier RP/verifier, :svc-pid/:svc-status/:svc-trust/:svc-wp, plus the .21 trust/status/time cache),
+with a payload-free typed iOS validated-result seam (iOS Swift core covered by .33's swift test). Converged
+in 3 attempts, each independent review catching a real progressively-subtler disconnection: attempt 1
+(81e63e23) had disconnected drives (payload not travelling wallet->verifier, ledger uncalled, cache
+unconsulted, review gate dead); attempt 2 (4d2b27c3) added an integration-owned authorization/transport
+orchestrator connecting AC1/AC2/AC5 but its AC3 no-callback evidence was a synthetic in-code ledger a real
+socket bypassed; attempt 3 (d76088a5) replaced AC3 with a REAL /proc/self/fd socket-inode observer — an
+injected UDP socket during presentation is detected (PRESENTATION_SOCKET_DETECTED, observed_new_socket_inodes=1)
+while the honest run observes zero (honest_real_socket_inodes=0), load-bearing. Independent review PASS on the
+exact commit; full sealed gate green (BUILD SUCCESSFUL 29m 40s, B10 build-foundation passed, git diff --check
+clean). Verification is the reviewer's independent full sealed gate on the exact commit.
 <!-- SECTION:SUMMARY:END -->
