@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.36
 title: Verify coordinated teardown and post-run static publication
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-08-29 03:50'
 labels:
   - feature
   - implementation
@@ -76,6 +76,15 @@ risk_ids: R-04; R-17; R-19; R-21; R-24–R-26
 <!-- SECTION:PLAN:BEGIN -->
 Build virtual-clock teardown integration with an immutable exact-expires_at scheduler, pre-stage exact final bytes, inject crash/restart at every transaction/CAS edge and verify atomic final status/trust/time publication, static-only edge routing, identity deletion, stored-byte replay and final-horizon listener/key termination. Implement the controller executable and its canonical JCS closure manifest with exact file and adapter registry, plus reusable inventory and static/GONE/purge/archive object generators/validators. Exercise one-way inventory sealing, every surface-specific controller operation, self-contained purge receipts, internal and upload capability destruction, the unsealed exact-project fail-safe path and all negatives only in clearly marked disposable clones. .47 must freshly capture public static/GONE and offline archive evidence for the accepted real run and offline-verify the purge root exported automatically by .50; it may never reuse clone bytes or gain controller/internal access.
 <!-- SECTION:PLAN:END -->
+
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-36-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
