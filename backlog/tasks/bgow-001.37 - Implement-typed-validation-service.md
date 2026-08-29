@@ -4,7 +4,7 @@ title: Implement typed validation service
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-29 11:35'
+updated_date: '2026-08-29 13:35'
 labels:
   - feature
   - implementation
@@ -75,9 +75,30 @@ Implement the Kotlin validation API, isolated engines, compiled profile policies
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-37-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-37-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Attempt 1 (candidate e7436be8) passed the full sealed gate; independent review confirmed AC1 (four-outcome
+typing, no boolean/HTTP/persistence/reusable-signer, D4 preflight), AC4 (unknown/disabled → typed UNSUPPORTED),
+scope/hygiene, and that ALL SEVEN engines' cryptographic guards are GENUINE + load-bearing (status/WIA-KA/PoA/
+mdoc/SD-JWT/PAdES + the transparency engine's Kotlin Rekor-v2/Merkle/C2SP re-implementation, verified to match
+the Go VerifyInclusion byte-for-byte; the independent oracle does not import the implementation). FAILED (AC2/
+AC3) on THREE POLICY-conformance gaps: (1) release-manifest validity is not enforced to EXACTLY 24h — the engine
+only checks issued<expires+in-range, so a 3660s window is wrongly VALID (canon: conformance-profile.md:169,180
+expires_at==issued_at+86400); (2) release closure/policy re-verification is absent — ReleaseRequest carries none
+of the cut record/proof, lock index, baseline, indexed locks, transitive-closure objects or predecessor manifest,
+and ReleaseEngine parses but does not enforce the successor-XOR tuple, feed-freshness or digest-closure
+(canon: svc-val.md:154-162); (3) a PARTIAL PID-pair snapshot passes — StatusTrustTimeEngine concatenates both
+PID-format arrays and only checks the combined set non-empty, so one format array may be empty (canon:
+svc-val.md:57, ACC-032 — both formats required, never partial). Attempt 2 fixes all three IN-SCOPE within
+services/validation-service: enforce expires==issued+86400 on the manifest (and per trust-projection head, risk
+A); add the closure inputs to ReleaseRequest + a validateClosure step re-verifying caller-supplied
+cut-record/proof/lock-index/baseline/indexed-locks/transitive-closure by digest+JCS membership + feed freshness
+(fetched_at ≤ cut < fetched_at+86400) + successor-XOR tuple + bounded CALLER-SUPPLIED rollback-origin
+re-verification (autonomous rollback-origin RESOLUTION needs OPS-PLATFORM head state SVC-VAL cannot hold and is
+out of scope — bounded honest form documented); require BOTH pid_mdoc_lists AND pid_sd_jwt_vc_lists non-empty
+(reject partial → MIXED_STATUS_EPOCH); and confirm Primitives.x5c rejects root-injection (leaf-chains-to-root,
+not merely length==1, risk B). The seven crypto engines are retained unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
