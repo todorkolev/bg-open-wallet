@@ -93,6 +93,9 @@ project(":attest-e2e").projectDir = file("integration/attestation")
 include(":trust-status-e2e")
 project(":trust-status-e2e").projectDir = file("integration/presentation/trust-status")
 
+include(":online-presentation-e2e")
+project(":online-presentation-e2e").projectDir = file("integration/presentation/online")
+
 val pendingProjectDescriptors = java.util.ArrayDeque(rootProject.children)
 val registeredProjectDescriptors = mutableListOf<org.gradle.api.initialization.ProjectDescriptor>()
 while (pendingProjectDescriptors.isNotEmpty()) {

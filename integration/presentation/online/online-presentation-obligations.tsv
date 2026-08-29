@@ -1,0 +1,14 @@
+obligation	test
+AC1_REAL_ANDROID_ATOMIC_PID_MINIMIZED_FRESH_CHOICE	happy-path-ac1-ac5
+AC1_IOS_PAYLOAD_FREE_TYPED_PARITY	happy-path-ac1-ac5
+AC2_FRESH_COMPLETE_POLICY_STATUS_TIME	freshness-and-policy-fail-closed-ac2
+AC2_STALE_REVOKED_PURPOSE_REPLAY_DOWNGRADE_PARTIAL_MIXED	freshness-and-policy-fail-closed-ac2
+AC3_ECDH_ES_P256_A128_A256_EXACTLY_ONCE	exactly-once-no-callback-ac3
+AC3_TTLS_RETENTION_GONE_NO_CALLBACK	exactly-once-no-callback-ac3
+AC4_SIX_BRANCHES_ABSENT	absent-branches-typed-evidence-ac4
+AC4_PAYLOAD_FREE_TYPED_REFUSALS	absent-branches-typed-evidence-ac4
+AC5_EIGHT_ELEMENT_REVIEW	pre-disclosure-review-gate-ac5
+AC5_NO_DISCLOSURE_BEFORE_ACKNOWLEDGEMENT	pre-disclosure-review-gate-ac5
+FAULT_COMPOSITION_DIGEST_BINDINGS	happy-path-ac1-ac5
+FAULT_OBLIGATION_MAP_COMPLETENESS	obligation-map-completeness
+FAULT_REFUSAL_REASON_COMPLETENESS	refusal-reason-completeness
