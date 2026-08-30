@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.30
 title: 'Implement Android presentation, signing, recovery and rights consumers'
-status: Done
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-27 14:23'
+updated_date: '2026-08-30 12:47'
 labels:
   - feature
   - implementation
@@ -128,9 +128,21 @@ Complete Android presentation, signing and recovery/rights domain flows against 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-30-attempt-3
+Attempt: 4
+Worker branch: codex/bgow-001-30-attempt-4
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+REOPENED (pre-existing FLAKY defect found while integrating BGOW-001.43). Attempt 3 (integrated 80b2262d) passed,
+but apps/android-wallet/src/main/kotlin/bg/openwallet/androidwallet/CryptoStructures.kt positiveSerial() draws
+`serialOctets` random bytes and guards ONLY the all-zero case, so BigInteger(1,bytes).bitLength() equals the full
+octets*8 bits (128 for the 16-octet leaf/CA serials at :147,:180) only ~50% of runs — it needs the top byte >=
+0x80. When the top byte is small the serial is < 128 bits and the AC3 "synthetic signing leaf serial is 128-bit"
+assertion fails NON-DETERMINISTICALLY; .30 passed at integration by luck, and the flaky failure intermittently
+blocks every task gate (shared android crypto; it stopped the .43 gate before B10). Attempt 4 makes the serial
+DETERMINISTICALLY exactly octets*8 bits and positive: force the top byte high bit (bytes[0] = bytes[0] or 0x80),
+which guarantees bitLength()==octets*8 and BigInteger(1,...) stays positive (the all-zero guard becomes
+unnecessary). This preserves >=127 bits of entropy, keeps positivity, and makes AC3 deterministic. Only
+apps/android-wallet (CryptoStructures.kt, one function) changes; all other .30 behavior and every AC are retained.
+
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
