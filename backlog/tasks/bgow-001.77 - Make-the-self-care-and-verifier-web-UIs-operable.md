@@ -3,10 +3,10 @@ id: BGOW-001.77
 title: >-
   Make the self-care and verifier web UIs operable rather than static
   placeholders
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-30 20:45'
-updated_date: '2026-08-30 20:45'
+updated_date: '2026-08-30 20:55'
 labels:
   - feature
   - implementation
@@ -130,6 +130,14 @@ chartered with looser acceptance criteria.
 <!-- SECTION:PLAN:BEGIN -->
 Wire each self-care endpoint to a real control in render.ts with a task-local client script and an exact script-source CSP, render the typed outcome and the authenticated receipt and unit-status surfaces, and make the verifier display the server-rendered typed result instead of the hardcoded status. Narrow the selfcare HTML assertion to the leakage, analytics/referrer and anti-enumeration properties it is meant to enforce, and keep probes that reject each of those leaks. Keep Bulgarian and English complete for every added string, and update the exact backlog task-count literal in the ops-keys differential corpus.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-77-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
