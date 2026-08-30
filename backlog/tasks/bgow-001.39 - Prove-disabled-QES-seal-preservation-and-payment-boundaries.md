@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.39
 title: 'Prove disabled QES, seal, preservation and payment boundaries'
-status: Done
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-30 01:45'
+updated_date: '2026-08-30 03:32'
 labels:
   - feature
   - implementation
@@ -81,9 +81,27 @@ Implement negative conformance fixtures and topology/source/runtime absence asse
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-39-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-39-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+REOPENED (robustness defect found while integrating BGOW-001.41). Attempt 1 (integrated b5316370) passed review,
+but DisabledCapabilitiesOracle over-implemented its absence proof by FREEZING full present-set membership —
+`settingsProjects` (every settings.gradle.kts include), `adapterDirectories`, `integrationDirectories`,
+`presentationDirectories`, `controlPlaneDirectories`, `qesDirectories` are asserted with `== <frozen set>`
+(DisabledCapabilitiesOracle.kt inspectSettings:237-240, inspectDirectoryAllowlists:251-262). Any LEGITIMATE new
+active module trips these in the sealed gate: .41 adding include(":adp-support") already fails
+SETTINGS_PROJECT_ALLOWLIST_DRIFT, and .42/.52/.53/.56 (which add includes and integration/adapter dirs but CANNOT
+edit .39) would each break the same way — a campaign-wide coupling defect the attempt-1 review missed (it verified
+the freezes redden on DISABLED additions, not that they also falsely redden on legitimate ones). Attempt 2 makes
+the absence proof ROBUST: assert the DISABLED set's ABSENCE (the disabled includes :adp-qtsp/:adp-sca absent;
+qtsp/payment-sca adapter roots remain COMPONENT.yaml-stub-only via the existing inspectAdapterStubs; no future
+identity-transparency/payment/qtsp-adapter directory via the existing walk) rather than freezing the FULL present
+topology. Must stay LOAD-BEARING (adding a QTSP/payment include, a build.gradle/compose under adapters/qtsp|
+payment-sca, or a disabled component to the registry/EXPECTED_COMPONENTS/ACTIVE_ROUTE_POLICIES still reddens) AND
+tolerate legitimate additions (a new :adp-support / integration/accessibility / presentation/conformance module
+does NOT redden). Keep the genuinely-disabled checks (inspectAdapterStubs, control-plane EXPECTED_COMPONENTS,
+verifier route allowlist, SVC-VAL enum, transparency gate, evidence callables) unchanged. Only
+integration/qes/disabled-capabilities changes.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
