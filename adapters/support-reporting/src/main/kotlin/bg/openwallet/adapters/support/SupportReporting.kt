@@ -1,0 +1,746 @@
+package bg.openwallet.adapters.support
+
+import java.net.URI
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.time.Duration
+import java.time.Instant
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+
+const val SUPPORT_PROFILE_ID: String = "synthetic-institutional-handoffs-v1"
+const val SUPPORT_TEST_ENDPOINT: String = "https://support.bg-open-wallet.test"
+const val MAX_SUPPORT_PAYLOAD_BYTES: Int = 1_048_576
+
+private val PAYLOAD_RETENTION: Duration = Duration.ofHours(24)
+private val PAYLOAD_PURGE_WINDOW: Duration = Duration.ofHours(24)
+private val METADATA_RETENTION: Duration = Duration.ofDays(30)
+private const val SYNTHETIC_BAD_SIGNATURE =
+    "X5O!P%@AP[4\\PZX54(P^)7CC)7}${'$'}EICAR-STANDARD-ANTIVIRUS-TEST-FILE!${'$'}H+H*"
+
+/** The canonical hand-off states. Their order is part of CTR-016. */
+enum class HandoffState {
+    QUEUED,
+    HANDED_OFF,
+    RECEIVED,
+    FAILED_RETRYABLE,
+    FAILED_FINAL,
+    EXPIRED,
+    DELETED,
+}
+
+/** RECEIVED can carry only this marker; no human, authority, action or resolution type exists. */
+enum class SyntheticReceiptMeaning {
+    TEST_SINK_PROTOCOL_ACCEPTED_ONLY,
+}
+
+enum class PipelineStage {
+    PREVIEW_AND_ATTACHMENT_AUTHORIZATION,
+    ALLOWLIST,
+    SYNTHETIC_MALWARE_SCAN,
+    REDACT,
+    STRIP_METADATA,
+    SECRET_CHECK,
+    HANDLE_CREATED,
+}
+
+enum class SupportRefusal {
+    REPLAY,
+    OVERSIZE,
+    PROHIBITED_CONTENT,
+    HIDDEN_ATTACHMENT,
+    WRONG_PROFILE_RUN,
+    EXPIRED_HANDLE,
+    REAL_PROVIDER_ROUTE_ABSENT,
+    ATTACHMENT_AUTHORIZATION_REQUIRED,
+}
+
+class RequestRefused(val reason: SupportRefusal) : IllegalArgumentException(reason.name)
+
+enum class SuppliedContentClass {
+    USER_SELECTED_REPORT,
+    USER_REPLY_CHANNEL,
+    USER_SELECTED_ATTACHMENT,
+    RECOVERY_SECRET,
+    PRIVATE_KEY,
+    FULL_CREDENTIAL,
+    DEVICE_FINGERPRINT,
+    AUTOMATIC_DIAGNOSTICS,
+    PRESENTATION_HISTORY,
+}
+
+data class SuppliedField(
+    val id: String,
+    val contentClass: SuppliedContentClass,
+    val value: String,
+)
+
+class SuppliedAttachment(
+    val id: String,
+    val mediaType: String,
+    content: ByteArray,
+    metadata: Map<String, String> = emptyMap(),
+    val contentClass: SuppliedContentClass = SuppliedContentClass.USER_SELECTED_ATTACHMENT,
+) {
+    private val storedContent = content.clone()
+    private val storedMetadata = metadata.toMap()
+
+    fun content(): ByteArray = storedContent.clone()
+    fun metadata(): Map<String, String> = storedMetadata.toMap()
+}
+
+data class SyntheticSupportNotice(
+    val owner: String = "BG Open Wallet synthetic support fixture",
+    val contact: String = SUPPORT_TEST_ENDPOINT,
+    val status: String = "SYNTHETIC_ONLY",
+    val expectedResponse: String = "NO_HUMAN_RESPONSE",
+)
+
+data class PreviewField(val id: String, val value: String)
+
+data class PreviewAttachment(
+    val id: String,
+    val mediaType: String,
+    val byteSize: Int,
+)
+
+@JvmInline
+value class Sha256Digest(val value: String) {
+    init {
+        require(value.matches(Regex("^[0-9a-f]{64}${'$'}")))
+    }
+}
+
+class AccessiblePreview internal constructor(
+    val profileId: String,
+    val runId: String,
+    selectedFieldIds: Set<String>,
+    selectedAttachmentIds: Set<String>,
+    val digest: Sha256Digest,
+    val notice: SyntheticSupportNotice,
+    renderedFields: List<PreviewField>,
+    renderedAttachments: List<PreviewAttachment>,
+) {
+    private val storedSelectedFieldIds = selectedFieldIds.toSet()
+    private val storedSelectedAttachmentIds = selectedAttachmentIds.toSet()
+    private val storedRenderedFields = renderedFields.toList()
+    private val storedRenderedAttachments = renderedAttachments.toList()
+
+    val selectedFieldIds: Set<String>
+        get() = storedSelectedFieldIds.toSet()
+    val selectedAttachmentIds: Set<String>
+        get() = storedSelectedAttachmentIds.toSet()
+    val renderedFields: List<PreviewField>
+        get() = storedRenderedFields.toList()
+    val renderedAttachments: List<PreviewAttachment>
+        get() = storedRenderedAttachments.toList()
+}
+
+class AttachmentAuthorization internal constructor(
+    val previewDigest: Sha256Digest,
+    selectedAttachmentIds: Set<String>,
+) {
+    private val storedSelectedAttachmentIds = selectedAttachmentIds.toSet()
+    val selectedAttachmentIds: Set<String>
+        get() = storedSelectedAttachmentIds.toSet()
+}
+
+data class SubmissionRequest(
+    val requestId: String,
+    val profileId: String,
+    val runId: String,
+    val preview: AccessiblePreview,
+    val attachmentAuthorization: AttachmentAuthorization,
+    val fields: List<SuppliedField>,
+    val attachments: List<SuppliedAttachment>,
+)
+
+class SupportHandle internal constructor(internal val opaqueValue: String) {
+    init {
+        require(opaqueValue.matches(Regex("^[A-Za-z0-9_-]{22}${'$'}")))
+    }
+
+    fun value(): String = opaqueValue
+
+    override fun equals(other: Any?): Boolean = other is SupportHandle && opaqueValue == other.opaqueValue
+    override fun hashCode(): Int = opaqueValue.hashCode()
+    override fun toString(): String = "SupportHandle(opaque)"
+}
+
+data class SupportReference(val handle: SupportHandle)
+
+sealed interface HandoffReceipt {
+    val reference: SupportReference
+    val state: HandoffState
+}
+
+data class QueuedReceipt(override val reference: SupportReference) : HandoffReceipt {
+    override val state: HandoffState = HandoffState.QUEUED
+}
+
+data class HandedOffReceipt(override val reference: SupportReference) : HandoffReceipt {
+    override val state: HandoffState = HandoffState.HANDED_OFF
+}
+
+data class ReceivedReceipt(
+    override val reference: SupportReference,
+    val meaning: SyntheticReceiptMeaning = SyntheticReceiptMeaning.TEST_SINK_PROTOCOL_ACCEPTED_ONLY,
+) : HandoffReceipt {
+    override val state: HandoffState = HandoffState.RECEIVED
+}
+
+data class FailedReceipt(
+    override val reference: SupportReference,
+    override val state: HandoffState,
+) : HandoffReceipt {
+    init {
+        require(state == HandoffState.FAILED_RETRYABLE || state == HandoffState.FAILED_FINAL)
+    }
+}
+
+data class ExpiredReceipt(override val reference: SupportReference) : HandoffReceipt {
+    override val state: HandoffState = HandoffState.EXPIRED
+}
+
+data class DeletedReceipt(override val reference: SupportReference) : HandoffReceipt {
+    override val state: HandoffState = HandoffState.DELETED
+}
+
+sealed interface SubmissionResult {
+    data class Accepted(
+        val handle: SupportHandle,
+        val receipt: QueuedReceipt,
+        val pipeline: List<PipelineStage>,
+    ) : SubmissionResult
+
+    data class Refused(
+        val reason: SupportRefusal,
+        val pipeline: List<PipelineStage>,
+    ) : SubmissionResult
+}
+
+sealed interface HandoffResult {
+    data class Accepted(val receipts: List<HandoffReceipt>) : HandoffResult
+    data class Refused(val reason: SupportRefusal) : HandoffResult
+}
+
+sealed interface RouteAttempt {
+    data class Refused(val reason: SupportRefusal, val attemptedEndpoint: URI) : RouteAttempt
+}
+
+enum class SyntheticSinkBehavior {
+    ACCEPT_PROTOCOL,
+    RETRYABLE_FAILURE,
+    FINAL_FAILURE,
+}
+
+@JvmInline
+value class TransitionId(val value: String)
+
+/** Payload-free by construction: only an ID, two digests and a state transition are representable. */
+data class AuditRecord(
+    val transitionId: TransitionId,
+    val requestDigest: Sha256Digest,
+    val handleDigest: Sha256Digest,
+    val fromState: HandoffState?,
+    val toState: HandoffState,
+)
+
+data class StoragePolicy(
+    val payloadRetention: Duration = PAYLOAD_RETENTION,
+    val metadataRetention: Duration = METADATA_RETENTION,
+    val purgeWithin: Duration = PAYLOAD_PURGE_WINDOW,
+    val backupEnabled: Boolean = false,
+    val archiveEnabled: Boolean = false,
+    val credentialStorageEnabled: Boolean = false,
+    val presentationHistoryStorageEnabled: Boolean = false,
+    val automaticDiagnosticsEnabled: Boolean = false,
+)
+
+internal class StoredAttachment(
+    val id: String,
+    val mediaType: String,
+    content: ByteArray,
+) {
+    private val storedContent = content.clone()
+    fun content(): ByteArray = storedContent.clone()
+}
+
+internal data class SanitizedPayload(
+    val fields: Map<String, String>,
+    val attachments: List<StoredAttachment>,
+)
+
+internal data class RecordSnapshot(
+    val state: HandoffState,
+    val expiresAt: Instant,
+    val purgeAt: Instant,
+    val metadataExpiresAt: Instant,
+    val payload: SanitizedPayload?,
+)
+
+private class StoredRecord(
+    val requestKey: Sha256Digest,
+    val requestDigest: Sha256Digest,
+    val handle: SupportHandle,
+    val handleDigest: Sha256Digest,
+    val profileId: String,
+    val runId: String,
+    val expiresAt: Instant,
+    val purgeAt: Instant,
+    val metadataExpiresAt: Instant,
+    var payload: SanitizedPayload?,
+    var state: HandoffState,
+    var consumed: Boolean,
+)
+
+private data class RedactionResult(
+    val payload: SanitizedPayload,
+    val prohibitedContentDetected: Boolean,
+)
+
+private object SyntheticTestSink {
+    val endpoint: URI = URI.create(SUPPORT_TEST_ENDPOINT)
+
+    fun accept(behavior: SyntheticSinkBehavior): HandoffState = when (behavior) {
+        SyntheticSinkBehavior.ACCEPT_PROTOCOL -> HandoffState.RECEIVED
+        SyntheticSinkBehavior.RETRYABLE_FAILURE -> HandoffState.FAILED_RETRYABLE
+        SyntheticSinkBehavior.FINAL_FAILURE -> HandoffState.FAILED_FINAL
+    }
+}
+
+/**
+ * One run-scoped support sink. It has no HTTP/provider client, provider credential,
+ * socket, backup or archive surface, so real delivery is absent by construction.
+ */
+class SyntheticSupportReporting(
+    val profileId: String,
+    val runId: String,
+    private val clock: () -> Instant,
+) {
+    val storagePolicy: StoragePolicy = StoragePolicy()
+    val sinkEndpoint: URI = SyntheticTestSink.endpoint
+
+    // This is deliberately constructed here with no seed and is not injectable by runtime callers.
+    private val handleRandom = SecureRandom()
+    private val records = ConcurrentHashMap<String, StoredRecord>()
+    private val acceptedRequestKeys = ConcurrentHashMap<String, Sha256Digest>()
+    private val audit = ConcurrentLinkedQueue<AuditRecord>()
+
+    init {
+        require(profileId == SUPPORT_PROFILE_ID)
+        require(runId.matches(Regex("^[A-Za-z0-9_-]{16,64}${'$'}")))
+    }
+
+    fun preview(
+        fields: List<SuppliedField>,
+        attachments: List<SuppliedAttachment>,
+        selectedFieldIds: Set<String>,
+        selectedAttachmentIds: Set<String>,
+    ): AccessiblePreview {
+        require(selectedFieldIds.isNotEmpty())
+        require(fields.map { it.id }.toSet().containsAll(selectedFieldIds))
+        require(attachments.map { it.id }.toSet().containsAll(selectedAttachmentIds))
+        val selectedFields = fields.filter { it.id in selectedFieldIds }
+        val selectedAttachments = attachments.filter { it.id in selectedAttachmentIds }
+        return AccessiblePreview(
+            profileId = profileId,
+            runId = runId,
+            selectedFieldIds = selectedFieldIds.toSet(),
+            selectedAttachmentIds = selectedAttachmentIds.toSet(),
+            digest = previewDigest(selectedFields, selectedAttachments),
+            notice = SyntheticSupportNotice(),
+            renderedFields = selectedFields.map { PreviewField(it.id, it.value) },
+            renderedAttachments = selectedAttachments.map {
+                PreviewAttachment(it.id, it.mediaType, it.content().size)
+            },
+        )
+    }
+
+    fun authorizeAttachments(preview: AccessiblePreview): AttachmentAuthorization = AttachmentAuthorization(
+        previewDigest = preview.digest,
+        selectedAttachmentIds = preview.selectedAttachmentIds,
+    )
+
+    fun submit(request: SubmissionRequest): SubmissionResult {
+        val stages = mutableListOf<PipelineStage>()
+        return try {
+            requirePreviewAndAuthorization(request)
+            stages += PipelineStage.PREVIEW_AND_ATTACHMENT_AUTHORIZATION
+
+            enforceAllowlistAndSize(request)
+            stages += PipelineStage.ALLOWLIST
+
+            syntheticMalwareScan(request)
+            stages += PipelineStage.SYNTHETIC_MALWARE_SCAN
+
+            val redacted = redact(request)
+            stages += PipelineStage.REDACT
+
+            val stripped = stripMetadata(redacted)
+            stages += PipelineStage.STRIP_METADATA
+
+            secretCheck(stripped)
+            stages += PipelineStage.SECRET_CHECK
+
+            val requestKey = requestKey(request)
+            val requestDigest = requestDigest(request)
+            if (acceptedRequestKeys.putIfAbsent(requestKey.value, requestDigest) != null) {
+                throw RequestRefused(SupportRefusal.REPLAY)
+            }
+            val handle = createHandle()
+            val now = clock()
+            val record = StoredRecord(
+                requestKey = requestKey,
+                requestDigest = requestDigest,
+                handle = handle,
+                handleDigest = digestStrings("handle", handle.opaqueValue),
+                profileId = profileId,
+                runId = runId,
+                expiresAt = now.plus(PAYLOAD_RETENTION),
+                purgeAt = now.plus(PAYLOAD_RETENTION).plus(PAYLOAD_PURGE_WINDOW),
+                metadataExpiresAt = now.plus(METADATA_RETENTION),
+                payload = stripped.payload,
+                state = HandoffState.QUEUED,
+                consumed = false,
+            )
+            check(records.putIfAbsent(handle.opaqueValue, record) == null)
+            appendAudit(record, null, HandoffState.QUEUED)
+            stages += PipelineStage.HANDLE_CREATED
+            SubmissionResult.Accepted(handle, QueuedReceipt(SupportReference(handle)), stages.toList())
+        } catch (refused: RequestRefused) {
+            SubmissionResult.Refused(refused.reason, stages.toList())
+        }
+    }
+
+    fun handoff(
+        handle: SupportHandle,
+        suppliedProfileId: String,
+        suppliedRunId: String,
+        behavior: SyntheticSinkBehavior = SyntheticSinkBehavior.ACCEPT_PROTOCOL,
+    ): HandoffResult {
+        val record = records[handle.opaqueValue] ?: return HandoffResult.Refused(SupportRefusal.EXPIRED_HANDLE)
+        synchronized(record) {
+            if (suppliedProfileId != record.profileId || suppliedRunId != record.runId) {
+                return HandoffResult.Refused(SupportRefusal.WRONG_PROFILE_RUN)
+            }
+            if (!clock().isBefore(record.expiresAt)) {
+                expire(record)
+                return HandoffResult.Refused(SupportRefusal.EXPIRED_HANDLE)
+            }
+            if (record.consumed || record.state !in setOf(HandoffState.QUEUED, HandoffState.FAILED_RETRYABLE)) {
+                return HandoffResult.Refused(SupportRefusal.REPLAY)
+            }
+            transition(record, HandoffState.HANDED_OFF)
+            val reference = SupportReference(record.handle)
+            val handedOff = HandedOffReceipt(reference)
+            val sinkState = SyntheticTestSink.accept(behavior)
+            transition(record, sinkState)
+            record.consumed = sinkState != HandoffState.FAILED_RETRYABLE
+            val exactReceipt: HandoffReceipt = when (sinkState) {
+                HandoffState.RECEIVED -> ReceivedReceipt(reference)
+                HandoffState.FAILED_RETRYABLE, HandoffState.FAILED_FINAL -> FailedReceipt(reference, sinkState)
+                else -> error("synthetic sink returned an impossible state")
+            }
+            return HandoffResult.Accepted(listOf(handedOff, exactReceipt))
+        }
+    }
+
+    fun expireAndPurge(): List<HandoffReceipt> {
+        val now = clock()
+        val receipts = mutableListOf<HandoffReceipt>()
+        records.entries.forEach { entry ->
+            val record = entry.value
+            synchronized(record) {
+                if (!now.isBefore(record.expiresAt) && record.state != HandoffState.EXPIRED && record.state != HandoffState.DELETED) {
+                    expire(record)
+                    receipts += ExpiredReceipt(SupportReference(record.handle))
+                }
+                if (!now.isBefore(record.purgeAt) && record.state == HandoffState.EXPIRED) {
+                    transition(record, HandoffState.DELETED)
+                    receipts += DeletedReceipt(SupportReference(record.handle))
+                }
+                if (!now.isBefore(record.metadataExpiresAt)) {
+                    records.remove(entry.key, record)
+                    acceptedRequestKeys.remove(record.requestKey.value)
+                    audit.removeIf { it.handleDigest == record.handleDigest }
+                }
+            }
+        }
+        return receipts
+    }
+
+    fun attemptRealProvider(endpoint: URI): RouteAttempt =
+        RouteAttempt.Refused(SupportRefusal.REAL_PROVIDER_ROUTE_ABSENT, endpoint)
+
+    internal fun snapshot(handle: SupportHandle): RecordSnapshot? = records[handle.opaqueValue]?.let { record ->
+        synchronized(record) {
+            RecordSnapshot(
+                state = record.state,
+                expiresAt = record.expiresAt,
+                purgeAt = record.purgeAt,
+                metadataExpiresAt = record.metadataExpiresAt,
+                payload = record.payload,
+            )
+        }
+    }
+
+    internal fun auditRecords(): List<AuditRecord> = audit.toList()
+    internal fun metadataRecordCount(): Int = records.size
+
+    private fun requirePreviewAndAuthorization(request: SubmissionRequest) {
+        // Deliberate accessible preview is required by the unforgeable factory-produced type.
+        if (request.profileId != profileId || request.runId != runId ||
+            request.preview.profileId != profileId || request.preview.runId != runId
+        ) {
+            throw RequestRefused(SupportRefusal.WRONG_PROFILE_RUN)
+        }
+        val authorization = request.attachmentAuthorization
+        if (authorization.previewDigest != request.preview.digest ||
+            authorization.selectedAttachmentIds != request.preview.selectedAttachmentIds
+        ) {
+            throw RequestRefused(SupportRefusal.ATTACHMENT_AUTHORIZATION_REQUIRED)
+        }
+    }
+
+    private fun enforceAllowlistAndSize(request: SubmissionRequest) {
+        val submittedFieldIds = request.fields.map { it.id }
+        val submittedAttachmentIds = request.attachments.map { it.id }
+        if (submittedFieldIds.size != submittedFieldIds.toSet().size ||
+            submittedAttachmentIds.size != submittedAttachmentIds.toSet().size
+        ) {
+            throw RequestRefused(SupportRefusal.REPLAY)
+        }
+        if (submittedAttachmentIds.toSet() != request.preview.selectedAttachmentIds) {
+            throw RequestRefused(SupportRefusal.HIDDEN_ATTACHMENT)
+        }
+        if (submittedFieldIds.toSet() != request.preview.selectedFieldIds) {
+            throw RequestRefused(SupportRefusal.PROHIBITED_CONTENT)
+        }
+        val allowedFieldClasses = mapOf(
+            "category" to SuppliedContentClass.USER_SELECTED_REPORT,
+            "summary" to SuppliedContentClass.USER_SELECTED_REPORT,
+            "description" to SuppliedContentClass.USER_SELECTED_REPORT,
+            "reply_channel" to SuppliedContentClass.USER_REPLY_CHANNEL,
+        )
+        if (request.fields.any { allowedFieldClasses[it.id] != it.contentClass }) {
+            throw RequestRefused(SupportRefusal.PROHIBITED_CONTENT)
+        }
+        val allowedMediaTypes = setOf("text/plain", "image/jpeg", "image/png", "application/pdf")
+        if (request.attachments.any {
+                it.contentClass != SuppliedContentClass.USER_SELECTED_ATTACHMENT || it.mediaType !in allowedMediaTypes
+            }
+        ) {
+            throw RequestRefused(SupportRefusal.PROHIBITED_CONTENT)
+        }
+        val prohibitedMarkers = listOf(
+            "credentialsubject",
+            "full_credential:",
+            "device_fingerprint:",
+            "device-fingerprint:",
+            "automatic_diagnostics:",
+            "automatic-diagnostics:",
+            "presentation_history:",
+            "presentation-history:",
+        )
+        val suppliedText = buildList {
+            request.fields.forEach { add(it.value.lowercase()) }
+            request.attachments.forEach { attachment ->
+                add(attachment.content().toString(Charsets.ISO_8859_1).lowercase())
+                attachment.metadata().forEach { (key, value) ->
+                    add(key.lowercase())
+                    add(value.lowercase())
+                }
+            }
+        }
+        if (suppliedText.any { text -> prohibitedMarkers.any(text::contains) }) {
+            throw RequestRefused(SupportRefusal.PROHIBITED_CONTENT)
+        }
+        if (previewDigest(request.fields, request.attachments) != request.preview.digest) {
+            throw RequestRefused(SupportRefusal.HIDDEN_ATTACHMENT)
+        }
+        val size = request.fields.sumOf { it.value.toByteArray(Charsets.UTF_8).size.toLong() } +
+            request.attachments.sumOf { attachment ->
+                attachment.content().size.toLong() +
+                    attachment.metadata().entries.sumOf { (key, value) ->
+                        key.toByteArray(Charsets.UTF_8).size.toLong() + value.toByteArray(Charsets.UTF_8).size.toLong()
+                    }
+            }
+        if (size > MAX_SUPPORT_PAYLOAD_BYTES) throw RequestRefused(SupportRefusal.OVERSIZE)
+    }
+
+    private fun syntheticMalwareScan(request: SubmissionRequest) {
+        val signature = SYNTHETIC_BAD_SIGNATURE.toByteArray(Charsets.US_ASCII)
+        val bad = request.fields.any { it.value.contains(SYNTHETIC_BAD_SIGNATURE) } ||
+            request.attachments.any { attachment ->
+                attachment.content().containsSequence(signature) ||
+                    attachment.metadata().any { (key, value) ->
+                        key.contains(SYNTHETIC_BAD_SIGNATURE) || value.contains(SYNTHETIC_BAD_SIGNATURE)
+                    }
+            }
+        if (bad) throw RequestRefused(SupportRefusal.PROHIBITED_CONTENT)
+    }
+
+    private fun redact(request: SubmissionRequest): RedactionResult {
+        var prohibitedContentDetected = false
+        val fields = request.fields.associate { field ->
+            prohibitedContentDetected = prohibitedContentDetected || containsProhibitedContent(field.value)
+            val clean = if (field.contentClass == SuppliedContentClass.USER_SELECTED_REPORT) {
+                redactText(field.value)
+            } else {
+                field.value
+            }
+            field.id to clean
+        }
+        val attachments = request.attachments.map { attachment ->
+            val original = attachment.content().toString(Charsets.ISO_8859_1)
+            val clean = redactText(original)
+            prohibitedContentDetected = prohibitedContentDetected || containsProhibitedContent(original)
+            attachment.metadata().values.forEach { metadataValue ->
+                prohibitedContentDetected = prohibitedContentDetected || containsProhibitedContent(metadataValue)
+            }
+            StoredAttachment(attachment.id, attachment.mediaType, clean.toByteArray(Charsets.ISO_8859_1))
+        }
+        return RedactionResult(SanitizedPayload(fields, attachments), prohibitedContentDetected)
+    }
+
+    private fun stripMetadata(redacted: RedactionResult): RedactionResult {
+        val strippedAttachments = redacted.payload.attachments.map { attachment ->
+            val text = attachment.content().toString(Charsets.ISO_8859_1)
+            val withoutSyntheticExif = Regex("EXIF\\{[^}]*}").replace(text, "")
+            StoredAttachment(attachment.id, attachment.mediaType, withoutSyntheticExif.toByteArray(Charsets.ISO_8859_1))
+        }
+        return redacted.copy(payload = redacted.payload.copy(attachments = strippedAttachments))
+    }
+
+    private fun secretCheck(redacted: RedactionResult) {
+        val residual = redacted.payload.fields.values.any { containsProhibitedContent(it) } ||
+            redacted.payload.attachments.any {
+                containsProhibitedContent(it.content().toString(Charsets.ISO_8859_1))
+            }
+        if (redacted.prohibitedContentDetected || residual) {
+            throw RequestRefused(SupportRefusal.PROHIBITED_CONTENT)
+        }
+    }
+
+    private fun createHandle(): SupportHandle {
+        while (true) {
+            val bytes = ByteArray(16)
+            handleRandom.nextBytes(bytes)
+            val candidate = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+            if (!records.containsKey(candidate)) return SupportHandle(candidate)
+        }
+    }
+
+    private fun expire(record: StoredRecord) {
+        record.payload = null
+        if (record.state != HandoffState.EXPIRED && record.state != HandoffState.DELETED) {
+            transition(record, HandoffState.EXPIRED)
+        }
+    }
+
+    private fun transition(record: StoredRecord, next: HandoffState) {
+        val prior = record.state
+        val allowed = when (prior) {
+            HandoffState.QUEUED -> next == HandoffState.HANDED_OFF || next == HandoffState.EXPIRED
+            HandoffState.HANDED_OFF -> next == HandoffState.RECEIVED ||
+                next == HandoffState.FAILED_RETRYABLE || next == HandoffState.FAILED_FINAL || next == HandoffState.EXPIRED
+            HandoffState.FAILED_RETRYABLE -> next == HandoffState.HANDED_OFF || next == HandoffState.EXPIRED
+            HandoffState.RECEIVED, HandoffState.FAILED_FINAL -> next == HandoffState.EXPIRED
+            HandoffState.EXPIRED -> next == HandoffState.DELETED
+            HandoffState.DELETED -> false
+        }
+        check(allowed) { "invalid synthetic support transition $prior -> $next" }
+        record.state = next
+        appendAudit(record, prior, next)
+    }
+
+    private fun appendAudit(record: StoredRecord, prior: HandoffState?, next: HandoffState) {
+        audit += AuditRecord(
+            transitionId = TransitionId(UUID.randomUUID().toString()),
+            requestDigest = record.requestDigest,
+            handleDigest = record.handleDigest,
+            fromState = prior,
+            toState = next,
+        )
+    }
+}
+
+private val redactablePatterns = listOf(
+    Regex("(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}"),
+)
+
+private val prohibitedContentPatterns = listOf(
+    Regex("(?i)(password|api[_-]?key|access[_-]?token)\\s*[:=]\\s*\\S+"),
+    Regex("(?i)authorization\\s*:\\s*bearer\\s+[A-Za-z0-9._~+/-]+"),
+    Regex("-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    Regex("(?i)(recovery|seed)\\s+(phrase|words?)\\s*[:=]"),
+)
+
+private fun redactText(value: String): String {
+    var redacted = value
+    redactablePatterns.forEach { pattern ->
+        redacted = pattern.replace(redacted, "[REDACTED]")
+    }
+    return redacted
+}
+
+private fun containsProhibitedContent(value: String): Boolean =
+    prohibitedContentPatterns.any { it.containsMatchIn(value) }
+
+private fun previewDigest(fields: List<SuppliedField>, attachments: List<SuppliedAttachment>): Sha256Digest {
+    val parts = mutableListOf<ByteArray>()
+    fields.sortedBy { it.id }.forEach { field ->
+        parts += field.id.toByteArray(Charsets.UTF_8)
+        parts += field.contentClass.name.toByteArray(Charsets.US_ASCII)
+        parts += field.value.toByteArray(Charsets.UTF_8)
+    }
+    attachments.sortedBy { it.id }.forEach { attachment ->
+        parts += attachment.id.toByteArray(Charsets.UTF_8)
+        parts += attachment.mediaType.toByteArray(Charsets.US_ASCII)
+        parts += attachment.contentClass.name.toByteArray(Charsets.US_ASCII)
+        parts += attachment.content()
+        attachment.metadata().toSortedMap().forEach { (key, value) ->
+            parts += key.toByteArray(Charsets.UTF_8)
+            parts += value.toByteArray(Charsets.UTF_8)
+        }
+    }
+    return framedDigest(parts)
+}
+
+private fun requestDigest(request: SubmissionRequest): Sha256Digest = digestStrings(
+    "request",
+    request.profileId,
+    request.runId,
+    request.requestId,
+    request.preview.digest.value,
+)
+
+private fun requestKey(request: SubmissionRequest): Sha256Digest = digestStrings(
+    "request-key",
+    request.profileId,
+    request.runId,
+    request.requestId,
+)
+
+private fun digestStrings(vararg values: String): Sha256Digest =
+    framedDigest(values.map { it.toByteArray(Charsets.UTF_8) })
+
+private fun framedDigest(parts: List<ByteArray>): Sha256Digest {
+    val digest = MessageDigest.getInstance("SHA-256")
+    parts.forEach { part ->
+        digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(part.size).array())
+        digest.update(part)
+    }
+    return Sha256Digest(digest.digest().joinToString("") { "%02x".format(it) })
+}
+
+private fun ByteArray.containsSequence(needle: ByteArray): Boolean {
+    if (needle.isEmpty() || needle.size > size) return false
+    return (0..size - needle.size).any { offset ->
+        needle.indices.all { index -> this[offset + index] == needle[index] }
+    }
+}

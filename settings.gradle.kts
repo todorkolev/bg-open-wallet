@@ -42,6 +42,9 @@ project(":adp-idproof").projectDir = file("adapters/identity-proofing")
 include(":adp-rp-access-ca")
 project(":adp-rp-access-ca").projectDir = file("adapters/rp-access-ca")
 
+include(":adp-support")
+project(":adp-support").projectDir = file("adapters/support-reporting")
+
 include(":ops-evidence")
 project(":ops-evidence").projectDir = file("infra/evidence")
 
