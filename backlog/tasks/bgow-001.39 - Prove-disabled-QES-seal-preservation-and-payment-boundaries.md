@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.39
 title: 'Prove disabled QES, seal, preservation and payment boundaries'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-08-30 00:15'
 labels:
   - feature
   - implementation
@@ -76,6 +76,15 @@ risk_ids: R-02; R-05; R-07; R-10; R-12–R-13; R-20
 <!-- SECTION:PLAN:BEGIN -->
 Implement negative conformance fixtures and topology/source/runtime absence assertions under integration/qes only. Exercise every future contract/capability entry point and prove fail-before-call/state, no credentials/egress and no semantic fallback.
 <!-- SECTION:PLAN:END -->
+
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-39-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
