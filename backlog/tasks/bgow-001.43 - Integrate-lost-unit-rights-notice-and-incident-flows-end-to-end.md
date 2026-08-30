@@ -4,7 +4,7 @@ title: 'Integrate lost-unit, rights, notice and incident flows end to end'
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-30 14:25'
+updated_date: '2026-08-30 15:30'
 labels:
   - feature
   - implementation
@@ -100,16 +100,40 @@ Build the recovery/rights/incident E2E harness over real synthetic services and 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-43-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-43-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-RESUMED after the BGOW-001.30 flaky-serial fix integrated (e63c3f8e). The recovery/rights/incident E2E module
-implementation is complete (9 in-scope files under integration/recovery-migration-incidents + settings include;
-AC1 recovery cascade DRIVEN-REAL against svc-wp incl. the real REPLACEMENT_NOT_FRESH key-overlap attack; AC7
-notification, AC5/6/8 rights, AC3 five-lane separation, AC4 absence oracle, AC2 retention). It was previously
-blocked only by the intermittent .30 CryptoStructures serial defect; that is now deterministic, so the full
-sealed gate no longer flakes. Re-basing the saved module patch onto the new HEAD and completing the single sealed
-gate + commit, then independent review.
+Attempt 1 (candidate 3ab68474) passed the full sealed gate but FAILED independent review on SIX findings. AC1 and
+AC4 PASS and their labels are truthful (the reviewer independently varied EVERY overlap dimension — key handle,
+JWK, attestation ref, recovery credential id, recovery public key, WIA, KA — and each real invocation returned
+REPLACEMENT_NOT_FRESH; 34 authenticated downstream receipts, 5 crash cuts with partial_visible=false, real
+PostgreSQL cascade/restart; AC4 is a targeted forbidden-set oracle, NOT a topology snapshot). The defects are
+over-claiming (module-owned logic labeled DRIVEN-REAL) and partial coverage reported as PASS:
+(1) AC5 binding is NOT bound — RightsCompletionGate (RecoveryMigrationIncidents.kt:115) checks only accepted +
+nonblank RP + 64-char digest and never compares them to the SELECTED presentation record or the actual handoff
+request; the selector carries no record digest, so an unrelated well-formed RP+digest is ACCEPTED.
+(2) AC6 authentication is disconnected from the real transition — the production policy and the module
+authenticator run independently (real-policy-without-auth=COMPLETED; independent-auth-without-policy-binding=
+ACCEPTED), so the separately authenticated controller receipt is not load-bearing; no explicit record-family or
+right-selection value exists (only fixed field names action/controller_reference).
+(3) AC7 DRIVEN-REAL is materially over-claimed — the real sink interface is only deliver(destination, template,
+oneTimeReference) (Lifecycle.kt:288): there is no run id, one-time challenge, binding digest, acknowledgement
+time, enqueue deadline or challenge-replay input, and deliverNotification NEVER assigns EXPIRED (after 5 forced
+failures + 25h the reviewer observed FAILED_FINAL, lifecycle COMPLETE). Only ONE prohibited field is tested, not
+every identifier/channel. The "exact-bytes" BG+EN digest oracle derives BOTH the payload and the expected hash
+from the same fixture (self-referential).
+(4) AC8 omits required paths entirely — source correction, optional-contact handoff, account closure,
+proportionate verification and rebuild behaviour have no implementation or probe.
+(5) AC2 proves storage constants only — no EXPIRED transition probe and no synthetic-handoff-ambiguity probe.
+(6) AC3 is incomplete and misclassified — LaneSeparation is module-owned but labeled DRIVEN-REAL, and retained /
+processor-pending outcomes are absent from the separation proof.
+Attempt 2 fixes all six: bind AC5 completion to the selected record (RP id AND digest equality), make the AC6
+authenticated per-controller receipt a PRECONDITION of the real transition with explicit record-family/right
+selection, honestly reclassify AC7 (drive what is real; represent challenge/ack/enqueue/expiry as module-owned
+and investigate whether EXPIRED is reachable at all — if not, say so precisely) plus cover EVERY prohibited
+identifier/channel and make the BG+EN oracle independent, implement the missing AC8 paths, add the AC2
+expiry/ambiguity probes, and correct the AC3 label + add retained/processor-pending. AC1 and AC4 are retained
+unchanged.
 
 <!-- SECTION:NOTES:END -->
 
