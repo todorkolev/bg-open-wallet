@@ -1,0 +1,8 @@
+# acceptance	test	load-bearing obligation
+AC1	ac1-immutable-timeline-alert-never-breach	append-only alert/assessment timeline cannot become a breach verdict and duplicate intake conflicts refuse
+AC2	ac2-named-distinct-four-eyes	named owner plus distinct named maker/checker roles and actors gate every decision
+AC3	ac3-drill-restart-replay-escalation	24h/72h/calendar-three-month drill restarts and escalates without an authority outcome
+AC3	ac3-audit-lineage-retention-tamper	payload-free audit, retention, no backup and tamper-rejecting restart lineage
+AC4	ac4-synthetic-only-no-external-authority	no external authority route or adapter dependency is constructible
+AC5	ac5-four-distinct-complete-action-types	four distinct typed actions each retain actor deadline and outcome
+AC5	ac5-delivery-status-not-decision	protocol RECEIVED cannot enter the authority decision journal

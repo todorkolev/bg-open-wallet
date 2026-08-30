@@ -1,0 +1,555 @@
+package bg.openwallet.incidentorchestration
+
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
+import java.util.Collections
+
+const val INCIDENT_PROFILE_ID: String = "SYNTHETIC_E2E_V1"
+private const val STORE_MAGIC = "BGOW_INCIDENT_STATE_V1"
+private const val ZERO_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
+private val PAYLOAD_RETENTION: Duration = Duration.ofHours(24)
+private val METADATA_RETENTION: Duration = Duration.ofDays(30)
+
+enum class WorkflowState { ASSESSING, MONITORING, DECISION_PENDING, SUSPENDED, REESTABLISHED, WITHDRAWAL_PENDING, WITHDRAWN }
+enum class ReliabilityImpact { AFFECTED, NOT_AFFECTED, UNDETERMINED }
+enum class SyntheticDecisionValue {
+    SYNTHETIC_ONLY_NO_MEASURE,
+    SYNTHETIC_ONLY_SUSPEND,
+    SYNTHETIC_ONLY_REESTABLISH,
+    SYNTHETIC_ONLY_WITHDRAW,
+    SYNTHETIC_ONLY_ASSOCIATED_UNIT_REVOCATION,
+}
+enum class IncidentRefusal {
+    UNKNOWN_CASE,
+    DUPLICATE_COMMAND_CONFLICT,
+    MISSING_NAMED_AUTHORITY,
+    FOUR_EYES_ROLE_COLLISION,
+    FOUR_EYES_ACTOR_COLLISION,
+    INVALID_WORKFLOW_TRANSITION,
+    UNAUTHORIZED_ACTION,
+    DELIVERY_STATUS_NOT_AUTHORITY_DECISION,
+}
+enum class ActionOutcome { PENDING, SUCCEEDED, FAILED_RETRYABLE, FAILED_FINAL }
+enum class StatusWorkKind { SOLUTION_STATUS, ASSOCIATED_UNIT_REVOCATION }
+enum class RecipientScope { NATIONAL_SPOC, COMMISSION, AFFECTED_USERS, REGISTERED_RPS }
+enum class SyntheticDeliveryState { QUEUED, HANDED_OFF, RECEIVED, FAILED_RETRYABLE, FAILED_FINAL, EXPIRED, DELETED }
+enum class DeadlineKind { RECIPIENT_NOTICE_24H, REMEDIATION_THREE_MONTHS, WITHDRAWAL_ACTION_72H }
+enum class EscalationTaskKind { NOTICE_DEADLINE_OVERDUE, WITHDRAWAL_DECISION_REQUIRED, WITHDRAWAL_ACTION_OVERDUE }
+
+data class NamedRole(val actor: String, val role: String)
+data class FourEyesApproval(val decisionOwner: String, val maker: NamedRole, val checker: NamedRole)
+data class IncidentAlert(val caseId: String, val affectedScope: String, val possibleCompromiseDescription: String)
+data class IncidentAssessment(
+    val reliabilityImpact: ReliabilityImpact,
+    val affectedSolutionScope: String,
+    val reviewer: NamedRole,
+    val authorityReviewRequired: Boolean,
+)
+
+sealed interface IncidentAction {
+    val actor: NamedRole
+    val deadline: Instant
+    val outcome: ActionOutcome
+}
+data class PortabilityAction(
+    override val actor: NamedRole,
+    override val deadline: Instant,
+    override val outcome: ActionOutcome,
+) : IncidentAction {
+    val availabilityPreserved: Boolean get() = true
+}
+data class StatusAction(
+    override val actor: NamedRole,
+    override val deadline: Instant,
+    override val outcome: ActionOutcome,
+    val workKind: StatusWorkKind,
+) : IncidentAction
+data class ContainmentAction(
+    override val actor: NamedRole,
+    override val deadline: Instant,
+    override val outcome: ActionOutcome,
+    val controlReference: String,
+) : IncidentAction
+data class RecipientNoticeAction(
+    override val actor: NamedRole,
+    override val deadline: Instant,
+    override val outcome: ActionOutcome,
+    val recipient: RecipientScope,
+    val packageVersion: Int,
+) : IncidentAction
+
+data class StoragePolicy(
+    val payloadRetention: Duration = PAYLOAD_RETENTION,
+    val metadataRetention: Duration = METADATA_RETENTION,
+    val backupEnabled: Boolean = false,
+    val archiveEnabled: Boolean = false,
+)
+
+class JournalEntry internal constructor(
+    val sequence: Long,
+    val caseId: String,
+    val commandId: String,
+    val commandDigest: String,
+    val kind: String,
+    val occurredAt: Instant,
+    val previousHash: String,
+    val contentHash: String,
+    metadata: Map<String, String>,
+) {
+    private val storedMetadata = Collections.unmodifiableMap(metadata.toSortedMap())
+    val metadata: Map<String, String> get() = storedMetadata.toMap()
+}
+
+data class AuditRecord(
+    val sequence: Long,
+    val caseDigest: String,
+    val entryDigest: String,
+    val eventKind: String,
+    val occurredAt: Instant,
+)
+data class DeadlineEscalationTask(
+    val caseId: String,
+    val kind: EscalationTaskKind,
+    val deadline: Instant,
+    val authorityOutcome: String = "NONE_AUTOMATION_PROHIBITED",
+)
+data class DrillReport(
+    val caseId: String,
+    val noticeDeadline: Instant,
+    val remediationDeadline: Instant,
+    val withdrawalActionDeadline: Instant,
+    val actionKinds: List<String>,
+    val recipientPackageReferences: Map<RecipientScope, String>,
+    val cirasShapedFields: List<String>,
+    val authorityContacted: Boolean = false,
+    val memberStateDecisionClaimed: Boolean = false,
+)
+sealed interface CommandResult {
+    data class Accepted(val entry: JournalEntry) : CommandResult
+    data class Replayed(val entry: JournalEntry) : CommandResult
+    data class Refused(val reason: IncidentRefusal) : CommandResult
+}
+
+internal data class PayloadRecord(
+    val caseId: String,
+    val affectedScope: String,
+    val possibleCompromiseDescription: String,
+    val expiresAt: Instant,
+)
+
+/** Atomic path snapshot of an in-memory append-only journal. There is no backup or replica surface. */
+internal class IncidentStateStore(private val path: Path) {
+    private val journal = mutableListOf<JournalEntry>()
+    private val payloads = linkedMapOf<String, PayloadRecord>()
+    init { load() }
+
+    @Synchronized
+    fun append(caseId: String, commandId: String, kind: String, occurredAt: Instant, metadata: Map<String, String>): CommandResult {
+        val commandDigest = digestStrings("command", caseId, kind, canonicalMetadata(metadata))
+        journal.firstOrNull { it.commandId == commandId }?.let { existing ->
+            return if (existing.commandDigest == commandDigest) CommandResult.Replayed(existing)
+            else CommandResult.Refused(IncidentRefusal.DUPLICATE_COMMAND_CONFLICT)
+        }
+        val prior = journal.lastOrNull()?.contentHash ?: ZERO_HASH
+        val sequence = journal.size.toLong()
+        val hash = entryHash(sequence, caseId, commandId, commandDigest, kind, occurredAt, prior, metadata)
+        val entry = JournalEntry(sequence, caseId, commandId, commandDigest, kind, occurredAt, prior, hash, metadata)
+        persist(journal + entry, payloads.values.toList())
+        journal += entry
+        return CommandResult.Accepted(entry)
+    }
+
+    @Synchronized
+    fun putPayload(record: PayloadRecord) {
+        val next = payloads.toMutableMap().also { it[record.caseId] = record }
+        persist(journal, next.values.toList())
+        payloads[record.caseId] = record
+    }
+
+    @Synchronized
+    fun purge(now: Instant) {
+        val nextPayloads = payloads.filterValues { now.isBefore(it.expiresAt) }
+        val metadataExpired = journal.firstOrNull()?.occurredAt?.plus(METADATA_RETENTION)?.let { !now.isBefore(it) } == true
+        if (nextPayloads.size == payloads.size && !metadataExpired) return
+        val nextJournal = if (metadataExpired) emptyList() else journal.toList()
+        val retainedPayloads = if (metadataExpired) emptyList() else nextPayloads.values.toList()
+        persist(nextJournal, retainedPayloads)
+        payloads.clear()
+        retainedPayloads.forEach { payloads[it.caseId] = it }
+        if (metadataExpired) journal.clear()
+    }
+
+    @Synchronized fun entries(): List<JournalEntry> = journal.toList()
+    @Synchronized fun payloadPresent(caseId: String): Boolean = payloads.containsKey(caseId)
+
+    @Synchronized
+    fun verifyLineage(): Boolean {
+        var previous = ZERO_HASH
+        journal.forEachIndexed { index, entry ->
+            if (entry.sequence != index.toLong() || entry.previousHash != previous) return false
+            val expected = entryHash(
+                entry.sequence, entry.caseId, entry.commandId, entry.commandDigest, entry.kind,
+                entry.occurredAt, entry.previousHash, entry.metadata,
+            )
+            if (entry.contentHash != expected) return false
+            previous = entry.contentHash
+        }
+        return true
+    }
+
+    private fun persist(entries: List<JournalEntry>, records: List<PayloadRecord>) {
+        val parent = path.toAbsolutePath().parent
+        Files.createDirectories(parent)
+        val temporary = path.resolveSibling("${path.fileName}.new")
+        DataOutputStream(BufferedOutputStream(Files.newOutputStream(
+            temporary, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE,
+        ))).use { output ->
+            output.writeString(STORE_MAGIC)
+            output.writeInt(entries.size)
+            entries.forEach { entry ->
+                output.writeLong(entry.sequence)
+                output.writeString(entry.caseId)
+                output.writeString(entry.commandId)
+                output.writeString(entry.commandDigest)
+                output.writeString(entry.kind)
+                output.writeLong(entry.occurredAt.epochSecond)
+                output.writeInt(entry.occurredAt.nano)
+                output.writeString(entry.previousHash)
+                output.writeString(entry.contentHash)
+                output.writeInt(entry.metadata.size)
+                entry.metadata.toSortedMap().forEach { (key, value) -> output.writeString(key); output.writeString(value) }
+            }
+            output.writeInt(records.size)
+            records.sortedBy { it.caseId }.forEach { record ->
+                output.writeString(record.caseId)
+                output.writeString(record.affectedScope)
+                output.writeString(record.possibleCompromiseDescription)
+                output.writeLong(record.expiresAt.epochSecond)
+                output.writeInt(record.expiresAt.nano)
+            }
+        }
+        FileChannel.open(temporary, StandardOpenOption.WRITE).use { it.force(true) }
+        try {
+            Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
+        }
+        FileChannel.open(parent, StandardOpenOption.READ).use { it.force(true) }
+    }
+
+    private fun load() {
+        if (!Files.exists(path)) return
+        DataInputStream(BufferedInputStream(Files.newInputStream(path))).use { input ->
+            check(input.readString() == STORE_MAGIC) { "invalid incident state snapshot" }
+            val count = input.readBoundedCount()
+            repeat(count) {
+                val sequence = input.readLong()
+                val caseId = input.readString()
+                val commandId = input.readString()
+                val commandDigest = input.readString()
+                val kind = input.readString()
+                val occurredAt = Instant.ofEpochSecond(input.readLong(), input.readInt().toLong())
+                val previousHash = input.readString()
+                val contentHash = input.readString()
+                val metadataCount = input.readBoundedCount()
+                val metadata = buildMap { repeat(metadataCount) { put(input.readString(), input.readString()) } }
+                journal += JournalEntry(sequence, caseId, commandId, commandDigest, kind, occurredAt, previousHash, contentHash, metadata)
+            }
+            val payloadCount = input.readBoundedCount()
+            repeat(payloadCount) {
+                val record = PayloadRecord(
+                    input.readString(), input.readString(), input.readString(),
+                    Instant.ofEpochSecond(input.readLong(), input.readInt().toLong()),
+                )
+                payloads[record.caseId] = record
+            }
+            check(input.read() == -1) { "trailing incident state bytes" }
+        }
+        check(verifyLineage()) { "incident evidence lineage verification failed" }
+    }
+}
+
+class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> Instant) {
+    val storagePolicy = StoragePolicy()
+    private val store = IncidentStateStore(statePath)
+
+    fun intake(commandId: String, alert: IncidentAlert): CommandResult {
+        if (caseExists(alert.caseId)) {
+            val existing = store.entries().first { it.caseId == alert.caseId && it.kind == "DETECTION" }
+            val sameAlert = existing.metadata["affected_scope_digest"] == digestStrings(alert.affectedScope) &&
+                existing.metadata["description_digest"] == digestStrings(alert.possibleCompromiseDescription)
+            return if (existing.commandId == commandId && sameAlert) {
+                store.append(alert.caseId, commandId, "DETECTION", existing.occurredAt, existing.metadata)
+            } else CommandResult.Refused(IncidentRefusal.DUPLICATE_COMMAND_CONFLICT)
+        }
+        val now = clock()
+        val result = store.append(
+            alert.caseId, commandId, "DETECTION", now,
+            mapOf(
+                "alert_class" to "POSSIBLE_COMPROMISE_ALERT",
+                "affected_scope_digest" to digestStrings(alert.affectedScope),
+                "description_digest" to digestStrings(alert.possibleCompromiseDescription),
+                "legal_conclusion" to "NOT_DETERMINED",
+                "project_state" to WorkflowState.ASSESSING.name,
+            ),
+        )
+        if (result is CommandResult.Accepted) {
+            store.putPayload(PayloadRecord(alert.caseId, alert.affectedScope, alert.possibleCompromiseDescription, now.plus(PAYLOAD_RETENTION)))
+            appendDeadline(alert.caseId, "$commandId:notice-24h", DeadlineKind.RECIPIENT_NOTICE_24H, now.plus(Duration.ofHours(24)))
+        }
+        return result
+    }
+
+    fun assess(commandId: String, caseId: String, assessment: IncidentAssessment): CommandResult {
+        if (!caseExists(caseId)) return CommandResult.Refused(IncidentRefusal.UNKNOWN_CASE)
+        if (assessment.reviewer.actor.isBlank() || assessment.reviewer.role.isBlank()) {
+            return CommandResult.Refused(IncidentRefusal.MISSING_NAMED_AUTHORITY)
+        }
+        val state = if (assessment.authorityReviewRequired) WorkflowState.DECISION_PENDING else WorkflowState.MONITORING
+        return store.append(
+            caseId, commandId, "ASSESSMENT", clock(),
+            mapOf(
+                "affected_solution_scope_digest" to digestStrings(assessment.affectedSolutionScope),
+                "reliability_impact" to assessment.reliabilityImpact.name,
+                "reviewer_actor_digest" to digestStrings(assessment.reviewer.actor),
+                "reviewer_role" to assessment.reviewer.role,
+                "breach_verdict" to "NOT_REPRESENTABLE",
+                "project_state" to state.name,
+            ),
+        )
+    }
+
+    fun decide(commandId: String, caseId: String, decisionId: String, value: SyntheticDecisionValue, approval: FourEyesApproval): CommandResult {
+        if (!caseExists(caseId)) return CommandResult.Refused(IncidentRefusal.UNKNOWN_CASE)
+        store.entries().firstOrNull { it.commandId == commandId }?.let { existing ->
+            val sameDecision = existing.kind == "DECISION" && existing.caseId == caseId &&
+                existing.metadata["decision_id"] == decisionId && existing.metadata["decision_value"] == value.name &&
+                existing.metadata["decision_owner"] == approval.decisionOwner &&
+                existing.metadata["maker_actor"] == approval.maker.actor && existing.metadata["maker_role"] == approval.maker.role &&
+                existing.metadata["checker_actor"] == approval.checker.actor && existing.metadata["checker_role"] == approval.checker.role
+            return if (sameDecision) store.append(caseId, commandId, existing.kind, existing.occurredAt, existing.metadata)
+            else CommandResult.Refused(IncidentRefusal.DUPLICATE_COMMAND_CONFLICT)
+        }
+        validateApproval(approval)?.let { return CommandResult.Refused(it) }
+        val current = state(caseId)
+        val next = when (value) {
+            SyntheticDecisionValue.SYNTHETIC_ONLY_NO_MEASURE ->
+                if (current in setOf(WorkflowState.ASSESSING, WorkflowState.DECISION_PENDING)) WorkflowState.MONITORING else null
+            SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND ->
+                if (current == WorkflowState.DECISION_PENDING) WorkflowState.SUSPENDED else null
+            SyntheticDecisionValue.SYNTHETIC_ONLY_REESTABLISH ->
+                if (current == WorkflowState.SUSPENDED) WorkflowState.REESTABLISHED else null
+            SyntheticDecisionValue.SYNTHETIC_ONLY_WITHDRAW ->
+                if (current in setOf(WorkflowState.SUSPENDED, WorkflowState.WITHDRAWAL_PENDING)) WorkflowState.WITHDRAWN else null
+            SyntheticDecisionValue.SYNTHETIC_ONLY_ASSOCIATED_UNIT_REVOCATION -> current
+        } ?: return CommandResult.Refused(IncidentRefusal.INVALID_WORKFLOW_TRANSITION)
+        val now = clock()
+        val result = store.append(
+            caseId, commandId, "DECISION", now,
+            mapOf(
+                "decision_id" to decisionId,
+                "decision_owner" to approval.decisionOwner,
+                "maker_actor" to approval.maker.actor,
+                "maker_role" to approval.maker.role,
+                "checker_actor" to approval.checker.actor,
+                "checker_role" to approval.checker.role,
+                "decision_value" to value.name,
+                "authority_scope" to "SYNTHETIC_ONLY",
+                "project_state" to next.name,
+            ),
+        )
+        if (result is CommandResult.Accepted && value == SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND) {
+            val threeMonths = now.atZone(ZoneOffset.UTC).plusMonths(3).toInstant()
+            appendDeadline(caseId, "$commandId:remediation-3m", DeadlineKind.REMEDIATION_THREE_MONTHS, threeMonths)
+            appendDeadline(caseId, "$commandId:withdrawal-72h", DeadlineKind.WITHDRAWAL_ACTION_72H, threeMonths.plus(Duration.ofHours(72)))
+        }
+        return result
+    }
+
+    fun recordPortability(commandId: String, caseId: String, decisionId: String, action: PortabilityAction): CommandResult =
+        recordAction(commandId, caseId, decisionId, "ACTION_PORTABILITY", action, mapOf("available" to action.availabilityPreserved.toString()))
+    fun recordStatus(commandId: String, caseId: String, decisionId: String, action: StatusAction): CommandResult {
+        if (action.workKind == StatusWorkKind.ASSOCIATED_UNIT_REVOCATION) {
+            val separateUnitDecision = store.entries().any {
+                it.caseId == caseId && it.kind == "DECISION" && it.metadata["decision_id"] == decisionId &&
+                    it.metadata["decision_value"] == SyntheticDecisionValue.SYNTHETIC_ONLY_ASSOCIATED_UNIT_REVOCATION.name
+            }
+            if (!separateUnitDecision) return CommandResult.Refused(IncidentRefusal.UNAUTHORIZED_ACTION)
+        }
+        return recordAction(commandId, caseId, decisionId, "ACTION_STATUS", action, mapOf("status_work" to action.workKind.name))
+    }
+    fun recordContainment(commandId: String, caseId: String, decisionId: String, action: ContainmentAction): CommandResult =
+        recordAction(commandId, caseId, decisionId, "ACTION_CONTAINMENT", action, mapOf("control_ref" to action.controlReference))
+    fun recordRecipientNotice(commandId: String, caseId: String, decisionId: String, action: RecipientNoticeAction): CommandResult =
+        recordAction(
+            commandId, caseId, decisionId, "ACTION_RECIPIENT_NOTICE", action,
+            mapOf("recipient" to action.recipient.name, "package_version" to action.packageVersion.toString()),
+        )
+
+    fun attemptDeliveryStatusAsDecision(caseId: String, status: SyntheticDeliveryState): CommandResult {
+        if (!caseExists(caseId)) return CommandResult.Refused(IncidentRefusal.UNKNOWN_CASE)
+        require(status.name.isNotBlank())
+        return CommandResult.Refused(IncidentRefusal.DELIVERY_STATUS_NOT_AUTHORITY_DECISION)
+    }
+
+    fun escalateDeadlines(): List<DeadlineEscalationTask> {
+        val now = clock()
+        val created = mutableListOf<DeadlineEscalationTask>()
+        store.entries().filter { it.kind == "DEADLINE" }.forEach { deadlineEntry ->
+            val deadline = Instant.parse(deadlineEntry.metadata.getValue("deadline"))
+            if (now.isBefore(deadline)) return@forEach
+            val deadlineKind = DeadlineKind.valueOf(deadlineEntry.metadata.getValue("deadline_kind"))
+            val taskKind = when (deadlineKind) {
+                DeadlineKind.RECIPIENT_NOTICE_24H -> EscalationTaskKind.NOTICE_DEADLINE_OVERDUE
+                DeadlineKind.REMEDIATION_THREE_MONTHS -> EscalationTaskKind.WITHDRAWAL_DECISION_REQUIRED
+                DeadlineKind.WITHDRAWAL_ACTION_72H -> EscalationTaskKind.WITHDRAWAL_ACTION_OVERDUE
+            }
+            val result = store.append(
+                deadlineEntry.caseId, "escalation:${deadlineEntry.contentHash}", "ESCALATION", now,
+                mapOf(
+                    "deadline" to deadline.toString(),
+                    "task_kind" to taskKind.name,
+                    "authority_outcome" to "NONE_AUTOMATION_PROHIBITED",
+                    "project_state" to if (taskKind == EscalationTaskKind.WITHDRAWAL_DECISION_REQUIRED) {
+                        WorkflowState.WITHDRAWAL_PENDING.name
+                    } else state(deadlineEntry.caseId).name,
+                ),
+            )
+            if (result is CommandResult.Accepted) created += DeadlineEscalationTask(deadlineEntry.caseId, taskKind, deadline)
+        }
+        return created
+    }
+
+    fun runCompressedDrill(caseId: String, suspensionAt: Instant): DrillReport {
+        require(caseExists(caseId))
+        val threeMonths = suspensionAt.atZone(ZoneOffset.UTC).plusMonths(3).toInstant()
+        val recipients = RecipientScope.entries.associateWith { digestStrings("recipient-package", caseId, it.name, "1") }
+        return DrillReport(
+            caseId,
+            suspensionAt.plus(24, ChronoUnit.HOURS),
+            threeMonths,
+            threeMonths.plus(72, ChronoUnit.HOURS),
+            listOf("PORTABILITY", "STATUS", "CONTAINMENT", "RECIPIENT_NOTICE"),
+            recipients,
+            listOf(
+                "provider", "solution_id", "solution_version", "detection_time", "effective_time",
+                "suspension_time", "contacts", "breach_description", "compromised_data_description",
+                "approximate_affected_users", "impacts", "user_mitigations", "remedy", "deadline", "transition_plan",
+            ),
+        )
+    }
+
+    fun purgeExpiredData() = store.purge(clock())
+    fun payloadPresent(caseId: String): Boolean = store.payloadPresent(caseId)
+    fun journal(): List<JournalEntry> = store.entries()
+    fun auditRecords(): List<AuditRecord> = store.entries().map {
+        AuditRecord(it.sequence, digestStrings("case", it.caseId), it.contentHash, it.kind, it.occurredAt)
+    }
+    fun verifyEvidenceLineage(): Boolean = store.verifyLineage()
+    fun state(caseId: String): WorkflowState = store.entries().lastOrNull { it.caseId == caseId }
+        ?.metadata?.get("project_state")?.let(WorkflowState::valueOf)
+        ?: throw IllegalArgumentException(IncidentRefusal.UNKNOWN_CASE.name)
+
+    private fun recordAction(
+        commandId: String,
+        caseId: String,
+        decisionId: String,
+        kind: String,
+        action: IncidentAction,
+        specific: Map<String, String>,
+    ): CommandResult {
+        if (!caseExists(caseId)) return CommandResult.Refused(IncidentRefusal.UNKNOWN_CASE)
+        val decision = store.entries().firstOrNull {
+            it.caseId == caseId && it.kind == "DECISION" && it.metadata["decision_id"] == decisionId
+        } ?: return CommandResult.Refused(IncidentRefusal.UNAUTHORIZED_ACTION)
+        if (action.actor.actor.isBlank() || action.actor.role.isBlank()) {
+            return CommandResult.Refused(IncidentRefusal.MISSING_NAMED_AUTHORITY)
+        }
+        return store.append(
+            caseId, commandId, kind, clock(),
+            mapOf(
+                "actor" to action.actor.actor,
+                "actor_role" to action.actor.role,
+                "deadline" to action.deadline.toString(),
+                "outcome" to action.outcome.name,
+                "decision_hash" to decision.contentHash,
+                "project_state" to state(caseId).name,
+            ) + specific,
+        )
+    }
+
+    private fun appendDeadline(caseId: String, commandId: String, kind: DeadlineKind, deadline: Instant) {
+        val result = store.append(
+            caseId, commandId, "DEADLINE", clock(),
+            mapOf("deadline" to deadline.toString(), "deadline_kind" to kind.name, "project_state" to state(caseId).name),
+        )
+        check(result is CommandResult.Accepted || result is CommandResult.Replayed)
+    }
+
+    private fun validateApproval(approval: FourEyesApproval): IncidentRefusal? {
+        if (approval.decisionOwner.isBlank() || approval.maker.actor.isBlank() || approval.maker.role.isBlank() ||
+            approval.checker.actor.isBlank() || approval.checker.role.isBlank()
+        ) return IncidentRefusal.MISSING_NAMED_AUTHORITY
+        if (approval.maker.role == approval.checker.role) return IncidentRefusal.FOUR_EYES_ROLE_COLLISION
+        if (approval.maker.actor == approval.checker.actor) return IncidentRefusal.FOUR_EYES_ACTOR_COLLISION
+        return null
+    }
+
+    private fun caseExists(caseId: String): Boolean = store.entries().any { it.caseId == caseId && it.kind == "DETECTION" }
+}
+
+private fun entryHash(
+    sequence: Long,
+    caseId: String,
+    commandId: String,
+    commandDigest: String,
+    kind: String,
+    occurredAt: Instant,
+    previousHash: String,
+    metadata: Map<String, String>,
+): String = digestStrings(
+    "BGOW_INCIDENT_EVIDENCE_V1", sequence.toString(), caseId, commandId, commandDigest, kind,
+    occurredAt.toString(), previousHash, canonicalMetadata(metadata),
+)
+
+private fun canonicalMetadata(metadata: Map<String, String>): String = metadata.toSortedMap().entries.joinToString("\u001e") {
+    "${it.key.length}:${it.key}${it.value.length}:${it.value}"
+}
+
+private fun digestStrings(vararg values: String): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    values.forEach { value ->
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(bytes.size).array())
+        digest.update(bytes)
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+private fun DataOutputStream.writeString(value: String) {
+    val bytes = value.toByteArray(Charsets.UTF_8)
+    require(bytes.size <= 1_048_576)
+    writeInt(bytes.size)
+    write(bytes)
+}
+
+private fun DataInputStream.readString(): String {
+    val length = readInt()
+    require(length in 0..1_048_576) { "invalid incident state string length" }
+    return readNBytes(length).also { require(it.size == length) }.toString(Charsets.UTF_8)
+}
+
+private fun DataInputStream.readBoundedCount(): Int = readInt().also { require(it in 0..100_000) }

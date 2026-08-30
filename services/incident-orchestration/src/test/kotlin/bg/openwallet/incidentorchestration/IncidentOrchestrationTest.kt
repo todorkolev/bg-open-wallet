@@ -1,0 +1,239 @@
+package bg.openwallet.incidentorchestration
+
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
+
+private class MutableClock(var now: Instant) { fun read(): Instant = now }
+
+private data class Fixture(
+    val directory: Path,
+    val statePath: Path,
+    val clock: MutableClock,
+    val service: SyntheticIncidentOrchestration,
+) : AutoCloseable {
+    override fun close() {
+        Files.deleteIfExists(statePath.resolveSibling("${statePath.fileName}.new"))
+        Files.deleteIfExists(statePath)
+        Files.deleteIfExists(directory)
+    }
+}
+
+private fun fixture(at: Instant = Instant.parse("2026-01-31T10:00:00Z")): Fixture {
+    val directory = Files.createTempDirectory("svc-incident-")
+    val statePath = directory.resolve("state.snapshot")
+    val clock = MutableClock(at)
+    return Fixture(directory, statePath, clock, SyntheticIncidentOrchestration(statePath, clock::read))
+}
+
+private fun seedDecisionPending(fixture: Fixture): FourEyesApproval {
+    check(fixture.service.intake("cmd-detect", IncidentAlert("case-001", "wallet-solution-v3", "possible compromise")) is CommandResult.Accepted)
+    check(fixture.service.assess(
+        "cmd-assess",
+        "case-001",
+        IncidentAssessment(ReliabilityImpact.UNDETERMINED, "solution-and-validation-mechanism", NamedRole("reviewer-a", "ASSESSOR"), true),
+    ) is CommandResult.Accepted)
+    return FourEyesApproval("synthetic-owner-a", NamedRole("maker-a", "INCIDENT_MAKER"), NamedRole("checker-b", "INCIDENT_CHECKER"))
+}
+
+private fun expectRefusal(expected: IncidentRefusal, result: CommandResult) {
+    check(result == CommandResult.Refused(expected)) { "expected refusal $expected, got $result" }
+}
+
+private fun ac1ImmutableTimelineAlertNeverBreach() = fixture().use { f ->
+    val alert = IncidentAlert("case-001", "wallet-solution-v3", "alert facts, not a conclusion")
+    check(f.service.intake("cmd-detect", alert) is CommandResult.Accepted)
+    check(f.service.state("case-001") == WorkflowState.ASSESSING)
+    val detection = f.service.journal().first()
+    check(detection.metadata["alert_class"] == "POSSIBLE_COMPROMISE_ALERT")
+    check(detection.metadata["legal_conclusion"] == "NOT_DETERMINED")
+    check(f.service.journal().none { it.metadata["project_state"] == "BREACH" })
+    check(f.service.assess(
+        "cmd-assess",
+        "case-001",
+        IncidentAssessment(ReliabilityImpact.AFFECTED, "solution and validation mechanism", NamedRole("reviewer-a", "ASSESSOR"), true),
+    ) is CommandResult.Accepted)
+    check(f.service.journal().single { it.kind == "ASSESSMENT" }.metadata["breach_verdict"] == "NOT_REPRESENTABLE")
+    check(f.service.intake("cmd-detect", alert) is CommandResult.Replayed)
+    expectRefusal(
+        IncidentRefusal.DUPLICATE_COMMAND_CONFLICT,
+        f.service.intake("cmd-detect", alert.copy(possibleCompromiseDescription = "different facts")),
+    )
+    check(SyntheticIncidentOrchestration::class.java.methods.none { it.name.contains("deleteCase", ignoreCase = true) })
+    check(f.service.verifyEvidenceLineage())
+}
+
+private fun ac2NamedDistinctFourEyes() = fixture().use { f ->
+    val valid = seedDecisionPending(f)
+    expectRefusal(
+        IncidentRefusal.MISSING_NAMED_AUTHORITY,
+        f.service.decide("missing-owner", "case-001", "decision-x", SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND, valid.copy(decisionOwner = "")),
+    )
+    expectRefusal(
+        IncidentRefusal.FOUR_EYES_ROLE_COLLISION,
+        f.service.decide(
+            "same-role", "case-001", "decision-x", SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND,
+            valid.copy(checker = NamedRole("checker-b", "INCIDENT_MAKER")),
+        ),
+    )
+    expectRefusal(
+        IncidentRefusal.FOUR_EYES_ACTOR_COLLISION,
+        f.service.decide(
+            "same-actor", "case-001", "decision-x", SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND,
+            valid.copy(checker = NamedRole("maker-a", "INCIDENT_CHECKER")),
+        ),
+    )
+    check(f.service.decide("valid-decision", "case-001", "decision-001", SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND, valid) is CommandResult.Accepted)
+    check(f.service.state("case-001") == WorkflowState.SUSPENDED)
+    check(f.service.decide("valid-decision", "case-001", "decision-001", SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND, valid) is CommandResult.Replayed)
+    val record = f.service.journal().single { it.kind == "DECISION" }
+    check(record.metadata["decision_owner"] == "synthetic-owner-a")
+    check(record.metadata["maker_role"] != record.metadata["checker_role"])
+    check(record.metadata["authority_scope"] == "SYNTHETIC_ONLY")
+}
+
+private fun ac3DrillRestartReplayEscalation() = fixture().use { f ->
+    val approval = seedDecisionPending(f)
+    check(f.service.decide("suspend", "case-001", "decision-001", SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND, approval) is CommandResult.Accepted)
+    val drill = f.service.runCompressedDrill("case-001", f.clock.now)
+    check(Duration.between(f.clock.now, drill.noticeDeadline) == Duration.ofHours(24))
+    val exactThreeMonths = f.clock.now.atZone(ZoneOffset.UTC).plusMonths(3).toInstant()
+    check(drill.remediationDeadline == exactThreeMonths)
+    check(Duration.between(drill.remediationDeadline, drill.withdrawalActionDeadline) == Duration.ofHours(72))
+    check(drill.recipientPackageReferences.size == 4 && drill.recipientPackageReferences.values.toSet().size == 4)
+    check(drill.cirasShapedFields.size == 15)
+    check(!drill.authorityContacted && !drill.memberStateDecisionClaimed)
+    val hashes = f.service.journal().map { it.contentHash }
+    val restored = SyntheticIncidentOrchestration(f.statePath, f.clock::read)
+    check(restored.state("case-001") == WorkflowState.SUSPENDED)
+    check(restored.journal().map { it.contentHash } == hashes)
+    check(restored.verifyEvidenceLineage())
+    check(restored.decide("suspend", "case-001", "decision-001", SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND, approval) is CommandResult.Replayed)
+    f.clock.now = drill.withdrawalActionDeadline.plusSeconds(1)
+    val tasks = restored.escalateDeadlines()
+    check(tasks.map { it.kind }.toSet() == EscalationTaskKind.entries.toSet())
+    check(tasks.all { it.authorityOutcome == "NONE_AUTOMATION_PROHIBITED" })
+    check(restored.escalateDeadlines().isEmpty())
+    check(restored.journal().filter { it.kind == "ESCALATION" }.all {
+        it.metadata["authority_outcome"] == "NONE_AUTOMATION_PROHIBITED"
+    })
+}
+
+private fun ac3AuditLineageRetentionAndTamper() = fixture().use { f ->
+    seedDecisionPending(f)
+    check(f.service.payloadPresent("case-001"))
+    val audit = f.service.auditRecords()
+    check(audit.isNotEmpty())
+    check(AuditRecord::class.java.declaredFields.map { it.name }.toSet() ==
+        setOf("sequence", "caseDigest", "entryDigest", "eventKind", "occurredAt"))
+    check(f.service.storagePolicy.payloadRetention == Duration.ofHours(24))
+    check(f.service.storagePolicy.metadataRetention == Duration.ofDays(30))
+    check(!f.service.storagePolicy.backupEnabled && !f.service.storagePolicy.archiveEnabled)
+    f.clock.now = Instant.parse("2026-02-01T10:00:00Z")
+    f.service.purgeExpiredData()
+    check(!f.service.payloadPresent("case-001"))
+    check(f.service.verifyEvidenceLineage())
+    val bytes = Files.readAllBytes(f.statePath)
+    val mutationIndex = bytes.size / 2
+    bytes[mutationIndex] = (bytes[mutationIndex].toInt() xor 1).toByte()
+    Files.write(f.statePath, bytes, StandardOpenOption.TRUNCATE_EXISTING)
+    val rejected = runCatching { SyntheticIncidentOrchestration(f.statePath, f.clock::read) }.exceptionOrNull()
+    check(rejected != null) { "tampered snapshot was accepted" }
+}
+
+private fun ac4SyntheticOnlyNoExternalAuthority() = fixture().use { f ->
+    seedDecisionPending(f)
+    check(SyntheticDecisionValue.entries.all { it.name.startsWith("SYNTHETIC_ONLY_") })
+    val source = Files.readString(Path.of("src/main/kotlin/bg/openwallet/incidentorchestration/IncidentOrchestration.kt"))
+    listOf("java.net.http", "java.net.Socket", "java.net.URLConnection", "contactAuthority(").forEach {
+        check(it !in source) { "external authority surface present: $it" }
+    }
+    val build = Files.readString(Path.of("build.gradle.kts"))
+    check("project(\":adp-incident-notif\")" !in build)
+    check(!f.service.runCompressedDrill("case-001", f.clock.now).authorityContacted)
+}
+
+private fun ac5FourDistinctCompleteActionTypes() = fixture().use { f ->
+    val approval = seedDecisionPending(f)
+    check(f.service.decide("suspend", "case-001", "decision-001", SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND, approval) is CommandResult.Accepted)
+    val permitted = IncidentAction::class.java.permittedSubclasses.map { it.simpleName }.toSet()
+    check(permitted == setOf("PortabilityAction", "StatusAction", "ContainmentAction", "RecipientNoticeAction")) {
+        "merged or missing action kind: $permitted"
+    }
+    IncidentAction::class.java.permittedSubclasses.forEach { actionClass ->
+        val fields = actionClass.declaredFields.map { it.name }.toSet()
+        check(setOf("actor", "deadline", "outcome").all(fields::contains)) { "${actionClass.simpleName} lacks actor/deadline/outcome: $fields" }
+    }
+    val actor = NamedRole("executor-c", "INCIDENT_EXECUTOR")
+    val deadline = f.clock.now.plusSeconds(3600)
+    expectRefusal(
+        IncidentRefusal.UNAUTHORIZED_ACTION,
+        f.service.recordStatus(
+            "action-s-rejected",
+            "case-001",
+            "decision-001",
+            StatusAction(actor, deadline, ActionOutcome.PENDING, StatusWorkKind.ASSOCIATED_UNIT_REVOCATION),
+        ),
+    )
+    check(f.service.decide(
+        "unit-decision",
+        "case-001",
+        "decision-unit-001",
+        SyntheticDecisionValue.SYNTHETIC_ONLY_ASSOCIATED_UNIT_REVOCATION,
+        approval,
+    ) is CommandResult.Accepted)
+    val actions = listOf(
+        f.service.recordPortability("action-p", "case-001", "decision-001", PortabilityAction(actor, deadline, ActionOutcome.SUCCEEDED)),
+        f.service.recordStatus("action-s", "case-001", "decision-unit-001", StatusAction(actor, deadline, ActionOutcome.PENDING, StatusWorkKind.ASSOCIATED_UNIT_REVOCATION)),
+        f.service.recordContainment("action-c", "case-001", "decision-001", ContainmentAction(actor, deadline, ActionOutcome.SUCCEEDED, "isolated-control-7")),
+        f.service.recordRecipientNotice("action-n", "case-001", "decision-001", RecipientNoticeAction(actor, deadline, ActionOutcome.PENDING, RecipientScope.COMMISSION, 1)),
+    )
+    check(actions.all { it is CommandResult.Accepted })
+    val records = f.service.journal().filter { it.kind.startsWith("ACTION_") }
+    check(records.map { it.kind }.toSet() == setOf("ACTION_PORTABILITY", "ACTION_STATUS", "ACTION_CONTAINMENT", "ACTION_RECIPIENT_NOTICE"))
+    check(records.all { it.metadata.keys.containsAll(setOf("actor", "deadline", "outcome")) })
+    check(records.single { it.kind == "ACTION_STATUS" }.metadata["status_work"] == "ASSOCIATED_UNIT_REVOCATION")
+    check(records.single { it.kind == "ACTION_PORTABILITY" }.metadata["available"] == "true")
+}
+
+private fun ac5DeliveryStatusCannotBecomeDecision() = fixture().use { f ->
+    seedDecisionPending(f)
+    expectRefusal(
+        IncidentRefusal.DELIVERY_STATUS_NOT_AUTHORITY_DECISION,
+        f.service.attemptDeliveryStatusAsDecision("case-001", SyntheticDeliveryState.RECEIVED),
+    )
+    check(f.service.journal().none { it.kind == "DECISION" })
+}
+
+private val tests = linkedMapOf<String, () -> Unit>(
+    "ac1-immutable-timeline-alert-never-breach" to ::ac1ImmutableTimelineAlertNeverBreach,
+    "ac2-named-distinct-four-eyes" to ::ac2NamedDistinctFourEyes,
+    "ac3-drill-restart-replay-escalation" to ::ac3DrillRestartReplayEscalation,
+    "ac3-audit-lineage-retention-tamper" to ::ac3AuditLineageRetentionAndTamper,
+    "ac4-synthetic-only-no-external-authority" to ::ac4SyntheticOnlyNoExternalAuthority,
+    "ac5-four-distinct-complete-action-types" to ::ac5FourDistinctCompleteActionTypes,
+    "ac5-delivery-status-not-decision" to ::ac5DeliveryStatusCannotBecomeDecision,
+)
+
+private fun verifyObligationMap() {
+    val rows = Files.readAllLines(Path.of("verification-obligations.tsv")).filter { it.isNotBlank() && !it.startsWith("#") }
+    check(rows.isNotEmpty())
+    val mappedTests = rows.map { row ->
+        val columns = row.split('\t')
+        check(columns.size == 3 && columns.all(String::isNotBlank)) { "invalid obligation row: $row" }
+        check(columns[1] in tests) { "obligation maps unknown test ${columns[1]}" }
+        columns[1]
+    }.toSet()
+    check(mappedTests == tests.keys) { "obligation map and executable tests differ" }
+}
+
+fun main(args: Array<String>) {
+    verifyObligationMap()
+    val requested = if (args.size == 2 && args[0] == "--test") args[1] else null
+    val selected = requested?.let { name -> mapOf(name to requireNotNull(tests[name]) { "unknown test $name" }) } ?: tests
+    selected.forEach { (name, test) -> test(); println("PASS $name") }
+    println("PASS obligation-map")
+}

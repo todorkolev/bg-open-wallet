@@ -1,0 +1,6 @@
+# acceptance	test	load-bearing obligation
+AC2	ac2-seven-states-transition-idempotency	exact seven receipt states follow the retry/terminal/expiry transition matrix with protocol-only RECEIVED
+AC2	ac2-recipient-version-packages-corrections	INC-003 packages are protected and idempotent per recipient/version with corrections linked to originals
+AC4	ac4-typed-refusal-matrix	unknown recipient approval schema key upload timeout and deadline risks remain typed failures
+AC4	ac4-no-real-dispatch-by-construction	in-memory .test sink and refusing provider stub expose no network lifecycle or fallback surface
+AC4	ac4-payload-free-audit-retention	audit cannot carry payload and payload/metadata purge within 24h/30d without backup

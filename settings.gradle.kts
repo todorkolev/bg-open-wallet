@@ -45,6 +45,9 @@ project(":adp-rp-access-ca").projectDir = file("adapters/rp-access-ca")
 include(":adp-support")
 project(":adp-support").projectDir = file("adapters/support-reporting")
 
+include(":adp-incident-notif")
+project(":adp-incident-notif").projectDir = file("adapters/incident-notifications")
+
 include(":ops-evidence")
 project(":ops-evidence").projectDir = file("infra/evidence")
 
@@ -77,6 +80,9 @@ project(":svc-val").projectDir = file("services/validation-service")
 
 include(":svc-attest")
 project(":svc-attest").projectDir = file("services/attestation-provider")
+
+include(":svc-incident")
+project(":svc-incident").projectDir = file("services/incident-orchestration")
 
 include(":svc-verifier")
 project(":svc-verifier").projectDir = file("services/verifier")
