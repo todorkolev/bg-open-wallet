@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.39
 title: 'Prove disabled QES, seal, preservation and payment boundaries'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-30 03:32'
+updated_date: '2026-08-30 05:15'
 labels:
   - feature
   - implementation
@@ -107,13 +107,27 @@ integration/qes/disabled-capabilities changes.
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
-Attempt: 1
-Assigned base: 32dfa6a7b88f34f62af8051b8352471d0b75fa61
-Candidate commit: b531637037dbbca350d6b78d59547aa8605ac6b4
-Reviewed candidate: b531637037dbbca350d6b78d59547aa8605ac6b4
+Attempt: 2
+Assigned base: ece7c5fa319afd65a7093ef452a2e9574cbf0f0d
+Candidate commit: 33bf457448ff595da3806a12ec4fd777c22f6672
+Reviewed candidate: 33bf457448ff595da3806a12ec4fd777c22f6672
 Review verdict: PASS
 Verification result: PASS
-Integration commit: b531637037dbbca350d6b78d59547aa8605ac6b4
+Integration commit: 33bf457448ff595da3806a12ec4fd777c22f6672
+
+Attempt 2 (integrated 33bf4574) fixed a topology-coupling defect found while integrating BGOW-001.41: attempt 1
+(b5316370) froze the FULL settings-include set and adapter/integration/presentation/control-plane/qes directory
+sets, so the sealed gate rejected any legitimate new active module (:adp-support and .42/.52/.53/.56). The fix
+rewrites those brittle full-membership freezes to assert the DISABLED set's ABSENCE — independent re-review
+confirmed it is BOTH load-bearing (adding :adp-qtsp → DISABLED_SETTINGS_PROJECT_PRESENT; a build.gradle/compose
+under adapters/qtsp|payment-sca → ADAPTER_STUB_TOPOLOGY_DRIFT; QTSP/payment coordinate reddens) AND robust (adding
+:adp-support + adapters/support-reporting/build.gradle.kts + integration/accessibility +
+integration/presentation/conformance leaves AC1-AC4 green), with the genuinely-disabled guards (SVC-VAL enum,
+verifier route, control-plane EXPECTED_COMPONENTS, transparency gate, evidence callables, adapter stubs)
+byte-unchanged and still red under mutation. Full sealed gate green (BUILD SUCCESSFUL 32m2s, 331 build-foundation
+tests, B10 passed, git diff --check clean).
+
+--- Attempt 1 (superseded integration b531637037dbbca350d6b78d59547aa8605ac6b4) ---
 
 Candidate == reviewed == integration commit. :disabled-capabilities-e2e (integration/qes/disabled-capabilities)
 provides executable absence/no-route evidence for every disabled external capability, built as an ALLOWLIST/
