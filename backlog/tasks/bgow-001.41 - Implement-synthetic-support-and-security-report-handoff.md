@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.41
 title: Implement synthetic support and security-report handoff
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-08-30 02:00'
 labels:
   - feature
   - implementation
@@ -74,6 +74,15 @@ risk_ids: R-11; R-18; R-21; R-22; R-27
 <!-- SECTION:PLAN:BEGIN -->
 Implement the isolated .test support sink/adapter, content pipeline, one-time handles and seven-state receipt model. Add malware/redaction/metadata, expiry, replay, retention, no-backup, no-egress and forbidden-payload tests.
 <!-- SECTION:PLAN:END -->
+
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-41-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
