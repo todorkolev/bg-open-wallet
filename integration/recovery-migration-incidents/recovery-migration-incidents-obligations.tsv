@@ -1,0 +1,9 @@
+obligation	test	expected_reason
+AC1	AC1-recovery-cascade	REPLACEMENT_NOT_FRESH; crash cuts atomic; challenge replay rejected; missing outbox pending
+AC2	AC2-retention	real payload 24h; metadata 30d; no backup plus module EXPIRED and ambiguous-handoff no-rollback/no-fabrication
+AC3	AC3-lane-separation	real lane inputs preserve PARTIAL; RETAINED; PROCESSOR_PENDING while module non-join rejects a reusable key
+AC4	AC4-forbidden-absence	migration; multi-unit; real provider; central store; authority claim each reddens
+AC5	AC5-prior-presentation-rights	selected record RP and digest plus actual handoff digest must match evidence; pinned contact required
+AC6	AC6-controller-dispositions	real transition requires authenticated controller; record-family; right binding and exact minimum scope
+AC7	AC7-revocation-notice	real sink surface/retry/five-attempt/FAILED_FINAL truth; module enqueue <=60s after committed revocation; acknowledgement <=30s; expiry/challenge; independent exact bytes; every identifier/channel
+AC8	AC8-intake-export-deletion	account-independent intake; verification; correction/contact/closure; complete propagation; real restore; module-owned rebuild non-resurrection; allowlisted bounded non-identity tombstone
