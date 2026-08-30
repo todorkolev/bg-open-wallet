@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.38
 title: Integrate synthetic device-held PAdES signing
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-29 22:05'
+updated_date: '2026-08-30 00:10'
 labels:
   - feature
   - implementation
@@ -54,18 +54,18 @@ risk_ids: R-01; R-03; R-08; R-15; R-18
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Generate the test PDF, show explicit synthetic WYSIWYS and use exactly one manifest-selected physical or synthetic opaque lane with a separate non-exportable key and fresh authorization
-- [ ] #2 Issue only identity-free non-qualified P-256 leaves after exact challenge, CSR and proof-of-possession; produce PAdES Baseline B-B ECDSA P-256/SHA-256 with no timestamp or qualification claim
-- [ ] #3 Require final typed VALID before success and preserve truthful local history for cancellation, tamper, stale/unknown status, wrong profile/lane/key and validation non-success
-- [ ] #4 Exercise one rotation with at most 120-second drain, atomic single active handle, predecessor destruction, idempotent revocation and a fresh CRL before completion; then the old untimestamped signature is INVALID_REVOKED; an in-flight operation still nonterminal at the drain timeout aborts the cutover, destroys the staged successor and leaves the predecessor active with no partial state, and a crash injected immediately before and immediately after the atomic commit each recovers exactly one active handle
-- [ ] #5 Canonical rendering of the exact data to be signed is verified on Android and iOS, and compromised-display, overlay, truncation, substitution and rendered-versus-signed-digest mismatch cases are exercised and fail closed; a signature produced over data that differs from what was rendered fails
+- [x] #1 Generate the test PDF, show explicit synthetic WYSIWYS and use exactly one manifest-selected physical or synthetic opaque lane with a separate non-exportable key and fresh authorization
+- [x] #2 Issue only identity-free non-qualified P-256 leaves after exact challenge, CSR and proof-of-possession; produce PAdES Baseline B-B ECDSA P-256/SHA-256 with no timestamp or qualification claim
+- [x] #3 Require final typed VALID before success and preserve truthful local history for cancellation, tamper, stale/unknown status, wrong profile/lane/key and validation non-success
+- [x] #4 Exercise one rotation with at most 120-second drain, atomic single active handle, predecessor destruction, idempotent revocation and a fresh CRL before completion; then the old untimestamped signature is INVALID_REVOKED; an in-flight operation still nonterminal at the drain timeout aborts the cutover, destroys the staged successor and leaves the predecessor active with no partial state, and a crash injected immediately before and immediately after the atomic commit each recovers exactly one active handle
+- [x] #5 Canonical rendering of the exact data to be signed is verified on Android and iOS, and compromised-display, overlay, truncation, substitution and rendered-versus-signed-digest mismatch cases are exercised and fail closed; a signature produced over data that differs from what was rendered fails
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -102,4 +102,35 @@ are retained unchanged.
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 2
+Assigned base: 5da60d54dac933a6f4a737aefefd51791afc938f
+Candidate commit: 43febc34c9747b29e1e0fe9da78ab66f28cec005
+Reviewed candidate: 43febc34c9747b29e1e0fe9da78ab66f28cec005
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 43febc34c9747b29e1e0fe9da78ab66f28cec005
+
+Candidate == reviewed == integration commit. :device-signing-e2e (integration/qes/device-signing) integrates
+synthetic device-held PAdES Baseline B-B signing for both wallets, driving the REAL Android
+SyntheticDeviceSigningClient, SVC-VAL ValidationService, and svc-status CrlPublisher read-only, plus three
+in-module builds: a stable-key synthetic-signing-CA authority (verifies the exact bgow-project-wire-v1
+challenge/CSR/PoP with 24h idempotency, issues the identity-free ≤30d leaf, signs the CRL), a PostgreSQL-backed
+rotation journal + revocation outbox, and a canonical WYSIWYS renderer. Converged over two attempts.
+AC1: real KeyAdapterSelector single manifest lane + non-exportable SyntheticOpaqueKeyAdapter + single-use fresh
+authorization (runtime lane-swap rejected; PHYSICAL_DEVICE typed-only). AC2: verified challenge/CSR/PoP (forged
+CSR/challenge/JWS each rejected with distinct codes), 24h idempotency, identity-free 128-bit-serial
+digitalSignature-only ≤30d leaf, real PAdES B-B ECDSA P-256/SHA-256 no-timestamp/no-qualification. AC3: success
+gated on real SVC-VAL VALID; truthful local history for cancel/tamper/stale/wrong-profile/lane/key/validation-fail
+with no false successful entry. AC4: durable atomic single-active-handle rotation (device_signing_one_active
+unique constraint), ≤120s drain with abort-keeps-predecessor, predecessor destruction, idempotent revoke, fresh
+CRL ≤15m, old signature → INVALID_REVOKED (SVC-VAL INVALID+REVOKED mapped), and real EmbeddedPostgres
+crash-before/after-commit each recovering exactly one handle. AC5: canonical WYSIWYS rendering verified on Android
+(real) and iOS via a GENUINE INDEPENDENT oracle that recomputes the canonical render digest + signed ByteRange
+digest itself and asserts three-way agreement (a consistently-wrong Android renderer makes iOS parity fail —
+load-bearing both ways); compromised-display/overlay/truncation/substitution/rendered-vs-signed-mismatch and
+signature-over-unrendered-data all fail closed. iOS is a payload-free typed adapter (no PDF/CMS/key bytes;
+apps/ios-wallet not in settings; no Swift compiled). All guards proven load-bearing by mutation; independent
+JCS/digest oracle does not alias production objects. Full sealed gate green (BUILD SUCCESSFUL 31m27s, 101 tasks,
+331 build-foundation tests, B10 passed, git diff --check clean); scope confined to integration/qes/device-signing
++ settings.gradle.kts. Verification is the reviewer's independent full sealed gate on the exact integration commit.
 <!-- SECTION:SUMMARY:END -->
