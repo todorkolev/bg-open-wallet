@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.41
 title: Implement synthetic support and security-report handoff
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-30 03:30'
+updated_date: '2026-08-30 05:20'
 labels:
   - feature
   - implementation
@@ -79,17 +79,15 @@ Implement the isolated .test support sink/adapter, content pipeline, one-time ha
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Paused: attempt-1 ADP-SUPPORT implementation is COMPLETE (all 4 ACs proven in the component oracle: seven-state
-lifecycle with RECEIVED=TEST_SINK_PROTOCOL_ACCEPTED_ONLY, ordered content pipeline, unseeded 128-bit one-time
-handles, clock-driven 24h/30d retention, typed refusal matrix, in-memory .test sink, payload-free audit; every
-guard reddened under mutation). It is BLOCKED by an out-of-scope defect in the already-integrated BGOW-001.39
-:disabled-capabilities-e2e module: its DisabledCapabilitiesOracle froze the FULL settings-include set
-(settingsProjects) and full adapter/integration/presentation directory sets, so adding the required
-include(":adp-support") trips SETTINGS_PROJECT_ALLOWLIST_DRIFT in the sealed gate (and the same brittleness
-blocks .42/.52/.53/.56). Root fix belongs in .39 (make its absence proof assert disabled-set ABSENCE, not full
-present-set membership). .41 code saved at /home/vscode/bgow-scratch/bgow-041/adapter-work.patch (branch
-codex/bgow-001-41-attempt-1). Reverted to To Do to keep the serial ledger clean while .39 is fixed; resume after
-the .39 robustness fix integrates.
+Attempt: 1
+Worker branch: codex/bgow-001-41-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+RESUMED after the BGOW-001.39 topology-robustness fix integrated (6a36f1c5). Attempt-1 ADP-SUPPORT implementation
+is complete (adapters/support-reporting build.gradle.kts + src + the :adp-support settings include; all 4 ACs
+proven in the component oracle with every guard load-bearing under mutation). It was previously blocked only by
+.39 freezing the settings-include allowlist; that is now fixed, so the sealed gate passes. Re-basing the saved
+adapter patch onto the new HEAD and completing the single sealed gate + commit, then independent review.
+
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
