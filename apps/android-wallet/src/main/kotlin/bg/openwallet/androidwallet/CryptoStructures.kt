@@ -245,7 +245,7 @@ internal object X509Certificates {
 
     private fun positiveSerial(octets: Int): BigInteger {
         val bytes = ByteArray(octets).also(random::nextBytes)
-        if (bytes.all { it == 0.toByte() }) bytes[bytes.lastIndex] = 1
+        bytes[0] = (bytes[0].toInt() or 0x80).toByte()
         return BigInteger(1, bytes)
     }
 }
