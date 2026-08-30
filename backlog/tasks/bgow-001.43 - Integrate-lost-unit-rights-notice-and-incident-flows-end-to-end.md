@@ -4,7 +4,7 @@ title: 'Integrate lost-unit, rights, notice and incident flows end to end'
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-30 15:30'
+updated_date: '2026-08-30 18:05'
 labels:
   - feature
   - implementation
@@ -100,40 +100,33 @@ Build the recovery/rights/incident E2E harness over real synthetic services and 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-43-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-43-attempt-3
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-Attempt 1 (candidate 3ab68474) passed the full sealed gate but FAILED independent review on SIX findings. AC1 and
-AC4 PASS and their labels are truthful (the reviewer independently varied EVERY overlap dimension — key handle,
-JWK, attestation ref, recovery credential id, recovery public key, WIA, KA — and each real invocation returned
-REPLACEMENT_NOT_FRESH; 34 authenticated downstream receipts, 5 crash cuts with partial_visible=false, real
-PostgreSQL cascade/restart; AC4 is a targeted forbidden-set oracle, NOT a topology snapshot). The defects are
-over-claiming (module-owned logic labeled DRIVEN-REAL) and partial coverage reported as PASS:
-(1) AC5 binding is NOT bound — RightsCompletionGate (RecoveryMigrationIncidents.kt:115) checks only accepted +
-nonblank RP + 64-char digest and never compares them to the SELECTED presentation record or the actual handoff
-request; the selector carries no record digest, so an unrelated well-formed RP+digest is ACCEPTED.
-(2) AC6 authentication is disconnected from the real transition — the production policy and the module
-authenticator run independently (real-policy-without-auth=COMPLETED; independent-auth-without-policy-binding=
-ACCEPTED), so the separately authenticated controller receipt is not load-bearing; no explicit record-family or
-right-selection value exists (only fixed field names action/controller_reference).
-(3) AC7 DRIVEN-REAL is materially over-claimed — the real sink interface is only deliver(destination, template,
-oneTimeReference) (Lifecycle.kt:288): there is no run id, one-time challenge, binding digest, acknowledgement
-time, enqueue deadline or challenge-replay input, and deliverNotification NEVER assigns EXPIRED (after 5 forced
-failures + 25h the reviewer observed FAILED_FINAL, lifecycle COMPLETE). Only ONE prohibited field is tested, not
-every identifier/channel. The "exact-bytes" BG+EN digest oracle derives BOTH the payload and the expected hash
-from the same fixture (self-referential).
-(4) AC8 omits required paths entirely — source correction, optional-contact handoff, account closure,
-proportionate verification and rebuild behaviour have no implementation or probe.
-(5) AC2 proves storage constants only — no EXPIRED transition probe and no synthetic-handoff-ambiguity probe.
-(6) AC3 is incomplete and misclassified — LaneSeparation is module-owned but labeled DRIVEN-REAL, and retained /
-processor-pending outcomes are absent from the separation proof.
-Attempt 2 fixes all six: bind AC5 completion to the selected record (RP id AND digest equality), make the AC6
-authenticated per-controller receipt a PRECONDITION of the real transition with explicit record-family/right
-selection, honestly reclassify AC7 (drive what is real; represent challenge/ack/enqueue/expiry as module-owned
-and investigate whether EXPIRED is reachable at all — if not, say so precisely) plus cover EVERY prohibited
-identifier/channel and make the BG+EN oracle independent, implement the missing AC8 paths, add the AC2
-expiry/ambiguity probes, and correct the AC3 label + add retained/processor-pending. AC1 and AC4 are retained
-unchanged.
+Attempt 2 (candidate 26727768) passed the sealed gate and fixed all six attempt-1 findings — the reviewer
+independently confirmed each is load-bearing (removing AC2 expiry boundary / AC3 RETAINED / AC5 RP equality /
+AC6 auth precondition / AC7 committed body byte / AC8 rebuild check each reddens; AC4 stays targeted). AC1-AC6
+labels are now TRUTHFUL IN BOTH DIRECTIONS and PASS. THREE blocking findings remain, all in AC7/AC8:
+(1) AC7 canon TIMING is not enforced — adp-notif.md:86 fixes enqueue <=60s after committed revocation and
+acknowledgement <=30s, but the passing test acknowledges at +60s and the module neither claims nor probes the
+30s ack / 60s enqueue deadlines.
+(2) AC8 rebuild is FALSELY DRIVEN-REAL — apps/android-wallet MobileBoundary.kt:15 exposes restoredContents but
+has NO rebuild input; the test calls the same real restore policy twice and labels the second call "rebuild".
+The actual rebuild non-resurrection is the module-owned RestoreRebuildNonResurrection
+(RecoveryMigrationIncidents.kt:391), yet the composition omits it from built_in_module and claims
+MobileBoundaryPolicy_RESTORE_REBUILD_INPUTS as driven_real — untruthful in BOTH directions.
+(3) AC8 non-identity tombstone has a LIVE ESCAPE — the guard checks only identityFields, so a tombstone with
+statusKind="account=alice" is ACCEPTED (reviewer probe: identity smuggled in statusKind).
+EXPIRED question RESOLVED (no charter needed): the reviewer judges the unreachable real
+NotificationDelivery.EXPIRED an unused enum/state-path issue, not a production/canon gap — the real service
+never carries or persists the BG/EN body, successful delivery marks deletion immediately, and failures
+terminate well inside 24h. A module-owned EXPIRED model is reasonable for canonical state coverage but must
+never be presented as a real transition.
+Attempt 3 fixes exactly these three: enforce and probe the 60s enqueue / 30s ack canon deadlines (module-owned
+timing, labeled as such); reclassify rebuild honestly (drop the false driven_real, list
+RestoreRebuildNonResurrection under built_in_module, and stop calling a second restore invocation a "rebuild");
+and close the tombstone escape so NO persisted string (statusKind included) can carry identity. AC1-AC6 are
+retained unchanged.
 
 <!-- SECTION:NOTES:END -->
 
