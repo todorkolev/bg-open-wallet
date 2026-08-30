@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.43
 title: 'Integrate lost-unit, rights, notice and incident flows end to end'
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-30 11:20'
+updated_date: '2026-08-30 12:45'
 labels:
   - feature
   - implementation
@@ -100,9 +100,18 @@ Build the recovery/rights/incident E2E harness over real synthetic services and 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-43-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Paused: the recovery/rights/incident E2E module implementation is COMPLETE (9 in-scope files under
+integration/recovery-migration-incidents + settings include; AC1 recovery cascade DRIVEN-REAL against svc-wp
+WalletLifecycleService incl. the real key-overlap REPLACEMENT_NOT_FRESH attack; AC7 notification, AC5/6/8 rights,
+AC3 five-lane separation, AC4 absence oracle, AC2 retention). BLOCKED by a PRE-EXISTING FLAKY defect in
+apps/android-wallet CryptoStructures.kt positiveSerial() (owned by BGOW-001.30): it draws 16 random bytes and
+only guards all-zero, so BigInteger(1,bytes).bitLength()==128 only ~50% of runs (needs top byte >= 0x80); the
+BGOW-001.30 AC3 "synthetic signing leaf serial is 128-bit" assertion fails intermittently and stopped the .43
+gate before B10. Not a .43 defect and out of .43 scope; it will intermittently fail EVERY task gate (shared
+android crypto). Root fix belongs in .30 (force the serial to exactly 128-bit positive). .43 code saved at
+/home/vscode/bgow-scratch/bgow-043/module-work.patch (branch codex/bgow-001-43-attempt-1). Reverted to To Do to
+keep the serial ledger clean while .30 is fixed; resume after the .30 serial fix integrates.
+
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
