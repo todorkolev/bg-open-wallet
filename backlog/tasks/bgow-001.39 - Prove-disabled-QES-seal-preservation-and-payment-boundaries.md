@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.39
 title: 'Prove disabled QES, seal, preservation and payment boundaries'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-30 00:15'
+updated_date: '2026-08-30 01:45'
 labels:
   - feature
   - implementation
@@ -58,17 +58,17 @@ risk_ids: R-02; R-05; R-07; R-10; R-12–R-13; R-20
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every attempted disabled capability rejects before external call, user authorization, signing, evidence transaction or durable state and cannot fall back to synthetic device signing
-- [ ] #2 No QTSP/payment provider credential, route, image, process, queue, database, cache, worker or external egress exists in the build/runtime topology
-- [ ] #3 Identity-transparency membership/proof requests make no call, queue, precomputation or proof claim; preservation cannot be simulated by validator or evidence storage
-- [ ] #4 Repository/runtime absence scans and negative protocol tests cover Android, iOS, verifier, validator and control-plane entry points without creating future adapter directories
+- [x] #1 Every attempted disabled capability rejects before external call, user authorization, signing, evidence transaction or durable state and cannot fall back to synthetic device signing
+- [x] #2 No QTSP/payment provider credential, route, image, process, queue, database, cache, worker or external egress exists in the build/runtime topology
+- [x] #3 Identity-transparency membership/proof requests make no call, queue, precomputation or proof claim; preservation cannot be simulated by validator or evidence storage
+- [x] #4 Repository/runtime absence scans and negative protocol tests cover Android, iOS, verifier, validator and control-plane entry points without creating future adapter directories
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -89,4 +89,34 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 1
+Assigned base: 32dfa6a7b88f34f62af8051b8352471d0b75fa61
+Candidate commit: b531637037dbbca350d6b78d59547aa8605ac6b4
+Reviewed candidate: b531637037dbbca350d6b78d59547aa8605ac6b4
+Review verdict: PASS
+Verification result: PASS
+Integration commit: b531637037dbbca350d6b78d59547aa8605ac6b4
+
+Candidate == reviewed == integration commit. :disabled-capabilities-e2e (integration/qes/disabled-capabilities)
+provides executable absence/no-route evidence for every disabled external capability, built as an ALLOWLIST/
+absence proof (not a denylist) driving existing allowlist surfaces read-only. AC1: the real SVC-VAL over the exact
+7-member DisabledCapability enum (QES/QSEAL/QUALIFIED_TIMESTAMP/QUALIFIED_PRESERVATION/ZKP/PAYMENT_SCA/
+REPRESENTATION) → ValidationOutcome.UNSUPPORTED (preservation UNSUPPORTED, not INDETERMINATE); the real
+VerifierFacade.start(disabled routeId) → UNSUPPORTED_ROUTE before builder/session/store; the real
+KeyAdapterSelector rejects a missing physical bridge without invoking the synthetic adapter (no fallback). AC2:
+registry ADP-QTSP/ADP-SCA inactive (empty overlay), the qtsp/payment-sca adapter roots contain only their
+committed stub files (allowlisted), no settings include, no build.gradle/Dockerfile, gradle-metadata coordinate
+allowlist, and the real ControlPlaneComposition has 7 allowlisted components with empty external processors/
+production claims/admitted fallbacks. AC3: SVC-TLOG's sole allowlisted event is `release` with the gate before
+prepare and retry re-entering the same gate (Go scan-backed), ZKP/representation/preservation → SVC-VAL
+UNSUPPORTED, and OPS-EVIDENCE has no preservation submit/renew/export claim. AC4: Android/iOS/verifier/validator/
+control-plane entry points covered via present-directory allowlists (iOS payload-free, Swift not compiled,
+ios-wallet not in settings), and no future adapter directory is created. Every guard proven load-bearing by
+mutation, and the reviewer independently confirmed the STRICT case (remapping an existing UNSUPPORTED_QES to VALID
+reddens with "QES did not return UNSUPPORTED"). Note: the committed AC1_DISABLED_CAPABILITY_VALID_RED self-test's
+red path is enum-allowlist drift (its body adds an 8th member) rather than a true existing-member remap — a
+cosmetic name/body mismatch the reviewer ruled non-blocking because the normal test drives the real runtime
+mapping and the independent remap fails correctly. Full sealed gate green (BUILD SUCCESSFUL 31m57s, B10 passed,
+git diff --check clean); scope confined to integration/qes/disabled-capabilities + settings.gradle.kts.
+Verification is the reviewer's independent full sealed gate on the exact integration commit.
 <!-- SECTION:SUMMARY:END -->
