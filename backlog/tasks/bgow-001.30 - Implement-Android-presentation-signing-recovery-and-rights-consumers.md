@@ -148,20 +148,25 @@ apps/android-wallet (CryptoStructures.kt, one function) changes; all other .30 b
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
-Attempt: 4 (serial-width re-fix, integrated 368aeee6) — reopened when BGOW-001.43's full-repo gate surfaced
-a PRE-EXISTING FLAKY defect: CryptoStructures.kt positiveSerial() only guarded the all-zero case, so
-BigInteger(1,bytes).bitLength()==128 held only ~50% of runs, intermittently failing AC3's "128-bit serial"
-assertion (and every leaf-serial consumer). Fix forces byte[0]'s high bit (bytes[0]=bytes[0] or 0x80) →
-deterministically 2^127..2^128-1, always positive, bitLength always 128. Reviewer verified all 256 first-octet
-values + 1,000,000 OS-CSPRNG samples with zero width/sign failures; full sealed gate green (verify 32m36s, AC3 +
-device-signing + SVC-VAL PAdES leaf-serial all passed, B10 passed). CA (:147) + leaf (:180) call sites unchanged.
-
---- Attempt 3 (superseded) ---
-Attempt: 3
-Assigned base: 43b1d48282f650ce142d69fd858df32f2dd6deb6
-Candidate commit: 80b2262dfe0e61ff34f66e62cfff078804885e61
-Reviewed candidate: 80b2262dfe0e61ff34f66e62cfff078804885e61
+Attempt: 4
+Assigned base: a11aee35406aa1aedc4fea956fe5e083f02f6c36
+Candidate commit: 368aeee6f9b40b25c17e3695db965dfba97e7241
+Reviewed candidate: 368aeee6f9b40b25c17e3695db965dfba97e7241
 Review verdict: PASS
 Verification result: PASS
-Integration commit: 80b2262dfe0e61ff34f66e62cfff078804885e61
+Integration commit: 368aeee6f9b40b25c17e3695db965dfba97e7241
+
+This attempt is a serial-width re-fix on top of the accepted attempt-3 implementation (superseded integration
+80b2262dfe0e61ff34f66e62cfff078804885e61, base 43b1d48282f650ce142d69fd858df32f2dd6deb6, review PASS). It was
+reopened when BGOW-001.43's full-repo sealed gate surfaced a PRE-EXISTING FLAKY defect: CryptoStructures.kt
+positiveSerial() drew 16 random bytes and guarded only the all-zero case, so BigInteger(1,bytes).bitLength()==128
+held only ~50% of runs, making the AC3 "synthetic signing leaf serial is 128-bit" assertion fail
+non-deterministically and intermittently blocking every task gate (shared Android crypto). The fix forces the top
+byte's high bit (bytes[0] = bytes[0] or 0x80), giving deterministically 2^127..2^128-1 — always positive,
+bitLength always exactly 128 — and makes the all-zero guard unnecessary. The reviewer independently verified all
+256 first-octet values plus 1,000,000 OS-CSPRNG samples with zero width or sign failures (edges exactly 2^127 and
+2^128-1), confirmed the diff is confined to that one function, and confirmed the CA (:147) and leaf (:180) call
+sites are unchanged with valid positive X.509 serials. Full sealed gate green (verify 32m36s / 114 tasks, the
+previously-flaky AC3 128-bit regression passed, device-signing and SVC-VAL PAdES leaf-serial checks passed, B10
+passed, git diff --check clean). All other attempt-3 behaviour and every AC are retained unchanged.
 <!-- SECTION:SUMMARY:END -->
