@@ -27,19 +27,21 @@ credential, route, process or library.
 **Pure-absence proofs:**
 
 - device-AdES/QC, second-channel signing notification and Android/iOS wallet
-  QES/seal/payment entry points are absent from exact source-declaration
-  allowlists; Swift is payload-free scan input and is not compiled;
+  QES/seal/payment entry points are absent from disabled-declaration scans;
+  Swift is payload-free scan input and is not compiled;
 - `ADP-QTSP` and `ADP-SCA` are inactive registry members with empty execution
-  overlays, their directories contain only `COMPONENT.yaml`, and the exact
-  settings, Compose and Gradle dependency-metadata allowlists admit no runtime;
+  overlays, their directories contain only `COMPONENT.yaml`, and settings,
+  build/Compose topology and Gradle metadata contain no disabled route or
+  coordinate;
 - the Go transparency gate has only the `release` event and refuses before
   `prepare`; retry shares that gate. Existing Go tests execute in the sealed
   repository gate;
 - the exact `OPS-EVIDENCE` source/callable allowlist has no qualified
   preservation submit, renewal or export surface, so generic evidence storage
   cannot substitute for preservation;
-- exact adapter/integration directory allowlists prove that no future
-  identity-transparency, payment or QTSP-adapter directory was created.
+- repository directory walks prove that no future identity-transparency,
+  payment or QTSP-adapter directory was created while allowing unrelated active
+  topology to grow.
 
 The impossible-by-construction hazards are the missing build/runtime topology,
 the closed validation enum, the two-member verifier route allowlist, and the

@@ -1,9 +1,7 @@
 package bg.openwallet.integration.disabledcapabilities
 
-import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
 import java.util.stream.Collectors
 
 class ProofFailure(message: String) : IllegalStateException(message)
@@ -88,41 +86,20 @@ internal object DisabledCapabilitiesOracle {
         "SVC-WIT",
     )
 
-    val settingsProjects = setOf(
-        ":adp-reg", ":gradle-project-root-proof", ":adp-idproof", ":adp-rp-access-ca",
-        ":ops-evidence", ":ops-keys", ":ops-observability", ":app-and", ":svc-wp",
-        ":svc-pid", ":svc-rpreg", ":svc-trust", ":svc-status", ":svc-val", ":svc-attest",
-        ":svc-verifier", ":verifier-local", ":final-review", ":synthetic-control-plane",
-        ":onboarding-e2e", ":attest-e2e", ":trust-status-e2e", ":lifecycle-teardown-e2e",
-        ":online-presentation-e2e", ":proximity-presentation-e2e", ":device-signing-e2e",
-        ":disabled-capabilities-e2e",
+    private val disabledSettingsRoute = Regex(
+        "(^|[:_.-])(qtsp|payment)([:_.-]|$)",
+        RegexOption.IGNORE_CASE,
     )
-
-    val adapterDirectories = setOf(
-        "authentic-sources", "identity-matching", "identity-proofing", "incident-notifications",
-        "notifications", "payment-sca", "provider-notifications", "qtsp", "rp-access-ca",
-        "rp-registration-ca", "support-reporting",
+    private val disabledFutureDirectory = setOf("identity-transparency", "payment", "qtsp-adapter")
+    private val disabledAdapterBuildFile = setOf("build.gradle", "build.gradle.kts", "compose.yaml", "Dockerfile")
+    private val disabledWalletDeclaration = Regex(
+        "(qes|qseal|qtsp|qualified.*(sign|seal|timestamp|preserv)|payment.*(sca|sign|auth)|" +
+            "identity.*transparency|zkp|zero.*knowledge|preserv|representation)",
+        RegexOption.IGNORE_CASE,
     )
-
-    val integrationDirectories = setOf("attestation", "control-plane", "onboarding", "presentation", "qes", "verifier")
-    val controlPlaneDirectories = setOf("final-review", "observability-evidence", "synthetic-control-plane")
-    val presentationDirectories = setOf("lifecycle", "online", "proximity", "trust-status")
-    val qesDirectories = setOf("device-signing", "disabled-capabilities")
-
-    val composeInventory = setOf(
-        "adapters/authentic-sources/compose.yaml", "adapters/identity-proofing/compose.yaml",
-        "adapters/incident-notifications/compose.yaml", "adapters/rp-access-ca/compose.yaml",
-        "adapters/support-reporting/compose.yaml", "apps/android-wallet/compose.yaml",
-        "apps/ios-wallet/compose.yaml", "apps/selfcare-portal/compose.yaml", "apps/verifier/compose.yaml",
-        "infra/evidence/compose.yaml", "infra/iam/compose.yaml", "infra/key-management/compose.yaml",
-        "infra/observability/compose.yaml", "infra/platform/compose.yaml", "packages/contracts/compose.yaml",
-        "packages/policy-model/compose.yaml", "packages/rp-sdk/compose.yaml", "packages/testkit/compose.yaml",
-        "services/attestation-provider/compose.yaml", "services/incident-orchestration/compose.yaml",
-        "services/pid-provider/compose.yaml", "services/rp-registry/compose.yaml",
-        "services/status-service/compose.yaml", "services/transparency-service/compose.yaml",
-        "services/trust-publication/compose.yaml", "services/validation-service/compose.yaml",
-        "services/verifier/compose.yaml", "services/wallet-provider/compose.yaml",
-        "services/witness-service/compose.yaml",
+    private val disabledCoordinate = Regex(
+        "(^|[:_.-])(qtsp|payment|adp-sca)([:_.-]|$)",
+        RegexOption.IGNORE_CASE,
     )
 
     private val evidenceFunctions = mapOf(
@@ -237,7 +214,10 @@ internal object DisabledCapabilitiesOracle {
     fun inspectSettings(source: String) {
         val includes = Regex("include\\(\"([^\"]+)\"\\)").findAll(code(source))
             .map { it.groupValues[1] }.toSet()
-        prove(includes == settingsProjects, "SETTINGS_PROJECT_ALLOWLIST_DRIFT actual=${includes.sorted()}")
+        val disabled = includes.filter { project ->
+            project in setOf(":adp-qtsp", ":adp-sca") || disabledSettingsRoute.containsMatchIn(project)
+        }
+        prove(disabled.isEmpty(), "DISABLED_SETTINGS_PROJECT_PRESENT actual=${disabled.sorted()}")
     }
 
     fun inspectAdapterStubs(adaptersRoot: Path) {
@@ -249,24 +229,29 @@ internal object DisabledCapabilitiesOracle {
     }
 
     fun inspectDirectoryAllowlists(repositoryRoot: Path) {
-        prove(childDirectories(repositoryRoot.resolve("adapters")) == adapterDirectories, "ADAPTER_DIRECTORY_ALLOWLIST_DRIFT")
-        prove(childDirectories(repositoryRoot.resolve("integration")) == integrationDirectories, "INTEGRATION_DIRECTORY_ALLOWLIST_DRIFT")
-        prove(
-            childDirectories(repositoryRoot.resolve("integration/control-plane")) == controlPlaneDirectories,
-            "CONTROL_PLANE_DIRECTORY_ALLOWLIST_DRIFT",
-        )
-        prove(
-            childDirectories(repositoryRoot.resolve("integration/presentation")) == presentationDirectories,
-            "PRESENTATION_DIRECTORY_ALLOWLIST_DRIFT",
-        )
-        prove(childDirectories(repositoryRoot.resolve("integration/qes")) == qesDirectories, "QES_DIRECTORY_ALLOWLIST_DRIFT")
-        Files.walk(repositoryRoot.resolve("integration")).use { paths ->
-            val future = paths.filter(Files::isDirectory)
-                .map { it.fileName?.toString().orEmpty() }
-                .filter { it in setOf("identity-transparency", "payment", "qtsp-adapter") }
-                .toList()
-            prove(future.isEmpty(), "FUTURE_INTEGRATION_DIRECTORY_PRESENT actual=$future")
+        inspectAdapterStubs(repositoryRoot.resolve("adapters"))
+        val future = listOf("adapters", "integration").flatMap { root ->
+            Files.walk(repositoryRoot.resolve(root)).use { paths ->
+                paths.filter(Files::isDirectory)
+                    .map { repositoryRoot.relativize(it).toString().replace('\\', '/') }
+                    .filter { path -> path.substringAfterLast('/') in disabledFutureDirectory }
+                    .toList()
+            }
         }
+        prove(future.isEmpty(), "FUTURE_DISABLED_DIRECTORY_PRESENT actual=${future.sorted()}")
+    }
+
+    fun inspectDisabledAdapterBuildTopology(repositoryRoot: Path) {
+        val forbidden = listOf("adapters/qtsp", "adapters/payment-sca").flatMap { relative ->
+            val adapterRoot = repositoryRoot.resolve(relative)
+            if (!Files.isDirectory(adapterRoot)) emptyList() else Files.walk(adapterRoot).use { paths ->
+                paths.filter(Files::isRegularFile)
+                    .filter { it.fileName.toString() in disabledAdapterBuildFile }
+                    .map { repositoryRoot.relativize(it).toString().replace('\\', '/') }
+                    .toList()
+            }
+        }
+        prove(forbidden.isEmpty(), "DISABLED_ADAPTER_BUILD_TOPOLOGY_PRESENT actual=${forbidden.sorted()}")
     }
 
     fun declarationInventory(sources: Map<String, String>, language: String): List<String> {
@@ -282,24 +267,20 @@ internal object DisabledCapabilitiesOracle {
 
     fun inspectWalletSourceAllowlists(androidSources: Map<String, String>, iosSources: Map<String, String>) {
         val android = declarationInventory(androidSources, "kotlin")
-        prove(android.size == 336, "ANDROID_DECLARATION_ALLOWLIST_SIZE_DRIFT actual=${android.size}")
-        prove(sha256(android.joinToString("\n")) == "d4b0d5a89fef2295d610b999b57c31cb9bc17b4edeff87cb1d6e87d80a6e48ad", "ANDROID_DECLARATION_ALLOWLIST_DRIFT")
+        val disabledAndroid = android.filter { disabledWalletDeclaration.containsMatchIn(it.substringAfterLast(':')) }
+        prove(disabledAndroid.isEmpty(), "ANDROID_DISABLED_DECLARATION_PRESENT actual=$disabledAndroid")
         val ios = declarationInventory(iosSources, "swift")
-        prove(ios.size == 478, "IOS_DECLARATION_ALLOWLIST_SIZE_DRIFT actual=${ios.size}")
-        prove(sha256(ios.joinToString("\n")) == "91da8bb66462530e8e62e4be05665c6c9e137155117739865e2f10cd60a7cf9e", "IOS_DECLARATION_ALLOWLIST_DRIFT")
+        val disabledIos = ios.filter { disabledWalletDeclaration.containsMatchIn(it.substringAfterLast(':')) }
+        prove(disabledIos.isEmpty(), "IOS_DISABLED_DECLARATION_PRESENT actual=$disabledIos")
     }
 
     fun inspectVerificationMetadata(source: String) {
         val coordinates = Regex(
             "<component group=\"([^\"]+)\" name=\"([^\"]+)\" version=\"([^\"]+)\">",
         ).findAll(source).map { "${it.groupValues[1]}:${it.groupValues[2]}:${it.groupValues[3]}" }.sorted().toList()
-        prove(coordinates.size == 195, "GRADLE_METADATA_ALLOWLIST_SIZE_DRIFT actual=${coordinates.size}")
-        prove(
-            sha256(coordinates.joinToString("\n")) == "ffa0e16818d2f540c32d72114abf2d9e237715fb45ef7d493443695ffa59d63c",
-            "GRADLE_METADATA_ALLOWLIST_DRIFT",
-        )
+        val disabled = coordinates.filter { coordinate ->
+            disabledCoordinate.containsMatchIn(coordinate.substringBeforeLast(':'))
+        }
+        prove(disabled.isEmpty(), "DISABLED_GRADLE_COORDINATE_PRESENT actual=$disabled")
     }
-
-    fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(value.toByteArray(StandardCharsets.UTF_8)).joinToString("") { "%02x".format(it) }
 }

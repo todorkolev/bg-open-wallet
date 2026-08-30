@@ -34,7 +34,6 @@ import java.nio.file.StandardCopyOption
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
-import java.util.stream.Collectors
 import sun.misc.Unsafe
 
 private val ROOT: Path = Path.of(
@@ -176,7 +175,7 @@ private fun ac2BuildRuntimeTopology() {
     checkThat(regularFiles(ROOT.resolve("adapters/payment-sca")) == setOf("COMPONENT.yaml"), "payment stub gained topology")
 
     DisabledCapabilitiesOracle.inspectSettings(Files.readString(ROOT.resolve("settings.gradle.kts")))
-    checkThat(repositoryComposeInventory() == DisabledCapabilitiesOracle.composeInventory, "compose topology allowlist drifted")
+    DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(ROOT)
     DisabledCapabilitiesOracle.inspectVerificationMetadata(Files.readString(ROOT.resolve("gradle/verification-metadata.xml")))
 
     val compositionSource = Files.readString(
@@ -192,7 +191,7 @@ private fun ac2BuildRuntimeTopology() {
     checkThat(composition.productionClaims.isEmpty(), "production/qualified claim admitted")
     checkThat(composition.admittedFallbacks.isEmpty(), "runtime fallback admitted")
     attacked += setOf("ADP_QTSP_INACTIVE", "ADP_SCA_INACTIVE", "NO_QTSP_PAYMENT_TOPOLOGY", "CONTROL_PLANE_ABSENCE_ALLOWLIST")
-    println("PROOF AC2 registry=38/29-active QTSP+SCA=inactive-empty-overlay stubs=COMPONENT-only settings=allowlist metadata=195-coordinate-allowlist control_plane=7-components/no-processors/no-claims/no-fallbacks")
+    println("PROOF AC2 registry=38/29-active QTSP+SCA=inactive-empty-overlay stubs=COMPONENT-only disabled-settings/build/coordinates=absent control_plane=7-components/no-processors/no-claims/no-fallbacks")
 }
 
 private fun ac3TransparencyPreservation() {
@@ -224,8 +223,10 @@ private fun ac4EntryPointAbsence() {
     val androidSources = sourceFiles(ROOT.resolve("apps/android-wallet/src/main/kotlin"), ".kt")
     val iosSources = sourceFiles(ROOT.resolve("apps/ios-wallet"), ".swift")
     DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(androidSources, iosSources)
-    DisabledCapabilitiesOracle.inspectSettings(Files.readString(ROOT.resolve("settings.gradle.kts")))
-    checkThat(":app-ios" !in DisabledCapabilitiesOracle.settingsProjects && ":ios-wallet" !in DisabledCapabilitiesOracle.settingsProjects, "iOS wallet is compiled by Gradle")
+    val settings = Files.readString(ROOT.resolve("settings.gradle.kts"))
+    DisabledCapabilitiesOracle.inspectSettings(settings)
+    val includes = Regex("include\\(\"([^\"]+)\"\\)").findAll(code(settings)).map { it.groupValues[1] }.toSet()
+    checkThat(":app-ios" !in includes && ":ios-wallet" !in includes, "iOS wallet is compiled by Gradle")
     checkThat(System.getProperty("java.class.path").split(System.getProperty("path.separator")).none { it.endsWith(".swift") || "apps/ios-wallet" in it }, "Swift entered the JVM harness")
 
     DisabledCapabilitiesOracle.inspectDirectoryAllowlists(ROOT)
@@ -240,7 +241,7 @@ private fun ac4EntryPointAbsence() {
     val entryPoints = setOf("ANDROID", "IOS_PAYLOAD_FREE_SCAN", "VERIFIER", "VALIDATOR", "CONTROL_PLANE")
     checkThat(entryPoints.size == 5, "entry-point matrix incomplete")
     attacked += setOf("ANDROID_ENTRYPOINT_ALLOWLIST", "IOS_PAYLOAD_FREE_ALLOWLIST", "NO_FUTURE_ADAPTER_DIRECTORIES", "FIVE_ENTRYPOINTS_COVERED")
-    println("PROOF AC4 entrypoints=Android+iOS-payload-free+Verifier+Validator+Control-plane Android/iOS=declaration-allowlists Swift=not-compiled future_dirs=closed-allowlists module=no-COMPONENT/no-compose")
+    println("PROOF AC4 entrypoints=Android+iOS-payload-free+Verifier+Validator+Control-plane Android/iOS=disabled-declarations-absent Swift=not-compiled future_disabled_dirs=absent module=no-COMPONENT/no-compose")
 }
 
 private fun evidenceObligationCompleteness() {
@@ -278,6 +279,8 @@ private fun mutationLoadBearing() {
     val evidenceRoot = ROOT.resolve("infra/evidence/src/main/kotlin/bg/openwallet/infra/evidence")
     val androidRoot = ROOT.resolve("apps/android-wallet/src/main/kotlin")
     val iosRoot = ROOT.resolve("apps/ios-wallet")
+    val settingsPath = ROOT.resolve("settings.gradle.kts")
+    val verificationMetadataPath = ROOT.resolve("gradle/verification-metadata.xml")
 
     val model = Files.readString(modelPath)
     val validation = Files.readString(validationPath)
@@ -311,6 +314,24 @@ private fun mutationLoadBearing() {
             control.replace(
                 "private val EXPECTED_COMPONENTS = listOf(",
                 "private val EXPECTED_COMPONENTS = listOf(\n            ComponentBinding(\"ADP-SCA\", \"adapters/payment-sca/compose.yaml\", \"0\", \"adp-sca\"),",
+            ),
+        )
+    }
+
+    val settings = Files.readString(settingsPath)
+    DisabledCapabilitiesOracle.inspectSettings(settings)
+    expectRed("AC2_QTSP_SETTINGS_ADDITION_RED") {
+        DisabledCapabilitiesOracle.inspectSettings(settings + "\ninclude(\":adp-qtsp\")\n")
+    }
+    DisabledCapabilitiesOracle.inspectSettings(settings + "\ninclude(\":adp-support\")\n")
+
+    val verificationMetadata = Files.readString(verificationMetadataPath)
+    DisabledCapabilitiesOracle.inspectVerificationMetadata(verificationMetadata)
+    expectRed("AC2_QTSP_COORDINATE_ADDITION_RED") {
+        DisabledCapabilitiesOracle.inspectVerificationMetadata(
+            verificationMetadata.replace(
+                "</components>",
+                "<component group=\"bg.openwallet\" name=\"qtsp-client\" version=\"1\"></component>\n</components>",
             ),
         )
     }
@@ -371,11 +392,18 @@ private fun mutationLoadBearing() {
             )
         }
         DisabledCapabilitiesOracle.inspectAdapterStubs(adapters)
+        DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(scratch)
         Files.writeString(adapters.resolve("qtsp/build.gradle.kts"), "plugins { base }\n")
         expectRed("AC2_QTSP_BUILD_ADDITION_RED") { DisabledCapabilitiesOracle.inspectAdapterStubs(adapters) }
+        expectRed("AC2_QTSP_BUILD_INVENTORY_ADDITION_RED") {
+            DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(scratch)
+        }
         Files.delete(adapters.resolve("qtsp/build.gradle.kts"))
         Files.writeString(adapters.resolve("payment-sca/compose.yaml"), "services: {}\n")
         expectRed("AC2_PAYMENT_COMPOSE_ADDITION_RED") { DisabledCapabilitiesOracle.inspectAdapterStubs(adapters) }
+        expectRed("AC2_PAYMENT_COMPOSE_INVENTORY_ADDITION_RED") {
+            DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(scratch)
+        }
 
         val futureRoot = scratch.resolve("repository")
         copyDirectorySkeleton(ROOT, futureRoot)
@@ -387,7 +415,7 @@ private fun mutationLoadBearing() {
         Files.deleteIfExists(scratchRoot)
     }
     checkThat(!Files.exists(scratch) && !Files.exists(scratchRoot), "mutation scratch was not removed")
-    println("ATTACKED_RED AC1=disabled-route+capability-mapped-VALID AC2=payment-component+QTSP-build+payment-compose AC3=gate-after-prepare+preservation-callable AC4=Android+iOS-signing-API+future-adapter-dir")
+    println("ATTACKED_RED AC1=disabled-route+capability-mapped-VALID AC2=payment-component+QTSP-settings+coordinate+build+compose AC3=gate-after-prepare+preservation-callable AC4=Android+iOS-signing-API+future-adapter-dir")
 }
 
 private fun expectRed(reason: String, block: () -> Unit) {
@@ -444,16 +472,6 @@ private class CountingSyntheticAdapter : SecureKeyAdapter {
     }
 }
 
-private fun repositoryComposeInventory(): Set<String> {
-    Files.walk(ROOT).use { paths ->
-        return paths.filter(Files::isRegularFile)
-            .filter { it.fileName.toString() == "compose.yaml" }
-            .map { ROOT.relativize(it).toString().replace('\\', '/') }
-            .filter { path -> path.split('/').none { it in setOf(".git", "build", ".gradle", "upstream") } }
-            .collect(Collectors.toSet())
-    }
-}
-
 private fun copyDirectorySkeleton(sourceRoot: Path, targetRoot: Path) {
     listOf(
         "adapters/authentic-sources", "adapters/identity-matching", "adapters/identity-proofing",
@@ -468,6 +486,13 @@ private fun copyDirectorySkeleton(sourceRoot: Path, targetRoot: Path) {
     ).forEach { relative ->
         checkThat(Files.isDirectory(sourceRoot.resolve(relative)), "skeleton source missing: $relative")
         Files.createDirectories(targetRoot.resolve(relative))
+    }
+    listOf("qtsp", "payment-sca").forEach { adapter ->
+        Files.copy(
+            sourceRoot.resolve("adapters/$adapter/COMPONENT.yaml"),
+            targetRoot.resolve("adapters/$adapter/COMPONENT.yaml"),
+            StandardCopyOption.COPY_ATTRIBUTES,
+        )
     }
 }
 
