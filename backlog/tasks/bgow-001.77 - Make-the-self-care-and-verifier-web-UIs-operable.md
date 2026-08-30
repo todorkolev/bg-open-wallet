@@ -6,7 +6,7 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-08-30 20:45'
-updated_date: '2026-08-30 20:55'
+updated_date: '2026-08-30 22:40'
 labels:
   - feature
   - implementation
@@ -134,9 +134,30 @@ Wire each self-care endpoint to a real control in render.ts with a task-local cl
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-77-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-77-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+Attempt 1 (candidate 48beb310) passed the full sealed gate and independent review confirmed AC#1, AC#2, AC#4,
+AC#5 and AC#6: the software is genuinely OPERABLE (the reviewer drove it hands-on — authenticate/cancel, view
+unit status, hold/revoke, recovery, notice, support handoff, controller-rights request; the verifier starts
+either registered presentation and displays the server-rendered typed result; NO endpoint remains unreachable),
+the CSP/script-serving, closure-held session, both locales and axe zero-violations all hold, and the
+out-of-scope oracles (the .43 /api/rights source slice, the forbidden-capability scan, the npm closure, the
+OpsKeysTest 78 literal) are intact. FAILED on AC#3 ONLY: the narrowed leak assertion in
+apps/selfcare-portal/test/selfcare.unit.test.ts:343 is a SECURITY WEAKENING, not a re-scoping. Its regex is
+anchored to field NAMES followed by [=:], so every VALUE escapes. The reviewer's four independent probes were
+all MISSED — hyphenated credential/private-key fields, an echoed accountReference, and another controller's
+real receipt — and the decisive mutation is fatal: inserting the ACTUAL virtual-authenticator credential ID
+into the rendered HTML left the narrowed test GREEN. The old assertion caught the accountReference and
+cross-controller receipt cases; the new one accepts them.
+Attempt 2 fixes ONLY AC#3, by inverting the formulation: stop enumerating forbidden name patterns (a denylist
+over an open value space never converges) and assert instead that no ACTUAL sensitive VALUE in play appears in
+the rendered HTML — the real credential id, account reference, session id, CSRF token, another controller's
+receipt/handle, private-key material and history/raw-payload bytes taken from the test's own fixtures — while
+keeping the structural name-based checks that are legitimately name-shaped (localStorage, sessionStorage,
+analytics, document.referrer) and the anti-enumeration signals. AC#1/#2/#4/#5/#6 and all operability are
+retained unchanged.
+
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
