@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.42
 title: Implement synthetic incident orchestration and notification adapter
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-30 08:35'
+updated_date: '2026-08-30 11:15'
 labels:
   - feature
   - implementation
@@ -59,18 +59,18 @@ risk_ids: R-09; R-11; R-16; R-18; R-21–R-23; R-27
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Maintain immutable detection, assessment, deadline, decision and action timelines without treating an alert as a breach or guessing legal/regulatory conclusions
-- [ ] #2 Require named distinct-role synthetic decisions, enforce idempotent actions and generate recipient/version-specific minimum packages with exact seven handoff states
-- [ ] #3 Run deterministic compressed incident drills, restart/replay and deadline escalation while preserving payload-free audit and immutable evidence lineage
-- [ ] #4 Make no real lifecycle mutation, CIRAS/RP/user dispatch, human/authority action or regulatory receipt claim and expose no production provider credentials or fallback
-- [ ] #5 The incident timeline records the affected scope and separately typed portability, status, containment and recipient-notice actions, each with actor, deadline and outcome, and never treats a delivery status as an authority decision; a merged action type, a missing deadline or outcome, or a delivery status recorded as a decision fails
+- [x] #1 Maintain immutable detection, assessment, deadline, decision and action timelines without treating an alert as a breach or guessing legal/regulatory conclusions
+- [x] #2 Require named distinct-role synthetic decisions, enforce idempotent actions and generate recipient/version-specific minimum packages with exact seven handoff states
+- [x] #3 Run deterministic compressed incident drills, restart/replay and deadline escalation while preserving payload-free audit and immutable evidence lineage
+- [x] #4 Make no real lifecycle mutation, CIRAS/RP/user dispatch, human/authority action or regulatory receipt claim and expose no production provider credentials or fallback
+- [x] #5 The incident timeline records the affected scope and separately typed portability, status, containment and recipient-notice actions, each with actor, deadline and outcome, and never treats a delivery status as an authority decision; a merged action type, a missing deadline or outcome, or a delivery status recorded as a decision fails
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -91,4 +91,35 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 1
+Assigned base: c7cdcc485f35dff47c5c6e1f9bd5db4962ca1de1
+Candidate commit: 7774c90faec9539045c9e0be4fb9dad123af49dd
+Reviewed candidate: 7774c90faec9539045c9e0be4fb9dad123af49dd
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 7774c90faec9539045c9e0be4fb9dad123af49dd
+
+Candidate == reviewed == integration commit. Two new JDK-only components. SVC-INCIDENT
+(services/incident-orchestration): an in-memory clock-driven APPEND-ONLY journal with serialize/restore restart
+(attestation-provider StateStore pattern, no Postgres). AC1 immutable detection/assessment/deadline/decision/action
+timeline — an alert stays a possible compromise (never auto-promoted to breach; auto-breach mutation reddens the
+immutable-timeline test), no guessed legal/regulatory conclusion, authority decisions are SYNTHETIC_ONLY values,
+idempotent intake. AC2 named-distinct two-role FOUR-EYES gate (maker≠checker actor+role; same-actor →
+FOUR_EYES_ACTOR_COLLISION, removing the guard → Accepted reddens). AC3 deterministic 24h/72h/3-month compressed-
+clock drills (no authority contact), serialize/restore restart (removing the snapshot restore → UNKNOWN_CASE),
+deadline escalation with NO automated authority outcome, payload-free audit + immutable hash-chained evidence
+lineage (tamper detected), payload ≤24h / metadata ≤30d / no backup. AC5 the FOUR separately-typed action kinds
+portability/status/containment/recipient-notice each carrying actor+deadline+outcome, proven type-level: a MERGED
+action type and a MISSING deadline/outcome fail at COMPILE TIME (sealed-class distinctness + required ctor params,
+genuinely not a runtime string check), a delivery status recorded as a decision fails (Check failed), an alert→
+breach and maker==checker and associated-unit-revocation-without-separate-decision each redden. ADP-INCIDENT-NOTIF
+(adapters/incident-notifications): mirrors ADP-SUPPORT — the exact seven handoff states with a legal transition
+matrix, TEST_SINK_PROTOCOL_ACCEPTED_ONLY receipt marker, recipient/version-specific minimum packages (INC-003)
+with correction/supplement linkage, typed refusal matrix, per-recipient+version idempotency, payload-free audit;
+AC4 no CIRAS/SPOC/RP/user dispatch BY CONSTRUCTION (no HTTP/socket client; in-memory incident.bg-open-wallet.test
+sink; REAL_PROVIDER_ROUTE_ABSENT stub — altering it reddens; unseeded in-class SecureRandom; no credentials/
+fallback/backup). Full sealed gate green (BUILD SUCCESSFUL 32m44s, component registry 38/29 OK, B10 passed, git
+diff --check clean); scope confined to services/incident-orchestration + adapters/incident-notifications +
+settings.gradle.kts (both COMPONENT.yaml/compose.yaml/registry/verification-metadata untouched, no Dockerfile, no
+new library). Verification is the reviewer's independent full sealed gate on the exact integration commit.
 <!-- SECTION:SUMMARY:END -->
