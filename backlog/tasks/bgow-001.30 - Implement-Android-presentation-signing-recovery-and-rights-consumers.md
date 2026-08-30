@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.30
 title: 'Implement Android presentation, signing, recovery and rights consumers'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-30 12:47'
+updated_date: '2026-08-30 14:20'
 labels:
   - feature
   - implementation
@@ -148,6 +148,15 @@ apps/android-wallet (CryptoStructures.kt, one function) changes; all other .30 b
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 4 (serial-width re-fix, integrated 368aeee6) — reopened when BGOW-001.43's full-repo gate surfaced
+a PRE-EXISTING FLAKY defect: CryptoStructures.kt positiveSerial() only guarded the all-zero case, so
+BigInteger(1,bytes).bitLength()==128 held only ~50% of runs, intermittently failing AC3's "128-bit serial"
+assertion (and every leaf-serial consumer). Fix forces byte[0]'s high bit (bytes[0]=bytes[0] or 0x80) →
+deterministically 2^127..2^128-1, always positive, bitLength always 128. Reviewer verified all 256 first-octet
+values + 1,000,000 OS-CSPRNG samples with zero width/sign failures; full sealed gate green (verify 32m36s, AC3 +
+device-signing + SVC-VAL PAdES leaf-serial all passed, B10 passed). CA (:147) + leaf (:180) call sites unchanged.
+
+--- Attempt 3 (superseded) ---
 Attempt: 3
 Assigned base: 43b1d48282f650ce142d69fd858df32f2dd6deb6
 Candidate commit: 80b2262dfe0e61ff34f66e62cfff078804885e61
