@@ -4,7 +4,7 @@ title: Implement synthetic support and security-report handoff
 status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-30 05:20'
+updated_date: '2026-08-30 07:10'
 labels:
   - feature
   - implementation
@@ -79,14 +79,20 @@ Implement the isolated .test support sink/adapter, content pipeline, one-time ha
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-41-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-41-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-RESUMED after the BGOW-001.39 topology-robustness fix integrated (6a36f1c5). Attempt-1 ADP-SUPPORT implementation
-is complete (adapters/support-reporting build.gradle.kts + src + the :adp-support settings include; all 4 ACs
-proven in the component oracle with every guard load-bearing under mutation). It was previously blocked only by
-.39 freezing the settings-include allowlist; that is now fixed, so the sealed gate passes. Re-basing the saved
-adapter patch onto the new HEAD and completing the single sealed gate + commit, then independent review.
+Attempt 1 (candidate b554b69e) passed the full sealed gate and independent review confirmed AC2/AC3/AC4 and the
+AC1 preview-auth/allowlist/malware-scan/metadata-strip/secret-reject/unseeded-128-bit-handle guards GENUINE +
+load-bearing, scope/hygiene clean, real-provider absent by construction, and the now-robust .39 scan tolerant of
+:adp-support. FAILED on ONE test-only defect: the AC1 REDACTION stage is genuine in production (redact() at
+SupportReporting.kt:587 does redact) but its TEST is NOT load-bearing — replacing the redactor with a no-op that
+keeps the stage marker left the AC1 test GREEN, because SupportReportingTest.kt:221 only observes the DOWNSTREAM
+secret rejection, not the redactor output. A no-op redactor passes undetected (test-must-be-able-to-fail). Attempt
+2 makes the redaction assertion load-bearing: observe the redactor OUTPUT directly (a description/field carrying a
+pattern that ONLY redaction — not the secret check — removes, asserting the redacted content no longer contains it
+AND the handoff proceeds), so a no-op redactor reddens. Production redaction and all other guards retained
+unchanged. Only adapters/support-reporting (test) changes.
 
 <!-- SECTION:NOTES:END -->
 
