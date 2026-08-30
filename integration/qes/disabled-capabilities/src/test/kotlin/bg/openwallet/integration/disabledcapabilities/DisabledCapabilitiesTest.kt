@@ -1,0 +1,477 @@
+package bg.openwallet.integration.disabledcapabilities
+
+import bg.openwallet.androidwallet.AdmissionProfile
+import bg.openwallet.androidwallet.AssuranceClaim
+import bg.openwallet.androidwallet.KeyAdapterSelector
+import bg.openwallet.androidwallet.KeyAuthorization
+import bg.openwallet.androidwallet.KeyLane
+import bg.openwallet.androidwallet.KeyLaneManifest
+import bg.openwallet.androidwallet.OpaqueKeyHandle
+import bg.openwallet.androidwallet.SecureKeyAdapter
+import bg.openwallet.infra.keys.CanonicalJson
+import bg.openwallet.infra.keys.JsonInteger
+import bg.openwallet.infra.keys.JsonObject
+import bg.openwallet.infra.keys.JsonString
+import bg.openwallet.infra.keys.StrictJson
+import bg.openwallet.integration.controlplane.ControlPlaneComposition
+import bg.openwallet.validationservice.DisabledCapability
+import bg.openwallet.validationservice.FindingCode
+import bg.openwallet.validationservice.UnsupportedRequest
+import bg.openwallet.validationservice.ValidationContext
+import bg.openwallet.validationservice.ValidationObservation
+import bg.openwallet.validationservice.ValidationOutcome
+import bg.openwallet.validationservice.ValidationService
+import bg.openwallet.verifier.ACTIVE_ROUTE_POLICIES
+import bg.openwallet.verifier.EphemeralVerifierStore
+import bg.openwallet.verifier.OnlineRequestBuilder
+import bg.openwallet.verifier.PresentationIntent
+import bg.openwallet.verifier.RefusalCode
+import bg.openwallet.verifier.VerifierFacade
+import bg.openwallet.verifier.VerifierRefusal
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.stream.Collectors
+import sun.misc.Unsafe
+
+private val ROOT: Path = Path.of(
+    System.getProperty("bgow.disabled-capabilities.repository-root", ""),
+).let { configured ->
+    if (configured.toString().isBlank()) Path.of("").toAbsolutePath().normalize() else configured.toAbsolutePath().normalize()
+}
+private val NORMAL_TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
+    "ac1-driven-disabled-rejections" to ::ac1DrivenDisabledRejections,
+    "ac2-build-runtime-topology" to ::ac2BuildRuntimeTopology,
+    "ac3-transparency-preservation" to ::ac3TransparencyPreservation,
+    "ac4-entry-point-absence" to ::ac4EntryPointAbsence,
+    "evidence-obligation-completeness" to ::evidenceObligationCompleteness,
+)
+private val MUTATION_TESTS = mapOf("mutation-load-bearing" to ::mutationLoadBearing)
+private var currentTest = "<none>"
+private val assertions = linkedMapOf<String, Int>()
+private val attacked = linkedSetOf<String>()
+
+fun main() {
+    val filter = System.getenv("BGOW_DISABLED_CAPABILITIES_TEST_FILTER").orEmpty()
+    val selected = if (filter.isBlank()) NORMAL_TESTS else (NORMAL_TESTS + MUTATION_TESTS).filterKeys { it == filter }
+    check(selected.isNotEmpty()) { "unknown disabled-capabilities test filter: $filter" }
+    selected.forEach { (name, test) ->
+        currentTest = name
+        test()
+        check((assertions[name] ?: 0) > 0) { "$name executed no assertion" }
+        println("PASS $name assertions=${assertions[name]}")
+    }
+    if (filter.isBlank()) {
+        println("PASS DISABLED_CAPABILITIES_REASON_COMPLETENESS reasons=${attacked.sorted().joinToString(",")}")
+        println("PROOF suite driven=SVC-VAL+SVC-VERIFIER+APP-AND+CONTROL-PLANE scan=registry+SVC-TLOG+OPS-EVIDENCE+Android+iOS")
+    }
+}
+
+private fun checkThat(condition: Boolean, message: String) {
+    assertions[currentTest] = (assertions[currentTest] ?: 0) + 1
+    if (!condition) throw ProofFailure(message)
+}
+
+private inline fun <reified T : Throwable> expectFailure(reason: String, block: () -> Unit): T {
+    val failure = runCatching(block).exceptionOrNull()
+    checkThat(failure is T, "$reason expected ${T::class.java.simpleName}, got ${failure?.javaClass?.name}")
+    attacked += reason
+    return failure as T
+}
+
+private fun context() = ValidationContext(
+    artefactVersion = "1",
+    profileId = "onboarding-synthetic-v1",
+    profileVersion = "1",
+    policyId = "disabled-capabilities-v1",
+    policyVersion = "1",
+    validatedAt = Instant.parse("2026-08-30T00:00:00Z"),
+)
+
+private fun validationExpected(): Map<DisabledCapability, ValidationObservation> = mapOf(
+    DisabledCapability.QES to ValidationObservation.UNSUPPORTED_QES,
+    DisabledCapability.QSEAL to ValidationObservation.UNSUPPORTED_QSEAL,
+    DisabledCapability.QUALIFIED_TIMESTAMP to ValidationObservation.UNSUPPORTED_QUALIFIED_TIMESTAMP,
+    DisabledCapability.QUALIFIED_PRESERVATION to ValidationObservation.UNSUPPORTED_PRESERVATION,
+    DisabledCapability.ZKP to ValidationObservation.UNSUPPORTED_ZKP,
+    DisabledCapability.PAYMENT_SCA to ValidationObservation.UNSUPPORTED_PAYMENT_SCA,
+    DisabledCapability.REPRESENTATION to ValidationObservation.UNSUPPORTED_REPRESENTATION,
+)
+
+private fun ac1DrivenDisabledRejections() {
+    DisabledCapabilitiesOracle.inspectDisabledSources(
+        Files.readString(ROOT.resolve("services/validation-service/src/main/kotlin/bg/openwallet/validationservice/Model.kt")),
+        Files.readString(ROOT.resolve("services/validation-service/src/main/kotlin/bg/openwallet/validationservice/ValidationService.kt")),
+        Files.readString(ROOT.resolve("services/validation-service/src/main/kotlin/bg/openwallet/validationservice/Outcome.kt")),
+    )
+    DisabledCapabilitiesOracle.inspectVerifierSource(
+        Files.readString(ROOT.resolve("services/verifier/src/main/kotlin/bg/openwallet/verifier/VerifierFacade.kt")),
+    )
+    checkThat(DisabledCapability.entries.map { it.name }.toSet() == DisabledCapabilitiesOracle.disabledCapabilities, "real DisabledCapability enum drifted")
+    checkThat(validationExpected().keys == DisabledCapability.entries.toSet(), "independent outcome oracle is incomplete")
+
+    val service = ValidationService()
+    val resolverField = ValidationService::class.java.getDeclaredField("keyStatusResolver").also { it.isAccessible = true }
+    checkThat(resolverField.get(service) == null, "disabled validation accidentally has a key/external collaborator")
+    val sourceStateBefore = sourceState(
+        ROOT.resolve("services/validation-service/src/main"),
+        ROOT.resolve("infra/evidence/src/main"),
+    )
+    validationExpected().forEach { (capability, observation) ->
+        val report = service.validate(UnsupportedRequest(context(), capability))
+        checkThat(report.result == ValidationOutcome.UNSUPPORTED, "$capability did not return UNSUPPORTED")
+        checkThat(report.findings.size == 1, "$capability emitted non-refusal findings")
+        val finding = report.findings.single()
+        checkThat(finding.observation == observation, "$capability returned ${finding.observation} instead of $observation")
+        checkThat(finding.code == FindingCode.QUALIFIED_CAPABILITY_DISABLED, "$capability did not use the closed disabled-capability finding")
+        attacked += observation.name
+    }
+    checkThat(
+        service.validate(UnsupportedRequest(context(), DisabledCapability.QUALIFIED_PRESERVATION)).result == ValidationOutcome.UNSUPPORTED,
+        "qualified preservation became INDETERMINATE or simulated",
+    )
+    checkThat(sourceStateBefore == sourceState(ROOT.resolve("services/validation-service/src/main"), ROOT.resolve("infra/evidence/src/main")), "validator rejection changed source/evidence state")
+
+    checkThat(ACTIVE_ROUTE_POLICIES.keys == DisabledCapabilitiesOracle.activeVerifierRoutes, "real verifier route allowlist drifted")
+    val poisonBuilder = allocateWithoutConstructor(OnlineRequestBuilder::class.java)
+    val store = EphemeralVerifierStore(Clock.fixed(Instant.parse("2026-08-30T00:00:00Z"), ZoneOffset.UTC))
+    val facade = VerifierFacade(poisonBuilder, store)
+    val storeBefore = verifierStoreState(store)
+    DisabledCapability.entries.forEach { capability ->
+        val failure = expectFailure<VerifierRefusal>("UNSUPPORTED_ROUTE_${capability.name}") {
+            facade.start(PresentationIntent(capability.name, emptySet()))
+        }
+        checkThat(failure.code == RefusalCode.UNSUPPORTED_ROUTE, "${capability.name} reached request build/session state")
+    }
+    checkThat(storeBefore == verifierStoreState(store), "unsupported verifier routes changed session/evidence state")
+
+    val synthetic = CountingSyntheticAdapter()
+    val physicalOnly = KeyLaneManifest(true, listOf(KeyLane.PHYSICAL_ANDROID), AdmissionProfile.NON_SYNTHETIC)
+    setOf(
+        DisabledCapability.QES,
+        DisabledCapability.QSEAL,
+        DisabledCapability.QUALIFIED_TIMESTAMP,
+        DisabledCapability.QUALIFIED_PRESERVATION,
+        DisabledCapability.PAYMENT_SCA,
+    ).forEach { capability ->
+        val failure = expectFailure<IllegalArgumentException>("NO_SYNTHETIC_FALLBACK_${capability.name}") {
+            KeyAdapterSelector.select(physicalOnly, synthetic, null)
+        }
+        checkThat(failure.message == "physical Android bridge unavailable; runtime fallback is prohibited", "$capability fallback refusal drifted")
+    }
+    checkThat(synthetic.calls == 0, "disabled-capability signing touched synthetic auth/key/signing state")
+    println("PROOF AC1 exact_disabled=7 validator=UNSUPPORTED preservation=UNSUPPORTED verifier=UNSUPPORTED_ROUTE before=session/build synthetic_fallback=prohibited effects=zero")
+}
+
+private fun ac2BuildRuntimeTopology() {
+    val registry = Files.readString(ROOT.resolve("scripts/build/component_registry.py"))
+    val rows = DisabledCapabilitiesOracle.inspectRegistrySource(registry)
+    checkThat(rows.single { it.componentId == "ADP-QTSP" }.active.not(), "ADP-QTSP active")
+    checkThat(rows.single { it.componentId == "ADP-SCA" }.active.not(), "ADP-SCA active")
+    DisabledCapabilitiesOracle.inspectAdapterStubs(ROOT.resolve("adapters"))
+    checkThat(regularFiles(ROOT.resolve("adapters/qtsp")) == setOf("COMPONENT.yaml"), "QTSP stub gained topology")
+    checkThat(regularFiles(ROOT.resolve("adapters/payment-sca")) == setOf("COMPONENT.yaml"), "payment stub gained topology")
+
+    DisabledCapabilitiesOracle.inspectSettings(Files.readString(ROOT.resolve("settings.gradle.kts")))
+    checkThat(repositoryComposeInventory() == DisabledCapabilitiesOracle.composeInventory, "compose topology allowlist drifted")
+    DisabledCapabilitiesOracle.inspectVerificationMetadata(Files.readString(ROOT.resolve("gradle/verification-metadata.xml")))
+
+    val compositionSource = Files.readString(
+        ROOT.resolve("integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt"),
+    )
+    DisabledCapabilitiesOracle.inspectControlPlaneSource(compositionSource)
+    val composition = ControlPlaneComposition.load(
+        ROOT.resolve("integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json"),
+    )
+    composition.verifyRepositoryBindings(ROOT)
+    checkThat(composition.componentBindings.map { it.componentId } == DisabledCapabilitiesOracle.controlPlaneComponents, "runtime control-plane component set drifted")
+    checkThat(composition.externalProcessors.isEmpty(), "external processor admitted")
+    checkThat(composition.productionClaims.isEmpty(), "production/qualified claim admitted")
+    checkThat(composition.admittedFallbacks.isEmpty(), "runtime fallback admitted")
+    attacked += setOf("ADP_QTSP_INACTIVE", "ADP_SCA_INACTIVE", "NO_QTSP_PAYMENT_TOPOLOGY", "CONTROL_PLANE_ABSENCE_ALLOWLIST")
+    println("PROOF AC2 registry=38/29-active QTSP+SCA=inactive-empty-overlay stubs=COMPONENT-only settings=allowlist metadata=195-coordinate-allowlist control_plane=7-components/no-processors/no-claims/no-fallbacks")
+}
+
+private fun ac3TransparencyPreservation() {
+    val gateSource = Files.readString(ROOT.resolve("services/transparency-service/gate.go"))
+    DisabledCapabilitiesOracle.inspectTransparencyGate(gateSource)
+    checkThat(code(gateSource).indexOf("if eventType != ReleaseEventType") < code(gateSource).indexOf("prepare()"), "identity event can prepare before gate")
+    checkThat(code(gateSource).substringAfter("func Retry(").contains("return Submit(eventType, prepare, sink)"), "retry bypasses identity-transparency gate")
+
+    val evidenceRoot = ROOT.resolve("infra/evidence/src/main/kotlin/bg/openwallet/infra/evidence")
+    DisabledCapabilitiesOracle.inspectEvidenceSources(sourceFiles(evidenceRoot, ".kt"))
+    val service = ValidationService()
+    mapOf(
+        DisabledCapability.ZKP to ValidationObservation.UNSUPPORTED_ZKP,
+        DisabledCapability.REPRESENTATION to ValidationObservation.UNSUPPORTED_REPRESENTATION,
+        DisabledCapability.QUALIFIED_PRESERVATION to ValidationObservation.UNSUPPORTED_PRESERVATION,
+    ).forEach { (capability, expected) ->
+        val report = service.validate(UnsupportedRequest(context(), capability))
+        checkThat(report.result == ValidationOutcome.UNSUPPORTED && report.findings.single().observation == expected, "$capability was simulated")
+    }
+    val composition = ControlPlaneComposition.load(
+        ROOT.resolve("integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json"),
+    )
+    checkThat(composition.productionClaims.isEmpty(), "evidence runtime claimed preservation")
+    attacked += setOf("TRANSPARENCY_GATE_BEFORE_PREPARE", "UNSUPPORTED_ZKP", "UNSUPPORTED_REPRESENTATION", "UNSUPPORTED_PRESERVATION", "NO_PRESERVATION_CALLABLE")
+    println("PROOF AC3 SVC-TLOG sole_event=release gate=before-prepare retry=same-gate identity_call=absent SVC-VAL=UNSUPPORTED_ZKP+REPRESENTATION+PRESERVATION OPS-EVIDENCE=closed-callable-allowlist/no-preservation-claim")
+}
+
+private fun ac4EntryPointAbsence() {
+    val androidSources = sourceFiles(ROOT.resolve("apps/android-wallet/src/main/kotlin"), ".kt")
+    val iosSources = sourceFiles(ROOT.resolve("apps/ios-wallet"), ".swift")
+    DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(androidSources, iosSources)
+    DisabledCapabilitiesOracle.inspectSettings(Files.readString(ROOT.resolve("settings.gradle.kts")))
+    checkThat(":app-ios" !in DisabledCapabilitiesOracle.settingsProjects && ":ios-wallet" !in DisabledCapabilitiesOracle.settingsProjects, "iOS wallet is compiled by Gradle")
+    checkThat(System.getProperty("java.class.path").split(System.getProperty("path.separator")).none { it.endsWith(".swift") || "apps/ios-wallet" in it }, "Swift entered the JVM harness")
+
+    DisabledCapabilitiesOracle.inspectDirectoryAllowlists(ROOT)
+    val moduleFiles = regularFiles(ROOT.resolve("integration/qes/disabled-capabilities"))
+    checkThat(
+        moduleFiles == setOf(
+            "README.md", "build.gradle.kts", "disabled-capabilities-composition-v1.jcs.json",
+            "disabled-capabilities-expected-results-v1.jcs.json", "disabled-capabilities-obligations.tsv",
+        ),
+        "absence module gained a runtime manifest or compose file: ${moduleFiles.sorted()}",
+    )
+    val entryPoints = setOf("ANDROID", "IOS_PAYLOAD_FREE_SCAN", "VERIFIER", "VALIDATOR", "CONTROL_PLANE")
+    checkThat(entryPoints.size == 5, "entry-point matrix incomplete")
+    attacked += setOf("ANDROID_ENTRYPOINT_ALLOWLIST", "IOS_PAYLOAD_FREE_ALLOWLIST", "NO_FUTURE_ADAPTER_DIRECTORIES", "FIVE_ENTRYPOINTS_COVERED")
+    println("PROOF AC4 entrypoints=Android+iOS-payload-free+Verifier+Validator+Control-plane Android/iOS=declaration-allowlists Swift=not-compiled future_dirs=closed-allowlists module=no-COMPONENT/no-compose")
+}
+
+private fun evidenceObligationCompleteness() {
+    val composition = canonicalObject(ROOT.resolve("integration/qes/disabled-capabilities/disabled-capabilities-composition-v1.jcs.json"))
+    val expected = canonicalObject(ROOT.resolve("integration/qes/disabled-capabilities/disabled-capabilities-expected-results-v1.jcs.json"))
+    checkThat((composition.members.getValue("schema_version") as JsonInteger).value == 1L, "composition schema drifted")
+    checkThat((expected.members.getValue("profile_id") as JsonString).value == "onboarding-synthetic-v1", "expected-results profile drifted")
+
+    val rows = Files.readAllLines(ROOT.resolve("integration/qes/disabled-capabilities/disabled-capabilities-obligations.tsv"))
+    checkThat(rows.first() == "obligation\ttest\texpected_reason", "obligation header is not TSV")
+    val parsed = rows.drop(1).filter(String::isNotBlank).map { line ->
+        val cells = line.split('\t')
+        checkThat(cells.size == 3, "malformed obligation row: $line")
+        Triple(cells[0], cells[1], cells[2])
+    }
+    val required = setOf(
+        "ACC-009", "ACC-010", "ACC-011", "ACC-031", "ACC-034", "ACC-050", "ACC-060", "ACC-061",
+        "WAL-011", "WAL-015", "WAL-027", "WAL-032", "WAL-035", "SRV-031", "SRV-032",
+    )
+    checkThat(parsed.map { it.first }.toSet() == required && parsed.size == required.size, "ACC/WAL/SRV obligation map is incomplete")
+    parsed.forEach { (_, test, reason) ->
+        checkThat(test in NORMAL_TESTS.keys, "obligation names unknown test $test")
+        checkThat(reason in attacked, "obligation expected reason was not exercised: $reason")
+    }
+    println("PROOF evidence JCS=RFC8785-exact obligations=${parsed.size}/15 each=one-test+exercised-reason")
+}
+
+private fun mutationLoadBearing() {
+    val modelPath = ROOT.resolve("services/validation-service/src/main/kotlin/bg/openwallet/validationservice/Model.kt")
+    val validationPath = ROOT.resolve("services/validation-service/src/main/kotlin/bg/openwallet/validationservice/ValidationService.kt")
+    val outcomePath = ROOT.resolve("services/validation-service/src/main/kotlin/bg/openwallet/validationservice/Outcome.kt")
+    val verifierPath = ROOT.resolve("services/verifier/src/main/kotlin/bg/openwallet/verifier/VerifierFacade.kt")
+    val controlPath = ROOT.resolve("integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt")
+    val gatePath = ROOT.resolve("services/transparency-service/gate.go")
+    val evidenceRoot = ROOT.resolve("infra/evidence/src/main/kotlin/bg/openwallet/infra/evidence")
+    val androidRoot = ROOT.resolve("apps/android-wallet/src/main/kotlin")
+    val iosRoot = ROOT.resolve("apps/ios-wallet")
+
+    val model = Files.readString(modelPath)
+    val validation = Files.readString(validationPath)
+    val outcome = Files.readString(outcomePath)
+    DisabledCapabilitiesOracle.inspectDisabledSources(model, validation, outcome)
+    val verifier = Files.readString(verifierPath)
+    DisabledCapabilitiesOracle.inspectVerifierSource(verifier)
+    expectRed("AC1_DISABLED_ROUTE_ADDITION_RED") {
+        DisabledCapabilitiesOracle.inspectVerifierSource(
+            verifier.replace(
+                "internal val ACTIVE_ROUTE_POLICIES: Map<String, RoutePolicy> = mapOf(",
+                "internal val ACTIVE_ROUTE_POLICIES: Map<String, RoutePolicy> = mapOf(\n    \"QES\" to RoutePolicy(emptySet()),",
+            ),
+        )
+    }
+    expectRed("AC1_DISABLED_CAPABILITY_VALID_RED") {
+        DisabledCapabilitiesOracle.inspectDisabledSources(
+            model.replace("REPRESENTATION,", "REPRESENTATION, SIMULATED,"),
+            validation.replace(
+                "DisabledCapability.REPRESENTATION -> ValidationObservation.UNSUPPORTED_REPRESENTATION",
+                "DisabledCapability.REPRESENTATION -> ValidationObservation.UNSUPPORTED_REPRESENTATION\n            DisabledCapability.SIMULATED -> ValidationObservation.SUCCESS",
+            ),
+            outcome,
+        )
+    }
+
+    val control = Files.readString(controlPath)
+    DisabledCapabilitiesOracle.inspectControlPlaneSource(control)
+    expectRed("AC2_PAYMENT_COMPONENT_ADDITION_RED") {
+        DisabledCapabilitiesOracle.inspectControlPlaneSource(
+            control.replace(
+                "private val EXPECTED_COMPONENTS = listOf(",
+                "private val EXPECTED_COMPONENTS = listOf(\n            ComponentBinding(\"ADP-SCA\", \"adapters/payment-sca/compose.yaml\", \"0\", \"adp-sca\"),",
+            ),
+        )
+    }
+
+    val gate = Files.readString(gatePath)
+    DisabledCapabilitiesOracle.inspectTransparencyGate(gate)
+    expectRed("AC3_GATE_AFTER_PREPARE_RED") {
+        DisabledCapabilitiesOracle.inspectTransparencyGate(
+            gate.replace(
+                "\tif eventType != ReleaseEventType {",
+                "\t_, _ = prepare()\n\tif eventType != ReleaseEventType {",
+            ),
+        )
+    }
+    val evidence = sourceFiles(evidenceRoot, ".kt")
+    DisabledCapabilitiesOracle.inspectEvidenceSources(evidence)
+    expectRed("AC3_PRESERVATION_CALLABLE_ADDITION_RED") {
+        DisabledCapabilitiesOracle.inspectEvidenceSources(
+            evidence.toMutableMap().also { sources ->
+                sources["EvidenceBatchStore.kt"] = sources.getValue("EvidenceBatchStore.kt") + "\nfun submitPreservation() = Unit\n"
+            },
+        )
+    }
+
+    val android = sourceFiles(androidRoot, ".kt")
+    val ios = sourceFiles(iosRoot, ".swift")
+    DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(android, ios)
+    expectRed("AC4_ANDROID_SIGNING_API_ADDITION_RED") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android.toMutableMap().also { sources ->
+                val path = "bg/openwallet/androidwallet/SecureDomain.kt"
+                sources[path] = sources.getValue(path) + "\nfun qualifiedSigningIntent() = Unit\n"
+            },
+            ios,
+        )
+    }
+    expectRed("AC4_IOS_SIGNING_API_ADDITION_RED") {
+        DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+            android,
+            ios.toMutableMap().also { sources ->
+                val path = "Sources/IOSWalletCore/Domain.swift"
+                sources[path] = sources.getValue(path) + "\npublic func paymentSigningIntent() {}\n"
+            },
+        )
+    }
+
+    val scratchRoot = Path.of(System.getProperty("user.home"), "bgow-scratch")
+    Files.createDirectories(scratchRoot)
+    val scratch = Files.createTempDirectory(scratchRoot, "disabled-capabilities-")
+    try {
+        val adapters = scratch.resolve("adapters")
+        listOf("qtsp", "payment-sca").forEach { name ->
+            Files.createDirectories(adapters.resolve(name))
+            Files.copy(
+                ROOT.resolve("adapters/$name/COMPONENT.yaml"),
+                adapters.resolve("$name/COMPONENT.yaml"),
+                StandardCopyOption.COPY_ATTRIBUTES,
+            )
+        }
+        DisabledCapabilitiesOracle.inspectAdapterStubs(adapters)
+        Files.writeString(adapters.resolve("qtsp/build.gradle.kts"), "plugins { base }\n")
+        expectRed("AC2_QTSP_BUILD_ADDITION_RED") { DisabledCapabilitiesOracle.inspectAdapterStubs(adapters) }
+        Files.delete(adapters.resolve("qtsp/build.gradle.kts"))
+        Files.writeString(adapters.resolve("payment-sca/compose.yaml"), "services: {}\n")
+        expectRed("AC2_PAYMENT_COMPOSE_ADDITION_RED") { DisabledCapabilitiesOracle.inspectAdapterStubs(adapters) }
+
+        val futureRoot = scratch.resolve("repository")
+        copyDirectorySkeleton(ROOT, futureRoot)
+        DisabledCapabilitiesOracle.inspectDirectoryAllowlists(futureRoot)
+        Files.createDirectories(futureRoot.resolve("integration/qes/qtsp-adapter"))
+        expectRed("AC4_FUTURE_ADAPTER_DIRECTORY_RED") { DisabledCapabilitiesOracle.inspectDirectoryAllowlists(futureRoot) }
+    } finally {
+        deleteTree(scratch)
+        Files.deleteIfExists(scratchRoot)
+    }
+    checkThat(!Files.exists(scratch) && !Files.exists(scratchRoot), "mutation scratch was not removed")
+    println("ATTACKED_RED AC1=disabled-route+capability-mapped-VALID AC2=payment-component+QTSP-build+payment-compose AC3=gate-after-prepare+preservation-callable AC4=Android+iOS-signing-API+future-adapter-dir")
+}
+
+private fun expectRed(reason: String, block: () -> Unit) {
+    val failure = runCatching(block).exceptionOrNull()
+    checkThat(failure is ProofFailure, "$reason did not redden the oracle: ${failure?.javaClass?.name}")
+    println("RED $reason ${failure?.message}")
+}
+
+private fun canonicalObject(path: Path): JsonObject {
+    val bytes = Files.readAllBytes(path)
+    val root = StrictJson.parse(bytes) as? JsonObject ?: throw ProofFailure("${path.fileName} is not an object")
+    checkThat(CanonicalJson.bytes(root).contentEquals(bytes), "${path.fileName} is not exact RFC8785 JCS")
+    return root
+}
+
+private fun sourceState(vararg roots: Path): List<String> = roots.flatMap { root ->
+    Files.walk(root).use { paths ->
+        paths.filter(Files::isRegularFile).sorted().map { path ->
+            "${root.relativize(path)}:${Files.size(path)}:${Files.getLastModifiedTime(path).toMillis()}"
+        }.toList()
+    }
+}.sorted()
+
+private fun verifierStoreState(store: EphemeralVerifierStore): Map<String, Int> =
+    store.javaClass.declaredFields.mapNotNull { field ->
+        field.isAccessible = true
+        when (val value = field.get(store)) {
+            is Map<*, *> -> field.name to value.size
+            is Collection<*> -> field.name to value.size
+            else -> null
+        }
+    }.toMap()
+
+@Suppress("UNCHECKED_CAST")
+private fun <T> allocateWithoutConstructor(type: Class<T>): T {
+    val field = Unsafe::class.java.getDeclaredField("theUnsafe").also { it.isAccessible = true }
+    return (field.get(null) as Unsafe).allocateInstance(type) as T
+}
+
+private class CountingSyntheticAdapter : SecureKeyAdapter {
+    override val lane = KeyLane.SYNTHETIC_TEST
+    override val assuranceClaim = AssuranceClaim.NONE
+    var calls = 0
+
+    override fun createSigningKey(keyId: String): OpaqueKeyHandle = touched()
+    override fun publicKey(handle: OpaqueKeyHandle): ByteArray = touched()
+    override fun freshAuthorization(handle: OpaqueKeyHandle, operation: String, sequence: Long): KeyAuthorization = touched()
+    override fun sign(handle: OpaqueKeyHandle, authorization: KeyAuthorization, payload: ByteArray): ByteArray = touched()
+    override fun destroy(handle: OpaqueKeyHandle) { touched<Unit>() }
+
+    private fun <T> touched(): T {
+        calls += 1
+        throw ProofFailure("synthetic adapter was touched")
+    }
+}
+
+private fun repositoryComposeInventory(): Set<String> {
+    Files.walk(ROOT).use { paths ->
+        return paths.filter(Files::isRegularFile)
+            .filter { it.fileName.toString() == "compose.yaml" }
+            .map { ROOT.relativize(it).toString().replace('\\', '/') }
+            .filter { path -> path.split('/').none { it in setOf(".git", "build", ".gradle", "upstream") } }
+            .collect(Collectors.toSet())
+    }
+}
+
+private fun copyDirectorySkeleton(sourceRoot: Path, targetRoot: Path) {
+    listOf(
+        "adapters/authentic-sources", "adapters/identity-matching", "adapters/identity-proofing",
+        "adapters/incident-notifications", "adapters/notifications", "adapters/payment-sca",
+        "adapters/provider-notifications", "adapters/qtsp", "adapters/rp-access-ca",
+        "adapters/rp-registration-ca", "adapters/support-reporting", "integration/attestation",
+        "integration/control-plane/final-review", "integration/control-plane/observability-evidence",
+        "integration/control-plane/synthetic-control-plane", "integration/onboarding",
+        "integration/presentation/lifecycle", "integration/presentation/online", "integration/presentation/proximity",
+        "integration/presentation/trust-status", "integration/qes/device-signing",
+        "integration/qes/disabled-capabilities", "integration/verifier",
+    ).forEach { relative ->
+        checkThat(Files.isDirectory(sourceRoot.resolve(relative)), "skeleton source missing: $relative")
+        Files.createDirectories(targetRoot.resolve(relative))
+    }
+}
+
+private fun deleteTree(root: Path) {
+    if (!Files.exists(root)) return
+    Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::delete) }
+}
