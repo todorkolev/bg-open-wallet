@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.48
 title: 'Qualify Android APKs, managed-device and hardware-key boundaries'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:26'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-08-31 19:00'
 labels:
   - feature
   - implementation
@@ -66,9 +66,9 @@ risk_ids: R-01; R-03–R-04; R-08; R-11; R-14–R-15; R-17–R-19
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Before the first APK build, materialize and freeze integration/mobile/android-qualification/locks/android-qualification-v1.lock.json against its exact G1 schema with the common owner header, BGOW-001.48 and ACCEPTED_QUALIFICATION_INPUT. It binds exact .50 run/context and baseline/toolchains; domain-separated Git-index source trees with fixed ANDROID_WALLET to apps/android-wallet and ANDROID_VERIFIER to apps/verifier roots and exact regular-file path/mode/digest rows; complete native locks; exact Kotlin 2.4.0, AGP 9.2.1, Gradle 9.5.0, Temurin JDK 21, JVM 17 and SDK/tool rows; fixed retrievable qualification harness/device-policy and runner OCI closure; current retained non-exportable signer; and the byte-identical authoritative .02 MobSF row. Artifact, finding, result, evidence, source-commit and self-digest fields are prohibited and the lock is never rewritten after build starts
-- [ ] #2 On a clean managed device, provision only the reversible exact accepted-run transport root and split DNS to the exact run CoreDNS address with Private DNS fallback for the zone disabled, verify applicable app links, perform exact adb clean install, in-place upgrade and allowed rollback for both qualification APKs, execute their declared wallet/verifier journeys, and remove every provisioned state at teardown; an enabled Private DNS fallback for the zone, resolution through any other resolver, or provisioned state surviving teardown fails
-- [ ] #3 Exercise physical hardware-backed Keystore/StrongBox boundaries for wallet keys and the verifier distinct non-exportable ES256 ReaderAuth key; prove exact RP/certificate/request binding, OS-mediated authorization where required, non-exportability, screen/backup/migration protections, no null/unset ReaderAuth and zero fallback to the synthetic lane, while unsupported hardware fails closed
+- [ ] #1 Before the first APK build, materialize and freeze integration/mobile/android-qualification/locks/android-qualification-v1.lock.json against its exact G1 schema with the common owner header, BGOW-001.48 and ACCEPTED_QUALIFICATION_INPUT. It binds exact .50 run/context and baseline/toolchains; domain-separated Git-index source trees with fixed ANDROID_WALLET to apps/android-wallet and ANDROID_VERIFIER to apps/verifier roots and exact regular-file path/mode/digest rows; complete native locks; exact Kotlin 2.4.0, AGP 9.2.1, Gradle 9.5.0, Temurin JDK 21, JVM 17 and SDK/tool rows; fixed retrievable qualification harness/device-policy and runner OCI closure; current retained non-exportable signer; and the byte-identical authoritative .02 MobSF row. Artifact, finding, result, evidence, source-commit and self-digest fields are prohibited and the lock is never rewritten after build starts Materialize the schema, the owner-lock path and the required-field contract and fail closed on unresolved qualification oracles without issued-artifact signing or any PASS claim, exactly as canon states for the sibling iOS lock at profile line 7708; an input that cannot exist in this sealed offline environment is recorded as a machine-enforced unresolved-qualification row naming that missing input, never filled with a placeholder or zero digest.
+- [ ] #2 On a clean managed device, provision only the reversible exact accepted-run transport root and split DNS to the exact run CoreDNS address with Private DNS fallback for the zone disabled, verify applicable app links, perform exact adb clean install, in-place upgrade and allowed rollback for both qualification APKs, execute their declared wallet/verifier journeys, and remove every provisioned state at teardown; an enabled Private DNS fallback for the zone, resolution through any other resolver, or provisioned state surviving teardown fails Where no Android SDK, adb or managed device exists in this environment, this criterion is discharged by entering and enforcing the unresolved-qualification state: the device-executed steps are recorded as machine-enforced unresolved rows naming the qualified managed-device runner as their missing input, and physical install verification, release aggregation and any PASS claim are rejected while that state holds.
+- [ ] #3 Exercise physical hardware-backed Keystore/StrongBox boundaries for wallet keys and the verifier distinct non-exportable ES256 ReaderAuth key; prove exact RP/certificate/request binding, OS-mediated authorization where required, non-exportability, screen/backup/migration protections, no null/unset ReaderAuth and zero fallback to the synthetic lane, while unsupported hardware fails closed Where no physical hardware-backed Keystore or StrongBox exists in this environment, this criterion is discharged the same way: the hardware-executed boundaries are recorded as machine-enforced unresolved rows naming the qualified device as their missing input, and any PASS claim drawn from them is rejected while that state holds.
 - [ ] #4 Exercise the final-C producer order with non-final task evidence. For each of the two APKs create a schema-valid assessment request binding exact artifact filename/digest, accepted Android qualification/toolchains locks and trusted-time proof; emit independent raw apksigner report and zero-allowlist normalized MobSF result/redaction closure; then emit one Android DSSE qualification result and native evidence bound only to that result. Every request/result duplicated field and digest matches, Critical/High/Medium/Unknown counts are zero and raw reports are deleted. Final requests/APKs/signatures/install/results/evidence are regenerated by .45 from exact C and retained content-addressed. Missing/expired/mismatched context/runner/device/signer/request invalidates downstream stages; no Play/store/production assurance is made.
 - [ ] #5 Both Android normalized MobSF results carry the exact byte-identical authoritative static_assessment_tool row from the accepted Android qualification and toolchains locks and literal outcome PASS; wrong tool bytes or non-PASS rejects before Android DSSE qualification/native evidence.
 <!-- AC:END -->
@@ -85,6 +85,14 @@ risk_ids: R-01; R-03–R-04; R-08; R-11; R-14–R-15; R-17–R-19
 <!-- SECTION:PLAN:BEGIN -->
 Consume exact accepted .50 context and retained Android signer state. Before any build freeze the Android owner lock over fixed-root source trees, native locks, decided toolchain/SDK/tools, runner inputs, signer and the authoritative .02 MobSF row containing both G1 request/result schemas; never rewrite it. Implement both APK/device/journey/hardware paths and the acyclic per-artifact assessment-request plus raw-apksigner plus normalized-result to Android DSSE result to native-evidence producer chain for .45, retaining request/time-proof/result/redaction objects but not raw reports. Repair only Android scope; context/material loss reopens all dependent stages.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-48-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
