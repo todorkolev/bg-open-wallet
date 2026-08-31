@@ -85,6 +85,7 @@ from release.canonical import CanonicalError  # noqa: E402
 
 SUPPLY_CHAIN_WORKFLOW = REPOSITORY_ROOT / ".github/workflows/supply-chain.yml"
 IMPLEMENTATION_WORKFLOW = REPOSITORY_ROOT / ".github/workflows/implementation.yml"
+WORKFLOW_DIRECTORY = REPOSITORY_ROOT / ".github/workflows"
 
 FIXTURES = REPOSITORY_ROOT / "infra/platform/release/fixtures"
 RECORD = REPOSITORY_ROOT / "scripts/release/NOT-EXECUTABLE-AT-THIS-GATE.md"
@@ -4556,6 +4557,77 @@ class NotExecutableRecordTests(unittest.TestCase):
         nx10 = next(row for row in self.rows if row[0] == "NX-10")
         self.assertEqual(nx10[4], trivy["producer_task"])
         self.assertEqual(nx10[4], lock_owner_task)
+
+
+class UniversalWorkflowContractTests(unittest.TestCase):
+    """Every workflow present inherits the repository's safety contract."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.workflows = []
+        for path in sorted(
+            candidate
+            for candidate in WORKFLOW_DIRECTORY.rglob("*")
+            if candidate.is_file()
+        ):
+            text = path.read_text(encoding="utf-8")
+            cls.workflows.append((path, text, yaml.safe_load(text)))
+        cls.existing_action_pins = set(
+            re.findall(
+                r"uses:\s*(\S+@[0-9a-f]{40})",
+                IMPLEMENTATION_WORKFLOW.read_text(encoding="utf-8"),
+            )
+        )
+
+    @staticmethod
+    def label(path: Path) -> str:
+        return path.relative_to(REPOSITORY_ROOT).as_posix()
+
+    def test_top_level_keys_are_exact_and_ordered(self) -> None:
+        for path, text, _workflow in self.workflows:
+            label = self.label(path)
+            keys = re.findall(r"(?m)^([A-Za-z][A-Za-z0-9_-]*):", text)
+            self.assertEqual(
+                keys,
+                ["name", "on", "permissions", "jobs"],
+                f"{label}: top-level keys must be exactly name, on, permissions, jobs in that order",
+            )
+
+    def test_permissions_are_exactly_read_only_contents(self) -> None:
+        for path, _text, workflow in self.workflows:
+            label = self.label(path)
+            self.assertEqual(
+                workflow.get("permissions"),
+                {"contents": "read"},
+                f"{label}: permissions must be exactly contents: read",
+            )
+
+    def test_every_action_reuses_an_implementation_workflow_commit_pin(self) -> None:
+        for path, text, _workflow in self.workflows:
+            label = self.label(path)
+            for reference in re.findall(r"uses:\s*(\S+)", text):
+                self.assertRegex(
+                    reference,
+                    r"\A[^@]+@[0-9a-f]{40}\Z",
+                    f"{label}: every uses reference must be pinned to a 40-hex commit SHA",
+                )
+                self.assertIn(
+                    reference,
+                    self.existing_action_pins,
+                    f"{label}: every action pin must already be pinned in implementation.yml",
+                )
+
+    def test_no_expression_interpolation_in_any_run_step(self) -> None:
+        for path, _text, workflow in self.workflows:
+            label = self.label(path)
+            for job in workflow["jobs"].values():
+                for step in job["steps"]:
+                    if "run" in step:
+                        self.assertNotIn(
+                            "${{",
+                            str(step["run"]),
+                            f"{label}: run steps must not contain GitHub expression interpolation",
+                        )
 
 
 class SupplyChainWorkflowTests(unittest.TestCase):

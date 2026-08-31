@@ -123,6 +123,9 @@ project(":disabled-capabilities-e2e").projectDir = file("integration/qes/disable
 include(":recovery-migration-incidents-e2e")
 project(":recovery-migration-incidents-e2e").projectDir = file("integration/recovery-migration-incidents")
 
+include(":release-run-context")
+project(":release-run-context").projectDir = file("integration/release/run-context")
+
 val pendingProjectDescriptors = java.util.ArrayDeque(rootProject.children)
 val registeredProjectDescriptors = mutableListOf<org.gradle.api.initialization.ProjectDescriptor>()
 while (pendingProjectDescriptors.isNotEmpty()) {
