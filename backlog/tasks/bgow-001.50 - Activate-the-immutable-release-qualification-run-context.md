@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.50
 title: Activate the immutable release qualification run context
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-23 18:40'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-08-31 04:10'
 labels:
   - implementation
   - integration
@@ -79,6 +79,14 @@ risk_ids: R-08; R-10–R-12; R-17–R-18; R-21–R-22; R-25–R-26; R-29
 <!-- SECTION:PLAN:BEGIN -->
 After all prerequisite integration slices pass, reserve exactly one fresh run_id and immutable run_start/expires_at horizon without signing or activation. Materialize the run-bound three-row final-reviewer trust set, have the caller pin its exact digest out of band and obtain/verify exactly three ordered five-minute one-use keyholder challenge PASS proofs whose signed projections bind reserved_run_start and reserved_expires_at separately from each proof expires_at. Verify the separate external handoff DNS/TLS/storage/retention and controller/final-observer capability policies, then generate and sign the bootstrap for the same values; install the immutable exact-horizon scheduler with the canonical BGOW-001.36 controller-closure digest, empty one-way inventory slot, preprovisioned purge-root upload capability and exact-project fail-safe deletion primitive; atomically consume nonces, activate and persist the context lock before every proof expires. BGOW-001.44 later one-way seals the exact candidate inventory and matching controller digest before freeze. Keep required primitives live through .45/.46 while destructive tests use clones. At the signed horizon perform static cutover and, when sealed, run only the inventory-bounded adapters, destroy internal access, export the self-contained purge receipt set through the dedicated write-once external handoff capability and destroy that capability; leave .47 only offline purge verification plus public static/GONE probes and offline archive replay through its separate capability. An unsealed slot still triggers exact-project fail-safe teardown but rejects the run. Any failure forces a new run/trust-set/challenges/qualifications/feed/lock/index/build/evidence rather than extension or reuse.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-50-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
