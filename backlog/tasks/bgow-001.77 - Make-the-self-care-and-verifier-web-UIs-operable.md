@@ -6,7 +6,7 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-08-30 20:45'
-updated_date: '2026-08-31 00:20'
+updated_date: '2026-08-31 02:15'
 labels:
   - feature
   - implementation
@@ -134,24 +134,28 @@ Wire each self-care endpoint to a real control in render.ts with a task-local cl
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-77-attempt-3
+Attempt: 4
+Worker branch: codex/bgow-001-77-attempt-4
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-Attempt 2 (candidate 33d34964) closed every attempt-1 finding: the four escapes that defeated attempt 1 are now
-rejected for their value-specific reason, the decisive injections of the ACTUAL credential id, session id, CSRF
-token and unit reference all fail the test, and the reviewer's own invented probes — HTML-escaped, URL-encoded,
-base64url, data-* attribute, comment and <title> locations — are all rejected. Operability, CSP, locales, axe and
-every out-of-scope oracle remain intact. ONE escape remains: splitting the real credential value across two
-adjacent rendered attributes leaves the focused test green, which the reviewer judged renderer-reachable.
-This is the known limit of substring leak detection — a value can always be fragmented, so a contiguity scan
-cannot be complete. Attempt 3 therefore closes the reported case AND shifts the real weight onto a positive,
-converging property instead of chasing fragments: (1) normalize the rendered HTML before searching so values
-split across adjacent attributes/elements become contiguous again and are caught; (2) add a POSITIVE allowlist
-assertion — render every server-supplied value as a distinct sentinel and assert that ONLY the allowlisted
-opaque fields appear, so any unlisted dynamic value fails regardless of how it is fragmented; (3) document the
-residual limit honestly in the test (adversarial fragmentation across distant positions is not detectable by a
-substring guard; the positive allowlist carries that property). AC#1/#2/#4/#5/#6 and all operability are
-retained unchanged.
+Attempt 3 (candidate 02dc250c) met bars (i), (ii) and (iv): the NORMALIZATION is genuine and load-bearing —
+the attempt-2 adjacent-attribute split and an element-boundary split now both fail, and removing normalization
+makes them pass. All prior value/encoding/location probes, the honest bilingual pages and the 15-test suite
+pass; no regression anywhere; the sealed gate is green. FAILED bar (iii): the positive sentinel allowlist is
+DISCONNECTED FROM THE RENDERER. The sentinels are constructed BESIDE the real application values and injected
+into ALREADY-RENDERED HTML rather than passed through the real render boundary, so the inventory is
+hand-listed, not derived. The reviewer proved it decisively: adding a NEW renderer input carrying the unlisted
+server value reviewer-unlisted-server-value-1234567890 and emitting it in five fragments (raw attribute,
+URL-encoded comment, element text, decimal entities, encoded footer attribute) left the guard GREEN. So a
+newly introduced dynamic value is never inventoried or rejected — the allowlist is load-bearing only inside its
+own synthetic fixture. This is the campaign's recurring disconnection class: a real-looking control whose
+evidence never crosses the real boundary.
+Attempt 4 fixes ONLY bar (iii) by DERIVING the inventory from the renderer instead of hand-listing it: render
+the SAME page twice through the REAL renderer with every server-supplied value replaced by a distinct sentinel
+set (set A, then set B), diff the two outputs, and assert that every differing span — i.e. every value the
+renderer actually interpolates — belongs to the allowlisted opaque field set. A newly introduced dynamic value
+then produces a differing span that is not allowlisted and fails automatically, regardless of fragmentation or
+encoding, without anyone having to remember to list it. The normalization, the value-based checks and every
+accepted AC remain unchanged.
 
 <!-- SECTION:NOTES:END -->
 
