@@ -3,10 +3,10 @@ id: BGOW-001.77
 title: >-
   Make the self-care and verifier web UIs operable rather than static
   placeholders
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-30 20:45'
-updated_date: '2026-08-31 02:15'
+updated_date: '2026-08-31 04:00'
 labels:
   - feature
   - implementation
@@ -48,19 +48,19 @@ component_ids: APP-SELFCARE; APP-VERIFIER
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every self-care endpoint that canon exposes to a person is reachable from the rendered page by keyboard alone: authentication challenge/assertion/cancellation, unit list, lifecycle action (hold and revoke), recovery, notices, support and rights each have a real control that issues the request and renders the typed outcome, with no endpoint left unreachable
-- [ ] #2 The verifier displays the typed result the server already returns rather than a hardcoded status string, so the outcome screen a person sees is the one the server rendered and the tests assert
-- [ ] #3 The self-care assertion that currently forbids any script, unit reference or receipt in the HTML is narrowed to the property actually required by BGOW-001.40 and ACC-055 — no credential or presentation-history leakage, no analytics or referrer state, and preserved anti-enumeration — and a probe proves the narrowed assertion still rejects each of those leaks
-- [ ] #4 The receipt and unit-status surfaces that canon requires of APP-SELFCARE are rendered from authenticated responses, and remain unreachable without a valid session so an unauthenticated or expired request renders no unit, receipt or status value
-- [ ] #5 Each surface serves its own client script under a Content-Security-Policy that names the exact script source it needs and admits no inline or remote script beyond it, and no page introduces storage, analytics, third-party origin or external network call
-- [ ] #6 Both locales stay complete: every added control, label, error and status has Bulgarian and English text, and the added markup keeps a programmatic name, role and state for assistive technology
+- [x] #1 Every self-care endpoint that canon exposes to a person is reachable from the rendered page by keyboard alone: authentication challenge/assertion/cancellation, unit list, lifecycle action (hold and revoke), recovery, notices, support and rights each have a real control that issues the request and renders the typed outcome, with no endpoint left unreachable
+- [x] #2 The verifier displays the typed result the server already returns rather than a hardcoded status string, so the outcome screen a person sees is the one the server rendered and the tests assert
+- [x] #3 The self-care assertion that currently forbids any script, unit reference or receipt in the HTML is narrowed to the property actually required by BGOW-001.40 and ACC-055 — no credential or presentation-history leakage, no analytics or referrer state, and preserved anti-enumeration — and a probe proves the narrowed assertion still rejects each of those leaks
+- [x] #4 The receipt and unit-status surfaces that canon requires of APP-SELFCARE are rendered from authenticated responses, and remain unreachable without a valid session so an unauthenticated or expired request renders no unit, receipt or status value
+- [x] #5 Each surface serves its own client script under a Content-Security-Policy that names the exact script source it needs and admits no inline or remote script beyond it, and no page introduces storage, analytics, third-party origin or external network call
+- [x] #6 Both locales stay complete: every added control, label, error and status has Bulgarian and English text, and the added markup keeps a programmatic name, role and state for assistive technology
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Why this task exists
@@ -162,4 +162,57 @@ accepted AC remain unchanged.
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 4
+Assigned base: ea9e54f702d5921f537d65240dd2d3813bb1fa29
+Candidate commit: e08cd39c905fbd81044209c2391254931d50b4f3
+Reviewed candidate: e08cd39c905fbd81044209c2391254931d50b4f3
+Review verdict: PASS
+Verification result: PASS
+Integration commit: e08cd39c905fbd81044209c2391254931d50b4f3
+
+Candidate == reviewed == integration commit. The self-care portal and the verifier are now OPERABLE. Reviewers
+drove both applications hands-on in the sealed browser environment: a person can authenticate or cancel, view
+unit status, hold or revoke a unit, request recovery, queue a notice, create a support hand-off and submit a
+controller-rights request; the verifier starts either registered presentation and displays the server-rendered
+typed result, with decline still available. NO endpoint remains unreachable. The self-care CSP now names
+script-src 'self' and connect-src 'self' while retaining default-src 'none', style-src 'unsafe-inline',
+base-uri 'none', form-action 'self' and frame-ancestors 'none'; the client script is served same-origin from
+/app.js (no inline, nonce, hash or remote source), the session id and CSRF token are held in a JS closure and
+never in storage, both locales are complete, and axe-core reports zero WCAG 2.2 AA violations across all six
+paths in both languages. The verifier now chains to /api/presentation-results?lang=<locale> with the exact
+allowlisted claim set and inserts the server-rendered result, leaving renderTypedResult and the {result,
+rendered} response shape unchanged.
+
+AC#3 converged over four review rounds, and the path is the point. The original assertion forbade any script,
+unitReference or receipt in the HTML, which made ELM-APP-SELFCARE-003 (receipt viewer) and CAP-APP-SELFCARE-002
+(authoritative unit status) unimplementable by construction, while BGOW-001.40 AC#2 mandates exposing OPAQUE
+status/action receipts and ACC-055 requires listing only opaque unit records — the property is opacity, not
+absence. Attempt 1 narrowed it but anchored on field NAMES followed by [=:], so every VALUE escaped (a real
+credential id rendered into the page passed). Attempt 2 made it value-based and caught every contiguous and
+encoded form, but a value split across two adjacent attributes escaped. Attempt 3 added a normalization pass
+that resolves adjacent-attribute and element-boundary splits — proven load-bearing, since removing it makes
+both splits pass — plus a positive sentinel allowlist; but that allowlist was DISCONNECTED FROM THE RENDERER
+(sentinels were built beside the real values and injected into already-rendered HTML), so a NEW renderer input
+carrying an unlisted value, emitted in five fragments, still passed. Attempt 4 replaced the hand-listed
+inventory with a RENDERER-DERIVED DIFFERENTIAL one: the same page is rendered twice through the real renderer
+under two differing sentinel value sets and the outputs are diffed, so every span the renderer actually
+interpolates must be an allowlisted opaque field. The reviewer confirmed it is genuinely renderer-bound — the
+exact five-fragment defeat and its contiguous form both fail at assertOnlyAllowlistedRendererInputDiffs naming
+reviewerUnlistedServerValue, and four independently invented probes (a value present in only ONE locale, on only
+ONE path, used as an attribute NAME, and derived as a substring of a real secret) all fail there too; removing
+only that assertion makes all six mutated cases pass, establishing non-vacuity. Honest rendering passes in both
+locales across all six paths with no false positives from locale differences or output ordering. The residual
+limit is documented honestly: the differential guard cannot detect a value whose two sentinel executions produce
+identical output or that bypasses the proxied renderer input, and the older contiguous scanner cannot detect
+fragmentation across distant positions.
+
+Every previously-caught class still rejects (the four attempt-1 escapes, the actual credential id / session id /
+CSRF token / unit reference, encoded and location variants, anti-enumeration signals, both normalized split
+cases), the FORBIDDEN_RECEIPT_SUBSTRINGS JSON probes and surrounding assertions are untouched, and the
+out-of-scope oracles hold (the BGOW-001.43 /api/rights source slice remains byte-identical, the
+forbidden-capability scan passes, the npm closure is unchanged and exact, and the OpsKeys backlog corpus literal
+is 78 — this task also repaired that literal, which the .77 charter commit had left red at 77). Full sealed gate
+green (BUILD SUCCESSFUL, 118/118 tasks, 331 build-foundation tests, B10 OCI closure passed, git diff --check
+clean); scope confined to apps/selfcare-portal, apps/verifier and infra/key-management. Verification is the
+reviewer's independent full sealed gate on the exact integration commit.
 <!-- SECTION:SUMMARY:END -->
