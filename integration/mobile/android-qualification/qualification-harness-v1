@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly command_name="${1:-}"
+readonly repository_root="${2:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)}"
+readonly module_root="$repository_root/integration/mobile/android-qualification"
+readonly ledger="$module_root/unresolved-qualification.tsv"
+readonly trigger_probe="$module_root/qualification-trigger-probe-v1"
+declare -a unresolved_oracles=()
+declare -a unresolved_reasons=()
+
+fail() {
+  printf >&2 '%s\n' "$1"
+  exit 1
+}
+
+load_unresolved() {
+  [[ -f "$ledger" ]] || fail "UNRESOLVED_LEDGER_MISSING"
+  [[ -x "$trigger_probe" ]] || fail "UNRESOLVED_TRIGGER_PROBE_NOT_EXECUTABLE"
+  awk -F '\t' '
+    NR == 1 {
+      expected = "oracle\tcriteria\tstate\tmissing_input\towner_task\ttrigger_kind\ttrigger_target\ttrigger_selector\treason"
+      if ($0 != expected) exit 10
+      next
+    }
+    NF != 9 { exit 11 }
+    $1 == "" || $2 == "" || $3 == "" || $4 == "" || $5 == "" || $6 == "" || $7 == "" || $8 == "" || $9 == "" { exit 12 }
+    $3 != "UNRESOLVED_QUALIFICATION" { exit 13 }
+    $5 != "BGOW-001.48" { exit 14 }
+    $6 != "ARTIFACT" && $6 != "EXECUTION_EVIDENCE" && $6 != "EXECUTABLE_SET" { exit 15 }
+    { seen[$1]++; count++ }
+    END {
+      if (count == 0) exit 16
+      for (key in seen) if (seen[key] != 1) exit 17
+    }
+  ' "$ledger" || fail "UNRESOLVED_LEDGER_INVALID"
+  unresolved_oracles=()
+  unresolved_reasons=()
+  while IFS=$'\t' read -r oracle criteria state missing owner trigger_kind trigger_target trigger_selector reason; do
+    [[ "$oracle" == "oracle" ]] && continue
+    [[ -f "$repository_root/backlog/tasks/bgow-001.48 - Qualify-Android-APK-managed-device-and-hardware-key-boundaries.md" ]] ||
+      fail "UNRESOLVED_OWNER_TASK_MISSING:$owner"
+    resolved=false
+    case "$trigger_kind" in
+      ARTIFACT|EXECUTION_EVIDENCE)
+        if "$trigger_probe" "$repository_root" "$trigger_selector" "$trigger_target"; then
+          resolved=true
+        fi
+        ;;
+      EXECUTABLE_SET)
+        [[ "$trigger_selector" == "ALL_REQUIRED_EXECUTABLES" ]] ||
+          fail "UNRESOLVED_EXECUTABLE_TRIGGER_BINDING:$oracle"
+        [[ "$trigger_target" == "adb,apksigner,bundletool" ]] ||
+          fail "UNRESOLVED_EXECUTABLE_TRIGGER_BINDING:$oracle"
+        resolved=true
+        IFS=',' read -r -a executables <<< "$trigger_target"
+        for executable in "${executables[@]}"; do
+          if ! command -v "$executable" >/dev/null 2>&1; then
+            resolved=false
+          fi
+        done
+        ;;
+      *) fail "UNRESOLVED_TRIGGER_KIND:$oracle" ;;
+    esac
+    if [[ "$resolved" != true ]]; then
+      unresolved_oracles+=("$oracle")
+      unresolved_reasons+=("$reason")
+    fi
+  done < "$ledger"
+}
+
+deny() {
+  load_unresolved
+  if [[ "${#unresolved_oracles[@]}" -eq 0 ]]; then
+    printf '%s\n' "ANDROID_QUALIFICATION_ADMISSION_INPUTS_RESOLVED:$1"
+    return 0
+  fi
+  readonly detail="${unresolved_oracles[0]}:${unresolved_reasons[0]}"
+  case "$1" in
+    physical-install) fail "UNRESOLVED_QUALIFICATION_PHYSICAL_INSTALL_VERIFICATION:$detail" ;;
+    release-aggregation) fail "UNRESOLVED_QUALIFICATION_RELEASE_AGGREGATION:$detail" ;;
+    pass-claim) fail "UNRESOLVED_QUALIFICATION_PASS_CLAIM:$detail" ;;
+    *) fail "UNKNOWN_ADMISSION_OPERATION:$1" ;;
+  esac
+}
+
+case "$command_name" in
+  verify-unresolved)
+    load_unresolved
+    if [[ "${#unresolved_oracles[@]}" -eq 0 ]]; then
+      printf '%s\n' "ANDROID_QUALIFICATION_INPUTS_RESOLVED"
+    else
+      printf '%s\n' "ANDROID_QUALIFICATION_UNRESOLVED_ENFORCED:${#unresolved_oracles[@]}"
+    fi
+    ;;
+  physical-install|release-aggregation|pass-claim)
+    deny "$command_name"
+    ;;
+  *)
+    fail "usage: qualification-harness-v1 {verify-unresolved|physical-install|release-aggregation|pass-claim} [repository-root]"
+    ;;
+esac

@@ -1,0 +1,12 @@
+obligation	test	expected_reason
+AC1-COMPUTABLE-FIELDS	computable-inputs-bind-canon-and-index	COMPUTABLE_INPUT_MISMATCH
+AC1-STRICT-VALIDATOR	owner-input-validator-covers-schema-and-prohibitions	LOCK_SCHEMA_REJECTED
+AC1-IMMUTABLE	owner-input-freezes-before-build	QUALIFICATION_INPUT_REWRITE_AFTER_BUILD_START
+AC1-UNRESOLVED	unresolved-ledger-is-total-self-invalidating-and-owner-bound	UNRESOLVED_ROW_INVALID
+AC2-MANAGED-DEVICE	unresolved-state-denies-install-release-and-pass	UNRESOLVED_QUALIFICATION_PHYSICAL_INSTALL_VERIFICATION
+AC2-TEARDOWN	device-policy-and-harness-are-canonical-and-executable	DEVICE_POLICY_MISMATCH
+AC3-HARDWARE-KEYS	unresolved-state-denies-install-release-and-pass	UNRESOLVED_QUALIFICATION_PASS_CLAIM
+AC4-PRODUCER-ORDER	fixture-producer-chain-is-acyclic-and-bound	PRODUCER_BINDING_MISMATCH
+AC4-RAW-REPORT	fixture-producer-deletes-raw-reports	RAW_APKSIGNER_REPORT_RETAINED
+AC5-MOBSF	wrong-tool-or-nonpass-stops-before-downstream-stages	STATIC_ASSESSMENT_REJECTED_BEFORE_DSSE
+DOD-TEST-MAPPING	obligations-are-total-and-executable	OBLIGATION_TEST_NOT_EXECUTABLE

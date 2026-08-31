@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Exit zero only when one unresolved-qualification artifact is valid."""
+
+import base64
+import hashlib
+import json
+from pathlib import Path
+import re
+import stat
+import sys
+
+
+INPUT_TARGETS = {
+    "RELEASE_RUN_CONTEXT": (
+        "infra/platform/local/locks/synthetic-release-run-context-v1.lock.json",
+        "packages/contracts/generated/implementation-locks/synthetic-release-run-context-v1.schema.json",
+    ),
+    "ANDROID_TOOLCHAIN": (
+        "scripts/build/toolchains.lock.json",
+        "packages/contracts/generated/implementation-locks/toolchains.schema.json",
+    ),
+}
+
+EXECUTION_EVIDENCE_TARGETS = {
+    "ANDROID_SDK_INSTALLATION_RECEIPT": "android-sdk-installation-receipt-v1",
+    "QUALIFIED_MANAGED_DEVICE_RUN_RECEIPT": "qualified-managed-device-run-receipt-v1",
+    "ANDROID_SIGNING_PROVIDERS_AVAILABILITY_RECEIPT": "android-signing-providers-availability-receipt-v1",
+    "MANAGED_DEVICE_PROVISIONING_RESULT": "managed-device-provisioning-result-v1",
+    "SPLIT_DNS_PRIVATE_DNS_RESULT": "split-dns-private-dns-result-v1",
+    "APP_LINK_VERIFICATION_RESULT": "app-link-verification-result-v1",
+    "ADB_CLEAN_INSTALL_RESULT": "adb-clean-install-result-v1",
+    "ADB_IN_PLACE_UPGRADE_RESULT": "adb-in-place-upgrade-result-v1",
+    "ADB_ALLOWED_ROLLBACK_RESULT": "adb-allowed-rollback-result-v1",
+    "TEARDOWN_STATE_REMOVAL_RESULT": "teardown-state-removal-result-v1",
+    "WALLET_HARDWARE_KEY_BOUNDARY_RESULT": "wallet-hardware-key-boundary-result-v1",
+    "VERIFIER_READERAUTH_KEY_BOUNDARY_RESULT": "verifier-readerauth-key-boundary-result-v1",
+}
+
+# Receipt authenticity must be established by verifier-owned configuration,
+# never by a key embedded in the receipt.  No current repository contract pins
+# a qualified managed-device runner receipt key, so this authority set is
+# deliberately empty and every execution-evidence receipt remains unresolved.
+RUNNER_RECEIPT_AUTHORITIES = {}
+
+ECDSA_P256_SHA256_P1363 = "ECDSA_P256_SHA256_P1363"
+P256_FIELD = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
+P256_A = P256_FIELD - 3
+P256_B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
+P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+P256_GENERATOR = (
+    0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296,
+    0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5,
+)
+
+
+class InvalidArtifact(Exception):
+    pass
+
+
+def reject_number(value):
+    raise InvalidArtifact(f"non-integer JSON number: {value}")
+
+
+def pairs(values):
+    result = {}
+    for key, value in values:
+        if key in result:
+            raise InvalidArtifact(f"duplicate JSON member: {key}")
+        result[key] = value
+    return result
+
+
+def parse_json(data):
+    try:
+        return json.loads(
+            data.decode("utf-8"),
+            object_pairs_hook=pairs,
+            parse_float=reject_number,
+            parse_constant=reject_number,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, InvalidArtifact) as failure:
+        raise InvalidArtifact(str(failure)) from failure
+
+
+def canonical(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def dsse_pae(payload_type, payload):
+    type_bytes = payload_type.encode("utf-8")
+    return f"DSSEv1 {len(type_bytes)} ".encode("ascii") + type_bytes + f" {len(payload)} ".encode("ascii") + payload
+
+
+def p256_add(left, right):
+    if left is None:
+        return right
+    if right is None:
+        return left
+    x1, y1 = left
+    x2, y2 = right
+    if x1 == x2 and (y1 + y2) % P256_FIELD == 0:
+        return None
+    if left == right:
+        slope = (3 * x1 * x1 + P256_A) * pow(2 * y1, -1, P256_FIELD) % P256_FIELD
+    else:
+        slope = (y2 - y1) * pow(x2 - x1, -1, P256_FIELD) % P256_FIELD
+    x3 = (slope * slope - x1 - x2) % P256_FIELD
+    return x3, (slope * (x1 - x3) - y1) % P256_FIELD
+
+
+def p256_multiply(scalar, point):
+    result = None
+    addend = point
+    while scalar:
+        if scalar & 1:
+            result = p256_add(result, addend)
+        addend = p256_add(addend, addend)
+        scalar >>= 1
+    return result
+
+
+def verify_p256_sha256_p1363(public_x, public_y, message, signature):
+    if len(signature) != 64:
+        return False
+    try:
+        x = int(public_x, 16)
+        y = int(public_y, 16)
+    except (TypeError, ValueError):
+        return False
+    if len(public_x) != 64 or len(public_y) != 64 or not (0 <= x < P256_FIELD and 0 <= y < P256_FIELD):
+        return False
+    if (y * y - (x * x * x + P256_A * x + P256_B)) % P256_FIELD != 0:
+        return False
+    r = int.from_bytes(signature[:32], "big")
+    s = int.from_bytes(signature[32:], "big")
+    if not (1 <= r < P256_ORDER and 1 <= s < P256_ORDER):
+        return False
+    inverse = pow(s, -1, P256_ORDER)
+    digest = int.from_bytes(hashlib.sha256(message).digest(), "big")
+    point = p256_add(
+        p256_multiply(digest * inverse % P256_ORDER, P256_GENERATOR),
+        p256_multiply(r * inverse % P256_ORDER, (x, y)),
+    )
+    return point is not None and point[0] % P256_ORDER == r
+
+
+def regular_below(root, relative):
+    if not relative or relative.startswith("/") or "\\" in relative or ".." in relative.split("/"):
+        raise InvalidArtifact("unsafe artifact path")
+    candidate = root.joinpath(*relative.split("/"))
+    current = root
+    for segment in relative.split("/"):
+        current = current / segment
+        if current.exists() and stat.S_ISLNK(current.lstat().st_mode):
+            raise InvalidArtifact("symlink artifact path")
+    if not candidate.is_file() or candidate.is_symlink():
+        raise InvalidArtifact("artifact missing")
+    return candidate
+
+
+def validate_schema(value, schema, location="$"):
+    expected_type = schema.get("type")
+    if expected_type == "object" and not isinstance(value, dict):
+        raise InvalidArtifact(f"{location}: object required")
+    if expected_type == "array" and not isinstance(value, list):
+        raise InvalidArtifact(f"{location}: array required")
+    if expected_type == "string" and not isinstance(value, str):
+        raise InvalidArtifact(f"{location}: string required")
+    if expected_type == "integer" and (not isinstance(value, int) or isinstance(value, bool)):
+        raise InvalidArtifact(f"{location}: integer required")
+    if "const" in schema and value != schema["const"]:
+        raise InvalidArtifact(f"{location}: const mismatch")
+    if "enum" in schema and value not in schema["enum"]:
+        raise InvalidArtifact(f"{location}: enum mismatch")
+    if isinstance(value, str):
+        if "pattern" in schema and re.fullmatch(schema["pattern"], value) is None:
+            raise InvalidArtifact(f"{location}: pattern mismatch")
+        if len(value) > schema.get("maxLength", len(value)):
+            raise InvalidArtifact(f"{location}: string too long")
+    if isinstance(value, dict):
+        required = schema.get("required", [])
+        if any(key not in value for key in required):
+            raise InvalidArtifact(f"{location}: required member missing")
+        properties = schema.get("properties", {})
+        if schema.get("additionalProperties") is False and any(key not in properties for key in value):
+            raise InvalidArtifact(f"{location}: additional member")
+        for key, child in value.items():
+            if key in properties:
+                validate_schema(child, properties[key], f"{location}.{key}")
+    if isinstance(value, list):
+        if len(value) < schema.get("minItems", 0) or len(value) > schema.get("maxItems", len(value)):
+            raise InvalidArtifact(f"{location}: cardinality")
+        item_schema = schema.get("items")
+        if item_schema is not None:
+            for index, child in enumerate(value):
+                validate_schema(child, item_schema, f"{location}[{index}]")
+        if schema.get("uniqueItems") and len({canonical(child) for child in value}) != len(value):
+            raise InvalidArtifact(f"{location}: duplicate array member")
+
+
+def reject_unresolved(value):
+    if isinstance(value, str):
+        if value in {"PENDING", "TBD", "TODO", "PLACEHOLDER", "UNRESOLVED"} or value == "0" * 64:
+            raise InvalidArtifact("placeholder or zero value")
+    elif isinstance(value, dict):
+        for child in value.values():
+            reject_unresolved(child)
+    elif isinstance(value, list):
+        for child in value:
+            reject_unresolved(child)
+
+
+def read_validated(root, relative, schema_relative):
+    path = regular_below(root, relative)
+    data = path.read_bytes()
+    schema = parse_json(regular_below(root, schema_relative).read_bytes())
+    maximum_bytes = schema.get("x-bgow-maximum-bytes", 1_048_576)
+    if not isinstance(maximum_bytes, int) or isinstance(maximum_bytes, bool) or maximum_bytes < 1:
+        raise InvalidArtifact("schema maximum bytes")
+    if not data or len(data) > maximum_bytes:
+        raise InvalidArtifact("artifact size")
+    value = parse_json(data)
+    if canonical(value) != data:
+        raise InvalidArtifact("artifact is not canonical JSON")
+    validate_schema(value, schema)
+    reject_unresolved(value)
+    return path, data, value
+
+
+def release_context(root):
+    relative, schema = INPUT_TARGETS["RELEASE_RUN_CONTEXT"]
+    path, data, value = read_validated(root, relative, schema)
+    baseline = regular_below(root, "baseline/versions.lock").read_bytes()
+    if value["baseline_versions_lock_sha256"] != hashlib.sha256(baseline).hexdigest():
+        raise InvalidArtifact("release context baseline binding")
+    return path, data, value
+
+
+def android_toolchain(root):
+    relative, schema = INPUT_TARGETS["ANDROID_TOOLCHAIN"]
+    path, data, value = read_validated(root, relative, schema)
+    rows = [row for row in value["toolchains"] if row["tool_id"] == "ANDROID"]
+    if len(rows) != 1 or rows[0]["version"] != "2.4.0":
+        raise InvalidArtifact("accepted ANDROID toolchain row absent or wrong")
+    baseline = regular_below(root, "baseline/versions.lock").read_bytes()
+    if value["baseline_versions_lock_sha256"] != hashlib.sha256(baseline).hexdigest():
+        raise InvalidArtifact("toolchains baseline binding")
+    return path, data, value, rows[0]
+
+
+def owner_input(root):
+    relative = "integration/mobile/android-qualification/locks/android-qualification-v1.lock.json"
+    schema = "packages/contracts/generated/implementation-locks/android-qualification-v1.schema.json"
+    path, data, value = read_validated(root, relative, schema)
+    _, release_bytes, release = release_context(root)
+    _, toolchains_bytes, toolchains, android = android_toolchain(root)
+    if value["run_id"] != release["run_id"]:
+        raise InvalidArtifact("owner run binding")
+    if value["release_run_context_lock_sha256"] != hashlib.sha256(release_bytes).hexdigest():
+        raise InvalidArtifact("owner release context digest binding")
+    if value["toolchains_lock_sha256"] != hashlib.sha256(toolchains_bytes).hexdigest():
+        raise InvalidArtifact("owner toolchains digest binding")
+    if value["android_toolchain"]["kotlin_version"] != android["version"]:
+        raise InvalidArtifact("owner Android toolchain binding")
+    if value["static_assessment_tool"] != toolchains["mobile_static_assessment"]:
+        raise InvalidArtifact("owner static tool binding")
+    baseline = regular_below(root, "baseline/versions.lock").read_bytes()
+    if value["baseline_versions_lock_sha256"] != hashlib.sha256(baseline).hexdigest():
+        raise InvalidArtifact("owner baseline binding")
+    runner = value["runner"]
+    for path_field, digest_field in (
+        ("qualification_harness_path", "qualification_harness_sha256"),
+        ("device_policy_path", "device_policy_sha256"),
+    ):
+        referenced = regular_below(root, runner[path_field]).read_bytes()
+        if runner[digest_field] != hashlib.sha256(referenced).hexdigest():
+            raise InvalidArtifact(f"runner {path_field} digest binding")
+    policy = regular_below(root, runner["device_policy_path"]).read_bytes()
+    if canonical(parse_json(policy)) != policy:
+        raise InvalidArtifact("runner device policy is not canonical")
+    return path, data, value
+
+
+def execution_evidence(root, selector, target):
+    identity = EXECUTION_EVIDENCE_TARGETS.get(selector)
+    if identity is None:
+        raise InvalidArtifact("unknown execution-evidence identity")
+    expected_target = f"integration/mobile/android-qualification/results/{identity}.dsse.json"
+    if target != expected_target:
+        raise InvalidArtifact("execution-evidence selector/target mismatch")
+    schema_relative = f"packages/contracts/generated/evidence/{identity}.schema.json"
+    _, owner_bytes, owner = owner_input(root)
+    envelope_path = regular_below(root, target)
+    envelope_bytes = envelope_path.read_bytes()
+    if not envelope_bytes or len(envelope_bytes) > 4_194_304:
+        raise InvalidArtifact("execution-evidence envelope size")
+    envelope = parse_json(envelope_bytes)
+    if canonical(envelope) != envelope_bytes:
+        raise InvalidArtifact("execution-evidence envelope is not canonical JSON")
+    if set(envelope) != {"payloadType", "payload", "signatures"}:
+        raise InvalidArtifact("execution evidence is not a DSSE v1 envelope")
+    expected_payload_type = f"application/vnd.bg-open-wallet.{identity}+jcs"
+    if envelope["payloadType"] != expected_payload_type:
+        raise InvalidArtifact("execution-evidence payload type")
+    try:
+        payload_bytes = base64.b64decode(envelope["payload"], validate=True)
+    except (ValueError, TypeError) as failure:
+        raise InvalidArtifact("execution-evidence payload encoding") from failure
+    if base64.b64encode(payload_bytes).decode("ascii") != envelope["payload"]:
+        raise InvalidArtifact("execution-evidence noncanonical base64")
+    payload_schema = parse_json(regular_below(root, schema_relative).read_bytes())
+    payload = parse_json(payload_bytes)
+    if canonical(payload) != payload_bytes:
+        raise InvalidArtifact("execution-evidence payload is not canonical JSON")
+    validate_schema(payload, payload_schema)
+    reject_unresolved(payload)
+    if payload.get("run_id") != owner["run_id"]:
+        raise InvalidArtifact("execution-evidence run binding")
+    if payload.get("qualification_lock_sha256") != hashlib.sha256(owner_bytes).hexdigest():
+        raise InvalidArtifact("execution-evidence qualification input binding")
+    signatures = envelope["signatures"]
+    if not isinstance(signatures, list) or len(signatures) != 1:
+        raise InvalidArtifact("execution-evidence signature cardinality")
+    signature = signatures[0]
+    if not isinstance(signature, dict) or set(signature) != {"keyid", "sig"}:
+        raise InvalidArtifact("execution-evidence signature shape")
+    if not isinstance(signature["keyid"], str) or not signature["keyid"]:
+        raise InvalidArtifact("execution-evidence key id")
+    try:
+        signature_bytes = base64.b64decode(signature["sig"], validate=True)
+    except (ValueError, TypeError) as failure:
+        raise InvalidArtifact("execution-evidence signature encoding") from failure
+    if not signature_bytes or base64.b64encode(signature_bytes).decode("ascii") != signature["sig"]:
+        raise InvalidArtifact("execution-evidence canonical signature")
+    verify_execution_evidence_authenticity(
+        selector, envelope["payloadType"], payload_bytes, signature["keyid"], signature_bytes
+    )
+    return envelope_bytes
+
+
+def verify_execution_evidence_authenticity(selector, payload_type, payload, key_id, signature):
+    authority = RUNNER_RECEIPT_AUTHORITIES.get(key_id)
+    if authority is None:
+        raise InvalidArtifact("execution-evidence no authority configured")
+    if not isinstance(authority, dict) or set(authority) != {"algorithm", "public_x", "public_y"}:
+        raise InvalidArtifact("execution-evidence authority configuration invalid")
+    if authority["algorithm"] != ECDSA_P256_SHA256_P1363:
+        raise InvalidArtifact("execution-evidence authority algorithm unsupported")
+    if not verify_p256_sha256_p1363(
+        authority["public_x"], authority["public_y"], dsse_pae(payload_type, payload), signature
+    ):
+        raise InvalidArtifact("execution-evidence signature verification failed")
+    return True
+
+
+def available(root, selector, target):
+    if selector in INPUT_TARGETS and INPUT_TARGETS[selector][0] == target:
+        pass
+    elif selector in EXECUTION_EVIDENCE_TARGETS:
+        execution_evidence(root, selector, target)
+        return
+    else:
+        raise InvalidArtifact("trigger selector/target mismatch")
+    if selector == "RELEASE_RUN_CONTEXT":
+        release_context(root)
+    else:
+        android_toolchain(root)
+
+
+def main():
+    if len(sys.argv) != 4:
+        return 2
+    root = Path(sys.argv[1]).resolve()
+    try:
+        available(root, sys.argv[2], sys.argv[3])
+    except (InvalidArtifact, KeyError, OSError, TypeError, ValueError) as failure:
+        print(str(failure), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

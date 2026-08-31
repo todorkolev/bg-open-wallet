@@ -93,6 +93,9 @@ project(":verifier-local").projectDir = file("integration/verifier")
 include(":accessibility-e2e")
 project(":accessibility-e2e").projectDir = file("integration/accessibility")
 
+include(":android-qualification")
+project(":android-qualification").projectDir = file("integration/mobile/android-qualification")
+
 include(":final-review")
 project(":final-review").projectDir = file("integration/control-plane/final-review")
 
