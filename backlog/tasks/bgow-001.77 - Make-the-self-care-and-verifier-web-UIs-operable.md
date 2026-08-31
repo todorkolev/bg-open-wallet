@@ -6,7 +6,7 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-08-30 20:45'
-updated_date: '2026-08-30 22:40'
+updated_date: '2026-08-31 00:20'
 labels:
   - feature
   - implementation
@@ -134,28 +134,23 @@ Wire each self-care endpoint to a real control in render.ts with a task-local cl
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-77-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-77-attempt-3
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
-Attempt 1 (candidate 48beb310) passed the full sealed gate and independent review confirmed AC#1, AC#2, AC#4,
-AC#5 and AC#6: the software is genuinely OPERABLE (the reviewer drove it hands-on — authenticate/cancel, view
-unit status, hold/revoke, recovery, notice, support handoff, controller-rights request; the verifier starts
-either registered presentation and displays the server-rendered typed result; NO endpoint remains unreachable),
-the CSP/script-serving, closure-held session, both locales and axe zero-violations all hold, and the
-out-of-scope oracles (the .43 /api/rights source slice, the forbidden-capability scan, the npm closure, the
-OpsKeysTest 78 literal) are intact. FAILED on AC#3 ONLY: the narrowed leak assertion in
-apps/selfcare-portal/test/selfcare.unit.test.ts:343 is a SECURITY WEAKENING, not a re-scoping. Its regex is
-anchored to field NAMES followed by [=:], so every VALUE escapes. The reviewer's four independent probes were
-all MISSED — hyphenated credential/private-key fields, an echoed accountReference, and another controller's
-real receipt — and the decisive mutation is fatal: inserting the ACTUAL virtual-authenticator credential ID
-into the rendered HTML left the narrowed test GREEN. The old assertion caught the accountReference and
-cross-controller receipt cases; the new one accepts them.
-Attempt 2 fixes ONLY AC#3, by inverting the formulation: stop enumerating forbidden name patterns (a denylist
-over an open value space never converges) and assert instead that no ACTUAL sensitive VALUE in play appears in
-the rendered HTML — the real credential id, account reference, session id, CSRF token, another controller's
-receipt/handle, private-key material and history/raw-payload bytes taken from the test's own fixtures — while
-keeping the structural name-based checks that are legitimately name-shaped (localStorage, sessionStorage,
-analytics, document.referrer) and the anti-enumeration signals. AC#1/#2/#4/#5/#6 and all operability are
+Attempt 2 (candidate 33d34964) closed every attempt-1 finding: the four escapes that defeated attempt 1 are now
+rejected for their value-specific reason, the decisive injections of the ACTUAL credential id, session id, CSRF
+token and unit reference all fail the test, and the reviewer's own invented probes — HTML-escaped, URL-encoded,
+base64url, data-* attribute, comment and <title> locations — are all rejected. Operability, CSP, locales, axe and
+every out-of-scope oracle remain intact. ONE escape remains: splitting the real credential value across two
+adjacent rendered attributes leaves the focused test green, which the reviewer judged renderer-reachable.
+This is the known limit of substring leak detection — a value can always be fragmented, so a contiguity scan
+cannot be complete. Attempt 3 therefore closes the reported case AND shifts the real weight onto a positive,
+converging property instead of chasing fragments: (1) normalize the rendered HTML before searching so values
+split across adjacent attributes/elements become contiguous again and are caught; (2) add a POSITIVE allowlist
+assertion — render every server-supplied value as a distinct sentinel and assert that ONLY the allowlisted
+opaque fields appear, so any unlisted dynamic value fails regardless of how it is fragmented; (3) document the
+residual limit honestly in the test (adversarial fragmentation across distant positions is not detectable by a
+substring guard; the positive allowlist carries that property). AC#1/#2/#4/#5/#6 and all operability are
 retained unchanged.
 
 <!-- SECTION:NOTES:END -->
