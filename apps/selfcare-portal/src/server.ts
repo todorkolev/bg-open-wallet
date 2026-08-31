@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { SelfCareApplication } from "./application.ts";
 import { EXTERNAL_RECOVERY_FACTORS, type RecoveryRequest } from "./recovery-policy.ts";
 import { RIGHTS_STATES, SCREEN_PATHS, type Locale, type RightsState } from "./profile.ts";
-import { renderScreen } from "./render.ts";
+import { CLIENT_SCRIPT, renderScreen } from "./render.ts";
 import type { WebAuthnAssertion } from "./webauthn.ts";
 
 const MAXIMUM_BODY_BYTES = 65_536;
@@ -50,7 +50,7 @@ function json(response: ServerResponse, status: number, value: unknown): void {
 function html(response: ServerResponse, value: string): void {
   response.writeHead(200, {
     ...sharedHeaders,
-    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "content-security-policy": "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     "content-type": "text/html; charset=utf-8",
   });
   response.end(value);
@@ -96,7 +96,15 @@ export function createSelfCareServer(application = new SelfCareApplication()) {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     try {
       if (request.method === "GET" && SCREEN_PATHS.includes(url.pathname as never)) {
-        html(response, renderScreen(url.pathname as (typeof SCREEN_PATHS)[number], locale(url)));
+        html(response, renderScreen({
+          path: url.pathname as (typeof SCREEN_PATHS)[number],
+          locale: locale(url),
+        }));
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/app.js") {
+        response.writeHead(200, { "cache-control": "no-store", "content-type": "text/javascript; charset=utf-8" });
+        response.end(CLIENT_SCRIPT);
         return;
       }
       if (request.method === "POST" && url.pathname === "/api/auth/challenges") {

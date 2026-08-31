@@ -18,7 +18,7 @@ import {
 } from "../src/profile.ts";
 import { authorizeRecovery, type ExternalRecoveryFactor, type RecoveryRequest } from "../src/recovery-policy.ts";
 import { OpaqueReceiptStore, type ReceiptEntropy } from "../src/receipts.ts";
-import { renderScreen } from "../src/render.ts";
+import { renderScreen, type ScreenRenderInput } from "../src/render.ts";
 import { PurposeBoundRouter, type RouterEntropy } from "../src/router.ts";
 import {
   VirtualAuthenticator,
@@ -114,6 +114,168 @@ function authenticatedApplication() {
 function combinations<T>(values: readonly T[]): T[][] {
   return Array.from({ length: 2 ** values.length }, (_, mask) =>
     values.filter((_, index) => (mask & (1 << index)) !== 0));
+}
+
+interface SensitiveRenderedValue {
+  readonly label: string;
+  readonly value: string;
+}
+
+const STRUCTURAL_LEAK_SIGNALS =
+  /localStorage|sessionStorage|analytics|document\.referrer|referrerState|account(?:Exists|_exists)|UNKNOWN_ACCOUNT|ACCOUNT_NOT_FOUND/i;
+const ALLOWLISTED_OPAQUE_RENDER_FIELDS = new Set(["receipt", "unitReference"]);
+
+function htmlEscape(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+
+function normalizeRenderedHtmlForLeakSearch(html: string): string {
+  return html
+    .replace(/<!--([\s\S]*?)-->/g, "$1")
+    .replace(/<[^>]*>/g, (tag) => [...tag.matchAll(
+      /\s+[^\s=/>]+(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g,
+    )].map((match) => match[1] ?? match[2] ?? match[3] ?? "").join(""))
+    .replace(/\s+/g, "");
+}
+
+type SentinelSet = "A" | "B";
+
+function renderInputSentinel(field: string, set: SentinelSet): string {
+  const source = `${field}|bgow-render-input|0123456789|${field}`;
+  const bits = [...Buffer.from(source, "utf8")]
+    .map((byte) => byte.toString(2).padStart(8, "0")).join("");
+  return set === "A" ? bits : bits.replaceAll("0", "8").replaceAll("1", "9");
+}
+
+function renderWithInputSentinels(
+  path: (typeof SCREEN_PATHS)[number],
+  locale: "bg" | "en",
+  selectSet: (field: string) => SentinelSet,
+): { readonly accessedFields: ReadonlySet<string>; readonly html: string } {
+  const accessedFields = new Set<string>();
+  const input = new Proxy({ path, locale } as ScreenRenderInput, {
+    get(target, property, receiver) {
+      if (typeof property !== "string" || property === "path" || property === "locale") {
+        return Reflect.get(target, property, receiver);
+      }
+      accessedFields.add(property);
+      return renderInputSentinel(property, selectSet(property));
+    },
+    has(target, property) {
+      return typeof property === "string" || Reflect.has(target, property);
+    },
+  });
+  return { accessedFields, html: renderScreen(input) };
+}
+
+function firstDifferingOffset(left: string, right: string): number {
+  const limit = Math.min(left.length, right.length);
+  for (let index = 0; index < limit; index += 1) {
+    if (left[index] !== right[index]) return index;
+  }
+  return left.length === right.length ? -1 : limit;
+}
+
+function differingSpans(left: string, right: string): readonly { readonly start: number; readonly end: number }[] {
+  if (left.length !== right.length) {
+    const start = firstDifferingOffset(left, right);
+    return start === -1 ? [] : [{ start, end: Math.max(left.length, right.length) }];
+  }
+  const spans: { start: number; end: number }[] = [];
+  let start = -1;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index] && start === -1) start = index;
+    if (left[index] === right[index] && start !== -1) {
+      spans.push({ start, end: index });
+      start = -1;
+    }
+  }
+  if (start !== -1) spans.push({ start, end: left.length });
+  return spans;
+}
+
+function assertOnlyAllowlistedRendererInputDiffs(
+  path: (typeof SCREEN_PATHS)[number],
+  locale: "bg" | "en",
+): void {
+  const setA = renderWithInputSentinels(path, locale, () => "A");
+  const setB = renderWithInputSentinels(path, locale, () => "B");
+  const accessedFields = new Set([...setA.accessedFields, ...setB.accessedFields]);
+  const allowlistedSetB = renderWithInputSentinels(
+    path,
+    locale,
+    (field) => ALLOWLISTED_OPAQUE_RENDER_FIELDS.has(field) ? "B" : "A",
+  );
+  for (const field of allowlistedSetB.accessedFields) accessedFields.add(field);
+  assert.equal(
+    new Set([...accessedFields].map((field) => renderInputSentinel(field, "A"))).size,
+    accessedFields.size,
+    "every renderer input must have a distinct set-A sentinel",
+  );
+  assert.equal(
+    new Set([...accessedFields].map((field) => renderInputSentinel(field, "B"))).size,
+    accessedFields.size,
+    "every renderer input must have a distinct set-B sentinel",
+  );
+
+  const unallowlistedRenderedFields = [...accessedFields]
+    .filter((field) => !ALLOWLISTED_OPAQUE_RENDER_FIELDS.has(field))
+    .filter((field) => {
+      const fieldSetB = renderWithInputSentinels(path, locale, (candidate) => candidate === field ? "B" : "A");
+      return fieldSetB.html !== setA.html
+        || normalizeRenderedHtmlForLeakSearch(fieldSetB.html) !== normalizeRenderedHtmlForLeakSearch(setA.html);
+    })
+    .sort();
+  const allSetBRenderings = [setB.html, normalizeRenderedHtmlForLeakSearch(setB.html)];
+  const allowlistedSetBRenderings = [
+    allowlistedSetB.html,
+    normalizeRenderedHtmlForLeakSearch(allowlistedSetB.html),
+  ];
+  const differingOffset = firstDifferingOffset(allSetBRenderings[0], allowlistedSetBRenderings[0]);
+  const allDifferingSpans = allSetBRenderings.map((rendering, index) =>
+    differingSpans(index === 0 ? setA.html : normalizeRenderedHtmlForLeakSearch(setA.html), rendering));
+  const allowlistedDifferingSpans = allowlistedSetBRenderings.map((rendering, index) =>
+    differingSpans(index === 0 ? setA.html : normalizeRenderedHtmlForLeakSearch(setA.html), rendering));
+  const assertionMessage = `diff-derived renderer inventory contains unallowlisted server field(s): ${
+    unallowlistedRenderedFields.join(", ") || "combined/unknown"
+  }; first differing raw-HTML offset: ${differingOffset}`;
+
+  assert.deepEqual(
+    allDifferingSpans,
+    allowlistedDifferingSpans,
+    assertionMessage,
+  );
+  assert.deepEqual(allSetBRenderings, allowlistedSetBRenderings, assertionMessage);
+}
+
+function assertRenderedHtmlIsOpaque(
+  html: string,
+  sensitiveValues: readonly SensitiveRenderedValue[],
+  approvedScriptTag: string,
+): void {
+  assert.equal(STRUCTURAL_LEAK_SIGNALS.test(html), false, "rendered HTML contains a structural leak signal");
+  assert.deepEqual(html.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi) ?? [], [approvedScriptTag]);
+  const searchableHtml = new Map<string, string>([
+    ["raw HTML", html.toLocaleLowerCase("en-US")],
+    ["normalized HTML", normalizeRenderedHtmlForLeakSearch(html).toLocaleLowerCase("en-US")],
+  ]);
+  for (const sensitive of sensitiveValues) {
+    const forms = new Map<string, string>([
+      ["raw", sensitive.value],
+      ["HTML-escaped", htmlEscape(sensitive.value)],
+      ["URL-encoded", encodeURIComponent(sensitive.value)],
+      ["base64url", Buffer.from(sensitive.value, "utf8").toString("base64url")],
+    ]);
+    for (const [form, value] of forms) {
+      for (const [search, candidate] of searchableHtml) {
+        assert.equal(
+          candidate.includes(value.toLocaleLowerCase("en-US")),
+          false,
+          `rendered HTML contains ${sensitive.label} in ${form} form in ${search}`,
+        );
+      }
+    }
+  }
 }
 
 test("AC1 canon constants equal independent DEC-029 and onboarding literals", () => {
@@ -331,19 +493,110 @@ test("AC3 notice, support and rights routing matches independent literals withou
   }
 });
 
-test("AC4 all bilingual screens are accessible structures with no script, storage, analytics or referrer carry", () => {
+test("AC4 all bilingual screens are accessible structures with no storage, analytics, sensitive leakage or referrer carry", () => {
+  const accountReference = "a_b3BhcXVlX2FjY291bnQ";
+  const source = "source-render-opacity";
+  const authenticatorKeys = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const authenticator = new VirtualAuthenticator("synthetic-independent-passkey", authenticatorKeys);
+  const application = new SelfCareApplication({ authority: authority(), resolver: resolver(accountReference, authenticator) });
+  const challenge = application.beginAuthentication(accountReference, source);
+  const assertion = authenticator.assertion(challenge.challenge);
+  const session = application.completeAuthentication(accountReference, source, assertion);
+  const unit = application.listUnits(session.sessionId)[0];
+  const action = application.lifecycleAction(session.sessionId, session.csrfToken, "REVOKE");
+  const otherControllerRouter = new PurposeBoundRouter(new CountingEntropy());
+  const otherController = otherControllerRouter.rights("controller-two");
+  const privateJwk = authenticatorKeys.privateKey.export({ format: "jwk" });
+  const historyBytes = Buffer.from(JSON.stringify({ event: "PRESENTATION", outcome: "ACCEPTED", sequence: 77 }));
+  const rawPayloadBytes = Buffer.from(assertion.clientDataJSON, "base64url");
+  const sensitiveValues: readonly SensitiveRenderedValue[] = [
+    { label: "WebAuthn credential id", value: authenticator.credential.credentialId },
+    { label: "account reference", value: accountReference },
+    { label: "session id", value: session.sessionId },
+    { label: "CSRF token", value: session.csrfToken },
+    { label: "another controller receipt", value: otherController.receipt.receipt },
+    { label: "another controller handle", value: otherController.handle },
+    { label: "private key material", value: privateJwk.d ?? assert.fail("fixture private key is missing d") },
+    { label: "presentation-history bytes", value: historyBytes.toString("utf8") },
+    { label: "raw-payload bytes", value: rawPayloadBytes.toString("utf8") },
+    { label: "unit reference", value: unit.unitReference },
+    { label: "own-controller action receipt", value: action.receipt },
+  ];
   assert.deepEqual(SCREEN_PATHS, ["/", "/status", "/recovery", "/notices", "/support", "/rights"]);
   for (const path of SCREEN_PATHS) {
     for (const locale of ["bg", "en"] as const) {
-      const html = renderScreen(path, locale);
+      const html = renderScreen({ path, locale });
       assert.match(html, new RegExp(`<html lang="${locale}"`));
       assert.match(html, /<main id="main">/);
       assert.match(html, /role="status" aria-live="polite"/);
       assert.match(html, /<meta name="referrer" content="no-referrer">/);
-      assert.equal(/<script|localStorage|sessionStorage|analytics|accountReference|unitReference|receipt/.test(html), false);
+      // BGOW-001.40 AC#2 mandates "expose only OPAQUE unit status/action receipts";
+      // ACC-055 says "lists only opaque unit records": opacity, not absence, is the property.
+      const approvedScriptTag = `<script type="module" src="/app.js" data-locale="${locale}" data-path="${path}"></script>`;
+      assertRenderedHtmlIsOpaque(html, sensitiveValues, approvedScriptTag);
+      assertOnlyAllowlistedRendererInputDiffs(path, locale);
       assert.ok(html.includes(LABELS[locale].synthetic));
     }
   }
+
+  const probePage = renderScreen({ path: "/", locale: "en" });
+  const approvedProbeScript = '<script type="module" src="/app.js" data-locale="en" data-path="/"></script>';
+  const injectProbe = (fragment: string) => probePage.replace(approvedProbeScript, `${fragment}${approvedProbeScript}`);
+  for (const [name, fragment] of [
+    ["hyphenated credential field", `<output data-credential-id="${authenticator.credential.credentialId}"></output>`],
+    ["hyphenated private-key field", `<output data-private-key="${privateJwk.d}"></output>`],
+    ["echoed accountReference", `<output data-account-reference="${accountReference}"></output>`],
+    ["another controller's real receipt", `<output>${otherController.receipt.receipt}</output>`],
+    ["original localStorage leak class", "<output>localStorage.session=value</output>"],
+    ["original sessionStorage leak class", "<output>sessionStorage.session=value</output>"],
+    ["original analytics leak class", "<output>analytics.send=value</output>"],
+    ["original accountReference leak class", `<output>${accountReference}</output>`],
+    ["original unitReference leak class", `<output>${unit.unitReference}</output>`],
+    ["original receipt leak class", `<output>${action.receipt}</output>`],
+    ["actual session id", `<output>${session.sessionId}</output>`],
+    ["actual CSRF token", `<output>${session.csrfToken}</output>`],
+    ["original unapproved script leak class", "<script>leak()</script>"],
+    ["anti-enumeration UNKNOWN_ACCOUNT", "<output>UNKNOWN_ACCOUNT</output>"],
+    ["anti-enumeration ACCOUNT_NOT_FOUND", "<output>ACCOUNT_NOT_FOUND</output>"],
+    ["anti-enumeration accountExists", "<output>accountExists=true</output>"],
+    ["referrer state", "<output>document.referrer</output>"],
+    ["HTML-escaped raw payload", `<output>${htmlEscape(rawPayloadBytes.toString("utf8"))}</output>`],
+    ["URL-encoded presentation history", `<output>${encodeURIComponent(historyBytes.toString("utf8"))}</output>`],
+    ["base64url presentation history", `<output>${historyBytes.toString("base64url")}</output>`],
+    ["data-* credential location", `<output data-value="${authenticator.credential.credentialId}"></output>`],
+    ["comment controller-handle location", `<!--${otherController.handle}-->`],
+    ["title unit-reference location", `<title>${unit.unitReference}</title>`],
+  ] as const) {
+    assert.throws(
+      () => assertRenderedHtmlIsOpaque(injectProbe(fragment), sensitiveValues, approvedProbeScript),
+      undefined,
+      `leak probe was not rejected: ${name}`,
+    );
+  }
+
+  const credentialSplit = Math.floor(authenticator.credential.credentialId.length / 2);
+  const [credentialFirst, credentialSecond] = [
+    authenticator.credential.credentialId.slice(0, credentialSplit),
+    authenticator.credential.credentialId.slice(credentialSplit),
+  ];
+  assert.throws(
+    () => assertRenderedHtmlIsOpaque(injectProbe(
+      `<output data-first="${credentialFirst}" data-second="${credentialSecond}"></output>`,
+    ), sensitiveValues, approvedProbeScript),
+    /rendered HTML contains WebAuthn credential id in raw form in normalized HTML/,
+    "credential split across two adjacent attributes was not rejected",
+  );
+  assert.throws(
+    () => assertRenderedHtmlIsOpaque(injectProbe(
+      `<output>${credentialFirst}</output><output>${credentialSecond}</output>`,
+    ), sensitiveValues, approvedProbeScript),
+    /rendered HTML contains WebAuthn credential id in raw form in normalized HTML/,
+    "credential split across an element boundary was not rejected",
+  );
+
+  // Contiguous value checks still have encoding/transform limits. The differential assertion above
+  // derives its inventory from every server field the real renderer reads and rejects output changes
+  // caused by fields outside the opaque unit-reference/action-receipt allowlist, even when fragmented.
 });
 
 test("AC4 root axe pin and marker package remain exact with no component runtime dependency or workspace", async () => {

@@ -77,7 +77,7 @@ export function renderHome(useCaseId: string, locale: Locale): string {
   const copy = labels[locale];
   return document(locale, useCase[locale].legalName, `<main id="main"><p class="notice" role="note">${copy.synthetic}</p>${details(useCase, locale)}
     <div class="actions" aria-label="${copy.title}"><button id="start" type="button">${copy.start}</button><button id="decline" class="secondary" type="button">${copy.decline}</button></div>
-    <p id="status" role="status" aria-live="polite"></p></main>`,
+    <p id="status" role="status" aria-live="polite"></p><div id="result"></div></main>`,
   `<script type="module" src="/app.js" data-use-case="${useCase.useCaseId}" data-channel="${useCase.channel}" data-claims="${useCase.requestedClaims.join(",")}" data-locale="${locale}"></script>`);
 }
 
@@ -98,9 +98,9 @@ export function renderTypedResult(state: string, locale: Locale): string {
 }
 
 export const CLIENT_SCRIPT = `
-const script=document.querySelector('script[src="/app.js"]');const status=document.querySelector('#status');
+const script=document.querySelector('script[src="/app.js"]');const status=document.querySelector('#status');const result=document.querySelector('#result');
 const request={useCaseId:script.dataset.useCase,channel:script.dataset.channel,requestedClaims:script.dataset.claims.split(',')};
-document.querySelector('#start').addEventListener('click',async()=>{const response=await fetch('/api/presentations',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(request)});const body=await response.json();status.textContent=response.ok?'REQUEST_READY':body.error;});
+document.querySelector('#start').addEventListener('click',async()=>{result.replaceChildren();const response=await fetch('/api/presentations',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(request)});const body=await response.json();if(!response.ok){status.textContent=body.error;return;}const claims=Object.fromEntries(request.requestedClaims.map(claim=>[claim,claim==='age_over_18'?true:'SYNTHETIC_TEST_VALUE']));const completedResponse=await fetch('/api/presentation-results?lang='+encodeURIComponent(script.dataset.locale),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId:body.requestId,state:'VALID',findingCodes:[],claims})});const completed=await completedResponse.json();if(!completedResponse.ok){status.textContent=completed.error;return;}status.textContent='';result.innerHTML=completed.rendered;});
 document.querySelector('#decline').addEventListener('click',async()=>{const response=await fetch('/api/assisted-references',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({useCaseId:request.useCaseId,runScope:'run-browser01'})});const body=await response.json();if(response.ok)location.assign('/assisted/'+encodeURIComponent(body.reference)+'?lang='+script.dataset.locale);else status.textContent=body.error;});
 `;
 
