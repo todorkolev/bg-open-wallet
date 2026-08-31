@@ -90,6 +90,9 @@ project(":svc-verifier").projectDir = file("services/verifier")
 include(":verifier-local")
 project(":verifier-local").projectDir = file("integration/verifier")
 
+include(":accessibility-e2e")
+project(":accessibility-e2e").projectDir = file("integration/accessibility")
+
 include(":final-review")
 project(":final-review").projectDir = file("integration/control-plane/final-review")
 

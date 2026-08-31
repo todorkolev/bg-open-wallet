@@ -1,0 +1,1 @@
+{"assistive_lanes":["ANDROID_TALKBACK","IOS_VOICEOVER","WEB_NVDA_FIREFOX","WEB_VOICEOVER_SAFARI"],"core_lanes":["ANDROID_CORE","IOS_CORE","SELFCARE_WEB","VERIFIER_WEB"],"profile_id":"synthetic-accessibility-v1","surfaces":{"ANDROID_CORE":"apps/android-wallet","IOS_CORE":"apps/ios-wallet","SELFCARE_WEB":"apps/selfcare-portal","VERIFIER_WEB":"apps/verifier"},"version":1}

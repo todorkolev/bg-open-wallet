@@ -1,0 +1,7 @@
+entry	criterion	delivered_here	missing_input	producing_task	invalidates_when_available
+ANDROID_TALKBACK	ACC-029-AC2	DEFERRED_NOT_PASS	Android SDK API 37 managed device with TalkBack	BGOW-001.48	adb
+IOS_VOICEOVER	ACC-029-AC2	DEFERRED_NOT_PASS	Xcode 26.4 iOS 17 qualified device with VoiceOver	BGOW-001.49	xcodebuild
+WEB_NVDA_FIREFOX	ACC-029-AC2	DEFERRED_NOT_PASS	Qualified Windows runner with NVDA and Firefox	BGOW-001.48	firefox
+WEB_VOICEOVER_SAFARI	ACC-029-AC2	DEFERRED_NOT_PASS	Qualified macOS runner with VoiceOver and Safari	BGOW-001.49	safaridriver
+ANDROID_COMPOSE_ESPRESSO	ACC-029-AC4	DEFERRED_NOT_PASS	Android SDK API 37 instrumentation runner with Compose and Espresso AccessibilityChecks	BGOW-001.48	adb
+IOS_XCUITEST_AUDIT	ACC-029-AC4	DEFERRED_NOT_PASS	Xcode 26.4 with XCUITest UIKit and SwiftUI on a qualified Apple runner	BGOW-001.49	xcodebuild

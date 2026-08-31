@@ -1,0 +1,12 @@
+obligation	test	expected_reason
+ACC-029-AC1	profile-oracle-and-coverage-matrix	EVERY_CANON_FLOW_LOCALE_LANE_RECORDED
+ACC-029-AC2	deferrals-are-enforced-and-self-invalidating	AT_DEFERRAL_IS_NOT_PASS
+ACC-029-AC3	web-axe-pin-and-rules	EXACT_LOCKED_AXE_BYTES_EXECUTED
+ACC-029-AC3	web-keyboard-reflow-zoom-contrast-ax	DETERMINISTIC_WEB_THRESHOLDS_PASS
+ACC-029-AC4	android-core-bilingual-deterministic-semantics	SHIPPED_ANDROID_SHELL_EXECUTED
+ACC-029-AC4	ios-core-bilingual-deterministic-semantics	SHIPPED_IOS_SHELL_EXECUTED_BY_XCTEST
+ACC-029-AC4	deferrals-are-enforced-and-self-invalidating	NATIVE_INSTRUMENTATION_DEFERRAL_IS_NOT_PASS
+ACC-029-AC5	web-dynamic-state-error-timeout-no-colour	DETERMINISTIC_CONDITIONS_PASS
+ACC-029-AC5	android-core-bilingual-deterministic-semantics	NATIVE_SEMANTICS_PASS
+ACC-029-AC6	claim-boundary-and-canonical-evidence	PROHIBITED_CLAIMS_REMAIN_ABSENT
+WAL-014	obligations-are-total-and-executable	EVERY_OBLIGATION_HAS_EXECUTABLE_TEST
