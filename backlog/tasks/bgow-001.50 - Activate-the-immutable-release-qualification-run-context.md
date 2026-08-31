@@ -4,7 +4,7 @@ title: Activate the immutable release qualification run context
 status: In Progress
 assignee: []
 created_date: '2026-07-23 18:40'
-updated_date: '2026-08-31 04:10'
+updated_date: '2026-08-31 14:05'
 labels:
   - implementation
   - integration
@@ -37,6 +37,7 @@ modified_files:
   - integration/release/run-context
   - .github/workflows/release-run-context.yml
   - settings.gradle.kts
+  - scripts/build/test_release_tooling.py
 parent_task_id: BGOW-001
 type: task
 ordinal: 43400
@@ -83,8 +84,8 @@ After all prerequisite integration slices pass, reserve exactly one fresh run_id
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-50-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-50-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
 <!-- SECTION:NOTES:END -->
 
