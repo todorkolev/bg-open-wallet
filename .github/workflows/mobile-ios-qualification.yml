@@ -1,0 +1,25 @@
+name: Mobile iOS qualification boundary
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  unresolved-boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the implementation without submodules
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+
+      - name: Enforce unresolved Apple qualification admission
+        run: ./integration/mobile/ios-qualification/qualification-harness-v1 verify-unresolved .

@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Resolve exactly one declared iOS qualification trigger, or fail closed."""
+
+import base64
+import hashlib
+import json
+from pathlib import Path
+import re
+import stat
+import sys
+
+
+INPUT_TARGETS = {
+    "RELEASE_RUN_CONTEXT": "infra/platform/local/locks/synthetic-release-run-context-v1.lock.json",
+    "PACKAGE_RESOLVED": "apps/ios-wallet/Package.resolved",
+}
+
+EXECUTION_EVIDENCE_TARGETS = {
+    "APPLE_TOOLCHAIN_RUN_RECEIPT": "apple-toolchain-run-receipt-v1",
+    "INPUT_QUALIFIED_TIME_PROOF_RECEIPT": "input-qualified-time-proof-receipt-v1",
+    "APPLE_SIGNING_MATERIAL_VALIDATION": "apple-signing-material-validation-v1",
+    "APPLE_TRUST_REVIEW_RESULT": "apple-trust-review-v1",
+    "PROTECTED_MAPPING_LIFECYCLE_RESULT": "protected-mapping-lifecycle-v1",
+    "ARCHIVE_CODE_OBJECT_PROJECTION_RESULT": "archive-code-object-projection-v1",
+    "PHYSICAL_SIGNING_VERIFICATION_RESULT": "physical-signing-verification-v1",
+    "PHYSICAL_IPA_MOBSF_RESULT": "physical-ipa-mobsf-result-v1",
+    "PHYSICAL_INSTALL_CLEANUP_RESULT": "physical-install-cleanup-v1",
+    "SECURE_ENCLAVE_BOUNDARY_RESULT": "secure-enclave-boundary-v1",
+}
+
+# Canon establishes no qualified Apple-runner receipt trust set in this tree.
+# Tests configure this map only in an isolated scratch copy.
+RUNNER_RECEIPT_AUTHORITIES = {}
+
+P256_FIELD = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
+P256_A = P256_FIELD - 3
+P256_B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
+P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+P256_GENERATOR = (
+    0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296,
+    0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5,
+)
+
+
+class InvalidArtifact(Exception):
+    pass
+
+
+def pairs(values):
+    result = {}
+    for key, value in values:
+        if key in result:
+            raise InvalidArtifact(f"duplicate JSON member: {key}")
+        result[key] = value
+    return result
+
+
+def parse_json(data):
+    try:
+        return json.loads(data.decode("utf-8"), object_pairs_hook=pairs,
+                          parse_float=lambda _: (_ for _ in ()).throw(InvalidArtifact("float prohibited")),
+                          parse_constant=lambda _: (_ for _ in ()).throw(InvalidArtifact("constant prohibited")))
+    except (UnicodeDecodeError, json.JSONDecodeError, InvalidArtifact) as failure:
+        raise InvalidArtifact(str(failure)) from failure
+
+
+def canonical(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+
+
+def regular_below(root, relative):
+    if not relative or relative.startswith("/") or "\\" in relative or ".." in relative.split("/"):
+        raise InvalidArtifact("unsafe artifact path")
+    current = root
+    for segment in relative.split("/"):
+        current = current / segment
+        if current.exists() and stat.S_ISLNK(current.lstat().st_mode):
+            raise InvalidArtifact("symlink artifact path")
+    if not current.is_file() or current.is_symlink():
+        raise InvalidArtifact("artifact missing")
+    return current
+
+
+def validate_schema(value, schema, location="$"):
+    expected = schema.get("type")
+    if expected == "object" and not isinstance(value, dict): raise InvalidArtifact(f"{location}: object required")
+    if expected == "array" and not isinstance(value, list): raise InvalidArtifact(f"{location}: array required")
+    if expected == "string" and not isinstance(value, str): raise InvalidArtifact(f"{location}: string required")
+    if expected == "integer" and (not isinstance(value, int) or isinstance(value, bool)): raise InvalidArtifact(f"{location}: integer required")
+    if "const" in schema and value != schema["const"]: raise InvalidArtifact(f"{location}: const mismatch")
+    if "enum" in schema and value not in schema["enum"]: raise InvalidArtifact(f"{location}: enum mismatch")
+    if isinstance(value, str):
+        if "pattern" in schema and re.fullmatch(schema["pattern"], value) is None: raise InvalidArtifact(f"{location}: pattern mismatch")
+        if len(value) > schema.get("maxLength", len(value)): raise InvalidArtifact(f"{location}: string too long")
+    if isinstance(value, dict):
+        required = schema.get("required", [])
+        if any(key not in value for key in required): raise InvalidArtifact(f"{location}: required member missing")
+        properties = schema.get("properties", {})
+        if schema.get("additionalProperties") is False and any(key not in properties for key in value): raise InvalidArtifact(f"{location}: additional member")
+        for key, child in value.items():
+            if key in properties: validate_schema(child, properties[key], f"{location}.{key}")
+    if isinstance(value, list):
+        if len(value) < schema.get("minItems", 0) or len(value) > schema.get("maxItems", len(value)): raise InvalidArtifact(f"{location}: cardinality")
+        for index, child in enumerate(value):
+            if "items" in schema: validate_schema(child, schema["items"], f"{location}[{index}]")
+        if schema.get("uniqueItems") and len({canonical(child) for child in value}) != len(value): raise InvalidArtifact(f"{location}: duplicate item")
+
+
+def validated_json(root, relative, schema_relative):
+    data = regular_below(root, relative).read_bytes()
+    schema = parse_json(regular_below(root, schema_relative).read_bytes())
+    if not data or len(data) > schema.get("x-bgow-maximum-bytes", 1048576): raise InvalidArtifact("artifact size")
+    value = parse_json(data)
+    if canonical(value) != data: raise InvalidArtifact("artifact is not canonical JSON")
+    validate_schema(value, schema)
+    return data, value
+
+
+def p256_add(left, right):
+    if left is None: return right
+    if right is None: return left
+    x1, y1 = left; x2, y2 = right
+    if x1 == x2 and (y1 + y2) % P256_FIELD == 0: return None
+    slope = ((3 * x1 * x1 + P256_A) * pow(2 * y1, -1, P256_FIELD) if left == right
+             else (y2 - y1) * pow(x2 - x1, -1, P256_FIELD)) % P256_FIELD
+    x3 = (slope * slope - x1 - x2) % P256_FIELD
+    return x3, (slope * (x1 - x3) - y1) % P256_FIELD
+
+
+def p256_multiply(scalar, point):
+    result = None
+    while scalar:
+        if scalar & 1: result = p256_add(result, point)
+        point = p256_add(point, point); scalar >>= 1
+    return result
+
+
+def verify_signature(authority, message, signature):
+    if authority.get("algorithm") != "ECDSA_P256_SHA256_P1363": raise InvalidArtifact("execution-evidence authority algorithm unsupported")
+    if len(signature) != 64: return False
+    try: x = int(authority["public_x"], 16); y = int(authority["public_y"], 16)
+    except (KeyError, TypeError, ValueError): return False
+    if (y * y - (x * x * x + P256_A * x + P256_B)) % P256_FIELD: return False
+    r = int.from_bytes(signature[:32], "big"); s = int.from_bytes(signature[32:], "big")
+    if not (1 <= r < P256_ORDER and 1 <= s < P256_ORDER): return False
+    inverse = pow(s, -1, P256_ORDER); digest = int.from_bytes(hashlib.sha256(message).digest(), "big")
+    point = p256_add(p256_multiply(digest * inverse % P256_ORDER, P256_GENERATOR),
+                     p256_multiply(r * inverse % P256_ORDER, (x, y)))
+    return point is not None and point[0] % P256_ORDER == r
+
+
+def execution_evidence(root, selector, target):
+    identity = EXECUTION_EVIDENCE_TARGETS.get(selector)
+    expected = f"integration/mobile/ios-qualification/results/{identity}.dsse.json"
+    if identity is None or target != expected: raise InvalidArtifact("execution-evidence selector/target mismatch")
+    owner_bytes, owner = validated_json(root, "integration/mobile/ios-qualification/locks/apple-development-signing-v1.lock.json",
+                                        "packages/contracts/generated/implementation-locks/apple-development-signing-v1.schema.json")
+    envelope_bytes = regular_below(root, target).read_bytes(); envelope = parse_json(envelope_bytes)
+    if canonical(envelope) != envelope_bytes or set(envelope) != {"payloadType", "payload", "signatures"}: raise InvalidArtifact("execution evidence is not canonical DSSE v1")
+    payload_type = f"application/vnd.bg-open-wallet.{identity}+jcs"
+    if envelope["payloadType"] != payload_type: raise InvalidArtifact("execution-evidence payload type")
+    try: payload_bytes = base64.b64decode(envelope["payload"], validate=True)
+    except (ValueError, TypeError) as failure: raise InvalidArtifact("execution-evidence payload encoding") from failure
+    payload = parse_json(payload_bytes)
+    if canonical(payload) != payload_bytes or set(payload) != {"schema_version", "profile_id", "run_id", "qualification_lock_sha256", "outcome"}: raise InvalidArtifact("execution-evidence payload contract")
+    if payload != {"schema_version": 1, "profile_id": "onboarding-synthetic-v1", "run_id": owner["run_id"],
+                   "qualification_lock_sha256": hashlib.sha256(owner_bytes).hexdigest(), "outcome": "PASS"}: raise InvalidArtifact("execution-evidence owner binding")
+    signatures = envelope["signatures"]
+    if not isinstance(signatures, list) or len(signatures) != 1 or not isinstance(signatures[0], dict) or set(signatures[0]) != {"keyid", "sig"}: raise InvalidArtifact("execution-evidence signature shape")
+    authority = RUNNER_RECEIPT_AUTHORITIES.get(signatures[0]["keyid"])
+    if authority is None: raise InvalidArtifact("execution-evidence no authority configured")
+    try: signature = base64.b64decode(signatures[0]["sig"], validate=True)
+    except (ValueError, TypeError) as failure: raise InvalidArtifact("execution-evidence signature encoding") from failure
+    type_bytes = payload_type.encode(); pae = f"DSSEv1 {len(type_bytes)} ".encode() + type_bytes + f" {len(payload_bytes)} ".encode() + payload_bytes
+    if not verify_signature(authority, pae, signature): raise InvalidArtifact("execution-evidence signature verification failed")
+
+
+def available(root, selector, target):
+    if selector in EXECUTION_EVIDENCE_TARGETS:
+        execution_evidence(root, selector, target); return
+    if INPUT_TARGETS.get(selector) != target: raise InvalidArtifact("trigger selector/target mismatch")
+    if selector == "PACKAGE_RESOLVED":
+        data = regular_below(root, target).read_bytes()
+        if not data: raise InvalidArtifact("Package.resolved empty")
+        return
+    data, value = validated_json(root, target, "packages/contracts/generated/implementation-locks/synthetic-release-run-context-v1.schema.json")
+    if value.get("owner_task") != "BGOW-001.50" or value.get("status") != "ACCEPTED_RELEASE_RUN_CONTEXT": raise InvalidArtifact("release context not accepted")
+
+
+def main():
+    if len(sys.argv) != 4: return 2
+    try: available(Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3])
+    except (InvalidArtifact, KeyError, OSError, TypeError, ValueError) as failure:
+        print(str(failure), file=sys.stderr); return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

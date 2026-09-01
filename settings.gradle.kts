@@ -96,6 +96,9 @@ project(":accessibility-e2e").projectDir = file("integration/accessibility")
 include(":android-qualification")
 project(":android-qualification").projectDir = file("integration/mobile/android-qualification")
 
+include(":ios-qualification")
+project(":ios-qualification").projectDir = file("integration/mobile/ios-qualification")
+
 include(":final-review")
 project(":final-review").projectDir = file("integration/control-plane/final-review")
 

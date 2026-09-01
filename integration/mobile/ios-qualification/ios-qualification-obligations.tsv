@@ -1,0 +1,12 @@
+obligation	test	expected_reason
+AC1-SWIFT-LANE	swift-package-contract-and-lane	SWIFT_PACKAGE_CONTRACT
+AC1-OWNER-SCHEMA	owner-validator-covers-all-47-fields-and-prohibitions	LOCK_SCHEMA_REJECTED
+AC1-UNRESOLVED	unresolved-ledger-has-row-specific-authenticated-triggers	UNRESOLVED_ROW_INVALID
+AC2-SIMULATOR-TAR	simulator-tar-is-deterministic-and-independent-oracle-valid	SIMULATOR_TAR_INVALID
+AC3-DER-PATHS	der-algorithms-and-unique-path-validation-are-binding	APPLE_DER_PATH_INVALID
+AC3-CMS	cms-content-signer-and-unique-path-validation-are-binding	APPLE_CMS_INVALID
+AC4-PROTECTED	protected-store-contract-is-bound-and-expiring	PROTECTED_STORE_CONTRACT_INVALID
+AC5-UNRESOLVED	unresolved-state-denies-signing-release-and-pass	UNRESOLVED_QUALIFICATION
+AC6-MOBSF	wrong-tool-or-nonpass-stops-before-downstream-stages	STATIC_ASSESSMENT_REJECTED_BEFORE_DSSE
+AC7-SECURE-ENCLAVE	unresolved-state-denies-signing-release-and-pass	UNRESOLVED_QUALIFICATION_PASS_CLAIM
+DOD-TEST-MAPPING	obligations-are-total-and-executable	OBLIGATION_TEST_NOT_EXECUTABLE

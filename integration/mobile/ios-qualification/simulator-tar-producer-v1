@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Produce the exact deterministic BGOW iOS simulator POSIX ustar."""
+
+from dataclasses import dataclass
+import os
+from pathlib import Path, PurePosixPath
+import plistlib
+import stat
+import sys
+import unicodedata
+
+
+ROOT = "bg-open-wallet-synthetic.app"
+BLOCK = 512
+MACH_O_MAGICS = {b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca"}
+
+
+class InvalidSource(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Entry:
+    path: str
+    kind: str
+    content: bytes = b""
+    link: str = ""
+
+
+def safe_component(value):
+    return (value and unicodedata.normalize("NFC", value) == value and value not in {".", ".."}
+            and "/" not in value and "\\" not in value and "\0" not in value
+            and len(value.encode()) <= 100 and all(ord(ch) >= 32 and ord(ch) != 127 for ch in value))
+
+
+def safe_path(value):
+    encoded = value.encode()
+    parts = value.rstrip("/").split("/")
+    if not value or value.startswith("/") or len(encoded) > 256 or len(parts) > 64 or any(not safe_component(part) for part in parts):
+        raise InvalidSource(f"unsafe simulator path: {value}")
+
+
+def link_resolves_inside(path, target):
+    if not target or target.startswith("/") or "\\" in target or "\0" in target or unicodedata.normalize("NFC", target) != target:
+        return False
+    stack = path.split("/")[:-1]
+    for part in target.split("/"):
+        if part in {"", "."}: continue
+        if part == "..":
+            if not stack: return False
+            stack.pop()
+        elif not safe_component(part): return False
+        else: stack.append(part)
+    return bool(stack) and stack[0] == ROOT
+
+
+def collect(source):
+    if not source.is_dir() or source.is_symlink(): raise InvalidSource("source app must be a real directory")
+    entries = [Entry(ROOT + "/", "DIRECTORY")]
+    for current, directories, files in os.walk(source, topdown=True, followlinks=False):
+        current_path = Path(current)
+        relative_parent = current_path.relative_to(source)
+        names = sorted(directories + files, key=lambda item: item.encode())
+        directories[:] = [name for name in names if (current_path / name).is_dir() and not (current_path / name).is_symlink()]
+        for name in names:
+            if not safe_component(name): raise InvalidSource(f"unsafe source name: {name}")
+            item = current_path / name
+            relative = PurePosixPath(ROOT, *relative_parent.parts, name).as_posix()
+            safe_path(relative)
+            mode = item.lstat().st_mode
+            if stat.S_ISDIR(mode): entries.append(Entry(relative + "/", "DIRECTORY"))
+            elif stat.S_ISREG(mode): entries.append(Entry(relative, "REGULAR_FILE", item.read_bytes()))
+            elif stat.S_ISLNK(mode):
+                target = os.readlink(item)
+                if not link_resolves_inside(relative, target): raise InvalidSource(f"unsafe symlink: {relative}")
+                entries.append(Entry(relative, "SYMBOLIC_LINK", link=target))
+            else: raise InvalidSource(f"unsupported source entry: {relative}")
+    ordered = sorted(entries, key=lambda entry: entry.path.encode())
+    if ordered[0].path != ROOT + "/": raise InvalidSource("root entry ordering")
+    paths = [entry.path.rstrip("/") for entry in ordered]
+    if len(paths) != len(set(paths)) or len({path.casefold() for path in paths}) != len(paths): raise InvalidSource("path collision")
+    known = set(paths)
+    for entry in ordered:
+        if entry.kind == "SYMBOLIC_LINK":
+            cursor = entry.path
+            seen = set()
+            for _ in range(17):
+                if cursor in seen: raise InvalidSource("symlink cycle")
+                seen.add(cursor)
+                row = next((candidate for candidate in ordered if candidate.path.rstrip("/") == cursor), None)
+                if row is None or row.kind != "SYMBOLIC_LINK": break
+                base = PurePosixPath(cursor).parent
+                cursor = PurePosixPath(base, row.link).as_posix()
+                normalized = []
+                for part in cursor.split("/"):
+                    if part == "..": normalized.pop()
+                    elif part not in {"", "."}: normalized.append(part)
+                cursor = "/".join(normalized)
+            else: raise InvalidSource("symlink chain too deep")
+            if cursor not in known: raise InvalidSource("symlink target missing")
+    return ordered
+
+
+def executable_paths(entries):
+    result = {entry.path for entry in entries if entry.kind == "REGULAR_FILE" and entry.content[:4] in MACH_O_MAGICS}
+    for entry in entries:
+        if entry.kind != "REGULAR_FILE" or not entry.path.endswith("/Info.plist"): continue
+        try: value = plistlib.loads(entry.content)
+        except (plistlib.InvalidFileException, ValueError, TypeError, OverflowError): continue
+        declared = value.get("CFBundleExecutable") if isinstance(value, dict) else None
+        if isinstance(declared, str) and safe_component(declared): result.add(entry.path.rsplit("/", 1)[0] + "/" + declared)
+    return result
+
+
+def split_path(path):
+    raw = path.encode()
+    if len(raw) <= 100: return raw, b""
+    candidates = [index for index, octet in enumerate(raw) if octet == 47 and 0 < index <= 155 and len(raw) - index - 1 <= 100]
+    if not candidates: raise InvalidSource(f"no canonical ustar split: {path}")
+    split = max(candidates)
+    return raw[split + 1:], raw[:split]
+
+
+def field(value, size):
+    if len(value) > size: raise InvalidSource("ustar field overflow")
+    return value + bytes(size - len(value))
+
+
+def octal(value, size):
+    digits = format(value, "o").encode()
+    if len(digits) > size - 1: raise InvalidSource("ustar numeric overflow")
+    return b"0" * (size - 1 - len(digits)) + digits + b"\0"
+
+
+def header(entry, executables):
+    name, prefix = split_path(entry.path)
+    mode = 0o755 if entry.kind == "DIRECTORY" or entry.path in executables else 0o777 if entry.kind == "SYMBOLIC_LINK" else 0o644
+    size = len(entry.content) if entry.kind == "REGULAR_FILE" else 0
+    typeflag = {"REGULAR_FILE": b"0", "DIRECTORY": b"5", "SYMBOLIC_LINK": b"2"}[entry.kind]
+    output = bytearray(BLOCK)
+    output[0:100] = field(name, 100); output[100:108] = octal(mode, 8)
+    output[108:116] = octal(0, 8); output[116:124] = octal(0, 8)
+    output[124:136] = octal(size, 12); output[136:148] = octal(0, 12)
+    output[148:156] = b"        "; output[156:157] = typeflag
+    output[157:257] = field(entry.link.encode(), 100)
+    output[257:263] = b"ustar\0"; output[263:265] = b"00"
+    output[265:297] = bytes(32); output[297:329] = bytes(32)
+    output[329:337] = octal(0, 8); output[337:345] = octal(0, 8)
+    output[345:500] = field(prefix, 155)
+    checksum = format(sum(output), "06o").encode()
+    if len(checksum) != 6: raise InvalidSource("ustar checksum overflow")
+    output[148:156] = checksum + b"\0 "
+    return bytes(output)
+
+
+def produce(source):
+    entries = collect(source); executables = executable_paths(entries); output = bytearray()
+    for entry in entries:
+        output.extend(header(entry, executables)); output.extend(entry.content)
+        output.extend(bytes((-len(entry.content)) % BLOCK))
+    output.extend(bytes(BLOCK * 2))
+    return bytes(output)
+
+
+def main():
+    if len(sys.argv) != 3:
+        print("usage: simulator-tar-producer-v1 SOURCE_APP_DIRECTORY OUTPUT_APP_TAR", file=sys.stderr); return 2
+    source = Path(sys.argv[1]); target = Path(sys.argv[2])
+    if target.exists() or target.is_symlink():
+        print("output already exists", file=sys.stderr); return 1
+    try: data = produce(source)
+    except (InvalidSource, OSError) as failure:
+        print(str(failure), file=sys.stderr); return 1
+    target.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    descriptor = os.open(target, flags, 0o644)
+    try:
+        with os.fdopen(descriptor, "wb") as stream: stream.write(data)
+    except BaseException:
+        target.unlink(missing_ok=True); raise
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
