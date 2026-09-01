@@ -19,12 +19,14 @@ from __future__ import annotations
 
 import json
 import io
+import mmap
 import re
 import stat
 import struct
 import urllib.parse
 import zipfile
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -48,6 +50,17 @@ OWNER_TASK = "BGOW-001.04"
 RELEASE_ACCEPTANCE_TASK = "BGOW-001.44"
 TOOL_ID = "TRIVY"
 PENDING_STATUS = "PENDING_PROJECT_SIGNATURE"
+OSV_STREAM_CHUNK_BYTES = 1024 * 1024
+OSV_COMPRESSION_RATIO_MAXIMUM = 100
+
+
+@dataclass(frozen=True)
+class OsvArchiveLimits:
+    maximum_zip_bytes: int
+    maximum_entries: int
+    maximum_entry_bytes: int
+    maximum_total_uncompressed_bytes: int
+    maximum_compression_ratio: int = OSV_COMPRESSION_RATIO_MAXIMUM
 
 # The exact five members the pending-to-accepted transition adds. The contract
 # states the rule as "changes only status and adds exact five accepted fields";
@@ -287,29 +300,92 @@ def validate_osv_schema_pin(raw: bytes, root: Path | None = None) -> str:
 
 
 def validate_osv_archive(
-    archive_raw: bytes, *, schema_raw: bytes, root: Path | None = None
+    archive_raw: bytes | Path,
+    *,
+    schema_raw: bytes,
+    root: Path | None = None,
+    limits: OsvArchiveLimits | None = None,
 ) -> dict[str, int]:
-    """Validate every JSON member of exact OSV ``all.zip`` bytes."""
+    """Validate OSV ``all.zip`` without extracting or unbounded decompression.
+
+    The caller may hold the compressed object, but member bodies are consumed
+    in fixed chunks.  Both the central-directory declarations and bytes that
+    actually emerge from the inflater are charged to the canonical limits.
+    ``limits`` exists so cap+1 behavior can be exercised with tiny sealed test
+    fixtures; production callers always use the contract-derived defaults.
+    """
 
     contract = feed_contract(root)["osv"]
+    active_limits = limits or OsvArchiveLimits(
+        maximum_zip_bytes=contract["maximum_zip_bytes"],
+        maximum_entries=contract["maximum_entries"],
+        maximum_entry_bytes=contract["maximum_entry_bytes"],
+        maximum_total_uncompressed_bytes=contract["maximum_total_uncompressed_bytes"],
+    )
+    canonical_maxima = (
+        contract["maximum_zip_bytes"], contract["maximum_entries"],
+        contract["maximum_entry_bytes"], contract["maximum_total_uncompressed_bytes"],
+        OSV_COMPRESSION_RATIO_MAXIMUM,
+    )
+    selected_maxima = (
+        active_limits.maximum_zip_bytes, active_limits.maximum_entries,
+        active_limits.maximum_entry_bytes, active_limits.maximum_total_uncompressed_bytes,
+        active_limits.maximum_compression_ratio,
+    )
+    if any(not isinstance(value, int) or isinstance(value, bool) or value <= 0 for value in selected_maxima) or any(
+        selected > maximum for selected, maximum in zip(selected_maxima, canonical_maxima)
+    ):
+        raise CanonicalError("OSV all.zip limits may only tighten the canonical bounds")
     validate_osv_schema_pin(schema_raw, root)
     schema = canonical.parse_strict(schema_raw, "osv schema")
-    if len(archive_raw) > contract["maximum_zip_bytes"]:
-        raise CanonicalError("OSV all.zip exceeds its stored-byte bound")
-    declared_entries = _require_exact_zip_extent(archive_raw, "OSV all.zip")
+    source_file = None
+    mapped = None
+    if isinstance(archive_raw, Path):
+        if not archive_raw.is_file() or archive_raw.is_symlink():
+            raise CanonicalError("OSV all.zip path is not a regular file")
+        stored_size = archive_raw.stat().st_size
+        if stored_size > active_limits.maximum_zip_bytes:
+            raise CanonicalError("OSV all.zip exceeds its stored-byte bound")
+        source_file = archive_raw.open("rb")
+        try:
+            mapped = mmap.mmap(source_file.fileno(), 0, access=mmap.ACCESS_READ)
+        except Exception:
+            source_file.close()
+            raise
+        exact_raw: Any = mapped
+    else:
+        stored_size = len(archive_raw)
+        if stored_size > active_limits.maximum_zip_bytes:
+            raise CanonicalError("OSV all.zip exceeds its stored-byte bound")
+        exact_raw = archive_raw
     try:
-        with zipfile.ZipFile(
-            io.BytesIO(zipfile_parser_view(archive_raw, "OSV all.zip")), "r"
-        ) as archive:
+        declared_entries = _require_exact_zip_extent(exact_raw, "OSV all.zip")
+        parser_source: Any
+        if mapped is None:
+            parser_source = io.BytesIO(zipfile_parser_view(exact_raw, "OSV all.zip"))
+        else:
+            eocd, _ = find_exact_zip_eocd(exact_raw, "OSV all.zip", resolve_zip64=True)
+            parser_source = _MappedZipParser(mapped, eocd + 22)
+        with zipfile.ZipFile(parser_source, "r") as archive:
             infos = archive.infolist()
             _require_osv_entry_count_matches(
                 declared_entries, len(infos), "OSV all.zip"
             )
-            if not infos or len(infos) > contract["maximum_entries"]:
+            if not infos or len(infos) > active_limits.maximum_entries:
                 raise CanonicalError("OSV all.zip has an invalid entry cardinality")
             names = [info.filename for info in infos]
             if len(names) != len(set(names)) or len(names) != len({name.casefold() for name in names}):
                 raise CanonicalError("OSV all.zip has duplicate or case-colliding paths")
+            # Charge the complete logical archive from independently parsed
+            # central-directory declarations before opening a member.  This
+            # rejects a generated or sparse cap+1 archive without reading or
+            # materialising its bodies, while deliberately admitting totals
+            # above the obsolete 4-GiB boundary up to the current 16-GiB cap.
+            declared_total = 0
+            for info in infos:
+                declared_total += info.file_size
+                if declared_total > active_limits.maximum_total_uncompressed_bytes:
+                    raise CanonicalError("OSV all.zip exceeds its total uncompressed bound")
             total = 0
             for index, info in enumerate(infos):
                 label = f"OSV all.zip entry[{index}]"
@@ -319,16 +395,89 @@ def validate_osv_archive(
                 _require_regular_zip_info(info, label)
                 if info.flag_bits & 0x1:
                     raise CanonicalError(f"{label}: encrypted ZIP members are prohibited")
-                if info.file_size > contract["maximum_entry_bytes"]:
+                if info.file_size > active_limits.maximum_entry_bytes:
                     raise CanonicalError(f"{label}: uncompressed member exceeds its bound")
-                total += info.file_size
-                if total > contract["maximum_total_uncompressed_bytes"]:
+                if info.file_size and (
+                    info.compress_size == 0
+                    or info.file_size > info.compress_size * active_limits.maximum_compression_ratio
+                ):
+                    raise CanonicalError(f"{label}: compression ratio exceeds its bound")
+                if total + info.file_size > active_limits.maximum_total_uncompressed_bytes:
                     raise CanonicalError("OSV all.zip exceeds its total uncompressed bound")
-                value = canonical.parse_strict(archive.read(info), label)
+                with archive.open(info, "r") as stream:
+                    member, actual = _read_osv_member(stream, total, active_limits, label)
+                if actual != info.file_size:
+                    raise CanonicalError(f"{label}: streamed size differs from central directory")
+                total += actual
+                value = canonical.parse_strict(bytes(member), label)
                 _validate_json_schema(value, schema, schema, label)
     except (zipfile.BadZipFile, RuntimeError) as error:
         raise CanonicalError(f"OSV all.zip is invalid: {error}") from error
+    finally:
+        if mapped is not None:
+            mapped.close()
+        if source_file is not None:
+            source_file.close()
     return {"entries": len(infos), "uncompressed_bytes": total}
+
+
+class _MappedZipParser:
+    """Seekable bounded view that neutralizes only the verified ZIP comment."""
+
+    def __init__(self, raw: mmap.mmap, logical_end: int) -> None:
+        self.raw = raw
+        self.logical_end = logical_end
+        self.position = 0
+
+    def tell(self) -> int:
+        return self.position
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        base = 0 if whence == io.SEEK_SET else self.position if whence == io.SEEK_CUR else self.logical_end
+        position = base + offset
+        if position < 0:
+            raise ValueError("negative ZIP parser seek")
+        self.position = position
+        return position
+
+    def read(self, size: int = -1) -> bytes:
+        end = self.logical_end if size < 0 else min(self.logical_end, self.position + size)
+        start = min(self.position, self.logical_end)
+        result = bytearray(self.raw[start:end])
+        comment_length_start = self.logical_end - 2
+        for absolute in range(max(start, comment_length_start), end):
+            result[absolute - start] = 0
+        self.position = end
+        return bytes(result)
+
+    def seekable(self) -> bool:
+        return True
+
+
+def _charge_osv_total(total: int, member_bytes: int, limits: OsvArchiveLimits) -> int:
+    result = total + member_bytes
+    if result > limits.maximum_total_uncompressed_bytes:
+        raise CanonicalError("OSV all.zip exceeds its streamed total bound")
+    return result
+
+
+def _read_osv_member(
+    stream: Any, total_before: int, limits: OsvArchiveLimits, label: str
+) -> tuple[bytes, int]:
+    """Read one inflater stream with checks inside, not after, the read loop."""
+
+    member = bytearray()
+    actual = 0
+    while True:
+        chunk = stream.read(OSV_STREAM_CHUNK_BYTES)
+        if not chunk:
+            break
+        actual += len(chunk)
+        if actual > limits.maximum_entry_bytes:
+            raise CanonicalError(f"{label}: streamed member exceeds its bound")
+        _charge_osv_total(total_before, actual, limits)
+        member.extend(chunk)
+    return bytes(member), actual
 
 
 def _require_regular_zip_info(info: zipfile.ZipInfo, label: str) -> None:

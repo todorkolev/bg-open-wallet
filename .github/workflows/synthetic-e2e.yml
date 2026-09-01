@@ -1,0 +1,30 @@
+name: Synthetic finalization verification
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  synthetic-finalization:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the exact candidate
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          submodules: false
+          persist-credentials: false
+      - name: Install the pinned Python runtime
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.13'
+      - name: Run platform finalization tests
+        run: python3 -B -m unittest scripts.platform.test_synthetic_e2e
+      - name: Run release finalization tests
+        run: python3 -B -m unittest discover -s scripts/release -p 'test_*.py'
+      - name: Enforce the sealed unresolved boundary
+        run: python3 -B -m scripts.platform.synthetic_e2e
+      - name: Check candidate whitespace
+        run: git diff --check

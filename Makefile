@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 BUILD_RUNNER := ./scripts/build/run-target.sh
 
-.PHONY: bootstrap contract-test dependency-probe dev-doctor format-check install-dev integration-test lint npm-additivity-probe provenance provision-jvm-dependencies provision-web-dependencies sbom security-test unit-test verify verify-automation verify-build-foundation verify-devcontainer verify-docs verify-reproducibility verify-workload web-dependency-probe
+.PHONY: bootstrap contract-test dependency-probe dev-doctor format-check install-dev integration-test lint npm-additivity-probe provenance provision-jvm-dependencies provision-web-dependencies sbom security-test unit-test verify verify-automation verify-build-foundation verify-devcontainer verify-docs verify-reproducibility verify-synthetic-e2e verify-workload web-dependency-probe
 
 install-dev:
 	python3 -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes --requirement scripts/build/requirements.lock
@@ -68,6 +68,16 @@ verify-devcontainer:
 
 verify-build-foundation:
 	./scripts/build/verify-foundation.sh
+	$(MAKE) verify-synthetic-e2e
+
+verify-synthetic-e2e:
+	python3 -B -m unittest \
+		scripts.platform.test_lock_admission_runtime.LockAdmissionRuntimeTest.test_compose_negative_fixtures_fail_for_their_own_reason \
+		scripts.contracts.test_foundation.FoundationTests.test_contract_vectors_are_real_executed_schema_cases \
+		scripts.contracts.test_foundation.FoundationTests.test_cross_profile_and_production_overclaim_are_detectable
+	python3 -B -m unittest scripts.platform.test_synthetic_e2e
+	python3 -B -m unittest discover -s scripts/release -p 'test_*.py'
+	python3 -B -m scripts.platform.synthetic_e2e
 
 verify-workload:
 	$(BUILD_RUNNER) verify

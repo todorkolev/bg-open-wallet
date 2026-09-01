@@ -4809,10 +4809,11 @@ class SupplyChainAndClosureTests(unittest.TestCase):
         extended = _zip64_with_extended_end_record(
             _zip64_osv_archive_fixture(), b"unaccounted ZIP64 ending octets"
         )
+        schema = base64.b64decode(
+            b"".join(read("osv-schema-v1.8.0.json.b64").split()), validate=True
+        )
         with self.assertRaises(CanonicalError):
-            supply_chain._require_exact_zip_extent(  # type: ignore[attr-defined]
-                extended, "OSV ZIP64 extended-ending fixture"
-            )
+            supply_chain.validate_osv_archive(extended, schema_raw=schema)
 
     def test_osv_zip64_count_cannot_be_downgraded_by_excising_end_records(
         self,
@@ -9095,7 +9096,17 @@ class LockIndexAndOciTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self._materialize_index_repository(root)
-            rows = lock_index.expected_repository_rows(root)
+            with self.assertRaisesRegex(CanonicalError, "OWNER_SCHEMA_REJECTED"):
+                lock_index.expected_repository_rows(root)
+
+            # This fixture deliberately contains {} owner-lock stand-ins so
+            # its independent path/kind/digest assertions can stay structural.
+            # Public admission above must refuse those bytes even without HEAD;
+            # isolate content admission only after proving that refusal.
+            with mock.patch.object(
+                lock_index, "validate_owner_lock_contents", return_value={}
+            ):
+                rows = lock_index.expected_repository_rows(root)
             value = {
                 "schema_version": 1,
                 "profile_id": artifact_set_module.PROFILE_ID,
@@ -9106,17 +9117,20 @@ class LockIndexAndOciTests(unittest.TestCase):
                 "locks": rows,
             }
             raw = canonical.canonicalize(value)
-            lock_index.validate_lock_index(raw, repository_root=root)
+            with mock.patch.object(
+                lock_index, "validate_owner_lock_contents", return_value={}
+            ):
+                lock_index.validate_lock_index(raw, repository_root=root)
 
             forged = copy.deepcopy(value)
             manifest = next(
                 row for row in forged["locks"] if row["lock_kind"] == "COMPONENT_MANIFEST"
             )
             manifest["sha256"] = "f" * 64
-            with self.assertRaises(CanonicalError) as raised:
-                lock_index.validate_lock_index(
-                    canonical.canonicalize(forged), repository_root=root
-                )
+            with mock.patch.object(
+                lock_index, "validate_owner_lock_contents", return_value={}
+            ), self.assertRaises(CanonicalError) as raised:
+                lock_index.validate_lock_index(canonical.canonicalize(forged), repository_root=root)
             self.assertIn("repository discovery", str(raised.exception))
 
     @covers_abuse_cases("OCI_CONFIG_VALUE_DRIFT")

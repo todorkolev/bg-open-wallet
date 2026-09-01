@@ -7,14 +7,16 @@ recognized tracked native lock, each with its exact file SHA-256 and kind.
 
 This module validates an index and computes the exact required path set. It
 does not write ``infra/platform/release/synthetic-e2e-v1-lock-index.json``:
-the profile names BGOW-001.44 as that file's owner, and four of the seven
+the profile names BGOW-001.44 as that file's owner, and six of the seven
 owner locks do not exist yet. Entry NX-09 records that.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
+import re
 import sys
 from typing import Any
 
@@ -230,6 +232,7 @@ def expected_repository_rows(repository_root: Path | None = None) -> list[dict[s
         raise CanonicalError(f"lock index: component registry rejected repository: {error}") from error
     rows.extend((path, "NATIVE_LOCK") for path in result["native_locks"])
     rows.sort()
+    owner_by_path = {row["path"]: row for row in REQUIRED_OWNER_LOCKS}
     rendered: list[dict[str, str]] = []
     for path, kind in rows:
         if path not in tracked:
@@ -237,10 +240,71 @@ def expected_repository_rows(repository_root: Path | None = None) -> list[dict[s
         candidate = base / path
         if not candidate.is_file() or candidate.is_symlink():
             raise CanonicalError(f"lock index: input is not a regular file: {path}")
+        # Repository state cannot exempt an owner lock from content admission:
+        # tracked bytes in an unborn repository are no less candidate-controlled
+        # than the same bytes after the first commit.
+        if path in owner_by_path:
+            validate_owner_lock_contents(base, owner_by_path[path])
         rendered.append(
             {"path": path, "sha256": canonical.sha256_hex(candidate.read_bytes()), "lock_kind": kind}
         )
     return rendered
+
+_ZERO_DIGEST = re.compile(r"^(?:sha256:)?0{64}$")
+_UNRESOLVED = re.compile(r"(?:^|[-_ ])(?:pending|placeholder|todo|tbd|unresolved)(?:$|[-_ ])", re.I)
+
+
+def validate_owner_lock_contents(repository_root: Path, owner: dict[str, str]) -> dict[str, Any]:
+    """Validate one owner lock's canonical bytes, committed schema and accepted state.
+
+    This deliberately runs before an owner lock is admitted to the index.  A
+    schema-valid shell with a zero digest or an unresolved marker is not an
+    implementation lock and must never become trusted merely because it hashes.
+    """
+
+    path = owner["path"]
+    schema_path = owner["schema_path"]
+    raw = (repository_root / path).read_bytes()
+    schema_raw = (repository_root / schema_path).read_bytes()
+    try:
+        schema = json.loads(schema_raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise CanonicalError(f"owner lock {path}: OWNER_SCHEMA_INVALID: {error}") from error
+    maximum = schema.get("x-bgow-maximum-bytes")
+    if isinstance(maximum, int) and len(raw) > maximum:
+        raise CanonicalError(f"owner lock {path}: OWNER_LOCK_SIZE_EXCEEDED")
+    try:
+        value = canonical.load_canonical(raw, f"owner lock {path}")
+        if path == "scripts/release/supply-chain/trivy-trust-lock.json":
+            from .supply_chain import validate_trivy_trust_lock
+
+            value = validate_trivy_trust_lock(raw, repository_root)
+        else:
+            _component_registry().validate_schema_instance(schema, value)
+    except Exception as error:
+        raise CanonicalError(f"owner lock {path}: OWNER_SCHEMA_REJECTED: {error}") from error
+    if not isinstance(value, dict):
+        raise CanonicalError(f"owner lock {path}: OWNER_SCHEMA_REJECTED: root is not an object")
+    if value.get("status") != owner["accepted_status"]:
+        raise CanonicalError(
+            f"owner lock {path}: OWNER_STATUS_NOT_ACCEPTED: expected {owner['accepted_status']}"
+        )
+    _reject_unresolved_owner_value(value, path, "$")
+    return value
+
+
+def _reject_unresolved_owner_value(value: Any, path: str, location: str) -> None:
+    if isinstance(value, dict):
+        for name, child in value.items():
+            _reject_unresolved_owner_value(child, path, f"{location}.{name}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            _reject_unresolved_owner_value(child, path, f"{location}[{index}]")
+    elif isinstance(value, str):
+        if _ZERO_DIGEST.fullmatch(value):
+            raise CanonicalError(f"owner lock {path}: OWNER_ZERO_DIGEST at {location}")
+        if _UNRESOLVED.search(value):
+            raise CanonicalError(f"owner lock {path}: OWNER_UNRESOLVED_VALUE at {location}")
 
 
 def _component_registry() -> Any:
