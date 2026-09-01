@@ -8,12 +8,14 @@ from typing import Any
 import yaml
 
 from .common import ROOT, PolicyError
+from .client_qualification import Lane, ResolverPlan
 
 
 COMPOSE_PATH = Path("infra/platform/local/runtime.synthetic.yml")
 ALLOWED_SERVICES = frozenset({"run-coredns", "tls-edge"})
 ALLOWED_SECRETS = frozenset({"edge-pin"})
 ALLOWED_CONFIGS = frozenset({"coredns-corefile", "coredns-zone", "edge-config", "edge-public-chain"})
+COREDNS_ADDRESS_INPUT = "${BGOW_COREDNS_ADDRESS:?exact run CoreDNS address required}"
 
 
 def validate_compose(path: Path | None = None, *, root: Path = ROOT) -> dict[str, Any]:
@@ -27,7 +29,10 @@ def validate_compose_document(value: Any) -> dict[str, Any]:
 
     if not isinstance(value, dict):
         raise PolicyError("COMPOSE-SHAPE", "Compose document is not an object")
-    if set(value) != {"name", "services", "networks", "volumes", "configs", "secrets"}:
+    if set(value) != {
+        "name", "x-bgow-client-resolution", "x-bgow-client-lanes", "services",
+        "networks", "volumes", "configs", "secrets",
+    }:
         raise PolicyError("COMPOSE-SHAPE", "Compose top-level field set drift")
     if value["name"] != "${BGOW_COMPOSE_PROJECT_NAME:?manager-owned unique run-scoped project name required}":
         raise PolicyError("COMPOSE-PROJECT", "project name is not manager-owned and run-scoped")
@@ -51,7 +56,7 @@ def validate_compose_document(value: Any) -> dict[str, Any]:
         },
         "tls-edge": {
             "image", "read_only", "cap_drop", "security_opt", "user", "pids_limit",
-            "ports", "tmpfs", "configs", "secrets", "volumes", "networks",
+            "ports", "x-bgow-split-resolver", "tmpfs", "configs", "secrets", "volumes", "networks",
         },
     }
     for name, service in services.items():
@@ -106,9 +111,82 @@ def validate_compose_document(value: Any) -> dict[str, Any]:
         "${BGOW_EDGE_ADDRESS:?exact one run-scoped edge address required}:443:443/tcp"
     ]:
         raise PolicyError("COMPOSE-EDGE", "edge is not bound once at TCP 443")
+    if edge.get("x-bgow-split-resolver") != {
+        "zone": "bg-open-wallet.test",
+        "eligible_zone_resolvers": [COREDNS_ADDRESS_INPUT],
+        "out_of_zone_resolution": "CONTAINER_DEFAULT_UNCHANGED",
+    }:
+        raise PolicyError(
+            "COMPOSE-CLIENT-RESOLVER",
+            "Compose client does not carry the exact split-zone resolver",
+        )
     secret_mounts = edge.get("secrets", [])
     if secret_mounts != [{"source": "edge-pin", "target": "edge-pin", "uid": "65532", "gid": "65532", "mode": 0o600}]:
         raise PolicyError("COMPOSE-PIN", "edge PIN is not the sole 0600 secret")
     if "/run/bgow-secrets:rw,noexec,nosuid,nodev,size=64k,mode=0700,uid=65532,gid=65532" not in edge.get("tmpfs", []):
         raise PolicyError("COMPOSE-PIN", "edge PIN staging tmpfs is absent")
+    validate_client_resolver_declarations(value)
     return value
+
+
+def validate_client_resolver_declarations(value: dict[str, Any]) -> ResolverPlan:
+    declaration = value.get("x-bgow-client-resolution")
+    expected = {
+        "zone": "bg-open-wallet.test",
+        "run_coredns_address": COREDNS_ADDRESS_INPUT,
+        "eligible_zone_resolvers": [COREDNS_ADDRESS_INPUT],
+        "public_fallback": False,
+        "out_of_zone_resolution": "UNCHANGED",
+        "scope": "ISOLATED_RUN_AND_STATIC_PUBLICATION_ONLY",
+        "outside_scope_inventory": [],
+    }
+    if not isinstance(declaration, dict) or set(declaration) != set(expected):
+        raise PolicyError(
+            "COMPOSE-CLIENT-RESOLUTION", "client resolution declaration drifted"
+        )
+    if declaration["run_coredns_address"] != COREDNS_ADDRESS_INPUT:
+        raise PolicyError(
+            "COMPOSE-CLIENT-WRONG-RESOLVER", "run CoreDNS address input drifted"
+        )
+    if declaration["eligible_zone_resolvers"] != [COREDNS_ADDRESS_INPUT]:
+        raise PolicyError(
+            "COMPOSE-CLIENT-OTHER-RESOLVER",
+            "another resolver can answer the split zone",
+        )
+    if declaration["public_fallback"] is not False:
+        raise PolicyError(
+            "COMPOSE-CLIENT-PUBLIC-FALLBACK", "split-zone public fallback is enabled"
+        )
+    if declaration["outside_scope_inventory"] != []:
+        raise PolicyError(
+            "COMPOSE-CLIENT-OUTSIDE-SCOPE", "resolver configuration escaped run scope"
+        )
+    for name in (
+        "zone", "out_of_zone_resolution", "scope",
+    ):
+        if declaration[name] != expected[name]:
+            raise PolicyError(
+                "COMPOSE-CLIENT-RESOLUTION", f"{name} declaration drifted"
+            )
+    lane_rows = value.get("x-bgow-client-lanes")
+    expected_lanes = {
+        lane.value.lower(): {
+            "lane": lane.value,
+            "zone_resolvers": [COREDNS_ADDRESS_INPUT],
+        }
+        for lane in Lane
+    }
+    if lane_rows != expected_lanes:
+        raise PolicyError(
+            "COMPOSE-CLIENT-LANE-RESOLVER",
+            "every lane must carry exactly one run-zone resolver",
+        )
+    return ResolverPlan(
+        zone=expected["zone"],
+        resolver=COREDNS_ADDRESS_INPUT,
+        eligible_zone_resolvers=(COREDNS_ADDRESS_INPUT,),
+        public_fallback=False,
+        out_of_zone_resolution="UNCHANGED",
+        scope="ISOLATED_RUN_AND_STATIC_PUBLICATION_ONLY",
+        outside_scope_inventory=(),
+    )

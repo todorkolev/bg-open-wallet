@@ -1,5 +1,32 @@
 name: ${BGOW_COMPOSE_PROJECT_NAME:?manager-owned unique run-scoped project name required}
 
+x-bgow-client-resolution:
+  zone: bg-open-wallet.test
+  run_coredns_address: ${BGOW_COREDNS_ADDRESS:?exact run CoreDNS address required}
+  eligible_zone_resolvers:
+    - ${BGOW_COREDNS_ADDRESS:?exact run CoreDNS address required}
+  public_fallback: false
+  out_of_zone_resolution: UNCHANGED
+  scope: ISOLATED_RUN_AND_STATIC_PUBLICATION_ONLY
+  outside_scope_inventory: []
+
+x-bgow-client-lanes:
+  android:
+    lane: ANDROID
+    zone_resolvers: ["${BGOW_COREDNS_ADDRESS:?exact run CoreDNS address required}"]
+  ios:
+    lane: IOS
+    zone_resolvers: ["${BGOW_COREDNS_ADDRESS:?exact run CoreDNS address required}"]
+  browser:
+    lane: BROWSER
+    zone_resolvers: ["${BGOW_COREDNS_ADDRESS:?exact run CoreDNS address required}"]
+  backend:
+    lane: BACKEND
+    zone_resolvers: ["${BGOW_COREDNS_ADDRESS:?exact run CoreDNS address required}"]
+  cli:
+    lane: CLI
+    zone_resolvers: ["${BGOW_COREDNS_ADDRESS:?exact run CoreDNS address required}"]
+
 services:
   run-coredns:
     image: ${BGOW_COREDNS_IMAGE:?exact official CoreDNS 1.14.6 digest input required}
@@ -30,6 +57,11 @@ services:
     pids_limit: 128
     ports:
       - "${BGOW_EDGE_ADDRESS:?exact one run-scoped edge address required}:443:443/tcp"
+    x-bgow-split-resolver:
+      zone: bg-open-wallet.test
+      eligible_zone_resolvers:
+        - ${BGOW_COREDNS_ADDRESS:?exact run CoreDNS address required}
+      out_of_zone_resolution: CONTAINER_DEFAULT_UNCHANGED
     tmpfs:
       - /run/bgow-secrets:rw,noexec,nosuid,nodev,size=64k,mode=0700,uid=65532,gid=65532
     configs:
