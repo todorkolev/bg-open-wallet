@@ -4,6 +4,7 @@ import bg.openwallet.androidwallet.BooleanDisclosureValue
 import bg.openwallet.androidwallet.CoseSign1
 import bg.openwallet.androidwallet.DeviceAuthenticationKey
 import bg.openwallet.androidwallet.DisclosureAuthorization
+import bg.openwallet.androidwallet.EstablishedMdocSession
 import bg.openwallet.androidwallet.HolderReaderBinding
 import bg.openwallet.androidwallet.HolderReaderKeyPurpose
 import bg.openwallet.androidwallet.LocalDisclosureCache
@@ -19,6 +20,7 @@ import bg.openwallet.androidwallet.ProximityTransport
 import bg.openwallet.androidwallet.SyntheticLeafOptions
 import bg.openwallet.androidwallet.SyntheticLeafPurpose
 import bg.openwallet.androidwallet.X509Certificates
+import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
 import bg.openwallet.integration.truststatus.AtomicTrustStatusCache
 import bg.openwallet.integration.truststatus.CacheRejected
 import bg.openwallet.integration.truststatus.CacheRejectionReason
@@ -65,6 +67,11 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 internal var currentTest = "<none>"
 internal val assertionCounts = linkedMapOf<String, Int>()
@@ -248,7 +255,8 @@ internal fun validIosResult() = IosProximityPresentationResult(
 )
 
 internal data class ProximityReaderFixture(
-    val walletSession: KeyPair,
+    val engagement: WalletOwnedMdocEngagement,
+    val channel: EstablishedMdocSession,
     val readerSession: KeyPair,
     val readerAuth: KeyPair,
     val deviceAuth: KeyPair,
@@ -261,8 +269,9 @@ internal data class ProximityReaderFixture(
 )
 
 internal fun proximityReaderFixture(): ProximityReaderFixture {
-    val walletSession = p256Pair()
+    val engagement = WalletOwnedMdocEngagement.start()
     val readerSession = p256Pair()
+    val channel = engagement.establish(readerSession.public)
     val readerAuth = p256Pair()
     val deviceAuth = p256Pair()
     val chain = X509Certificates.issue(readerAuth.public, SyntheticLeafOptions(SyntheticLeafPurpose.READER_AUTH))
@@ -270,7 +279,7 @@ internal fun proximityReaderFixture(): ProximityReaderFixture {
     val root = chain.root()
     val transcript = "ISO_READER_AUTHENTICATION_BYTES_SESSION_TRANSCRIPT_AND_ITEMS_REQUEST_RP_SYN_AGE_CHECK".toByteArray()
     val deviceAuthentication = "DeviceAuthentication(SessionTranscript,eu.europa.ec.av.1,DeviceNameSpaces(age_over_18=true))".toByteArray()
-    val session = ProximitySessionBinding(walletSession.public, readerSession.public, leaf, deviceAuth.public)
+    val session = ProximitySessionBinding(engagement.walletSessionPublicKey, readerSession.public, leaf, deviceAuth.public)
     val binding = HolderReaderBinding(Canon.RP_ID, Canon.SERVICE_INSTANCE_ID, "reader-leaf-v1", HolderReaderKeyPurpose.READER_AUTH_ONLY)
     val request = ProximityPresentationRequest(
         session, binding, transcript, CoseSign1.signDetached(readerAuth.private, transcript), root, deviceAuthentication,
@@ -279,7 +288,7 @@ internal fun proximityReaderFixture(): ProximityReaderFixture {
         Canon.DEVICE_RESPONSE_STATUS, Canon.FINAL_SESSION_STATUS,
     )
     return ProximityReaderFixture(
-        walletSession, readerSession, readerAuth, deviceAuth, leaf, root, transcript, deviceAuthentication, request,
+        engagement, channel, readerSession, readerAuth, deviceAuth, leaf, root, transcript, deviceAuthentication, request,
         DeviceAuthenticationKey.fromKeyPair(deviceAuth),
     )
 }
@@ -311,7 +320,10 @@ internal fun poolEntryState(pool: ProofOfAgeGenerationStore, ordinal: Int): Pool
 
 internal object IndependentProximityOracle {
     fun assertSessionAndReaderAuth(fixture: ProximityReaderFixture) {
-        val keys = listOf(fixture.walletSession.public, fixture.readerSession.public, fixture.readerAuth.public, fixture.deviceAuth.public)
+        val keys = listOf(
+            fixture.engagement.walletSessionPublicKey, fixture.readerSession.public,
+            fixture.readerAuth.public, fixture.deviceAuth.public,
+        )
         checkThat(keys.all { it is ECPublicKey && it.params.curve.field.fieldSize == 256 }, "independent cipher-suite-1 P-256 oracle")
         checkThat(keys.map { sha256Hex(it.encoded) }.toSet().size == 4, "independent four pairwise-distinct SPKIs")
         checkThat(fixture.readerRoot.subjectX500Principal.name == "CN=rp-access-ca-v1", "independent RP access root CN")
@@ -325,6 +337,65 @@ internal object IndependentProximityOracle {
             "independent ReaderAuth maximum 30-day validity",
         )
         verifyDetached(fixture.readerAuth.public, fixture.transcript, fixture.request.detachedReaderAuthCoseSign1)
+
+        val engagement = IndependentCborReader(fixture.engagement.encodedDeviceEngagement)
+        checkThat(engagement.head(5) == 3L, "DeviceEngagement exact top-level map")
+        checkThat(engagement.integer() == 0L && engagement.text() == "1.0", "DeviceEngagement version")
+        checkThat(engagement.integer() == 1L && engagement.head(4) == 2L,
+            "DeviceEngagement security array")
+        checkThat(engagement.integer() == 1L && engagement.head(6) == 24L,
+            "cipher suite 1 and tagged EDeviceKeyBytes")
+        val deviceKey = IndependentCborReader(engagement.bytes())
+        checkThat(deviceKey.head(5) == 4L, "EDeviceKey COSE_Key map")
+        checkThat(deviceKey.integer() == 1L && deviceKey.integer() == 2L, "EDeviceKey EC2 kty")
+        checkThat(deviceKey.integer() == -1L && deviceKey.integer() == 1L, "EDeviceKey P-256 curve")
+        checkThat(deviceKey.integer() == -2L && deviceKey.bytes().size == 32, "EDeviceKey x")
+        checkThat(deviceKey.integer() == -3L && deviceKey.bytes().size == 32 && deviceKey.finished(), "EDeviceKey y")
+        checkThat(engagement.integer() == 2L && engagement.head(4) == 1L && engagement.head(4) == 3L,
+            "one BLE retrieval method")
+        checkThat(engagement.integer() == 2L && engagement.integer() == 1L && engagement.head(5) == 3L,
+            "BLE GATT method version")
+        checkThat(engagement.integer() == 0L && engagement.boolean(), "wallet is BLE peripheral")
+        checkThat(engagement.integer() == 1L && !engagement.boolean(), "reader is BLE central")
+        checkThat(engagement.integer() == 10L && engagement.text() == fixture.engagement.bleServiceUuid && engagement.finished(),
+            "fresh BLE service UUID")
+
+        val transcriptReader = IndependentCborReader(fixture.channel.sessionTranscript)
+        checkThat(transcriptReader.head(4) == 3L && transcriptReader.head(6) == 24L &&
+            transcriptReader.bytes().contentEquals(fixture.engagement.encodedDeviceEngagement),
+            "SessionTranscript binds DeviceEngagementBytes")
+        checkThat(transcriptReader.head(6) == 24L && transcriptReader.bytes().isNotEmpty(),
+            "SessionTranscript binds EReaderKeyBytes")
+        transcriptReader.nullValue()
+        checkThat(transcriptReader.finished(), "QR handover is structural CBOR null")
+
+        val shared = KeyAgreement.getInstance("ECDH").run {
+            init(fixture.readerSession.private)
+            doPhase(fixture.engagement.walletSessionPublicKey, true)
+            generateSecret()
+        }
+        val salt = MessageDigest.getInstance("SHA-256").digest(
+            byteArrayOf(0xd8.toByte(), 0x18) + cborBytes(fixture.channel.sessionTranscript),
+        )
+        val skReader = sessionHkdf(shared, salt, "SKReader")
+        val skDevice = sessionHkdf(shared, salt, "SKDevice")
+        checkThat(skReader.size == 32 && skDevice.size == 32 && !skReader.contentEquals(skDevice),
+            "independent ECDH/HKDF yields distinct AES-256 session keys")
+        val request = cborMap(
+            cborText("docType") to cborText(Canon.DOCUMENT_TYPE),
+            cborText("nameSpaces") to cborMap(
+                cborText(Canon.DOCUMENT_TYPE) to cborMap(
+                    cborText(Canon.AGE_ATTRIBUTE) to byteArrayOf(0xf4.toByte()),
+                ),
+            ),
+        )
+        val encrypted = fixture.channel.encryptReaderRequest(request)
+        checkThat(encrypted.status == null && sessionDecrypt(skReader, 0, encrypted.ciphertextAndTag).contentEquals(request),
+            "reader SessionData decrypts under independently derived SKReader")
+        val sessionData = IndependentCborReader(encrypted.encoded)
+        checkThat(sessionData.head(5) == 1L && sessionData.text() == "data" &&
+            sessionData.bytes().contentEquals(encrypted.ciphertextAndTag) && sessionData.finished(),
+            "reader SessionData is structural CBOR")
     }
 
     fun assertResponse(fixture: ProximityReaderFixture, response: ProximityResponseSnapshot) {
@@ -333,6 +404,30 @@ internal object IndependentProximityOracle {
         checkThat(response.deviceResponseStatus == 0 && response.finalSessionStatus == 20, "independent inner0 outer20")
         checkThat(response.readerAuthTranscriptDigest == sha256Hex(fixture.transcript), "independent transcript digest binding")
         verifyDetached(fixture.deviceAuth.public, fixture.deviceAuthentication, response.deviceSignatureCoseSign1)
+        val deviceResponse = cborMap(
+            cborText("status") to cborInteger(response.deviceResponseStatus),
+            cborText("docType") to cborText(response.documentType),
+            cborText(Canon.AGE_ATTRIBUTE) to byteArrayOf(0xf5.toByte()),
+            cborText("deviceSignature") to cborBytes(response.deviceSignatureCoseSign1),
+        )
+        val shared = KeyAgreement.getInstance("ECDH").run {
+            init(fixture.readerSession.private)
+            doPhase(fixture.engagement.walletSessionPublicKey, true)
+            generateSecret()
+        }
+        val salt = MessageDigest.getInstance("SHA-256").digest(
+            byteArrayOf(0xd8.toByte(), 0x18) + cborBytes(fixture.channel.sessionTranscript),
+        )
+        val skDevice = sessionHkdf(shared, salt, "SKDevice")
+        val encrypted = fixture.channel.encryptDeviceResponse(deviceResponse)
+        checkThat(encrypted.status == Canon.FINAL_SESSION_STATUS &&
+            sessionDecrypt(skDevice, 1, encrypted.ciphertextAndTag).contentEquals(deviceResponse),
+            "final SessionData carries AES-256-GCM encrypted DeviceResponse under SKDevice")
+        val sessionData = IndependentCborReader(encrypted.encoded)
+        checkThat(sessionData.head(5) == 2L && sessionData.text() == "data" &&
+            sessionData.bytes().contentEquals(encrypted.ciphertextAndTag) && sessionData.text() == "status" &&
+            sessionData.integer() == Canon.FINAL_SESSION_STATUS.toLong() && sessionData.finished(),
+            "final SessionData is structural CBOR status 20")
     }
 
     fun verifyDetached(publicKey: PublicKey, payload: ByteArray, cose: ByteArray) {
@@ -360,24 +455,44 @@ private class IndependentCborReader(private val input: ByteArray) {
     fun head(major: Int): Long {
         val first = byte()
         check(first ushr 5 == major)
-        return when (val additional = first and 31) {
-            in 0..23 -> additional.toLong()
-            24 -> byte().toLong()
-            25 -> (byte().toLong() shl 8) or byte().toLong()
-            26 -> (byte().toLong() shl 24) or (byte().toLong() shl 16) or (byte().toLong() shl 8) or byte().toLong()
-            else -> error("unsupported independent CBOR length")
-        }
+        return additional(first and 31)
     }
     fun bytes(): ByteArray {
         val size = head(2).toInt()
         check(size >= 0 && offset + size <= input.size)
         return input.copyOfRange(offset, offset + size).also { offset += size }
     }
+    fun text(): String {
+        val size = head(3).toInt()
+        check(size >= 0 && offset + size <= input.size)
+        return input.copyOfRange(offset, offset + size).also { offset += size }.toString(StandardCharsets.UTF_8)
+    }
+    fun integer(): Long {
+        val first = byte()
+        val major = first ushr 5
+        check(major == 0 || major == 1)
+        val value = additional(first and 31)
+        return if (major == 0) value else -1L - value
+    }
+    fun boolean(): Boolean = when (byte()) {
+        0xf4 -> false
+        0xf5 -> true
+        else -> error("expected CBOR Boolean")
+    }
+    fun nullValue() { check(byte() == 0xf6) }
     fun byte(): Int {
         check(offset < input.size)
         return input[offset++].toInt() and 0xff
     }
     fun finished() = offset == input.size
+    private fun additional(value: Int): Long = when (value) {
+        in 0..23 -> value.toLong()
+        24 -> byte().toLong()
+        25 -> (byte().toLong() shl 8) or byte().toLong()
+        26 -> (byte().toLong() shl 24) or (byte().toLong() shl 16) or
+            (byte().toLong() shl 8) or byte().toLong()
+        else -> error("unsupported independent CBOR length")
+    }
 }
 
 private fun cborHead(major: Int, size: Int): ByteArray = when {
@@ -389,6 +504,28 @@ private fun cborHead(major: Int, size: Int): ByteArray = when {
 private fun cborBytes(value: ByteArray) = cborHead(2, value.size) + value
 private fun cborText(value: String): ByteArray = value.toByteArray(StandardCharsets.UTF_8).let { cborHead(3, it.size) + it }
 private fun cborArray(vararg values: ByteArray): ByteArray = cborHead(4, values.size) + values.fold(ByteArray(0), ByteArray::plus)
+private fun cborMap(vararg pairs: Pair<ByteArray, ByteArray>): ByteArray =
+    cborHead(5, pairs.size) + pairs.fold(ByteArray(0)) { result, pair -> result + pair.first + pair.second }
+private fun cborInteger(value: Int): ByteArray = if (value >= 0) cborHead(0, value) else cborHead(1, -1 - value)
+
+private fun sessionHkdf(inputKey: ByteArray, salt: ByteArray, info: String): ByteArray {
+    val extract = Mac.getInstance("HmacSHA256").run {
+        init(SecretKeySpec(salt, "HmacSHA256"))
+        doFinal(inputKey)
+    }
+    return Mac.getInstance("HmacSHA256").run {
+        init(SecretKeySpec(extract, "HmacSHA256"))
+        doFinal(info.toByteArray(StandardCharsets.US_ASCII) + byteArrayOf(1))
+    }
+}
+
+private fun sessionDecrypt(key: ByteArray, direction: Int, sealed: ByteArray): ByteArray {
+    val nonce = ByteBuffer.allocate(12).putInt(0).putInt(direction).putInt(1).array()
+    return Cipher.getInstance("AES/GCM/NoPadding").run {
+        init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        doFinal(sealed)
+    }
+}
 
 internal fun expectCache(reason: CacheRejectionReason, block: () -> Unit) =
     expectFailure<CacheRejected>(reason.name, { it.reason == reason }, block)

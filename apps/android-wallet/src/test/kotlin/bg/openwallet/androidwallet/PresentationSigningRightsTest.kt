@@ -3,9 +3,13 @@ package bg.openwallet.androidwallet
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.math.BigInteger
+import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.MessageDigest
 import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -14,6 +18,11 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 private const val canonAgeAttribute = "age_over_18"
 private const val canonAgeDocumentType = "eu.europa.ec.av.1"
@@ -33,6 +42,7 @@ private val pdfDateParser = DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZo
 
 private val canonValidationResults = setOf("VALID", "INVALID", "INDETERMINATE", "INVALID_REVOKED")
 private val canonPoolStates = setOf("AVAILABLE", "RESERVED", "CONSUMING", "CONSUMED")
+private val proximityCanon = ProximityCanon.load()
 
 internal val presentationSigningRightsRegressions = listOf(
     Regression("BGOW-001.30 AC1 online disclosure is fresh minimal byte-stable terminal and structurally silent", 12) {
@@ -203,6 +213,188 @@ internal val presentationSigningRightsRegressions = listOf(
             "non-Boolean age",
             disclosureCache(mapOf(canonAgeAttribute to TextDisclosureValue("true"))),
         )
+    },
+    Regression("BGOW-001.79 AC5 canon rejects duplicated requested_elements member", 5) {
+        assertProximityCanonRejected(
+            insertAfterCanonicalLine(
+                ProximityCanon.canonicalDocumentLines(),
+                "        intent_to_retain: false",
+                listOf("    requested_elements:", "      family_name:", "        intent_to_retain: false"),
+            ),
+        )
+    },
+    Regression("BGOW-001.79 AC5 canon rejects age_over_18 key without colon", 5) {
+        assertProximityCanonRejected(
+            replaceCanonicalLine(ProximityCanon.canonicalDocumentLines(), "      age_over_18:", "      age_over_18"),
+        )
+    },
+    Regression("BGOW-001.79 AC5 canon rejects duplicated proximity section header", 5) {
+        assertProximityCanonRejected(
+            insertAfterCanonicalLine(
+                ProximityCanon.canonicalDocumentLines(),
+                "  iso_18013_5_proximity:",
+                listOf("  iso_18013_5_proximity:"),
+            ),
+        )
+    },
+    Regression("BGOW-001.79 AC5 canon rejects duplicated scalar member", 5) {
+        assertProximityCanonRejected(
+            insertAfterCanonicalLine(
+                ProximityCanon.canonicalDocumentLines(),
+                "    session_aead: AES_256_GCM_128_BIT_TAG",
+                listOf("    session_aead: AES_256_GCM_128_BIT_TAG"),
+            ),
+        )
+    },
+    Regression("BGOW-001.79 AC5 canon rejects reordered requested_elements block", 5) {
+        assertProximityCanonRejected(reorderRequestedElementsBeforeNamespace(ProximityCanon.canonicalDocumentLines()))
+    },
+    Regression("BGOW-001.79 AC5 canon rejects absent scalar member", 5) {
+        assertProximityCanonRejected(
+            removeCanonicalLine(ProximityCanon.canonicalDocumentLines(), "    session_aead: AES_256_GCM_128_BIT_TAG"),
+        )
+    },
+    Regression("BGOW-001.79 AC5 canon rejects unexpected scalar whitespace", 5) {
+        assertProximityCanonRejected(
+            replaceCanonicalLine(
+                ProximityCanon.canonicalDocumentLines(),
+                "    session_aead: AES_256_GCM_128_BIT_TAG",
+                "    session_aead:  AES_256_GCM_128_BIT_TAG",
+            ),
+        )
+    },
+    Regression("BGOW-001.79 AC1 wallet-owned QR null-handover ECDH HKDF AES-256-GCM session follows runtime canon", 13) {
+        check(WalletOwnedMdocEngagement.DEVICE_ENGAGEMENT_VERSION == proximityCanon.engagementVersion)
+        check(WalletOwnedMdocEngagement.CIPHER_SUITE == proximityCanon.cipherSuite)
+        check(WalletOwnedMdocEngagement.HANDOVER == proximityCanon.handover)
+        check(WalletOwnedMdocEngagement.TRANSPORT == proximityCanon.transport)
+        check(EstablishedMdocSession.SESSION_KEY_BITS == proximityCanon.sessionKeyBits)
+        check(EstablishedMdocSession.SESSION_KEY_BITS == proximityCanon.aeadKeyBits)
+        check(EstablishedMdocSession.AUTHENTICATION_TAG_BITS == proximityCanon.tagBits)
+        check(EstablishedMdocSession.COUNTERS_START_AT == proximityCanon.countersStartAt)
+        check(EstablishedMdocSession.FINAL_SESSION_STATUS == proximityCanon.finalSessionStatus)
+        check(ProximityPresentationClient.DEVICE_RESPONSE_STATUS == proximityCanon.deviceResponseStatus)
+        check(DisclosureMinimizer.AGE_DOCUMENT_TYPE == proximityCanon.documentType)
+        check(DisclosureMinimizer.AGE_DOCUMENT_TYPE == proximityCanon.namespace)
+        check(DisclosureMinimizer.AGE_ATTRIBUTE == proximityCanon.attribute)
+        check(!proximityCanon.intentToRetain)
+
+        val engagement = WalletOwnedMdocEngagement.start()
+        val secondEngagement = WalletOwnedMdocEngagement.start()
+        check(engagement.qrUri.startsWith("mdoc:") &&
+            Encoding.decodeBase64Url(engagement.qrUri.removePrefix("mdoc:"), "DeviceEngagement")
+                .contentEquals(engagement.encodedDeviceEngagement))
+        check(engagement.bleServiceUuid != secondEngagement.bleServiceUuid)
+        check(!engagement.walletSessionPublicKey.encoded.contentEquals(secondEngagement.walletSessionPublicKey.encoded))
+        val parsedEngagement = SessionCborReader(engagement.encodedDeviceEngagement).readComplete() as Map<*, *>
+        check(parsedEngagement.keys == setOf(0L, 1L, 2L) && parsedEngagement[0L] == proximityCanon.engagementVersion)
+        val security = parsedEngagement[1L] as List<*>
+        check(security[0] == proximityCanon.cipherSuite.toLong() && security[1] is SessionCborTag &&
+            (security[1] as SessionCborTag).tag == 24L)
+        val retrieval = ((parsedEngagement[2L] as List<*>).single() as List<*>)
+        val retrievalOptions = retrieval[2] as Map<*, *>
+        check(retrieval[0] == 2L && retrieval[1] == 1L && retrievalOptions[0L] == true &&
+            retrievalOptions[1L] == false && retrievalOptions[10L] == engagement.bleServiceUuid)
+
+        val readerSession = p256Pair()
+        val channel = engagement.establish(readerSession.public)
+        val transcript = SessionCborReader(channel.sessionTranscript).readComplete() as List<*>
+        check(transcript.size == 3 && transcript[0] is SessionCborTag && transcript[1] is SessionCborTag &&
+            (transcript[0] as SessionCborTag).tag == 24L && (transcript[1] as SessionCborTag).tag == 24L &&
+            transcript[2] === SessionCborNull)
+        val shared = KeyAgreement.getInstance("ECDH").run {
+            init(readerSession.private)
+            doPhase(engagement.walletSessionPublicKey, true)
+            generateSecret()
+        }
+        val salt = MessageDigest.getInstance("SHA-256").digest(
+            byteArrayOf(0xd8.toByte(), 0x18) + CborEncoding.bytes(channel.sessionTranscript),
+        )
+        val skReader = proximityHkdf(shared, salt, "SKReader")
+        val skDevice = proximityHkdf(shared, salt, "SKDevice")
+        check(skReader.size * 8 == proximityCanon.sessionKeyBits && skDevice.size * 8 == proximityCanon.sessionKeyBits &&
+            !skReader.contentEquals(skDevice))
+
+        val requestBytes = CborEncoding.map(
+            CborEncoding.text("docType") to CborEncoding.text(proximityCanon.documentType),
+            CborEncoding.text("nameSpaces") to CborEncoding.map(
+                CborEncoding.text(proximityCanon.documentType) to CborEncoding.map(
+                    CborEncoding.text(proximityCanon.attribute) to byteArrayOf(0xf4.toByte()),
+                ),
+            ),
+        )
+        val encryptedRequest = channel.encryptReaderRequest(requestBytes)
+        check(encryptedRequest.status == null &&
+            proximityDecrypt(skReader, 0, encryptedRequest.ciphertextAndTag).contentEquals(requestBytes))
+        val requestSessionData = SessionCborReader(encryptedRequest.encoded).readComplete() as Map<*, *>
+        check(requestSessionData.keys == setOf("data") &&
+            (requestSessionData["data"] as ByteArray).contentEquals(encryptedRequest.ciphertextAndTag))
+
+        val responseBytes = CborEncoding.map(
+            CborEncoding.text("status") to CborEncoding.integer(proximityCanon.deviceResponseStatus.toLong()),
+            CborEncoding.text("docType") to CborEncoding.text(proximityCanon.documentType),
+            CborEncoding.text(proximityCanon.attribute) to byteArrayOf(0xf5.toByte()),
+        )
+        val encryptedResponse = channel.encryptDeviceResponse(responseBytes)
+        check(encryptedResponse.status == proximityCanon.finalSessionStatus &&
+            proximityDecrypt(skDevice, 1, encryptedResponse.ciphertextAndTag).contentEquals(responseBytes))
+        val responseSessionData = SessionCborReader(encryptedResponse.encoded).readComplete() as Map<*, *>
+        check(responseSessionData.keys == setOf("data", "status") &&
+            responseSessionData["status"] == proximityCanon.finalSessionStatus.toLong())
+        assertPsrFails { channel.encryptReaderRequest(requestBytes) }
+        assertPsrFails { channel.encryptDeviceResponse(responseBytes) }
+
+        val readerAuth = p256Pair()
+        val readerChain = X509Certificates.issue(readerAuth.public, SyntheticLeafOptions(SyntheticLeafPurpose.READER_AUTH))
+        val deviceAuth = p256Pair()
+        val four = ProximitySessionBinding(
+            engagement.walletSessionPublicKey, readerSession.public, readerChain.leaf(), deviceAuth.public,
+        )
+        check(setOf(
+            four.walletSessionKeyJkt, four.readerSessionKeyJkt,
+            four.readerAuthLeafSpkiSha256, four.credentialDeviceAuthKeyJkt,
+        ).size == 4)
+        val namedForbidden = mapOf(
+            "NFC" to ProximityTransport.NFC,
+            "WIFI_AWARE" to ProximityTransport.WIFI_AWARE,
+            "BLE_L2CAP" to ProximityTransport.BLE_L2CAP,
+            "REVERSE_RETRIEVAL" to ProximityTransport.REVERSE_RETRIEVAL,
+        )
+        check(proximityCanon.forbiddenSurfaces.containsAll(namedForbidden.keys + "SERVER_RETRIEVAL" + "DEVICE_MAC"))
+        val readerBinding = HolderReaderBinding(
+            "rp-syn-age-check", "rp-syn-age-check-v1", "reader-leaf-v1", HolderReaderKeyPurpose.READER_AUTH_ONLY,
+        )
+        val readerAuthentication = channel.sessionTranscript
+        val readerAuthenticationCose = CoseSign1.signDetached(readerAuth.private, readerAuthentication)
+        val deviceAuthentication = "DeviceAuthentication(SessionTranscript,DocType,DeviceNameSpaces)".toByteArray()
+        val prohibitedRequest = proximityRequest(
+            four, readerBinding, readerAuthentication, readerAuthenticationCose, readerChain.root(), deviceAuthentication,
+        )
+        val deviceKey = DeviceAuthenticationKey.fromKeyPair(deviceAuth)
+        namedForbidden.forEach { (name, transport) ->
+            assertRejectedProximity(
+                prohibitedRequest.copy(transport = transport), deviceKey, name,
+                expectedReason = "proximity transport downgrade is prohibited",
+            )
+        }
+        assertRejectedProximity(
+            prohibitedRequest.copy(roundTrips = 2), deviceKey, "extra request",
+            expectedReason = "proximity presentation permits one request and response",
+        )
+        assertRejectedProximity(
+            prohibitedRequest.copy(requestedAttributes = setOf(proximityCanon.attribute, "family_name")),
+            deviceKey, "extra element", expectedReason = "proximity request is not minimal",
+        )
+        assertRejectedProximity(
+            prohibitedRequest.copy(intentToRetain = true), deviceKey, "intentToRetain true",
+            expectedReason = "proximity retention intent is prohibited",
+        )
+        check(ProximityTransport.entries.none { it.name in setOf("SERVER_RETRIEVAL", "DEVICE_MAC") })
+        check(listOf(WalletOwnedMdocEngagement::class.java, EstablishedMdocSession::class.java).flatMap {
+            it.declaredMethods.toList() + it.declaredConstructors.toList()
+        }.none { member -> listOf("nfc", "wifi", "l2cap", "serverretrieval", "reverse", "devicemac").any {
+            it in member.toString().replace("_", "").lowercase()
+        } })
     },
     Regression("BGOW-001.30 AC3 real PAdES B-B has verified PDF ByteRange CMS attributes signature and certificate", 14) {
         check(SyntheticDeviceSigningClient.PADES_PROFILE == canonPadesProfile)
@@ -395,6 +587,7 @@ private fun assertRejectedProximity(
     deviceKey: DeviceAuthenticationKey,
     label: String,
     cache: LocalDisclosureCache = disclosureCache(mapOf(canonAgeAttribute to BooleanDisclosureValue(true))),
+    expectedReason: String? = null,
 ) {
     val failure = runCatching {
         ProximityPresentationClient().respond(
@@ -408,6 +601,254 @@ private fun assertRejectedProximity(
         )
     }.exceptionOrNull()
     check(failure is IllegalArgumentException || failure is IllegalStateException) { "$label was not rejected" }
+    if (expectedReason != null) check(failure.message == expectedReason) {
+        "$label reached ${failure.message} instead of $expectedReason"
+    }
+}
+
+private fun assertProximityCanonRejected(lines: List<String>) {
+    check(runCatching { ProximityCanon.parse(lines) }.isFailure) { "non-canonical proximity document was accepted" }
+}
+
+private fun replaceCanonicalLine(lines: List<String>, original: String, replacement: String): List<String> {
+    val matches = lines.indices.filter { lines[it] == original }
+    check(matches.size == 1) { "canon mutation source line is absent or repeated: $original" }
+    return lines.toMutableList().also { it[matches.single()] = replacement }
+}
+
+private fun removeCanonicalLine(lines: List<String>, original: String): List<String> {
+    val matches = lines.indices.filter { lines[it] == original }
+    check(matches.size == 1) { "canon mutation source line is absent or repeated: $original" }
+    return lines.toMutableList().also { it.removeAt(matches.single()) }
+}
+
+private fun insertAfterCanonicalLine(lines: List<String>, anchor: String, inserted: List<String>): List<String> {
+    val matches = lines.indices.filter { lines[it] == anchor }
+    check(matches.size == 1) { "canon mutation anchor is absent or repeated: $anchor" }
+    return lines.toMutableList().also { it.addAll(matches.single() + 1, inserted) }
+}
+
+private fun reorderRequestedElementsBeforeNamespace(lines: List<String>): List<String> {
+    val requested = lines.indexOf("    requested_elements:")
+    check(requested >= 0 && lines.getOrNull(requested + 1) == "      age_over_18:" &&
+        lines.getOrNull(requested + 2) == "        intent_to_retain: false")
+    val result = lines.toMutableList()
+    val block = result.subList(requested, requested + 3).toList()
+    repeat(3) { result.removeAt(requested) }
+    val namespace = result.indexOf("    requested_namespace: eu.europa.ec.av.1")
+    check(namespace >= 0)
+    result.addAll(namespace, block)
+    return result
+}
+
+private data class ProximityCanon(
+    val engagementVersion: String,
+    val cipherSuite: Int,
+    val handover: String,
+    val transport: String,
+    val sessionKeyBits: Int,
+    val aeadKeyBits: Int,
+    val tagBits: Int,
+    val countersStartAt: Int,
+    val finalSessionStatus: Int,
+    val deviceResponseStatus: Int,
+    val documentType: String,
+    val namespace: String,
+    val attribute: String,
+    val intentToRetain: Boolean,
+    val forbiddenSurfaces: Set<String>,
+) {
+    companion object {
+        private val expectedMemberOrder = listOf(
+            "specification", "profile_classification", "flow", "wallet_role", "verifier_role",
+            "device_request_version", "device_engagement_version", "engagement", "engagement_owner",
+            "qr_direction", "handover", "cipher_suite", "ephemeral_curve", "session_keys", "session_aead",
+            "counters_start_at", "transport", "ble_service_uuid_owner", "ble_advertiser",
+            "ble_connection_initiator", "wallet_ble_role", "reader_ble_role", "service_uuid",
+            "service_uuid_and_gatt_handle_reuse", "device_session_ephemeral_key",
+            "reader_session_ephemeral_key", "reader_auth_signing_key",
+            "reader_auth_key_reuse_for_session_ecdh", "credential_device_auth_key",
+            "cross_purpose_key_reuse", "max_request_response_round_trips", "device_response_status",
+            "final_session_data_sender", "final_session_data_contains", "final_session_data_status",
+            "separate_reader_termination_message", "transport_specific_termination", "server_retrieval",
+            "nfc_engagement", "nfc_retrieval", "wifi_aware", "ble_l2cap", "reverse_engagement",
+            "origin_info", "capability_extensions", "request_info", "doc_requests", "requested_doc_type",
+            "requested_namespace", "requested_elements", "reader_authentication", "reader_auth_cose",
+            "reader_auth_payload", "reader_auth_x5chain", "reader_certificate_profile",
+            "reader_certificate_key_usage", "reader_certificate_extended_key_usage_oid",
+            "reader_projection_binding", "device_authentication", "device_engagement_ttl_seconds",
+            "ble_connection_timeout_seconds", "session_timeout_seconds", "runtime_network_calls",
+            "transport_or_profile_downgrade",
+        )
+        private val quotedMembers = setOf("device_request_version", "device_engagement_version")
+        private val scalarLine = Regex("^    ([a-z][a-z0-9_]*): (\\\"[A-Za-z0-9_.-]+\\\"|[A-Za-z0-9_.-]+)$")
+        private val elementLine = Regex("^      ([a-z][a-z0-9_]*):$")
+        private val intentLine = Regex("^        intent_to_retain: (true|false)$")
+
+        fun load(): ProximityCanon = parse(canonicalDocumentLines())
+
+        fun canonicalDocumentLines(): List<String> {
+            val override = System.getenv("BGOW_PROXIMITY_CANON")?.let(Path::of)
+            var cursor = Path.of("").toAbsolutePath().normalize()
+            var found: Path? = override?.takeIf { Files.isRegularFile(it) }
+            while (found == null) {
+                val candidate = cursor.resolve("baseline/test-profiles/onboarding-synthetic-v1.yaml")
+                if (Files.isRegularFile(candidate)) found = candidate
+                val parent = cursor.parent ?: break
+                cursor = parent
+            }
+            if (found == null) {
+                found = Path.of("/workspace/baseline/test-profiles/onboarding-synthetic-v1.yaml")
+                    .takeIf { Files.isRegularFile(it) }
+            }
+            return Files.readAllLines(requireNotNull(found) { "canonical proximity profile is absent" })
+        }
+
+        fun parse(lines: List<String>): ProximityCanon {
+            val starts = lines.indices.filter { lines[it] == "  iso_18013_5_proximity:" }
+            require(starts.size == 1) { "canonical proximity section absent or repeated" }
+            val start = starts.single()
+            val nextSection = ((start + 1) until lines.size).firstOrNull { index ->
+                lines[index].isNotBlank() && lines[index].takeWhile { it == ' ' }.length <= 2
+            } ?: error("canonical mdoc_issuer_auth section is absent")
+            require(lines[nextSection] == "mdoc_issuer_auth:" && nextSection > start + 2 &&
+                lines[nextSection - 1].isEmpty() && lines[nextSection - 2].isNotEmpty()) {
+                "canonical proximity section boundary is malformed"
+            }
+            val section = lines.subList(start + 1, nextSection - 1)
+            val members = mutableListOf<String>()
+            val scalars = linkedMapOf<String, String>()
+            var attribute: String? = null
+            var intentToRetain: Boolean? = null
+            var index = 0
+            while (index < section.size) {
+                val line = section[index]
+                if (line == "    requested_elements:") {
+                    require(members.addUnique("requested_elements")) {
+                        "canonical proximity member repeated: requested_elements"
+                    }
+                    require(index + 2 < section.size) { "canonical requested_elements block is incomplete" }
+                    val element = elementLine.matchEntire(section[index + 1])
+                        ?: error("canonical requested element key is malformed")
+                    val intent = intentLine.matchEntire(section[index + 2])
+                        ?: error("canonical intent_to_retain member is malformed")
+                    attribute = element.groupValues[1]
+                    intentToRetain = intent.groupValues[1] == "true"
+                    index += 3
+                    continue
+                }
+                val match = scalarLine.matchEntire(line)
+                    ?: error("canonical proximity member grammar is malformed: $line")
+                val key = match.groupValues[1]
+                require(members.addUnique(key)) { "canonical proximity member repeated: $key" }
+                val encoded = match.groupValues[2]
+                require((key in quotedMembers) == encoded.startsWith('"')) {
+                    "canonical proximity scalar quoting is malformed: $key"
+                }
+                scalars[key] = if (encoded.startsWith('"')) encoded.substring(1, encoded.length - 1) else encoded
+                index++
+            }
+            require(members == expectedMemberOrder) { "canonical proximity members are absent, unexpected, or reordered" }
+            fun scalar(key: String): String {
+                return requireNotNull(scalars[key]) { "canonical proximity scalar is absent: $key" }
+            }
+            val aead = Regex("AES_(\\d+)_GCM_(\\d+)_BIT_TAG").matchEntire(scalar("session_aead"))
+                ?: error("canonical proximity AEAD is unsupported")
+            val keyBits = Regex("ECDH_P256_HKDF_SHA256_(\\d+)_BIT_SKDEVICE_SKREADER")
+                .matchEntire(scalar("session_keys"))
+                ?.groupValues?.get(1)?.toInt() ?: error("canonical proximity session-key rule is unsupported")
+            require(scalar("flow") == "DEVICE_RETRIEVAL_FORWARD_ENGAGEMENT")
+            require(scalar("engagement") == "QR_MDOC_URI_BASE64URL_NO_PADDING")
+            require(scalar("engagement_owner") == "MDOC_WALLET")
+            require(scalar("qr_direction") == "WALLET_DISPLAYS_READER_SCANS")
+            require(scalar("ble_advertiser") == "MDOC_WALLET")
+            require(scalar("ble_connection_initiator") == "MDOC_READER")
+            require(scalar("wallet_ble_role") == "PERIPHERAL_SERVER")
+            require(scalar("reader_ble_role") == "CENTRAL_CLIENT")
+            val forbidden = linkedSetOf<String>()
+            if (scalar("server_retrieval") == "PROHIBITED") forbidden += "SERVER_RETRIEVAL"
+            if (scalar("nfc_engagement") == "DISABLED" && scalar("nfc_retrieval") == "DISABLED") forbidden += "NFC"
+            if (scalar("wifi_aware") == "DISABLED") forbidden += "WIFI_AWARE"
+            if (scalar("ble_l2cap") == "DISABLED") forbidden += "BLE_L2CAP"
+            if (scalar("reverse_engagement") == "DISABLED") forbidden += "REVERSE_RETRIEVAL"
+            if (scalar("device_authentication") == "DEVICE_SIGNATURE_ES256_ONLY") forbidden += "DEVICE_MAC"
+            return ProximityCanon(
+                scalar("device_engagement_version"), scalar("cipher_suite").toInt(), scalar("handover"),
+                scalar("transport"), keyBits, aead.groupValues[1].toInt(), aead.groupValues[2].toInt(),
+                scalar("counters_start_at").toInt(),
+                scalar("final_session_data_status").toInt(), scalar("device_response_status").toInt(),
+                scalar("requested_doc_type"), scalar("requested_namespace"),
+                requireNotNull(attribute), requireNotNull(intentToRetain), forbidden,
+            )
+        }
+
+        private fun MutableList<String>.addUnique(member: String): Boolean =
+            member !in this && add(member)
+    }
+}
+
+private data class SessionCborTag(val tag: Long, val value: Any)
+private object SessionCborNull
+
+private class SessionCborReader(private val bytes: ByteArray) {
+    private var offset = 0
+    fun readComplete(): Any = read().also { check(offset == bytes.size) { "trailing CBOR" } }
+    private fun read(): Any {
+        val first = byte()
+        val major = first ushr 5
+        val additional = first and 31
+        if (major == 7) return when (additional) {
+            20 -> false
+            21 -> true
+            22 -> SessionCborNull
+            else -> error("unsupported CBOR simple value")
+        }
+        val value = length(additional)
+        return when (major) {
+            0 -> value
+            1 -> -1L - value
+            2 -> take(value.toInt())
+            3 -> take(value.toInt()).toString(StandardCharsets.UTF_8)
+            4 -> List(value.toInt()) { read() }
+            5 -> LinkedHashMap<Any, Any>().apply { repeat(value.toInt()) { put(read(), read()) } }
+            6 -> SessionCborTag(value, read())
+            else -> error("unsupported CBOR major type")
+        }
+    }
+    private fun length(additional: Int): Long = when (additional) {
+        in 0..23 -> additional.toLong()
+        24 -> byte().toLong()
+        25 -> (byte().toLong() shl 8) or byte().toLong()
+        26 -> (byte().toLong() shl 24) or (byte().toLong() shl 16) or (byte().toLong() shl 8) or byte().toLong()
+        else -> error("unsupported CBOR length")
+    }
+    private fun take(count: Int): ByteArray {
+        check(count >= 0 && offset + count <= bytes.size) { "truncated CBOR" }
+        return bytes.copyOfRange(offset, offset + count).also { offset += count }
+    }
+    private fun byte(): Int {
+        check(offset < bytes.size) { "truncated CBOR" }
+        return bytes[offset++].toInt() and 0xff
+    }
+}
+
+private fun proximityHkdf(inputKey: ByteArray, salt: ByteArray, info: String): ByteArray {
+    val extract = Mac.getInstance("HmacSHA256").run {
+        init(SecretKeySpec(salt, "HmacSHA256"))
+        doFinal(inputKey)
+    }
+    return Mac.getInstance("HmacSHA256").run {
+        init(SecretKeySpec(extract, "HmacSHA256"))
+        doFinal(info.toByteArray(StandardCharsets.US_ASCII) + byteArrayOf(1))
+    }
+}
+
+private fun proximityDecrypt(key: ByteArray, direction: Int, sealed: ByteArray): ByteArray {
+    val nonce = ByteBuffer.allocate(12).putInt(0).putInt(direction).putInt(1).array()
+    return Cipher.getInstance("AES/GCM/NoPadding").run {
+        init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        doFinal(sealed)
+    }
 }
 
 private fun psrPool() = ProofOfAgeGenerationStore(PoaGeneration(

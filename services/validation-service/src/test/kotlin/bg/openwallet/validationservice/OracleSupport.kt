@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
+import java.security.PublicKey
 import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509CRL
@@ -64,6 +65,9 @@ internal object Oracle {
         issuerCertificate: X509Certificate? = null,
         notBefore: Instant = NOW.minusSeconds(86_400),
         notAfter: Instant = NOW.plusSeconds(40L * 86_400),
+        keyUsage: Int? = null,
+        authorityKeyIdentifierPublicKey: PublicKey? = null,
+        unknownCriticalOid: String? = null,
     ): X509Certificate {
         val subjectName = X500Name("CN=$subject")
         val issuerName = X500Name("CN=$issuer")
@@ -74,14 +78,18 @@ internal object Oracle {
         val extensions = JcaX509ExtensionUtils()
         builder.addExtension(Extension.subjectKeyIdentifier, false, extensions.createSubjectKeyIdentifier(subjectPair.public))
         builder.addExtension(Extension.authorityKeyIdentifier, false,
-            if (issuerCertificate == null) extensions.createAuthorityKeyIdentifier(subjectPair.public)
+            if (authorityKeyIdentifierPublicKey != null) extensions.createAuthorityKeyIdentifier(authorityKeyIdentifierPublicKey)
+            else if (issuerCertificate == null) extensions.createAuthorityKeyIdentifier(subjectPair.public)
             else extensions.createAuthorityKeyIdentifier(issuerCertificate))
         if (pathLen == null) {
             builder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
-            builder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
+            builder.addExtension(Extension.keyUsage, true, KeyUsage(keyUsage ?: KeyUsage.digitalSignature))
         } else {
             builder.addExtension(Extension.basicConstraints, true, BasicConstraints(pathLen))
-            builder.addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign))
+            builder.addExtension(Extension.keyUsage, true, KeyUsage(keyUsage ?: (KeyUsage.keyCertSign or KeyUsage.cRLSign)))
+        }
+        if (unknownCriticalOid != null) {
+            builder.addExtension(org.bouncycastle.asn1.ASN1ObjectIdentifier(unknownCriticalOid), true, byteArrayOf(1, 2, 3))
         }
         val holder = builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(issuerPair.private))
         return JcaX509CertificateConverter().getCertificate(holder)
@@ -92,9 +100,10 @@ internal object Oracle {
         issuerPair: KeyPair,
         nextUpdate: Instant,
         revoked: List<BigInteger> = emptyList(),
+        thisUpdate: Instant = NOW.minusSeconds(60),
     ): X509CRL {
         val builder = X509v2CRLBuilder(org.bouncycastle.cert.jcajce.JcaX509CertificateHolder(issuer).subject,
-            Date.from(NOW.minusSeconds(60))).setNextUpdate(Date.from(nextUpdate))
+            Date.from(thisUpdate)).setNextUpdate(Date.from(nextUpdate))
         revoked.forEach { builder.addCRLEntry(it, Date.from(NOW.minusSeconds(30)), 0) }
         builder.addExtension(Extension.cRLNumber, false,
             org.bouncycastle.asn1.x509.CRLNumber(BigInteger.ONE))

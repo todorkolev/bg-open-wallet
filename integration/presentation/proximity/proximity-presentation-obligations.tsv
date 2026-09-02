@@ -1,5 +1,5 @@
 obligation	test
-AC1_REAL_QR_BLE_SUITE1_FOUR_KEYS_READERAUTH	qr-ble-four-keys-readerauth-ac1
+AC1_WALLET_QR_NULL_HANDOVER_ECDH_HKDF_AES256_GCM_FOUR_KEYS_READERAUTH	qr-ble-four-keys-readerauth-ac1
 AC1_IOS_PAYLOAD_FREE_TYPED_PARITY	qr-ble-four-keys-readerauth-ac1
 AC2_MINIMAL_TRUE_DEVICE_SIGNATURE_STATUS	minimal-device-signature-poa-ac2
 AC2_POA_CONSUMED_BEFORE_RESPONSE	minimal-device-signature-poa-ac2

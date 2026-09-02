@@ -301,6 +301,161 @@ public struct ProximitySessionBinding: Sendable {
     }
 }
 
+/// Executable bytes for the synthetic ISO 18013-5 transport profile. This models a BLE-GATT
+/// exchange and does not operate or claim a platform radio. The constructor exposes only the
+/// forward wallet-owned QR/peripheral shape, so NFC, Wi-Fi Aware, L2CAP, reverse and server
+/// retrieval cannot be selected.
+public final class WalletOwnedMdocEngagement: @unchecked Sendable {
+    public static let deviceEngagementVersion = "1.0"
+    public static let cipherSuite = 1
+    public static let handover = "QR_CBOR_NULL"
+    public static let transport = "BLE_GATT"
+
+    private let walletSessionKey: WalletECDSAKey
+    public let encodedDeviceEngagement: Data
+    public let qrURI: String
+    public let bleServiceUUID: String
+    public var walletSessionPublicKey: WalletECPublicKey { walletSessionKey.publicKey }
+
+    private init(key: WalletECDSAKey, engagement: Data, uuid: String) {
+        walletSessionKey = key
+        encodedDeviceEngagement = engagement
+        qrURI = "mdoc:\(WalletEncoding.base64URL(engagement))"
+        bleServiceUUID = uuid
+    }
+
+    public static func start() throws -> WalletOwnedMdocEngagement {
+        let key = try WalletECDSA.generate()
+        let uuid = UUID().uuidString.lowercased()
+        let retrievalOptions = CborEncoding.map([
+            (CborEncoding.integer(0), mdocCBORBoolean(true)),
+            (CborEncoding.integer(1), mdocCBORBoolean(false)),
+            (CborEncoding.integer(10), CborEncoding.text(uuid)),
+        ])
+        let engagement = CborEncoding.map([
+            (CborEncoding.integer(0), CborEncoding.text(deviceEngagementVersion)),
+            (CborEncoding.integer(1), CborEncoding.array(
+                CborEncoding.integer(Int64(cipherSuite)),
+                mdocTag24(CborEncoding.bytes(try mdocCoseKey(key.publicKey)))
+            )),
+            (CborEncoding.integer(2), CborEncoding.array(
+                CborEncoding.array(
+                    CborEncoding.integer(2), CborEncoding.integer(1), retrievalOptions
+                )
+            )),
+        ])
+        return WalletOwnedMdocEngagement(key: key, engagement: engagement, uuid: uuid)
+    }
+
+    public func establish(readerSessionPublicKey: WalletECPublicKey) throws -> EstablishedMdocSession {
+        try requireContract(
+            readerSessionPublicKey.spkiDER != walletSessionKey.publicKey.spkiDER,
+            "reader and wallet session keys are not distinct")
+        let readerKeyBytes = mdocTag24(CborEncoding.bytes(try mdocCoseKey(readerSessionPublicKey)))
+        let transcript = CborEncoding.array(
+            mdocTag24(CborEncoding.bytes(encodedDeviceEngagement)), readerKeyBytes, CborEncoding.null)
+        var secret = try WalletECDSA.sharedSecret(
+            privateKey: walletSessionKey, peerPublicKey: readerSessionPublicKey)
+        defer { secret.resetBytes(in: secret.indices) }
+        let salt = try WalletCrypto.sha256(mdocTag24(CborEncoding.bytes(transcript)))
+        return try EstablishedMdocSession(
+            transcript: transcript,
+            skDevice: mdocHKDF(inputKey: secret, salt: salt, info: Data("SKDevice".utf8)),
+            skReader: mdocHKDF(inputKey: secret, salt: salt, info: Data("SKReader".utf8)))
+    }
+}
+
+public struct MdocEncryptedSessionData: Sendable {
+    public let encoded: Data
+    public let ciphertextAndTag: Data
+    public let status: Int?
+}
+
+public final class EstablishedMdocSession {
+    public static let sessionKeyBits = 256
+    public static let authenticationTagBits = 128
+    public static let countersStartAt = 1
+    public static let finalSessionStatus = 20
+
+    public let sessionTranscript: Data
+    private var deviceKey: Data
+    private var readerKey: Data
+    private var readerUsed = false
+    private var deviceUsed = false
+
+    fileprivate init(transcript: Data, skDevice: Data, skReader: Data) throws {
+        try requireContract(
+            skDevice.count == 32 && skReader.count == 32 && skDevice != skReader,
+            "session keys are not distinct AES-256 keys")
+        sessionTranscript = transcript
+        deviceKey = skDevice
+        readerKey = skReader
+    }
+
+    deinit {
+        deviceKey.resetBytes(in: deviceKey.indices)
+        readerKey.resetBytes(in: readerKey.indices)
+    }
+
+    /// Synthetic reader-to-wallet SessionData for the one permitted request.
+    public func encryptReaderRequest(_ deviceRequest: Data) throws -> MdocEncryptedSessionData {
+        try requireContract(!readerUsed, "reader SessionData counter was already consumed")
+        try requireContract(!deviceRequest.isEmpty, "DeviceRequest is absent")
+        readerUsed = true
+        return try sessionData(key: readerKey, direction: 0, plaintext: deviceRequest, status: nil)
+    }
+
+    /// Wallet-to-reader final SessionData carrying the encrypted DeviceResponse and status 20.
+    public func encryptDeviceResponse(_ deviceResponse: Data) throws -> MdocEncryptedSessionData {
+        try requireContract(!deviceUsed, "device SessionData counter was already consumed")
+        try requireContract(!deviceResponse.isEmpty, "DeviceResponse is absent")
+        deviceUsed = true
+        return try sessionData(
+            key: deviceKey, direction: 1, plaintext: deviceResponse,
+            status: Self.finalSessionStatus)
+    }
+
+    private func sessionData(key: Data, direction: UInt32, plaintext: Data, status: Int?) throws
+        -> MdocEncryptedSessionData
+    {
+        let nonce = mdocUInt32(0) + mdocUInt32(direction) + mdocUInt32(UInt32(Self.countersStartAt))
+        let encrypted = try WalletCrypto.aesGCMEncrypt(
+            key: key, iv: nonce, aad: Data(), plaintext: plaintext)
+        let sealed = encrypted.0 + encrypted.1
+        let encoded: Data
+        if let status {
+            encoded = CborEncoding.map([
+                (CborEncoding.text("data"), CborEncoding.bytes(sealed)),
+                (CborEncoding.text("status"), CborEncoding.integer(Int64(status))),
+            ])
+        } else {
+            encoded = CborEncoding.map([(CborEncoding.text("data"), CborEncoding.bytes(sealed))])
+        }
+        return MdocEncryptedSessionData(encoded: encoded, ciphertextAndTag: sealed, status: status)
+    }
+}
+
+private func mdocCoseKey(_ key: WalletECPublicKey) throws -> Data {
+    try requireContract(key.x.count == 32 && key.y.count == 32, "session key is not P-256")
+    return CborEncoding.map([
+        (CborEncoding.integer(1), CborEncoding.integer(2)),
+        (CborEncoding.integer(-1), CborEncoding.integer(1)),
+        (CborEncoding.integer(-2), CborEncoding.bytes(key.x)),
+        (CborEncoding.integer(-3), CborEncoding.bytes(key.y)),
+    ])
+}
+
+private func mdocTag24(_ value: Data) -> Data { Data([0xd8, 0x18]) + value }
+private func mdocCBORBoolean(_ value: Bool) -> Data { Data([value ? 0xf5 : 0xf4]) }
+private func mdocUInt32(_ value: UInt32) -> Data {
+    withUnsafeBytes(of: value.bigEndian) { Data($0) }
+}
+private func mdocHKDF(inputKey: Data, salt: Data, info: Data) throws -> Data {
+    var extract = try WalletCrypto.hmacSHA256(key: salt, data: inputKey)
+    defer { extract.resetBytes(in: extract.indices) }
+    return try WalletCrypto.hmacSHA256(key: extract, data: info + Data([1]))
+}
+
 public protocol DeviceAuthenticationSigning: AnyObject {
     var publicKey: WalletECPublicKey { get }
     func sign(_ deviceAuthenticationBytes: Data) throws -> Data

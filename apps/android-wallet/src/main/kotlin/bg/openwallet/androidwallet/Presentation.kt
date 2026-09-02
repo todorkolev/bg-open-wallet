@@ -1,9 +1,19 @@
 package bg.openwallet.androidwallet
 
+import java.nio.ByteBuffer
 import java.security.KeyPair
+import java.security.KeyPairGenerator
 import java.security.PublicKey
+import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 enum class OnlinePresentationState { REQUEST_FETCHED, AUTHORIZED, RESPONDED, TERMINATED }
 enum class PresentationFetchStatus(val httpStatus: Int) { OK(200), GONE(410) }
@@ -235,6 +245,202 @@ class ProximitySessionBinding(
             val canonicalJwk = "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"${coordinate(ec.w.affineX)}\",\"y\":\"${coordinate(ec.w.affineY)}\"}"
             return Encoding.base64Url(Encoding.sha256(canonicalJwk.toByteArray(Charsets.US_ASCII)))
         }
+    }
+}
+
+/**
+ * Executable synthetic ISO 18013-5 transport profile. This models the bytes exchanged over BLE GATT;
+ * it does not claim to operate a platform radio. Only the forward QR, wallet-peripheral shape can be
+ * constructed, which removes NFC, Wi-Fi Aware, L2CAP, reverse and server-retrieval entry points.
+ */
+class WalletOwnedMdocEngagement private constructor(
+    private val walletSessionKey: KeyPair,
+    encodedDeviceEngagement: ByteArray,
+    val qrUri: String,
+    val bleServiceUuid: String,
+) {
+    val walletSessionPublicKey: PublicKey get() = walletSessionKey.public
+    private val engagementBytes = encodedDeviceEngagement.copyOf()
+    val encodedDeviceEngagement: ByteArray get() = engagementBytes.copyOf()
+
+    fun establish(readerSessionPublicKey: PublicKey): EstablishedMdocSession {
+        X509Certificates.requireP256(readerSessionPublicKey)
+        require(!readerSessionPublicKey.encoded.contentEquals(walletSessionKey.public.encoded)) {
+            "reader and wallet session keys are not distinct"
+        }
+        val readerKeyBytes = tag24(CborEncoding.bytes(coseKey(readerSessionPublicKey)))
+        val transcript = CborEncoding.array(
+            tag24(CborEncoding.bytes(engagementBytes)),
+            readerKeyBytes,
+            CborEncoding.nullValue(),
+        )
+        val secret = KeyAgreement.getInstance("ECDH").run {
+            init(walletSessionKey.private)
+            doPhase(readerSessionPublicKey, true)
+            generateSecret()
+        }
+        return try {
+            val salt = Encoding.sha256(tag24(CborEncoding.bytes(transcript)))
+            EstablishedMdocSession(
+                transcript,
+                hkdfSha256(secret, salt, "SKDevice".toByteArray(Charsets.US_ASCII)),
+                hkdfSha256(secret, salt, "SKReader".toByteArray(Charsets.US_ASCII)),
+            )
+        } finally {
+            secret.fill(0)
+        }
+    }
+
+    companion object {
+        const val DEVICE_ENGAGEMENT_VERSION = "1.0"
+        const val CIPHER_SUITE = 1
+        const val HANDOVER = "QR_CBOR_NULL"
+        const val TRANSPORT = "BLE_GATT"
+
+        fun start(): WalletOwnedMdocEngagement {
+            val walletKey = KeyPairGenerator.getInstance("EC").run {
+                initialize(ECGenParameterSpec("secp256r1"))
+                generateKeyPair()
+            }
+            val uuidBytes = ByteArray(16).also(SecureRandom()::nextBytes).apply {
+                this[6] = ((this[6].toInt() and 0x0f) or 0x40).toByte()
+                this[8] = ((this[8].toInt() and 0x3f) or 0x80).toByte()
+            }
+            val uuid = ByteBuffer.wrap(uuidBytes).let { UUID(it.long, it.long).toString() }
+            val retrievalOptions = CborEncoding.map(
+                CborEncoding.integer(0L) to cborBoolean(true),
+                CborEncoding.integer(1L) to cborBoolean(false),
+                CborEncoding.integer(10L) to CborEncoding.text(uuid),
+            )
+            val engagement = CborEncoding.map(
+                CborEncoding.integer(0L) to CborEncoding.text(DEVICE_ENGAGEMENT_VERSION),
+                CborEncoding.integer(1L) to CborEncoding.array(
+                    CborEncoding.integer(CIPHER_SUITE.toLong()),
+                    tag24(CborEncoding.bytes(coseKey(walletKey.public))),
+                ),
+                CborEncoding.integer(2L) to CborEncoding.array(
+                    CborEncoding.array(
+                        CborEncoding.integer(2L), // ISO device-retrieval BLE transport type
+                        CborEncoding.integer(1L),
+                        retrievalOptions,
+                    ),
+                ),
+            )
+            return WalletOwnedMdocEngagement(
+                walletKey,
+                engagement,
+                "mdoc:${Encoding.base64Url(engagement)}",
+                uuid,
+            )
+        }
+    }
+}
+
+class MdocEncryptedSessionData internal constructor(
+    encoded: ByteArray,
+    ciphertextAndTag: ByteArray,
+    val status: Int?,
+) {
+    val encoded = encoded.copyOf()
+    val ciphertextAndTag = ciphertextAndTag.copyOf()
+}
+
+class EstablishedMdocSession internal constructor(
+    transcript: ByteArray,
+    skDevice: ByteArray,
+    skReader: ByteArray,
+) {
+    companion object {
+        const val SESSION_KEY_BITS = 256
+        const val AUTHENTICATION_TAG_BITS = 128
+        const val COUNTERS_START_AT = 1
+        const val FINAL_SESSION_STATUS = 20
+    }
+
+    val sessionTranscript = transcript.copyOf()
+    private val deviceKey = skDevice.copyOf()
+    private val readerKey = skReader.copyOf()
+    private var readerUsed = false
+    private var deviceUsed = false
+
+    init {
+        require(deviceKey.size == SESSION_KEY_BITS / 8 && readerKey.size == SESSION_KEY_BITS / 8 &&
+            !deviceKey.contentEquals(readerKey)) { "session keys are not distinct AES-256 keys" }
+    }
+
+    /** Synthetic reader-to-wallet SessionData for the one permitted request. */
+    @Synchronized
+    fun encryptReaderRequest(deviceRequest: ByteArray): MdocEncryptedSessionData {
+        require(!readerUsed) { "reader SessionData counter was already consumed" }
+        require(deviceRequest.isNotEmpty()) { "DeviceRequest is absent" }
+        readerUsed = true
+        return sessionData(readerKey, direction = 0, deviceRequest, status = null)
+    }
+
+    /** Wallet-to-reader final SessionData carrying the encrypted DeviceResponse and status 20. */
+    @Synchronized
+    fun encryptDeviceResponse(deviceResponse: ByteArray): MdocEncryptedSessionData {
+        require(!deviceUsed) { "device SessionData counter was already consumed" }
+        require(deviceResponse.isNotEmpty()) { "DeviceResponse is absent" }
+        deviceUsed = true
+        return sessionData(deviceKey, direction = 1, deviceResponse, FINAL_SESSION_STATUS)
+    }
+
+    private fun sessionData(
+        key: ByteArray,
+        direction: Int,
+        plaintext: ByteArray,
+        status: Int?,
+    ): MdocEncryptedSessionData {
+        val nonce = ByteBuffer.allocate(12).putInt(0).putInt(direction).putInt(COUNTERS_START_AT).array()
+        val encrypted = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(AUTHENTICATION_TAG_BITS, nonce))
+            doFinal(plaintext.copyOf())
+        }
+        val encoded = if (status == null) {
+            CborEncoding.map(CborEncoding.text("data") to CborEncoding.bytes(encrypted))
+        } else {
+            CborEncoding.map(
+                CborEncoding.text("data") to CborEncoding.bytes(encrypted),
+                CborEncoding.text("status") to CborEncoding.integer(status.toLong()),
+            )
+        }
+        return MdocEncryptedSessionData(encoded, encrypted, status)
+    }
+}
+
+private fun coseKey(publicKey: PublicKey): ByteArray {
+    X509Certificates.requireP256(publicKey)
+    val ec = publicKey as ECPublicKey
+    fun fixed(value: java.math.BigInteger): ByteArray {
+        val raw = value.toByteArray()
+        val unsigned = if (raw.size == 33 && raw[0] == 0.toByte()) raw.copyOfRange(1, 33) else raw
+        require(unsigned.size <= 32)
+        return ByteArray(32 - unsigned.size) + unsigned
+    }
+    return CborEncoding.map(
+        CborEncoding.integer(1L) to CborEncoding.integer(2L),
+        CborEncoding.integer(-1L) to CborEncoding.integer(1L),
+        CborEncoding.integer(-2L) to CborEncoding.bytes(fixed(ec.w.affineX)),
+        CborEncoding.integer(-3L) to CborEncoding.bytes(fixed(ec.w.affineY)),
+    )
+}
+
+private fun tag24(value: ByteArray): ByteArray = byteArrayOf(0xd8.toByte(), 0x18) + value
+private fun cborBoolean(value: Boolean): ByteArray = byteArrayOf(if (value) 0xf5.toByte() else 0xf4.toByte())
+
+private fun hkdfSha256(inputKey: ByteArray, salt: ByteArray, info: ByteArray): ByteArray {
+    val extract = Mac.getInstance("HmacSHA256").run {
+        init(SecretKeySpec(salt, "HmacSHA256"))
+        doFinal(inputKey)
+    }
+    return try {
+        Mac.getInstance("HmacSHA256").run {
+            init(SecretKeySpec(extract, "HmacSHA256"))
+            doFinal(info + byteArrayOf(1))
+        }
+    } finally {
+        extract.fill(0)
     }
 }
 

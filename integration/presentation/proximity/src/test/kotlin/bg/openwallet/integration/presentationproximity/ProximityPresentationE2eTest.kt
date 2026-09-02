@@ -159,7 +159,7 @@ private fun qrBleFourKeysReaderAuthAc1() {
         corrupt.respond(request = corrupt.fixture.request.copy(detachedReaderAuthCoseSign1 = corruptCose))
     }
     println("PASS AC1_QR_BLE_SUITE1_FOUR_KEYS_RP_READERAUTH_BOTH_CLIENTS")
-    println("PROOF AC#1 attack=corrupt-ReaderAuth red=READER_AUTH_SIGNATURE_INVALID transport=QR_BLE_GATT cipher_suite=1 four_distinct_p256=true reader_root=rp-access-ca-v1 android=real-core ios=payload-free-typed")
+    println("PROOF AC#1 attack=corrupt-ReaderAuth red=READER_AUTH_SIGNATURE_INVALID transport=synthetic-QR_BLE_GATT-no-radio engagement=wallet-owned handover=CBOR-null cipher_suite=1 kdf=ECDH-P256+HKDF-SHA256 aead=AES-256-GCM sk_device_and_reader=true four_distinct_p256=true reader_root=rp-access-ca-v1 android=real-core ios=payload-free-typed")
 }
 
 private fun minimalDeviceSignaturePoaAc2() {
@@ -376,7 +376,7 @@ private fun obligationMapCompleteness() {
         fields[0] to fields[1]
     }
     val expected = setOf(
-        "AC1_REAL_QR_BLE_SUITE1_FOUR_KEYS_READERAUTH", "AC1_IOS_PAYLOAD_FREE_TYPED_PARITY",
+        "AC1_WALLET_QR_NULL_HANDOVER_ECDH_HKDF_AES256_GCM_FOUR_KEYS_READERAUTH", "AC1_IOS_PAYLOAD_FREE_TYPED_PARITY",
         "AC2_MINIMAL_TRUE_DEVICE_SIGNATURE_STATUS", "AC2_POA_CONSUMED_BEFORE_RESPONSE",
         "AC3_REAL_SOCKET_ZERO_AND_INJECTION", "AC3_SUCCESS_CANCEL_TIMEOUT_MALFORMED",
         "AC3_CACHE_AND_REVIEW_GUARDS_LOAD_BEARING", "AC4_NEGATIVES_AND_VERIFIER_NO_ROUTE",

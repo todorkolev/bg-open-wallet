@@ -8,6 +8,13 @@ targets the real wallet `ProximityResponseSnapshot` with an independent CBOR,
 COSE, transcript, certificate and four-key oracle rather than inventing a
 `process`/`deliver` leg.
 
+The transport is intentionally synthetic: the wallets execute the ISO-shaped
+DeviceEngagement, QR CBOR-null SessionTranscript, ECDH/HKDF session keys and
+AES-256-GCM SessionData bytes, but this module does not operate or simulate a
+Bluetooth radio. `BLE_GATT` describes the authenticated byte-transport profile
+and wallet-peripheral/reader-central roles only; it is not evidence of radio,
+platform-stack or ISO interoperability conformance.
+
 The fixed wallet accepts only a root named `CN=rp-access-ca-v1`, while the real
 CA adapter issues its current run-scoped root under a different subject. The
 real adapter remains compiled and digest-bound, but the permitted friend-path

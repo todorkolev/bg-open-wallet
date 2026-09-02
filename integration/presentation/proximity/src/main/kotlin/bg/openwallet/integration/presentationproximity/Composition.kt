@@ -63,7 +63,7 @@ class ProximityPresentationComposition private constructor(
             "NFC", "WIFI_AWARE", "BLE_L2CAP",
         )
         private const val RESULTS = "integration/presentation/proximity/proximity-presentation-expected-results-v1.jcs.json"
-        private const val RESULTS_SHA256 = "ba44d20944927a45a4d4d3f7aea15dadc2bbfcdd0ccef968fd7f9669cd85b4a2"
+        private const val RESULTS_SHA256 = "6774fe277bf9c6990f66905a131cccdd21281b7700cabf6dd545d96f698d5bc3"
 
         fun load(path: Path): ProximityPresentationComposition {
             val bytes = Files.readAllBytes(path)

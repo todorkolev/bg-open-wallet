@@ -1,5 +1,8 @@
 package bg.openwallet.integration.presentationproximity
 
+import java.nio.file.Files
+import java.nio.file.Path
+
 internal object Canon {
     const val PROFILE_ID = "onboarding-synthetic-v1"
     const val RUN_ID = "AAAAAAAAAAAAAAAAAAAAAA"
@@ -22,12 +25,13 @@ internal object Canon {
     const val RESULT_RETENTION = "LOCAL_TYPED_BOOLEAN_DELETE_MAX_15_MINUTES_NO_BACKUP"
     const val TEST_MARKER_ROLE = "TEST_MARKER_NOT_LEGAL_BASIS"
     const val POLICY_DIGEST = "afcd7bc12355004614aa2d8ca306a23a233d922833aa87089713714c0dbb024c"
-    const val DOCUMENT_TYPE = "eu.europa.ec.av.1"
-    const val AGE_ATTRIBUTE = "age_over_18"
-    const val READER_AUTH_EKU = "1.0.18013.5.1.6"
-    const val FINAL_SESSION_STATUS = 20
-    const val DEVICE_RESPONSE_STATUS = 0
-    const val MAX_ROUND_TRIP_MILLIS = 30_000L
+    private val proximity = CanonicalProximity.load()
+    val DOCUMENT_TYPE = proximity.scalar("requested_doc_type")
+    val AGE_ATTRIBUTE = proximity.requestedElement
+    val READER_AUTH_EKU = proximity.scalar("reader_certificate_extended_key_usage_oid")
+    val FINAL_SESSION_STATUS = proximity.scalar("final_session_data_status").toInt()
+    val DEVICE_RESPONSE_STATUS = proximity.scalar("device_response_status").toInt()
+    val MAX_ROUND_TRIP_MILLIS = proximity.scalar("ble_connection_timeout_seconds").toLong() * 1_000L
     const val MIN_RELEASE_MILLIS = 5_000L
     const val MAX_RELEASE_MILLIS = 5_100L
 
@@ -45,4 +49,38 @@ internal object Canon {
     )
     const val LOW_MAX_AGE_SECONDS = 86_400L
     const val ELEVATED_MAX_AGE_SECONDS = 3_600L
+}
+
+private class CanonicalProximity private constructor(private val lines: List<String>) {
+    fun scalar(key: String): String {
+        val prefix = "    $key:"
+        val matches = lines.filter { it.startsWith(prefix) && it.takeWhile { c -> c == ' ' }.length == 4 }
+        check(matches.size == 1) { "canonical proximity scalar absent or repeated: $key" }
+        return matches.single().removePrefix(prefix).trim().removeSurrounding("\"")
+    }
+
+    val requestedElement: String
+        get() {
+            val start = lines.indexOf("    requested_elements:")
+            check(start >= 0) { "canonical requested_elements absent" }
+            return lines.drop(start + 1).first { it.takeWhile { c -> c == ' ' }.length == 6 }
+                .trim().removeSuffix(":")
+        }
+
+    companion object {
+        fun load(): CanonicalProximity {
+            val override = System.getenv("BGOW_PROXIMITY_CANON")?.let(Path::of)
+            val staged = Path.of("baseline/test-profiles/onboarding-synthetic-v1.yaml").toAbsolutePath().normalize()
+            val mounted = Path.of("/workspace/baseline/test-profiles/onboarding-synthetic-v1.yaml")
+            val path = listOfNotNull(override, staged, mounted).firstOrNull { Files.isRegularFile(it) }
+                ?: error("canonical proximity profile is absent")
+            val all = Files.readAllLines(path)
+            val start = all.indexOf("  iso_18013_5_proximity:")
+            check(start >= 0) { "canonical proximity section absent" }
+            val end = ((start + 1) until all.size).firstOrNull { index ->
+                all[index].isNotBlank() && all[index].takeWhile { it == ' ' }.length <= 2
+            } ?: all.size
+            return CanonicalProximity(all.subList(start + 1, end))
+        }
+    }
 }
