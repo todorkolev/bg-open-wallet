@@ -26,6 +26,8 @@ modified_files:
   - apps/ios-wallet
   - services/validation-service
   - settings.gradle.kts
+  - integration/mobile/android-qualification
+  - integration/mobile/ios-qualification
 parent_task_id: BGOW-001
 type: task
 ordinal: 79000
