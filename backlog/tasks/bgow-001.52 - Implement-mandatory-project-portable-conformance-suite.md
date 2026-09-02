@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.52
 title: Implement mandatory project portable conformance suite
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-07-27 19:05'
 updated_date: '2026-09-02 07:50'
@@ -17,6 +17,8 @@ dependencies:
   - BGOW-001.26
   - BGOW-001.34
   - BGOW-001.35
+  - BGOW-001.78
+  - BGOW-001.79
 references:
   - baseline/conformance-profile.md
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
@@ -96,9 +98,6 @@ Excluded: no Compose file and no file under packages/ that the component registr
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-52-attempt-1
-Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
