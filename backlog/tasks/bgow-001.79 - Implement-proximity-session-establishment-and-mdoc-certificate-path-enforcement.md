@@ -28,6 +28,8 @@ modified_files:
   - settings.gradle.kts
   - integration/mobile/android-qualification
   - integration/mobile/ios-qualification
+  - integration/presentation/online
+  - integration/presentation/proximity
 parent_task_id: BGOW-001
 type: task
 ordinal: 79000

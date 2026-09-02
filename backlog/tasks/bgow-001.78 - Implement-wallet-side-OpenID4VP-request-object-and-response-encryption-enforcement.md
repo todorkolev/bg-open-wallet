@@ -6,7 +6,7 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-09-02 07:48'
-updated_date: '2026-09-02 08:50'
+updated_date: '2026-09-02 09:10'
 milestone: m-0
 labels:
   - implementation
@@ -29,6 +29,8 @@ modified_files:
   - settings.gradle.kts
   - integration/mobile/android-qualification
   - integration/mobile/ios-qualification
+  - integration/presentation/online
+  - integration/presentation/proximity
 parent_task_id: BGOW-001
 type: task
 ordinal: 78000
@@ -60,8 +62,8 @@ component_ids: APP-AND; APP-IOS
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-78-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-78-attempt-3
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
 <!-- SECTION:NOTES:END -->
 
