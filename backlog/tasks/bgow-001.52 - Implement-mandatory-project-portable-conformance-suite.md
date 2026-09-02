@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.52
 title: Implement mandatory project portable conformance suite
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-27 19:05'
-updated_date: '2026-07-27 19:06'
+updated_date: '2026-09-02 07:50'
 labels:
   - feature
   - implementation
@@ -92,6 +92,14 @@ Cross-task dependency: packages/testkit is a component root whose drift-detectio
 
 Excluded: no Compose file and no file under packages/ that the component registry classifies as a native lock; no change to the locked dependency closure, the image or the toolchain lock; no documentation, baseline, automation, backlog, .gitmodules or upstream change; no production endpoint or credential.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-52-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
