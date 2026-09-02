@@ -3,9 +3,10 @@ id: BGOW-001.79
 title: >-
   Implement proximity session establishment and mdoc certificate-path
   enforcement
-status: To Do
+status: In Progress
 assignee: []
-created_date: '2026-09-02 07:49'
+created_date: '2026-09-02 07:48'
+updated_date: '2026-09-02 17:45'
 milestone: m-0
 labels:
   - implementation
@@ -75,6 +76,14 @@ Outcome 5 - the prohibited surfaces are refused or absent, asserted as a forbidd
 
 Excluded: no external coordinate and no change to the locked dependency closure; no documentation, baseline, automation or backlog change; no production endpoint or credential.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-79-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
