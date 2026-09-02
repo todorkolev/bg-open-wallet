@@ -3,9 +3,10 @@ id: BGOW-001.78
 title: >-
   Implement wallet-side OpenID4VP request-object and response-encryption
   enforcement
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-09-02 07:48'
+updated_date: '2026-09-02 08:10'
 milestone: m-0
 labels:
   - implementation
@@ -53,6 +54,14 @@ component_ids: APP-AND; APP-IOS
 - [ ] #5 The response is encrypted as canon requires with ECDH-ES over a P-256 ephemeral key and A256GCM, the wallet refuses to respond when the verifier advertises an unsupported algorithm or curve, and a downgrade attempt rejects
 - [ ] #6 Every rejection above is exercised by a negative test that reaches the check it names and asserts that check's own reason, and deleting any single enforcement makes exactly one named test fail
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-78-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
