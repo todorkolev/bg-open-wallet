@@ -2,412 +2,504 @@
   "IAM-1-candidate_profile_status": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-certified_wscd_claim_prohibited": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-compliance_claim_prohibited": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-feature_after_g1_g2_contract_ready": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-generated_data_only": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-implementation_after_applicable_dor": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-loa_high_claim_prohibited": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-no_agent_completion_of_pending_gate": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-no_approved_production_profile": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-no_certification_scheme_claim": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-no_institutional_actor_claim": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-no_national_actor_claim": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-no_pilot_enablement": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-no_proven_conformance_claim": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-no_provider_sandbox_before_g4": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-no_real_identity_integration": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-no_release_claim": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-no_runtime_enablement": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-non_deployable_fixture_only": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-pending_not_production_default": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-production_admission_rejects": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-production_like_personal_data_prohibited": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-production_use_prohibited": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-qualified_service_claim_prohibited": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-real_data_prohibited": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-runtime_simulator_fallback_prohibited": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-synthetic_adapters_only": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-1-synthetic_projection_only": {
     "artefact_needed": "signed release-admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-active_witness_domains_exactly_three": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-android_api29_or_newer": {
     "artefact_needed": "qualified Android device/key evidence",
-    "owner": "BGOW-001.48",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+    "settlement_ledger": "integration/mobile/android-qualification/unresolved-qualification.tsv",
+    "settlement_oracle": "RUNNER"
   },
   "IAM-10-android_hardware_backed": {
     "artefact_needed": "qualified Android device/key evidence",
-    "owner": "BGOW-001.48",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+    "settlement_ledger": "integration/mobile/android-qualification/unresolved-qualification.tsv",
+    "settlement_oracle": "WALLET_HARDWARE_KEY_BOUNDARIES"
   },
   "IAM-10-android_keys_non_exportable": {
     "artefact_needed": "qualified Android device/key evidence",
-    "owner": "BGOW-001.48",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+    "settlement_ledger": "integration/mobile/android-qualification/unresolved-qualification.tsv",
+    "settlement_oracle": "WALLET_HARDWARE_KEY_BOUNDARIES"
   },
   "IAM-10-android_strongbox_when_available": {
     "artefact_needed": "qualified Android device/key evidence",
-    "owner": "BGOW-001.48",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+    "settlement_ledger": "integration/mobile/android-qualification/unresolved-qualification.tsv",
+    "settlement_oracle": "WALLET_HARDWARE_KEY_BOUNDARIES"
   },
   "IAM-10-app_integrity_separate": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-assurance_claim_none": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-ci_keys_visibly_synthetic_test": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-emulator_keys_visibly_synthetic_test": {
     "artefact_needed": "qualified Android device/key evidence",
-    "owner": "BGOW-001.48",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-external_signature_line_exact": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-ios17_or_newer": {
     "artefact_needed": "qualified iOS device/key evidence",
-    "owner": "BGOW-001.49",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+    "settlement_ledger": "integration/mobile/ios-qualification/unresolved-qualification.tsv",
+    "settlement_oracle": "APPLE_TOOLCHAIN_RUN"
   },
   "IAM-10-ios_exact_entitlement_provenance": {
     "artefact_needed": "qualified iOS device/key evidence",
-    "owner": "BGOW-001.49",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+    "settlement_ledger": "integration/mobile/ios-qualification/unresolved-qualification.tsv",
+    "settlement_oracle": "ARCHIVE_CODE_OBJECT_PROJECTION"
   },
   "IAM-10-ios_exact_package_provenance": {
     "artefact_needed": "qualified iOS device/key evidence",
-    "owner": "BGOW-001.49",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+    "settlement_ledger": "integration/mobile/ios-qualification/unresolved-qualification.tsv",
+    "settlement_oracle": "PACKAGE_RESOLVED_SHA256"
   },
   "IAM-10-ios_exact_signing_provenance": {
     "artefact_needed": "qualified iOS device/key evidence",
-    "owner": "BGOW-001.49",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+    "settlement_ledger": "integration/mobile/ios-qualification/unresolved-qualification.tsv",
+    "settlement_oracle": "APPLE_SIGNING_MATERIAL"
   },
   "IAM-10-ios_exact_toolchain_provenance": {
     "artefact_needed": "qualified iOS device/key evidence",
-    "owner": "BGOW-001.49",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+    "settlement_ledger": "integration/mobile/ios-qualification/unresolved-qualification.tsv",
+    "settlement_oracle": "APPLE_TOOLCHAIN_RUN"
   },
   "IAM-10-ios_secure_enclave_p256": {
     "artefact_needed": "qualified iOS device/key evidence",
-    "owner": "BGOW-001.49",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+    "settlement_ledger": "integration/mobile/ios-qualification/unresolved-qualification.tsv",
+    "settlement_oracle": "SECURE_ENCLAVE_BOUNDARY"
   },
   "IAM-10-key_evidence_separate": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-no_boundary_bypass": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-no_cross_domain_admin_reuse": {
     "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-no_cross_domain_control_reuse": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-no_cross_domain_pin_reuse": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-no_cross_domain_policy_reuse": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-no_cross_domain_token_reuse": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-no_cross_domain_workload_reuse": {
     "artefact_needed": "real SPIRE SVID, upstream-CA, registration, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-no_hardware_certification_inference": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-no_ios_software_key_downgrade": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-no_key_backup": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-no_private_key_export": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-no_test_key_fallback": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-no_vendor_attestation_loa_inference": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-non_synthetic_admission_rejects_test_keys": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-platform_verdict_separate": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-revocation_preserves_boundary": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-rotation_preserves_boundary": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-simulator_keys_visibly_synthetic_test": {
     "artefact_needed": "qualified iOS device/key evidence",
-    "owner": "BGOW-001.49",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-split_view_blocks_release": {
     "artefact_needed": "release-candidate mobile qualification and admission report",
     "owner": "BGOW-001.45",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-witness_archive": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-witness_cosign": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-witness_external_ckm_eddda": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-witness_external_ed25519": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-witness_gossip": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-witness_key_pairs_distinct": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-witness_no_user_ids": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-witness_private_objects_distinct": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-witness_project_es256": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-10-witness_verify_consistency": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-11-project_external_signer_mapping_distinct": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-11-witness_quorum_two_of_three": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-active_spire_uses_broker": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-applications_typed_opaque_only": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-audience_binding_required": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-backup_prohibited": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-canonical_encoding_required": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-cka_extractable_false": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-cose_minus7": {
     "artefact": "witness-cose-key.cbor",
@@ -418,98 +510,117 @@
   },
   "IAM-12-direct_spire_pkcs11_production_only": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-durable_quorum_max_15_minutes": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-edge_ca_operation_prohibited": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-edge_certificateverify_only": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-edge_delete_prohibited": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-edge_export_prohibited": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-edge_general_sign_prohibited": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-edge_generate_prohibited": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-edge_import_prohibited": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-edge_read_sign_only": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-exact_broker_pin_partition": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-exact_time_order": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-export_prohibited": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-external_ed25519_type04": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-external_key_current_at_witness_time": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-external_p256_type02": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-fallback_prohibited": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-fixed_seed_non_deployable_only": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-issuer_binding_required": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-jose_es256": {
     "artefact": "witness-jwks.json",
@@ -520,278 +631,333 @@
   },
   "IAM-12-key_binding_required": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-key_interval_binding": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-manifest_full_witness_line_binding": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-manifest_project_checkpoint_binding": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-openbao_auto_unseal_only": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-openbao_not_general_signer": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-openbao_seal_only": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-openbao_wrapping_only": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-project_external_keys_distinct": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-purpose_binding_required": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-run_horizon_binding": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-runtime_keys_unseeded": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-runtime_nonces_unseeded": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-runtime_salts_unseeded": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-seal_pin_256_bit": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-seal_pin_os_csprng": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-seal_pin_tmpfs_0600": {
     "artefact_needed": "provider key-custody and secret-delivery component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-three_witness_domains_distinct": {
     "artefact_needed": "real SPIRE SVID, upstream-CA, registration, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-tls13_only": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-transport_edge_non_exportable": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-transport_edge_single_key": {
     "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-12-witnessed_at_authenticated": {
     "artefact_needed": "signed transparency witness bundle and verifier trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-13-admin_authenticated_through_pam": {
     "artefact_needed": "externally verified PAM privileged-operation and retrospective-review evidence under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-admin_surface_independently_testable": {
     "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-13-approval_narrowly_scoped": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-audit_binds_exact_change": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-backup_dr_independently_testable": {
     "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-13-break_glass_audited": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-break_glass_expiry_present": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-break_glass_not_expired": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-data_plane_purpose_isolated": {
     "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-13-evidence_binds_exact_change": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-four_eyes_action": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-immutable_audit_present": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-immutable_evidence_present": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-key_ceremony_independently_testable": {
     "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-13-least_privilege_action": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-no_mutable_audit": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-no_mutable_evidence": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-no_privileged_bulk_export": {
     "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-13-no_shared_universal_database": {
     "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-13-no_unaudited_privileged_action": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-no_undeclared_cross_purpose_join": {
     "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-13-no_universal_superadmin": {
     "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-13-outbound_destination_allowlisted": {
     "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-13-privileged_action_exact_scope": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-processor_plane_purpose_isolated": {
     "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-13-release_rollback_independently_testable": {
     "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-13-retrospective_review_present": {
     "artefact_needed": "externally verified PAM privileged-operation and retrospective-review evidence under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-secondary_approver_distinct": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-secondary_approver_present": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-tamper_evident_action": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-13-versioned_evidence_allowlist": {
     "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-13-versioned_telemetry_allowlist": {
     "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-control_plane_profile": {
     "artefact_needed": "composed control-plane profile and authorization trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-human_role_auditor": {
     "artefact": "keycloak-realm.json",
@@ -823,123 +989,147 @@
   },
   "IAM-2-inventory_field_algorithm": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-inventory_field_boundary": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-inventory_field_cardinality": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-inventory_field_created_at": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-inventory_field_domain": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-inventory_field_expires_at": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-inventory_field_key_class": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-inventory_field_key_version_id": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-inventory_field_logical_key_id": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-inventory_field_purpose": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-inventory_field_replacement_key_version_id": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-inventory_field_service_owner": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-inventory_field_source_catalogue": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-inventory_field_source_reference": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-inventory_field_status": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-private_key_export_prohibited": {
     "artefact_needed": "OPS-KEYS inventory and SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-privileged_approval_exactly_two": {
     "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-privileged_approver_roles_distinct": {
     "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-production_role_or_key_reuse_prohibited": {
     "artefact_needed": "OPS-KEYS inventory and SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-role_key_reuse_prohibited": {
     "artefact_needed": "OPS-KEYS inventory and SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-superadmin_prohibited": {
     "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-synthetic_human_role_cardinality": {
     "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-witness_credentials_separate": {
     "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-witness_membership_mutually_exclusive": {
     "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-witness_role_audit_admin": {
     "artefact": "keycloak-realm.json",
@@ -950,8 +1140,9 @@
   },
   "IAM-2-witness_role_cardinality": {
     "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-witness_role_independent_review_admin": {
     "artefact": "keycloak-realm.json",
@@ -969,1358 +1160,1629 @@
   },
   "IAM-2-workload_identity_spiffe_x509_svid_mtls": {
     "artefact_needed": "OPS-KEYS inventory and SPIRE component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-2-workload_svid_max_24_hours": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-missing_broker_policy_fails_closed": {
     "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-missing_certificate_fails_closed": {
     "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-missing_key_fails_closed": {
     "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-missing_pin_fails_closed": {
     "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-missing_provider_fails_closed": {
     "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-missing_token_fails_closed": {
     "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-missing_upstream_identity_fails_closed": {
     "artefact_needed": "rendered integrated edge route and failure trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-no_file_or_plaintext_fallback": {
     "artefact_needed": "rendered integrated edge route and failure trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-no_forwarded_identity_trust": {
     "artefact_needed": "rendered integrated edge route and failure trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-no_spiffe_static_leaf_template": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-spiffe_artifact_class": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-spiffe_certificate_max_24_hours": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-spiffe_certificate_profile": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-spiffe_dynamic_workload_key": {
     "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-spiffe_id_authorization": {
     "artefact_needed": "real SPIRE SVID, upstream-CA, registration, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-spiffe_issuance_after_attestation": {
     "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-spiffe_root_artifact_id": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-spiffe_root_logical_key_id": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-spiffe_verify_purpose": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-upstream_exact_compose_service": {
     "artefact_needed": "rendered integrated edge route and failure trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-upstream_spiffe_x509_svid_mtls": {
     "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-3-upstream_static_path_route": {
     "artefact_needed": "rendered integrated edge route and failure trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-application_opaque_artifact_id": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-application_pin_access_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-application_pkcs11_module_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-application_private_handle_access_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-application_slot_access_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-application_spiffe_mtls": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-application_token_access_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-application_typed_operation": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-assurance_claim_none": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-baseline_candidate_mutation_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-broker_ca_sign_operation": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-broker_decrypt_operation": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-broker_derive_operation": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-broker_encrypt_operation": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-broker_exact_domain_token": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-broker_exact_non_seal_partition_only": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-broker_mac_operation": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-broker_sign_operation": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-broker_sole_general_crypto_caller": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-canonical_versions_lock_path": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-cka_extractable_false": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-component_runtime_baseline_write_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-component_runtime_owner": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-component_runtime_owner_lock": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-component_runtime_read_only_transport_lock": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-component_runtime_real_bootstrap_tests": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-component_runtime_real_broker_tests": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-component_runtime_real_edge_tests": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-component_runtime_real_partition_tests": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-component_runtime_resolves_exact_pins": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-contract_private_export_prohibited": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-destruction_custodian_checker_distinct": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_exception_ca_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_exception_delete_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_exception_exact_key": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_exception_export_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_exception_general_sign_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_exception_generate_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_exception_import_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_exception_read_only": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_exception_sign_only": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_exception_single_token": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_exception_tls13_certificateverify": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_pin_distinct": {
     "artefact_needed": "provider key-custody and secret-delivery component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_pin_exact_edge_process_only": {
     "artefact_needed": "provider key-custody and secret-delivery component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_pin_mode_0600": {
     "artefact_needed": "real OPS-KEYS OpenBao and edge secret-mount custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_pin_tmpfs": {
     "artefact_needed": "provider key-custody and secret-delivery component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-edge_transport_partition_only": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-exact_initializer_exception": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-exact_openbao_plugin_digest": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-exact_persistent_edge_exception": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-exact_pkcs11_module_digest": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-exact_provider_image_digest": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-g1_exact_pin_schema": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-g1_negative_oracle_inventory": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-g1_owner": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-g1_stage_owners": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-g1_unpinned_runtime_rejection": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-g2_non_deployable_fixtures_only": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-g2_owner": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-g2_portable_model_oracles": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-g2_portable_semantic_oracles": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-initializer_empty_seal_token_only": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-initializer_manager_owned": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-initializer_minimized": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-initializer_one_shot": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-initializer_other_token_operation_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-initializer_token_enumeration_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-integrated_direct_pkcs11_allowlist": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-integrated_fallback_matrix": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-integrated_runtime_owner": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-integrated_startup_replay": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-integrated_teardown_matrix": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-key_management_profile": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-key_provider_profile": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-lifecycle_maker_checker_distinct": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-lost_seal_pin_fails_closed": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-native_ios_exception": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-no_cross_partition_access": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-no_g1_provider_runtime_pass_claim": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-no_seal_pin_export": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-no_seal_pin_fallback": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-no_seal_pin_recovery": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-no_wrapper_direct_openbao": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-no_wrapper_direct_softhsm": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-non_seal_pin_exact_broker_only": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-non_seal_pin_openbao_generated": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-non_seal_pin_openbao_protected": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-one_token_per_crypto_domain": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-openbao_2_6_x_seal_custody": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-openbao_auto_unseal_only": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-openbao_ca_sign_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-openbao_derive_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-openbao_direct_seal_token_only": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-openbao_encrypt_decrypt_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-openbao_general_sign_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-openbao_mac_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-openbao_wrapping_only": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-plaintext_backup_prohibited": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-plugin_seal_partition_only": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-production_admission_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-rebuild_new_bootstrap": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-rebuild_new_keys": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-rebuild_new_run_id": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-recovery_reseed_from_signed_non_secret_manifest": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-runtime_application_cannot_enumerate_tokens": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-runtime_application_cannot_load_module": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-runtime_application_cannot_obtain_pin": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-runtime_ckm_ecdsa_p256_round_trip": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-runtime_ckm_eddsa_round_trip": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-runtime_edge_certificateverify_only": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-runtime_empty_state_cold_start": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-runtime_missing_edge_material_fails_closed": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-runtime_missing_pin_rebuild": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-runtime_openbao_not_general_signer": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-runtime_partition_escape_rejects": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-runtime_provider_fallback_prohibited": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-runtime_same_run_restart": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-same_typed_broker_for_wrappers": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_pin_256_bit": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_pin_backup_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_pin_before_openbao_start": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_pin_command_line_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_pin_environment_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_pin_evidence_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_pin_image_layer_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_pin_log_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_pin_openbao_storage_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_pin_os_csprng": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_pin_run_scoped": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_pin_volume_prohibited": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_secret_cold_start_only": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_secret_compose_secret": {
     "artefact_needed": "provider key-custody and secret-delivery component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_secret_destroyed_at_teardown": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_secret_mode_0600": {
     "artefact_needed": "real OPS-KEYS OpenBao and edge secret-mount custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_secret_plugin_process_only": {
     "artefact_needed": "provider key-custody and secret-delivery component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_secret_read_only": {
     "artefact_needed": "provider key-custody and secret-delivery component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_secret_same_run_restart_only": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-seal_secret_tmpfs": {
     "artefact_needed": "provider key-custody and secret-delivery component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-single_key_transport_edge_exception": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-softhsm2_synthetic_provider": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-token_backup_prohibited": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-typed_mtls_direct_pkcs11_broker": {
     "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-unavailable_seal_pin_fails_closed": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-unresolved_active_pin_rejects": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-whole_run_rebuild_after_pin_loss": {
     "artefact_needed": "integrated startup/failure/partition/teardown trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-4-wrong_seal_pin_fails_closed": {
     "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-all_invoked_contracts_ready_before_g3": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-all_invoked_contracts_reviewed_before_g2": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-artifact_abca_keycloak_jar": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-artifact_keycloak_ops_keys_provider_jar": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-artifact_spire_keymanager_plugin": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-component_activation_active": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-component_id_ops_iam": {
     "artefact_needed": "signed release admission fixture and component provenance report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-component_path_infra_iam": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-contract_registry_exactly_once": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-ctr_035_artifact_path": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-ctr_035_contract_id": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-ctr_035_ready": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-disabled_artifact_model_only": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-disabled_artifact_negative_fixture_only": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-disabled_artifact_no_route": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-disabled_artifact_schema_only": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-disabled_artifact_stub_only": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-disabled_entries_reject_before_call": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-disabled_entries_reject_before_state": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-g1_ready_done_commit": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-g1_ready_exact_candidate": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-g1_ready_fresh_review": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-no_composed_runtime_readiness_claim": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-only_ready_entries_invoked": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-provider_substitution_same_contract": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-provider_substitution_same_failure": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-provider_substitution_same_state": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-5-provider_substitution_same_test_suite": {
     "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-append_only_security_audit": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-6-applicable_negative_security_tests": {
     "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.47",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-colluding_issuer_rp_threat": {
     "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.47",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-compliance_evidence_plane_separate": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-crypto_erasure_destruction_evidence": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-crypto_erasure_key_scope_evidence": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-crypto_erasure_replica_coverage": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-crypto_erasure_restore_behavior": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-deletion_restore_threat": {
     "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.47",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-deterministic_runtime_artifact_admission_prohibited": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-deterministic_runtime_provider_prohibited": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-edge_runtime_separate": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-encrypted_permitted_backups": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-fixed_seed_fixture_only": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-hsm_kms_secrets_separate": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-human_workload_iam_separate": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-immutable_audit_continuity": {
     "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-6-immutable_audit_plane_separate": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-incident_support_runbooks": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-key_aware_restore_exercise": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-key_revocation_exercise": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-key_rotation_exercise": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-mobile_os_cloud_threat": {
     "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.47",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-no_central_wallet_key_backup": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-no_universal_superadmin": {
     "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-non_exportable_wallet_keys": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-observability_siem_separate": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-pam_separate": {
     "artefact_needed": "external PAM consumer policy and privileged-operation refusal trace not authored by the fixture",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-6-passive_network_observer_threat": {
     "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.47",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-pii_leakage_release_block": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-private_key_export_release_block": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-privileged_four_eyes": {
     "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-6-public_commitment_correlation_threat": {
     "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.47",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-reviewed_component_threat_model": {
     "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.47",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-reviewed_slo_rto_rpo": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-rollback_exercise": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-runtime_certificate_serials_os_csprng": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-runtime_challenges_os_csprng": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-runtime_identifiers_os_csprng": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-runtime_keys_os_csprng": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-runtime_mdoc_random_os_csprng": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-runtime_nonces_os_csprng": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-runtime_salts_os_csprng": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-runtime_status_indices_os_csprng": {
     "artefact_needed": "provider key-custody and randomness component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-support_access_threat": {
     "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.47",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-telemetry_processor_threat": {
     "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.47",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-unpinned_dependency_release_block": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-unresolved_critical_release_block": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-unresolved_high_release_block": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-6-unverified_recovery_release_block": {
     "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-7-ca_sign_operation": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-7-ops_iam_service_owner": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-7-spiffe_root_artefact_category": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-7-spiffe_root_certificate_artifact": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-7-spire_upstream_ca_key_id": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-7-synthetic_ca_p256_class": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-7-verification_material_through_expiry": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-7-workload_identity_domain": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-7-workload_x509_svid_issuance_purpose": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-8-fixture_allowlist_activation_prohibited": {
     "artefact_needed": "signed release admission fixture and component provenance report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-8-fixture_key_digest_prohibited": {
     "artefact_needed": "signed release admission fixture and component provenance report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-8-fixture_pending_signature_only": {
     "artefact_needed": "signed release admission fixture and component provenance report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-8-fixture_signature_approval_distinct": {
     "artefact_needed": "signed release admission fixture and component provenance report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-8-foundation_diagnostic_release_use_prohibited": {
     "artefact_needed": "signed release admission fixture and component provenance report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-8-product_release_membership_prohibited": {
     "artefact_needed": "signed release admission fixture and component provenance report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-8-release_capsule_membership_prohibited": {
     "artefact_needed": "signed release admission fixture and component provenance report",
-    "owner": "BGOW-001.44",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-all_access_policies_distinct": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-all_admin_roles_distinct": {
     "artefact_needed": "Keycloak 26.6.2 duplicate-admin-role import-refusal evidence from an uncached real consumer execution",
-    "owner": "BGOW-001.56",
-    "status": "DEFERRED"
+    "status": "DEFERRED",
+    "artefact": "privileged-governance-settlement.jcs.json",
+    "disposition": "SETTLED_BY_GOVERNANCE"
   },
   "IAM-9-all_control_domains_distinct": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-all_external_keys_distinct": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-all_project_keys_distinct": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-all_workload_identities_distinct": {
     "artefact_needed": "real SPIRE SVID, upstream-CA, registration, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-audit_admin_role": {
     "artefact": "keycloak-realm.json",
@@ -2331,13 +2793,15 @@
   },
   "IAM-9-audit_control_domain": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-audit_domain": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-audit_external_key": {
     "artefact": "witness-jwks.json",
@@ -2348,13 +2812,15 @@
   },
   "IAM-9-audit_key_pair_distinct": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-audit_policy": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-audit_project_key": {
     "artefact": "witness-jwks.json",
@@ -2365,8 +2831,9 @@
   },
   "IAM-9-audit_workload": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-independent_review_admin_role": {
     "artefact": "keycloak-realm.json",
@@ -2377,13 +2844,15 @@
   },
   "IAM-9-independent_review_control_domain": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-independent_review_domain": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-independent_review_external_key": {
     "artefact": "witness-jwks.json",
@@ -2394,13 +2863,15 @@
   },
   "IAM-9-independent_review_key_pair_distinct": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-independent_review_policy": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-independent_review_project_key": {
     "artefact": "witness-jwks.json",
@@ -2411,33 +2882,39 @@
   },
   "IAM-9-independent_review_workload": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-log_application_pkcs11_prohibited": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-log_canonical_der_low_s": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-log_domain": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-log_exact_checkpoint_policy": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-log_exact_note_policy": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-log_external_c2sp_key": {
     "artefact": "witness-jwks.json",
@@ -2448,13 +2925,15 @@
   },
   "IAM-9-log_keys_distinct": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-log_private_objects_distinct": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-log_project_key": {
     "artefact": "witness-jwks.json",
@@ -2465,23 +2944,27 @@
   },
   "IAM-9-log_raw_p1363_operation": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-log_type02_sha256_operation": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-log_workload_spiffe_id": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-no_shared_signing_authority": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-release_operator_admin_role": {
     "artefact": "keycloak-realm.json",
@@ -2492,13 +2975,15 @@
   },
   "IAM-9-release_operator_control_domain": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-release_operator_domain": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-release_operator_external_key": {
     "artefact": "witness-jwks.json",
@@ -2509,13 +2994,15 @@
   },
   "IAM-9-release_operator_key_pair_distinct": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-release_operator_policy": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-release_operator_project_key": {
     "artefact": "witness-jwks.json",
@@ -2526,67 +3013,80 @@
   },
   "IAM-9-release_operator_workload": {
     "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-witness_cross_domain_admin_reuse_prohibited": {
     "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-witness_cross_domain_key_reuse_prohibited": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-witness_cross_domain_pin_reuse_prohibited": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-witness_cross_domain_policy_reuse_prohibited": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-witness_cross_domain_token_reuse_prohibited": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-witness_exactly_two_keys": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-witness_logical_keys_distinct": {
     "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-witness_private_objects_distinct": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-witness_shared_access_policy_prohibited": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-witness_shared_admin_domain_prohibited": {
     "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
-    "owner": "BGOW-001.09",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-witness_shared_control_domain_prohibited": {
     "artefact_needed": "signed transparency checkpoint and witness bundle",
-    "owner": "BGOW-001.08",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   },
   "IAM-9-witness_shared_workload_identity_prohibited": {
     "artefact_needed": "real SPIRE SVID, upstream-CA, registration, and OPS-KEYS component-test report",
-    "owner": "BGOW-001.22",
-    "status": "DEFERRED"
+    "owner": "BGOW-001.45",
+    "status": "DEFERRED",
+    "disposition": "OPEN"
   }
 }

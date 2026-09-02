@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from copy import deepcopy
+import csv
 from dataclasses import dataclass
 from functools import lru_cache
 import json
@@ -14,8 +15,6 @@ import subprocess
 import tomllib
 from typing import Any, Callable, Iterator, Mapping
 
-import yaml
-
 from .artifacts import (
     ArtifactImage,
     published_schema_for,
@@ -23,9 +22,10 @@ from .artifacts import (
     template_image,
     parse_observation,
     validate_artifact_formats,
-    validate_keycloak_with_consumer,
+    execute_keycloak_consumer,
 )
-from .catalog import RANGE_BY_ID, RANGES
+from .catalog import RANGE_BY_ID, RANGES, locate_unique_phrase
+from .yaml_support import anchor_value, load_compose, scalar, task_status_and_modified_files
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,9 @@ class Condition:
     artefact: str | None
     owner: str | None
     artefact_needed: str | None
+    disposition: str | None
+    settlement_ledger: str | None
+    settlement_oracle: str | None
 
 
 @dataclass(frozen=True)
@@ -93,12 +96,12 @@ def _universal_privilege_roles(realm: Mapping[str, Any]) -> set[str]:
 def _anchor_scalar(condition: Condition) -> Any:
     line = _canon_anchor_text(condition).splitlines()[0].strip()
     if line.startswith("- "):
-        parsed = yaml.safe_load(line[2:])
+        parsed = anchor_value(line[2:])
         if isinstance(parsed, Mapping) and len(parsed) == 1:
             return next(iter(parsed.values()))
         return parsed
     if ":" in line and condition.canon_file.endswith((".yaml", ".yml")):
-        return yaml.safe_load(line.split(":", 1)[1].strip())
+        return scalar(line.split(":", 1)[1])
     if condition.identifier == "IAM-12-jose_es256":
         match = re.search(r"JOSE \`([^\`]+)\`", line)
         if match:
@@ -187,6 +190,9 @@ for definition in RANGES:
             source.artefact,
             source.owner,
             source.artefact_needed,
+            source.disposition,
+            source.settlement_ledger,
+            source.settlement_oracle,
         )
         CONDITION_REGISTRY[identifier] = condition
         conditions.append(condition)
@@ -225,10 +231,7 @@ def iam_pin_status_from_lock(lock: Mapping[str, Any]) -> Any:
 
 
 def _compose(root: Path) -> Mapping[str, Any]:
-    parsed = yaml.safe_load((root / "rendered-compose.yaml").read_text(encoding="utf-8"))
-    if not isinstance(parsed, Mapping):
-        raise TypeError("Compose top-level must be a mapping")
-    return parsed
+    return load_compose(root / "rendered-compose.yaml")
 
 
 PIN_CONDITION_REGISTRY = {
@@ -255,7 +258,7 @@ def positive_contract(range_id: str, artefact_root: Path) -> Decision:
         if identifier in _DISABLED_BOUNDARY_ENFORCEMENTS:
             return Decision(True, reason="BOUNDARY_ENFORCEMENT_DISABLED")
         return Decision(False, identifier, str(exc))
-    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError, yaml.YAMLError, subprocess.CalledProcessError, ssl.SSLError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError, subprocess.CalledProcessError, ssl.SSLError) as exc:
         identifier = f"IAM-{range_id}-SCHEMA-TYPE"
         if identifier in _DISABLED_BOUNDARY_ENFORCEMENTS:
             return Decision(True, reason="BOUNDARY_ENFORCEMENT_DISABLED")
@@ -277,7 +280,7 @@ def evaluate(range_id: str, artefact_root: Path) -> Decision:
     if not contract.accepted or contract.reason == "BOUNDARY_ENFORCEMENT_DISABLED":
         return contract
     for condition in CONDITIONS_BY_RANGE[range_id]:
-        if condition.status == "DEFERRED" or condition.identifier in _DISABLED:
+        if condition.status != "OBSERVED" or condition.identifier in _DISABLED:
             continue
         try:
             rule = _literal_rule(condition.identifier)
@@ -293,11 +296,24 @@ def evaluate(range_id: str, artefact_root: Path) -> Decision:
     realm_path = artefact_root / "keycloak-realm.json"
     try:
         realm = json.loads(realm_path.read_text(encoding="utf-8"))
-        validate_keycloak_with_consumer(realm_path)
-    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
         return Decision(False, f"IAM-{range_id}-SCHEMA-TYPE", str(exc))
     if _universal_privilege_roles(realm) and "IAM-UNIVERSAL-PRIVILEGE-ABSENT" not in _DISABLED_BOUNDARY_ENFORCEMENTS:
         return Decision(False, "IAM-UNIVERSAL-PRIVILEGE-ABSENT", "a transitive composite role grants every human and witness privilege")
+    return Decision(True)
+
+
+def admit_keycloak_admin_roles(realm_path: Path) -> Decision:
+    """Use the live importer exit immediately for the settled role condition."""
+
+    try:
+        execute_keycloak_consumer(realm_path).check_returncode()
+    except subprocess.CalledProcessError as exc:
+        return Decision(
+            False,
+            "IAM-9-all_admin_roles_distinct",
+            f"Keycloak 26.6.2 importer refused the realm with exit {exc.returncode}",
+        )
     return Decision(True)
 
 
@@ -308,7 +324,7 @@ def evaluate_component_definitions(artefact_root: Path) -> Decision:
         return Decision(False, "IAM-PIN-SCHEMA-TYPE", "component definitions must be a Path")
     try:
         compose = _compose(artefact_root)
-    except (OSError, TypeError, yaml.YAMLError) as exc:
+    except (OSError, TypeError, json.JSONDecodeError, subprocess.CalledProcessError) as exc:
         return Decision(False, "IAM-PIN-SCHEMA-TYPE", str(exc))
     services = compose.get("services")
     expected_images = {
@@ -374,10 +390,108 @@ _OWNER_ARTEFACT_SCOPE = {
     "BGOW-001.09": re.compile(r"control-plane|privileged-operation|startup|failure|partition|teardown|audit|evidence|edge route"),
     "BGOW-001.22": re.compile(r"ops-keys|key|custody|spire|broker|provider|inventory"),
     "BGOW-001.44": re.compile(r"component|contract|provenance|fixture|threat|negative-security"),
-    "BGOW-001.45": re.compile(r"release|admission|mobile"),
+    # .45 owns exact-candidate build, component verification, integrated
+    # runtime evidence, mobile qualification, transparency and release
+    # admission. These are outputs it can write below integration/release,
+    # not aliases for the already-completed producer tasks.
+    "BGOW-001.45": re.compile(
+        r"release|admission|mobile|component|transparency|witness|"
+        r"control-plane|privileged-operation|ops-keys|spire|provider|"
+        r"key-custody|keycloak|startup|teardown|edge route|device/key evidence"
+    ),
+    # .47 obtains the final external security verdict over every applicable
+    # control and its negative evidence.
+    "BGOW-001.47": re.compile(r"threat model|negative-security"),
     "BGOW-001.48": re.compile(r"android"),
     "BGOW-001.49": re.compile(r"ios"),
 }
+
+_SETTLEMENT_REFERENCE_LEDGERS = {
+    "infra/platform/release/unresolved-qualification.tsv": "BGOW-001.44",
+    "infra/platform/local/client-qualification/unresolved-qualification.tsv": "BGOW-001.54",
+    "integration/mobile/android-qualification/unresolved-qualification.tsv": "BGOW-001.48",
+    "integration/mobile/ios-qualification/unresolved-qualification.tsv": "BGOW-001.49",
+}
+
+
+# A settlement reference is correspondence evidence only when the condition's
+# unchanged need and the external ledger's exact missing-input description name
+# the same input.  Ledger, owner, trigger and oracle names are useful integrity
+# metadata, but they are not correspondence keys: a nearby prerequisite can
+# share all of them while recording a different missing result.
+_SETTLEMENT_INPUT_IDENTITIES = {
+    "IAM-10-android_api29_or_newer": (
+        "qualified Android device/key evidence",
+        "QUALIFIED_MANAGED_ANDROID_PHYSICAL_DEVICE_RUN_RECEIPT",
+    ),
+    "IAM-10-android_hardware_backed": (
+        "qualified Android device/key evidence",
+        "QUALIFIED_MANAGED_ANDROID_WALLET_HARDWARE_KEY_BOUNDARY_RESULT",
+    ),
+    "IAM-10-android_keys_non_exportable": (
+        "qualified Android device/key evidence",
+        "QUALIFIED_MANAGED_ANDROID_WALLET_HARDWARE_KEY_BOUNDARY_RESULT",
+    ),
+    "IAM-10-android_strongbox_when_available": (
+        "qualified Android device/key evidence",
+        "QUALIFIED_MANAGED_ANDROID_WALLET_HARDWARE_KEY_BOUNDARY_RESULT",
+    ),
+    "IAM-10-ios17_or_newer": (
+        "qualified iOS device/key evidence",
+        "QUALIFIED_MACOS_XCODE_26_4_SWIFT_6_2_IOS_17_RUN_RECEIPT",
+    ),
+    "IAM-10-ios_exact_entitlement_provenance": (
+        "qualified iOS device/key evidence",
+        "QUALIFIED_XCARCHIVE_COMPLETE_CODE_OBJECT_AND_ENTITLEMENT_PROJECTION_RECEIPT",
+    ),
+    "IAM-10-ios_exact_package_provenance": (
+        "qualified iOS device/key evidence",
+        "DEPENDENCY_FREE_SWIFTPM_PACKAGE_RESOLVED_FILE",
+    ),
+    "IAM-10-ios_exact_signing_provenance": (
+        "qualified iOS device/key evidence",
+        "APPLE_ISSUED_CERTIFICATE_PROFILE_OFFICIAL_TRUST_BUNDLE_AND_UNIQUE_PATH_VALIDATION_RECEIPT",
+    ),
+    "IAM-10-ios_exact_toolchain_provenance": (
+        "qualified iOS device/key evidence",
+        "QUALIFIED_MACOS_XCODE_26_4_SWIFT_6_2_IOS_17_RUN_RECEIPT",
+    ),
+    "IAM-10-ios_secure_enclave_p256": (
+        "qualified iOS device/key evidence",
+        "PHYSICAL_SECURE_ENCLAVE_P256_NONEXPORTABLE_FRESH_AUTHORIZATION_NO_FALLBACK_RESULT",
+    ),
+}
+
+
+@lru_cache(maxsize=None)
+def _settlement_reference_valid(
+    condition_identifier: str,
+    artefact_needed: str,
+    ledger: str,
+    oracle: str,
+) -> bool:
+    if ledger not in _SETTLEMENT_REFERENCE_LEDGERS or not oracle:
+        return False
+    path = (_ROOT / ledger).resolve()
+    if not path.is_relative_to(_ROOT.resolve()) or not path.is_file() or path.is_symlink():
+        return False
+    try:
+        with path.open(encoding="utf-8", newline="") as source:
+            reader = csv.DictReader(source, delimiter="\t")
+            rows = [row for row in reader if row.get("oracle") == oracle]
+    except (OSError, csv.Error):
+        return False
+    identity = _SETTLEMENT_INPUT_IDENTITIES.get(condition_identifier)
+    return (
+        len(rows) == 1
+        and rows[0].get("state") == "UNRESOLVED_QUALIFICATION"
+        and rows[0].get("owner_task") == _SETTLEMENT_REFERENCE_LEDGERS[ledger]
+        and bool(rows[0].get("missing_input"))
+        and bool(rows[0].get("trigger_kind"))
+        and bool(rows[0].get("trigger_target"))
+        and bool(rows[0].get("trigger_selector"))
+        and identity == (artefact_needed, rows[0].get("missing_input"))
+    )
 
 
 @lru_cache(maxsize=None)
@@ -386,15 +500,13 @@ def deferral_owner_is_open(owner: str) -> bool:
     if len(matches) != 1:
         return False
     task_text = matches[0].read_text(encoding="utf-8")
-    parts = task_text.split("---", 2)
-    if len(parts) != 3:
-        return False
-    metadata = yaml.safe_load(parts[1])
-    if not isinstance(metadata, Mapping):
+    try:
+        status, modified_files = task_status_and_modified_files(task_text)
+    except ValueError:
         return False
     return (
-        str(metadata.get("status", "")).casefold() in {"to do", "in progress", "rework"}
-        and bool(metadata.get("modified_files"))
+        status.casefold() in {"to do", "in progress", "rework"}
+        and bool(modified_files)
     )
 
 
@@ -404,7 +516,11 @@ def _deferral_owner_scope_valid(owner: str, artefact_needed: str) -> bool:
         return False
     matches = list((_ROOT / "backlog/tasks").glob(owner.lower() + " - *.md"))
     task_text = matches[0].read_text(encoding="utf-8")
-    needed_tokens = {token for token in re.findall(r"[a-z0-9]+", artefact_needed.casefold()) if len(token) >= 4}
+    needed_tokens = {
+        token
+        for token in re.findall(r"[a-z0-9]+", artefact_needed.casefold())
+        if len(token) >= 4 or token == "ios"
+    }
     declared_tokens = set(re.findall(r"[a-z0-9]+", task_text.casefold()))
     scope = _OWNER_ARTEFACT_SCOPE.get(owner)
     return len(needed_tokens & declared_tokens) >= 2 and scope is not None and scope.search(artefact_needed.casefold()) is not None
@@ -421,11 +537,45 @@ def deferral_errors(rows: list[dict[str, Any]] | None = None) -> tuple[str, ...]
             errors.append(str(identifier))
             continue
         seen.add(identifier)
+        condition = CONDITION_REGISTRY[identifier]
         owner = row.get("owner")
         artefact_needed = row.get("artefact_needed")
-        if not owner or not artefact_needed:
+        disposition = row.get("disposition")
+        ledger = row.get("settlement_ledger")
+        oracle = row.get("settlement_oracle")
+        settlement_artefact = row.get("settlement_artefact")
+        if (
+            artefact_needed != condition.artefact_needed
+            or disposition != condition.disposition
+            or owner != condition.owner
+            or ledger != condition.settlement_ledger
+            or oracle != condition.settlement_oracle
+            or settlement_artefact != condition.artefact
+        ):
             errors.append(identifier)
-        elif not _deferral_owner_scope_valid(str(owner), str(artefact_needed)):
+        elif disposition == "OPEN" and (
+            not owner
+            or ledger is not None
+            or oracle is not None
+            or not _deferral_owner_scope_valid(str(owner), str(artefact_needed))
+        ):
+            errors.append(identifier)
+        elif disposition == "SETTLED_BY_UNRESOLVED_REFERENCE" and (
+            owner is not None
+            or not isinstance(ledger, str)
+            or not isinstance(oracle, str)
+            or not _settlement_reference_valid(identifier, str(artefact_needed), ledger, oracle)
+        ):
+            errors.append(identifier)
+        elif disposition == "SETTLED_BY_GOVERNANCE" and (
+            owner is not None
+            or ledger is not None
+            or oracle is not None
+            or condition.artefact != "privileged-governance-settlement.jcs.json"
+            or identifier not in PRIVILEGED_GOVERNANCE_SETTLEMENT_IDS
+        ):
+            errors.append(identifier)
+        elif disposition not in {"OPEN", "SETTLED_BY_UNRESOLVED_REFERENCE", "SETTLED_BY_GOVERNANCE"}:
             errors.append(identifier)
     errors.extend(sorted(expected - seen))
     return tuple(error for error in errors if error not in _DISABLED_DEFERRAL_ENFORCEMENTS)
@@ -433,7 +583,11 @@ def deferral_errors(rows: list[dict[str, Any]] | None = None) -> tuple[str, ...]
 
 def evaluate_deferrals(rows: list[dict[str, Any]]) -> Decision:
     errors = deferral_errors(rows)
-    return Decision(True) if not errors else Decision(False, errors[0], "deferral owner must be an open ledger task with declared scope for the named artefact")
+    return Decision(True) if not errors else Decision(
+        False,
+        errors[0],
+        "condition disposition must bind its exact open owner, enforced unresolved row, or governance settlement",
+    )
 
 
 _RANGE_BOUNDARY_ENFORCEMENT_IDS = tuple(
@@ -521,15 +675,18 @@ def registry_phrase_errors(registry: Mapping[str, Condition] | None = None) -> t
         if not condition.canon_phrase or not condition.canon_file or condition.canon_line < 1:
             errors.append(identifier)
             continue
-        lines = (_ROOT / condition.canon_file).read_text(encoding="utf-8").splitlines()
-        phrase = condition.canon_phrase.splitlines()
-        if lines[condition.canon_line - 1 : condition.canon_line - 1 + len(phrase)] != phrase:
+        try:
+            line, _ = locate_unique_phrase(condition.canon_file, condition.canon_phrase)
+        except (OSError, ValueError):
+            errors.append(identifier)
+            continue
+        if condition.canon_line != line:
             errors.append(identifier)
     return tuple(errors)
 
 
 def registry_observation_errors(registry: Mapping[str, Condition] | None = None) -> tuple[str, ...]:
-    """Require exactly one of canon-literal/external observation or named deferral."""
+    """Require an external observation, named deferral, or task settlement."""
 
     errors: list[str] = []
     for identifier, condition in (CONDITION_REGISTRY if registry is None else registry).items():
@@ -546,7 +703,35 @@ def registry_observation_errors(registry: Mapping[str, Condition] | None = None)
             ):
                 errors.append(identifier)
         elif condition.status == "DEFERRED":
-            if not condition.owner or not condition.artefact_needed:
+            if not condition.artefact_needed:
+                errors.append(identifier)
+            elif condition.disposition == "OPEN":
+                if condition.artefact or not condition.owner or condition.settlement_ledger or condition.settlement_oracle:
+                    errors.append(identifier)
+            elif condition.disposition == "SETTLED_BY_UNRESOLVED_REFERENCE":
+                if (
+                    condition.artefact
+                    or condition.owner
+                    or not condition.settlement_ledger
+                    or not condition.settlement_oracle
+                    or not _settlement_reference_valid(
+                        identifier,
+                        condition.artefact_needed,
+                        condition.settlement_ledger,
+                        condition.settlement_oracle,
+                    )
+                ):
+                    errors.append(identifier)
+            elif condition.disposition == "SETTLED_BY_GOVERNANCE":
+                if (
+                    condition.owner
+                    or condition.settlement_ledger
+                    or condition.settlement_oracle
+                    or condition.artefact != "privileged-governance-settlement.jcs.json"
+                    or identifier not in PRIVILEGED_GOVERNANCE_SETTLEMENT_IDS
+                ):
+                    errors.append(identifier)
+            else:
                 errors.append(identifier)
         else:
             errors.append(identifier)
@@ -568,7 +753,7 @@ def registry_literal_errors(registry: Mapping[str, Condition] | None = None) -> 
             expected = _expected_literal(condition)
             if expected is None:
                 errors.append(identifier)
-        except (OSError, ValueError, TypeError, KeyError, IndexError, yaml.YAMLError):
+        except (OSError, ValueError, TypeError, KeyError, IndexError):
             errors.append(identifier)
     return tuple(errors)
 
@@ -580,3 +765,10 @@ def caller_assertion_errors() -> tuple[str, ...]:
     if evaluate("1", {"producer": "fixture", "value": "PENDING"}).accepted:  # type: ignore[arg-type]
         errors.append("PUBLIC-ENTRY-ACCEPTED-CALLER-VALUE")
     return tuple(errors)
+
+
+PRIVILEGED_GOVERNANCE_SETTLEMENT_IDS = frozenset(
+    identifier
+    for identifier, condition in CONDITION_REGISTRY.items()
+    if condition.disposition == "SETTLED_BY_GOVERNANCE"
+)

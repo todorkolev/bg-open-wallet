@@ -57,6 +57,9 @@ project(":ops-keys").projectDir = file("infra/key-management")
 include(":ops-observability")
 project(":ops-observability").projectDir = file("infra/observability")
 
+include(":ops-iam")
+project(":ops-iam").projectDir = file("infra/iam")
+
 include(":app-and")
 project(":app-and").projectDir = file("apps/android-wallet")
 

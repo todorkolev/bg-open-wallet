@@ -1,0 +1,12 @@
+obligation	regression
+AC1-CTR035	ctr035-governance-executes-exact-approved-change
+AC1-PAM-UNRESOLVED	unresolved-state-denies-consumer-claim-release-and-pass
+AC2-APPROVAL	unscoped-missing-same-person-and-expired-approval-refuse
+AC2-BREAK-GLASS	break-glass-expiry-and-review-transitions-are-binding
+AC3-RFC6962	rfc6962-log-inclusion-and-c2sp-checkpoint-are-real
+AC3-INDEPENDENT-UNRESOLVED	unresolved-state-denies-consumer-claim-release-and-pass
+AC4-REVIEW	break-glass-expiry-and-review-transitions-are-binding
+AC4-EXTERNAL-UNRESOLVED	unresolved-state-denies-consumer-claim-release-and-pass
+AC5-SETTLEMENT	all-twenty-four-conditions-have-exact-dispositions
+AC5-KEYCLOAK	PYTHON:test_live_keycloak_import_refuses_duplicate_admin_role
+AC5-OWNERS	inherited-deferrals-have-honest-open-or-load-bearing-settled-dispositions

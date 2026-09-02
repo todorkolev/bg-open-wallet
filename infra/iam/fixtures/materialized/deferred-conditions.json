@@ -4,445 +4,529 @@
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-candidate_profile_status",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-certified_wscd_claim_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-compliance_claim_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-feature_after_g1_g2_contract_ready",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-generated_data_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-implementation_after_applicable_dor",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-loa_high_claim_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-no_agent_completion_of_pending_gate",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-no_approved_production_profile",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-no_certification_scheme_claim",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-no_institutional_actor_claim",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-no_national_actor_claim",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-no_pilot_enablement",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-no_proven_conformance_claim",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-no_provider_sandbox_before_g4",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-no_real_identity_integration",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-no_release_claim",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-no_runtime_enablement",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-non_deployable_fixture_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-pending_not_production_default",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-production_admission_rejects",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-production_like_personal_data_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-production_use_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-qualified_service_claim_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-real_data_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-runtime_simulator_fallback_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-synthetic_adapters_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release-admission report",
       "condition": "IAM-1-synthetic_projection_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
       "condition": "IAM-10-active_witness_domains_exactly_three",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "qualified Android device/key evidence",
       "condition": "IAM-10-android_api29_or_newer",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.48"
+      "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+      "settlement_ledger": "integration/mobile/android-qualification/unresolved-qualification.tsv",
+      "settlement_oracle": "RUNNER"
     },
     {
       "artefact_needed": "qualified Android device/key evidence",
       "condition": "IAM-10-android_hardware_backed",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.48"
+      "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+      "settlement_ledger": "integration/mobile/android-qualification/unresolved-qualification.tsv",
+      "settlement_oracle": "WALLET_HARDWARE_KEY_BOUNDARIES"
     },
     {
       "artefact_needed": "qualified Android device/key evidence",
       "condition": "IAM-10-android_keys_non_exportable",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.48"
+      "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+      "settlement_ledger": "integration/mobile/android-qualification/unresolved-qualification.tsv",
+      "settlement_oracle": "WALLET_HARDWARE_KEY_BOUNDARIES"
     },
     {
       "artefact_needed": "qualified Android device/key evidence",
       "condition": "IAM-10-android_strongbox_when_available",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.48"
+      "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+      "settlement_ledger": "integration/mobile/android-qualification/unresolved-qualification.tsv",
+      "settlement_oracle": "WALLET_HARDWARE_KEY_BOUNDARIES"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-app_integrity_separate",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-assurance_claim_none",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-ci_keys_visibly_synthetic_test",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "qualified Android device/key evidence",
       "condition": "IAM-10-emulator_keys_visibly_synthetic_test",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.48"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-10-external_signature_line_exact",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "qualified iOS device/key evidence",
       "condition": "IAM-10-ios17_or_newer",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.49"
+      "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+      "settlement_ledger": "integration/mobile/ios-qualification/unresolved-qualification.tsv",
+      "settlement_oracle": "APPLE_TOOLCHAIN_RUN"
     },
     {
       "artefact_needed": "qualified iOS device/key evidence",
       "condition": "IAM-10-ios_exact_entitlement_provenance",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.49"
+      "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+      "settlement_ledger": "integration/mobile/ios-qualification/unresolved-qualification.tsv",
+      "settlement_oracle": "ARCHIVE_CODE_OBJECT_PROJECTION"
     },
     {
       "artefact_needed": "qualified iOS device/key evidence",
       "condition": "IAM-10-ios_exact_package_provenance",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.49"
+      "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+      "settlement_ledger": "integration/mobile/ios-qualification/unresolved-qualification.tsv",
+      "settlement_oracle": "PACKAGE_RESOLVED_SHA256"
     },
     {
       "artefact_needed": "qualified iOS device/key evidence",
       "condition": "IAM-10-ios_exact_signing_provenance",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.49"
+      "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+      "settlement_ledger": "integration/mobile/ios-qualification/unresolved-qualification.tsv",
+      "settlement_oracle": "APPLE_SIGNING_MATERIAL"
     },
     {
       "artefact_needed": "qualified iOS device/key evidence",
       "condition": "IAM-10-ios_exact_toolchain_provenance",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.49"
+      "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+      "settlement_ledger": "integration/mobile/ios-qualification/unresolved-qualification.tsv",
+      "settlement_oracle": "APPLE_TOOLCHAIN_RUN"
     },
     {
       "artefact_needed": "qualified iOS device/key evidence",
       "condition": "IAM-10-ios_secure_enclave_p256",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.49"
+      "disposition": "SETTLED_BY_UNRESOLVED_REFERENCE",
+      "settlement_ledger": "integration/mobile/ios-qualification/unresolved-qualification.tsv",
+      "settlement_oracle": "SECURE_ENCLAVE_BOUNDARY"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-key_evidence_separate",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-no_boundary_bypass",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
       "condition": "IAM-10-no_cross_domain_admin_reuse",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-10-no_cross_domain_control_reuse",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-10-no_cross_domain_pin_reuse",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-10-no_cross_domain_policy_reuse",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-10-no_cross_domain_token_reuse",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE SVID, upstream-CA, registration, and OPS-KEYS component-test report",
       "condition": "IAM-10-no_cross_domain_workload_reuse",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-no_hardware_certification_inference",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-no_ios_software_key_downgrade",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-no_key_backup",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-no_private_key_export",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-no_test_key_fallback",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-no_vendor_attestation_loa_inference",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-non_synthetic_admission_rejects_test_keys",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-platform_verdict_separate",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-revocation_preserves_boundary",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-rotation_preserves_boundary",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "qualified iOS device/key evidence",
       "condition": "IAM-10-simulator_keys_visibly_synthetic_test",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.49"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "release-candidate mobile qualification and admission report",
       "condition": "IAM-10-split_view_blocks_release",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.45"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-10-witness_archive",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-10-witness_cosign",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-10-witness_external_ckm_eddda",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
       "condition": "IAM-10-witness_external_ed25519",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-10-witness_gossip",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
       "condition": "IAM-10-witness_key_pairs_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-10-witness_no_user_ids",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-10-witness_private_objects_distinct",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
       "condition": "IAM-10-witness_project_es256",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-10-witness_verify_consistency",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
@@ -452,7 +536,8 @@
         "relational_or_behavioral"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
@@ -461,25 +546,29 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-active_spire_uses_broker",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-applications_typed_opaque_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-audience_binding_required",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -488,13 +577,15 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-canonical_encoding_required",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -503,103 +594,120 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-direct_spire_pkcs11_production_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-12-durable_quorum_max_15_minutes",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-edge_ca_operation_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-edge_certificateverify_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-edge_delete_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-edge_export_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-edge_general_sign_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-edge_generate_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-edge_import_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-edge_read_sign_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-exact_broker_pin_partition",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-12-exact_time_order",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-export_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-12-external_ed25519_type04",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-12-external_key_current_at_witness_time",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-12-external_p256_type02",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -608,151 +716,176 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-fixed_seed_non_deployable_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-issuer_binding_required",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-key_binding_required",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-12-key_interval_binding",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-12-manifest_full_witness_line_binding",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-12-manifest_project_checkpoint_binding",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-openbao_auto_unseal_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-openbao_not_general_signer",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-openbao_seal_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-openbao_wrapping_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
       "condition": "IAM-12-project_external_keys_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-purpose_binding_required",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-run_horizon_binding",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-runtime_keys_unseeded",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-runtime_nonces_unseeded",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-runtime_salts_unseeded",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-seal_pin_256_bit",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-seal_pin_os_csprng",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and secret-delivery component-test report",
       "condition": "IAM-12-seal_pin_tmpfs_0600",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE SVID, upstream-CA, registration, and OPS-KEYS component-test report",
       "condition": "IAM-12-three_witness_domains_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-tls13_only",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-transport_edge_non_exportable",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real broker/provider/edge/SPIRE component-test report",
       "condition": "IAM-12-transport_edge_single_key",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency witness bundle and verifier trace",
       "condition": "IAM-12-witnessed_at_authenticated",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "externally verified PAM privileged-operation and retrospective-review evidence under infra/iam",
@@ -762,157 +895,183 @@
         "relational_or_behavioral"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
       "condition": "IAM-13-admin_surface_independently_testable",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-approval_narrowly_scoped",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-audit_binds_exact_change",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
       "condition": "IAM-13-backup_dr_independently_testable",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-break_glass_audited",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-break_glass_expiry_present",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-break_glass_not_expired",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
       "condition": "IAM-13-data_plane_purpose_isolated",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-evidence_binds_exact_change",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-four_eyes_action",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-immutable_audit_present",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-immutable_evidence_present",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
       "condition": "IAM-13-key_ceremony_independently_testable",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-least_privilege_action",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-no_mutable_audit",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-no_mutable_evidence",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
       "condition": "IAM-13-no_privileged_bulk_export",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
       "condition": "IAM-13-no_shared_universal_database",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-no_unaudited_privileged_action",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
       "condition": "IAM-13-no_undeclared_cross_purpose_join",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
       "condition": "IAM-13-no_universal_superadmin",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
       "condition": "IAM-13-outbound_destination_allowlisted",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-privileged_action_exact_scope",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
       "condition": "IAM-13-processor_plane_purpose_isolated",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
       "condition": "IAM-13-release_rollback_independently_testable",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "externally verified PAM privileged-operation and retrospective-review evidence under infra/iam",
@@ -922,37 +1081,43 @@
         "relational_or_behavioral"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-secondary_approver_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-13-secondary_approver_present",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-13-tamper_evident_action",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
       "condition": "IAM-13-versioned_evidence_allowlist",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
       "condition": "IAM-13-versioned_telemetry_allowlist",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "composed control-plane profile and authorization trace",
@@ -961,7 +1126,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -970,7 +1136,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -979,7 +1146,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -990,7 +1158,8 @@
         "relational_or_behavioral"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -999,7 +1168,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1008,7 +1178,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1017,7 +1188,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1026,7 +1198,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1035,7 +1208,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1044,7 +1218,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1053,7 +1228,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1062,7 +1238,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1071,7 +1248,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1080,7 +1258,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1089,7 +1268,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1098,43 +1278,50 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and SPIRE component-test report",
       "condition": "IAM-2-private_key_export_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
       "condition": "IAM-2-privileged_approval_exactly_two",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "composed privileged-operation audit/evidence and integration trace",
       "condition": "IAM-2-privileged_approver_roles_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and SPIRE component-test report",
       "condition": "IAM-2-production_role_or_key_reuse_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and SPIRE component-test report",
       "condition": "IAM-2-role_key_reuse_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
       "condition": "IAM-2-superadmin_prohibited",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
@@ -1144,19 +1331,22 @@
         "relational_or_behavioral"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
       "condition": "IAM-2-witness_credentials_separate",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
       "condition": "IAM-2-witness_membership_mutually_exclusive",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
@@ -1166,13 +1356,15 @@
         "relational_or_behavioral"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and SPIRE component-test report",
       "condition": "IAM-2-workload_identity_spiffe_x509_svid_mtls",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1181,61 +1373,71 @@
         "relational_or_behavioral"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
       "condition": "IAM-3-missing_broker_policy_fails_closed",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
       "condition": "IAM-3-missing_certificate_fails_closed",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
       "condition": "IAM-3-missing_key_fails_closed",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
       "condition": "IAM-3-missing_pin_fails_closed",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
       "condition": "IAM-3-missing_provider_fails_closed",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
       "condition": "IAM-3-missing_token_fails_closed",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "rendered integrated edge route and failure trace",
       "condition": "IAM-3-missing_upstream_identity_fails_closed",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "rendered integrated edge route and failure trace",
       "condition": "IAM-3-no_file_or_plaintext_fallback",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "rendered integrated edge route and failure trace",
       "condition": "IAM-3-no_forwarded_identity_trust",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1244,7 +1446,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1253,7 +1456,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1263,7 +1467,8 @@
         "relational_or_behavioral"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1272,25 +1477,29 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
       "condition": "IAM-3-spiffe_dynamic_workload_key",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE SVID, upstream-CA, registration, and OPS-KEYS component-test report",
       "condition": "IAM-3-spiffe_id_authorization",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
       "condition": "IAM-3-spiffe_issuance_after_attestation",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1299,7 +1508,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1308,7 +1518,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -1317,73 +1528,85 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "rendered integrated edge route and failure trace",
       "condition": "IAM-3-upstream_exact_compose_service",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE SVID and OPS-KEYS component-test report",
       "condition": "IAM-3-upstream_spiffe_x509_svid_mtls",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "rendered integrated edge route and failure trace",
       "condition": "IAM-3-upstream_static_path_route",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-application_opaque_artifact_id",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-application_pin_access_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-application_pkcs11_module_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-application_private_handle_access_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-application_slot_access_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-application_spiffe_mtls",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-application_token_access_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-application_typed_operation",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -1392,67 +1615,78 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-baseline_candidate_mutation_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-broker_ca_sign_operation",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-broker_decrypt_operation",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-broker_derive_operation",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-broker_encrypt_operation",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-broker_exact_domain_token",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-broker_exact_non_seal_partition_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-broker_mac_operation",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-broker_sign_operation",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-broker_sole_general_crypto_caller",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -1461,7 +1695,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -1470,13 +1705,15 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-component_runtime_baseline_write_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -1485,7 +1722,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -1494,7 +1732,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -1503,37 +1742,43 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-component_runtime_real_bootstrap_tests",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-component_runtime_real_broker_tests",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-component_runtime_real_edge_tests",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-component_runtime_real_partition_tests",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-component_runtime_resolves_exact_pins",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -1542,91 +1787,106 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-destruction_custodian_checker_distinct",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-edge_exception_ca_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-edge_exception_delete_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-edge_exception_exact_key",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-edge_exception_export_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-edge_exception_general_sign_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-edge_exception_generate_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-edge_exception_import_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-edge_exception_read_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-edge_exception_sign_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-edge_exception_single_token",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-edge_exception_tls13_certificateverify",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and secret-delivery component-test report",
       "condition": "IAM-4-edge_pin_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and secret-delivery component-test report",
       "condition": "IAM-4-edge_pin_exact_edge_process_only",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real OPS-KEYS OpenBao and edge secret-mount custody component-test report",
@@ -1635,61 +1895,71 @@
         "synthesized_expected"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and secret-delivery component-test report",
       "condition": "IAM-4-edge_pin_tmpfs",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-edge_transport_partition_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-exact_initializer_exception",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-exact_openbao_plugin_digest",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-exact_persistent_edge_exception",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-exact_pkcs11_module_digest",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-exact_provider_image_digest",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-g1_exact_pin_schema",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-g1_negative_oracle_inventory",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -1698,25 +1968,29 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-g1_stage_owners",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-g1_unpinned_runtime_rejection",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-g2_non_deployable_fixtures_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -1725,67 +1999,78 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-g2_portable_model_oracles",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-g2_portable_semantic_oracles",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-initializer_empty_seal_token_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-initializer_manager_owned",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-initializer_minimized",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-initializer_one_shot",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-initializer_other_token_operation_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-initializer_token_enumeration_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-integrated_direct_pkcs11_allowlist",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-integrated_fallback_matrix",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -1794,19 +2079,22 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-integrated_startup_replay",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-integrated_teardown_matrix",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -1815,7 +2103,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -1824,91 +2113,106 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-lifecycle_maker_checker_distinct",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-lost_seal_pin_fails_closed",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-native_ios_exception",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-no_cross_partition_access",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-no_g1_provider_runtime_pass_claim",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-no_seal_pin_export",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-no_seal_pin_fallback",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-no_seal_pin_recovery",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-no_wrapper_direct_openbao",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-no_wrapper_direct_softhsm",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-non_seal_pin_exact_broker_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-non_seal_pin_openbao_generated",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-non_seal_pin_openbao_protected",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-one_token_per_crypto_domain",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -1917,55 +2221,64 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-openbao_auto_unseal_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-openbao_ca_sign_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-openbao_derive_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-openbao_direct_seal_token_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-openbao_encrypt_decrypt_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-openbao_general_sign_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-openbao_mac_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-openbao_wrapping_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -1974,109 +2287,127 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-plugin_seal_partition_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-production_admission_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-rebuild_new_bootstrap",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-rebuild_new_keys",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-rebuild_new_run_id",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-recovery_reseed_from_signed_non_secret_manifest",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-runtime_application_cannot_enumerate_tokens",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-runtime_application_cannot_load_module",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-runtime_application_cannot_obtain_pin",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-runtime_ckm_ecdsa_p256_round_trip",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-runtime_ckm_eddsa_round_trip",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-runtime_edge_certificateverify_only",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-runtime_empty_state_cold_start",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-runtime_missing_edge_material_fails_closed",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-runtime_missing_pin_rebuild",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-runtime_openbao_not_general_signer",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-runtime_partition_escape_rejects",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -2085,109 +2416,127 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-runtime_same_run_restart",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-same_typed_broker_for_wrappers",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_pin_256_bit",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_pin_backup_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_pin_before_openbao_start",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_pin_command_line_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_pin_environment_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_pin_evidence_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_pin_image_layer_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_pin_log_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_pin_openbao_storage_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_pin_os_csprng",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_pin_run_scoped",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_pin_volume_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_secret_cold_start_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and secret-delivery component-test report",
       "condition": "IAM-4-seal_secret_compose_secret",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_secret_destroyed_at_teardown",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real OPS-KEYS OpenBao and edge secret-mount custody component-test report",
@@ -2196,37 +2545,43 @@
         "synthesized_expected"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and secret-delivery component-test report",
       "condition": "IAM-4-seal_secret_plugin_process_only",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and secret-delivery component-test report",
       "condition": "IAM-4-seal_secret_read_only",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-seal_secret_same_run_restart_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and secret-delivery component-test report",
       "condition": "IAM-4-seal_secret_tmpfs",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-single_key_transport_edge_exception",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -2235,7 +2590,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -2244,7 +2600,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS inventory and key-custody component-test report",
@@ -2253,67 +2610,78 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-unavailable_seal_pin_fails_closed",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-unresolved_active_pin_rejects",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated startup/failure/partition/teardown trace",
       "condition": "IAM-4-whole_run_rebuild_after_pin_loss",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "OPS-KEYS broker/provider PKCS#11 component-test report",
       "condition": "IAM-4-wrong_seal_pin_fails_closed",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-all_invoked_contracts_ready_before_g3",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-all_invoked_contracts_reviewed_before_g2",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-artifact_abca_keycloak_jar",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-artifact_keycloak_ops_keys_provider_jar",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-artifact_spire_keymanager_plugin",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-component_activation_active",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release admission fixture and component provenance report",
@@ -2322,433 +2690,505 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-component_path_infra_iam",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-contract_registry_exactly_once",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-ctr_035_artifact_path",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-ctr_035_contract_id",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-ctr_035_ready",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-disabled_artifact_model_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-disabled_artifact_negative_fixture_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-disabled_artifact_no_route",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-disabled_artifact_schema_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-disabled_artifact_stub_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-disabled_entries_reject_before_call",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-disabled_entries_reject_before_state",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-g1_ready_done_commit",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-g1_ready_exact_candidate",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-g1_ready_fresh_review",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-no_composed_runtime_readiness_claim",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-only_ready_entries_invoked",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-provider_substitution_same_contract",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-provider_substitution_same_failure",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-provider_substitution_same_state",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed component manifest, contract registry, and reviewed provenance bundle",
       "condition": "IAM-5-provider_substitution_same_test_suite",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-6-append_only_security_audit",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
       "condition": "IAM-6-applicable_negative_security_tests",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.47",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
       "condition": "IAM-6-colluding_issuer_rp_threat",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.47",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-compliance_evidence_plane_separate",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-crypto_erasure_destruction_evidence",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-crypto_erasure_key_scope_evidence",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-crypto_erasure_replica_coverage",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-crypto_erasure_restore_behavior",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
       "condition": "IAM-6-deletion_restore_threat",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.47",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-deterministic_runtime_artifact_admission_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-deterministic_runtime_provider_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-edge_runtime_separate",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-encrypted_permitted_backups",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-fixed_seed_fixture_only",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-hsm_kms_secrets_separate",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-human_workload_iam_separate",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "C2SP checkpoint and independently pinned non-project verifier refusal trace under infra/iam",
       "condition": "IAM-6-immutable_audit_continuity",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-immutable_audit_plane_separate",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-incident_support_runbooks",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-key_aware_restore_exercise",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-key_revocation_exercise",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-key_rotation_exercise",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
       "condition": "IAM-6-mobile_os_cloud_threat",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.47",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-no_central_wallet_key_backup",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
       "condition": "IAM-6-no_universal_superadmin",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-non_exportable_wallet_keys",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-observability_siem_separate",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "external PAM consumer policy and privileged-operation refusal trace not authored by the fixture",
       "condition": "IAM-6-pam_separate",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
       "condition": "IAM-6-passive_network_observer_threat",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.47",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-pii_leakage_release_block",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-private_key_export_release_block",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "externally verified scoped privileged-operation approval and break-glass evidence under infra/iam",
       "condition": "IAM-6-privileged_four_eyes",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
       "condition": "IAM-6-public_commitment_correlation_threat",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.47",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
       "condition": "IAM-6-reviewed_component_threat_model",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.47",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-reviewed_slo_rto_rpo",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-rollback_exercise",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-runtime_certificate_serials_os_csprng",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-runtime_challenges_os_csprng",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-runtime_identifiers_os_csprng",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-runtime_keys_os_csprng",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-runtime_mdoc_random_os_csprng",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-runtime_nonces_os_csprng",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-runtime_salts_os_csprng",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "provider key-custody and randomness component-test report",
       "condition": "IAM-6-runtime_status_indices_os_csprng",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
       "condition": "IAM-6-support_access_threat",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.47",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "reviewed OPS-IAM threat model and applicable negative-security report",
       "condition": "IAM-6-telemetry_processor_threat",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.47",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-unpinned_dependency_release_block",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-unresolved_critical_release_block",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-unresolved_high_release_block",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "integrated control-plane resilience, audit, and separation evidence",
       "condition": "IAM-6-unverified_recovery_release_block",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -2757,7 +3197,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -2766,7 +3207,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -2775,7 +3217,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -2784,7 +3227,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -2793,7 +3237,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -2802,7 +3247,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -2811,7 +3257,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -2820,7 +3267,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -2829,7 +3277,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release admission fixture and component provenance report",
@@ -2838,7 +3287,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release admission fixture and component provenance report",
@@ -2847,7 +3297,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release admission fixture and component provenance report",
@@ -2856,7 +3307,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release admission fixture and component provenance report",
@@ -2865,7 +3317,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release admission fixture and component provenance report",
@@ -2874,7 +3327,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release admission fixture and component provenance report",
@@ -2883,7 +3337,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed release admission fixture and component provenance report",
@@ -2892,43 +3347,50 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.44"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-all_access_policies_distinct",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "Keycloak 26.6.2 duplicate-admin-role import-refusal evidence from an uncached real consumer execution",
       "condition": "IAM-9-all_admin_roles_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.56"
+      "disposition": "SETTLED_BY_GOVERNANCE",
+      "settlement_artefact": "privileged-governance-settlement.jcs.json"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-all_control_domains_distinct",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
       "condition": "IAM-9-all_external_keys_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
       "condition": "IAM-9-all_project_keys_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE SVID, upstream-CA, registration, and OPS-KEYS component-test report",
       "condition": "IAM-9-all_workload_identities_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
@@ -2937,7 +3399,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
@@ -2946,13 +3409,15 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
       "condition": "IAM-9-audit_key_pair_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
@@ -2961,7 +3426,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -2970,7 +3436,8 @@
         "spire_project_dialect"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
@@ -2979,7 +3446,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
@@ -2988,13 +3456,15 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
       "condition": "IAM-9-independent_review_key_pair_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
@@ -3003,7 +3473,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -3012,7 +3483,8 @@
         "spire_project_dialect"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
@@ -3021,13 +3493,15 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-log_canonical_der_low_s",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
@@ -3036,43 +3510,50 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-log_exact_checkpoint_policy",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-log_exact_note_policy",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
       "condition": "IAM-9-log_keys_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-log_private_objects_distinct",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-log_raw_p1363_operation",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-log_type02_sha256_operation",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -3081,13 +3562,15 @@
         "spire_project_dialect"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-no_shared_signing_authority",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
@@ -3096,7 +3579,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
@@ -3105,13 +3589,15 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
       "condition": "IAM-9-release_operator_key_pair_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
@@ -3120,7 +3606,8 @@
         "project_invented_schema"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report",
@@ -3129,79 +3616,92 @@
         "spire_project_dialect"
       ],
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
       "condition": "IAM-9-witness_cross_domain_admin_reuse_prohibited",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
       "condition": "IAM-9-witness_cross_domain_key_reuse_prohibited",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-witness_cross_domain_pin_reuse_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-witness_cross_domain_policy_reuse_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-witness_cross_domain_token_reuse_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
       "condition": "IAM-9-witness_exactly_two_keys",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle with verifier refusal trace",
       "condition": "IAM-9-witness_logical_keys_distinct",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-witness_private_objects_distinct",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-witness_shared_access_policy_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "Keycloak-backed integrated control-plane authorization trace",
       "condition": "IAM-9-witness_shared_admin_domain_prohibited",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.09"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "signed transparency checkpoint and witness bundle",
       "condition": "IAM-9-witness_shared_control_domain_prohibited",
       "moved_from_attempt_7": true,
-      "owner": "BGOW-001.08"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     },
     {
       "artefact_needed": "real SPIRE SVID, upstream-CA, registration, and OPS-KEYS component-test report",
       "condition": "IAM-9-witness_shared_workload_identity_prohibited",
       "moved_from_attempt_7": false,
-      "owner": "BGOW-001.22"
+      "owner": "BGOW-001.45",
+      "disposition": "OPEN"
     }
   ]
 }

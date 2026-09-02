@@ -6,6 +6,7 @@ import ast
 import base64
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -14,9 +15,11 @@ import ssl
 import subprocess
 from typing import Any, Mapping
 
+from .yaml_support import dump_compose, load_compose
+
 IAM_ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE_ROOT = IAM_ROOT / "fixtures/materialized"
-SCRATCH_ROOT = Path.home() / "bgow-scratch/bgow-006-worker-15"
+SCRATCH_ROOT = Path.home() / "bgow-scratch/bgow-056/scratch"
 
 
 @dataclass(frozen=True)
@@ -28,6 +31,9 @@ class Source:
     artefact_needed: str | None = None
     parser: str | None = None
     mutation: str | None = None
+    disposition: str | None = None
+    settlement_ledger: str | None = None
+    settlement_oracle: str | None = None
 
 
 @dataclass
@@ -84,12 +90,32 @@ def source_for(identifier: str) -> Source:
     return SOURCES[identifier]
 
 
+@lru_cache(maxsize=1)
+def _rendered_compose() -> bytes:
+    compose = load_compose(IAM_ROOT / "compose.yaml")
+    images = {
+        "keycloak": "quay.io/keycloak/keycloak:26.6.2",
+        "spire": "ghcr.io/spiffe/spire-server",
+        "guacamole": "guacamole/guacamole",
+    }
+    services = compose.get("services")
+    if not isinstance(services, Mapping):
+        raise TypeError("Compose services must be a mapping")
+    for name, image in images.items():
+        service = services.get(name)
+        if not isinstance(service, dict):
+            raise TypeError(f"Compose service is absent: {name}")
+        service.pop("build", None)
+        service["image"] = image
+    return dump_compose(compose)
+
+
 def template_image() -> ArtifactImage:
     files = {name: (TEMPLATE_ROOT / name).read_bytes() for name in _ARTEFACTS}
     files["witness-cose-key.cbor"] = bytes.fromhex(
         (TEMPLATE_ROOT / "witness-cose-key.cbor.hex").read_text(encoding="ascii")
     )
-    files["rendered-compose.yaml"] = (IAM_ROOT / "compose.yaml").read_bytes()
+    files["rendered-compose.yaml"] = _rendered_compose()
     return ArtifactImage(files, {name: 0o644 for name in files})
 
 
@@ -264,8 +290,6 @@ def _jwk_subject_public_key_info(jwk: Mapping[str, Any]) -> bytes:
 _JWK_CRYPTO_CACHE: dict[bytes, bool] = {}
 _TUF_CRYPTO_CACHE: dict[bytes, bool] = {}
 _COMPOSE_CLI_CACHE: dict[bytes, bool] = {}
-_KEYCLOAK_CONSUMER_CACHE: dict[bytes, bool] = {}
-_KEYCLOAK_REJECTION_CACHE: dict[bytes, tuple[int, str | None, str | None]] = {}
 
 
 def validate_jwks_with_openssl(path: Path) -> None:
@@ -366,25 +390,7 @@ def execute_keycloak_consumer(path: Path) -> subprocess.CompletedProcess[str]:
 def validate_keycloak_with_consumer(path: Path) -> None:
     """Import the realm with the exact pinned Keycloak consumer."""
 
-    payload = path.read_bytes()
-    if _KEYCLOAK_CONSUMER_CACHE.get(payload):
-        return
-    command = [
-        "docker", "run", "--rm", "--network", "none", "--user", "0:0",
-        "-v", f"{path.resolve()}:/realm.json:ro",
-        "quay.io/keycloak/keycloak:26.6.2",
-        "import", "--file", "/realm.json", "--override", "false",
-    ]
-    if payload in _KEYCLOAK_REJECTION_CACHE:
-        returncode, stdout, stderr = _KEYCLOAK_REJECTION_CACHE[payload]
-        raise subprocess.CalledProcessError(returncode, command, stdout, stderr)
-    execution = execute_keycloak_consumer(path)
-    try:
-        execution.check_returncode()
-    except subprocess.CalledProcessError as exc:
-        _KEYCLOAK_REJECTION_CACHE[payload] = (exc.returncode, exc.stdout, exc.stderr)
-        raise
-    _KEYCLOAK_CONSUMER_CACHE[payload] = True
+    execute_keycloak_consumer(path).check_returncode()
 
 
 def parse_observation(root: Path, identifier: str) -> Any:

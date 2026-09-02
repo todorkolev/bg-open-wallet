@@ -8,8 +8,6 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
-import yaml
-
 from .artifacts import (
     ArtifactImage,
     RANGE_BOUNDARY_ARTEFACTS,
@@ -36,6 +34,7 @@ from .policy import (
     evaluate_deferrals,
     iam_pin_status_from_lock,
 )
+from .yaml_support import dump_compose, load_compose
 
 
 @dataclass(frozen=True)
@@ -127,13 +126,13 @@ def case_passes(case: Case) -> tuple[bool, str]:
 def build_pin_cases() -> tuple[PinCase, ...]:
     control = template_image()
     failing = control.clone()
-    compose = yaml.safe_load(failing.files["rendered-compose.yaml"])
+    compose = load_compose(failing.files["rendered-compose.yaml"])
     service = next(
         service for service in compose["services"].values()
         if str(service.get("image", "")).split(":", 1)[0] == "quay.io/keycloak/keycloak"
     )
     service["image"] = "quay.io/keycloak/keycloak:9.9.9-fabricated"
-    failing.files["rendered-compose.yaml"] = yaml.safe_dump(compose, sort_keys=False).encode()
+    failing.files["rendered-compose.yaml"] = dump_compose(compose)
     return (PinCase("IAM-PIN-KEYCLOAK-COMPOSE-IMAGE", control, failing),)
 
 
@@ -154,22 +153,6 @@ def pin_case_passes(case: PinCase) -> tuple[bool, str]:
     finally:
         remove_materialisation(control_root)
         remove_materialisation(failing_root)
-
-
-def _encode_structured(artefact: str, value: Any) -> bytes:
-    if artefact.endswith((".yaml", ".yml")):
-        return yaml.safe_dump(value, sort_keys=False).encode()
-    if artefact.endswith(".jsonl"):
-        return b"\n".join(json.dumps(row, sort_keys=True, separators=(",", ":")).encode() for row in value) + b"\n"
-    return (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
-
-
-def _decode_structured(artefact: str, payload: bytes) -> Any:
-    if artefact.endswith((".yaml", ".yml")):
-        return yaml.safe_load(payload)
-    if artefact.endswith(".jsonl"):
-        return [json.loads(line) for line in payload.decode().splitlines()]
-    return json.loads(payload)
 
 
 def build_boundary_cases() -> tuple[BoundaryCase, ...]:
@@ -203,7 +186,7 @@ def build_boundary_cases() -> tuple[BoundaryCase, ...]:
 
 def _component_mutation(control: ArtifactImage, mutation: str) -> ArtifactImage:
     failing = control.clone()
-    compose = yaml.safe_load(failing.files["rendered-compose.yaml"])
+    compose = load_compose(failing.files["rendered-compose.yaml"])
     if mutation == "missing-controller":
         key = next(key for key, service in compose["services"].items() if service.get("image") == "quay.io/keycloak/keycloak:26.6.2")
         compose["services"].pop(key)
@@ -214,7 +197,7 @@ def _component_mutation(control: ArtifactImage, mutation: str) -> ArtifactImage:
         image = "ghcr.io/spiffe/spire-server" if mutation == "spire" else "guacamole/guacamole"
         service = next(service for service in compose["services"].values() if service.get("image") == image)
         service["read_only"] = False
-    failing.files["rendered-compose.yaml"] = yaml.safe_dump(compose, sort_keys=False).encode()
+    failing.files["rendered-compose.yaml"] = dump_compose(compose)
     return failing
 
 
@@ -307,7 +290,13 @@ def build_deferral_cases() -> tuple[DeferralCase, ...]:
     cases: list[DeferralCase] = []
     for row in control:
         failing = deepcopy(control)
-        next(item for item in failing if item["condition"] == row["condition"])["owner"] = ""
+        mutated = next(item for item in failing if item["condition"] == row["condition"])
+        if row["disposition"] == "OPEN":
+            mutated["owner"] = ""
+        elif row["disposition"] == "SETTLED_BY_UNRESOLVED_REFERENCE":
+            mutated["settlement_oracle"] = "BROKEN_REFERENCE"
+        else:
+            mutated["settlement_artefact"] = ""
         cases.append(DeferralCase(row["condition"], control, failing))
     return tuple(cases)
 
@@ -318,9 +307,9 @@ def deferral_case_passes(case: DeferralCase) -> tuple[bool, str]:
         return False, f"control refused by {control.refusal_id}"
     failing = evaluate_deferrals(case.failing)
     if failing.accepted:
-        return False, "ownerless deferral was admitted"
+        return False, "broken condition disposition was admitted"
     if failing.refusal_id != case.identifier:
-        return False, f"ownerless deferral owned by {failing.refusal_id}"
+        return False, f"broken condition disposition owned by {failing.refusal_id}"
     return True, ""
 
 

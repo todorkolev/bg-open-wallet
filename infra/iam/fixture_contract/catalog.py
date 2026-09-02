@@ -56,6 +56,25 @@ _RANGE_METADATA = {
 }
 
 
+def locate_unique_phrase(file: str, phrase: str) -> tuple[int, int]:
+    """Locate an exact canon phrase without treating its old line as authority."""
+
+    source_lines = (REPOSITORY_ROOT / file).read_text(encoding="utf-8").splitlines()
+    phrase_lines = phrase.splitlines()
+    if not phrase_lines:
+        raise ValueError(f"empty canon phrase: {file}")
+    starts = [
+        index
+        for index in range(len(source_lines) - len(phrase_lines) + 1)
+        if source_lines[index : index + len(phrase_lines)] == phrase_lines
+    ]
+    if len(starts) != 1:
+        disposition = "absent" if not starts else f"ambiguous ({len(starts)} matches)"
+        raise ValueError(f"canon phrase is {disposition}: {file}: {phrase!r}")
+    line = starts[0] + 1
+    return line, line + len(phrase_lines) - 1
+
+
 def _load_ranges() -> tuple[RangeDefinition, ...]:
     document = json.loads((IAM_ROOT / "condition-catalog.json").read_text(encoding="utf-8"))
     grouped: dict[str, list[Blueprint]] = {str(item): [] for item in range(1, 14)}
@@ -68,17 +87,17 @@ def _load_ranges() -> tuple[RangeDefinition, ...]:
             raise ValueError(f"invalid or duplicate condition catalogue row: {identifier}")
         seen.add(identifier)
         anchor = row["canon"]
-        source_lines = (REPOSITORY_ROOT / anchor["file"]).read_text(encoding="utf-8").splitlines()
-        actual = "\n".join(source_lines[anchor["line"] - 1 : anchor["end_line"]])
-        if actual != anchor["phrase"]:
-            raise ValueError(f"stale canon anchor: {identifier}")
+        try:
+            line, end_line = locate_unique_phrase(anchor["file"], anchor["phrase"])
+        except ValueError as exc:
+            raise ValueError(f"invalid canon anchor: {identifier}: {exc}") from exc
         grouped[range_id].append(
             Blueprint(
                 row["name"],
                 CanonPhrase(
                     anchor["file"],
-                    anchor["line"],
-                    anchor["end_line"],
+                    line,
+                    end_line,
                     anchor["phrase"],
                 ),
             )
