@@ -120,21 +120,28 @@ class OnlinePresentationClient {
     private var requestUri: String? = null
     private var jar: ByteArray? = null
     private var expiresAt = 0L
+    private var validatedRequest: ValidatedOpenId4VpRequest? = null
+    private var responseCreated = false
 
-    fun fetch(requestUri: String, jarBytes: ByteArray, issuedAt: Long, trustedNow: Long): PresentationFetchResult {
+    fun fetch(
+        requestUri: String,
+        invocationClientId: String,
+        jarBytes: ByteArray,
+        trust: OpenId4VpTrust,
+        trustedNow: Long,
+    ): PresentationFetchResult {
         Encoding.requireVisibleAscii(requestUri, 1, 512, "request_uri")
-        require(jarBytes.isNotEmpty()) { "JAR is absent" }
         val currentState = state
         if (currentState == OnlinePresentationState.RESPONDED || currentState == OnlinePresentationState.TERMINATED) {
             return gone()
         }
         if (currentState != null && trustedNow >= expiresAt) return gone()
         if (currentState == null) {
-            require(issuedAt <= trustedNow) { "request_uri was issued in the future" }
-            if (trustedNow >= issuedAt + REQUEST_URI_TTL_SECONDS) return gone()
+            val validated = OpenId4VpRequestValidator.validate(requestUri, invocationClientId, jarBytes, trust, trustedNow)
             this.requestUri = requestUri
             jar = jarBytes.copyOf()
-            expiresAt = issuedAt + REQUEST_URI_TTL_SECONDS
+            expiresAt = validated.expiresAt
+            validatedRequest = validated
             state = OnlinePresentationState.REQUEST_FETCHED
             return PresentationFetchResult(PresentationFetchStatus.OK, jarBytes.copyOf())
         }
@@ -152,8 +159,21 @@ class OnlinePresentationClient {
         require(state == OnlinePresentationState.REQUEST_FETCHED && trustedNow < expiresAt) {
             "online presentation request is not authorizable"
         }
+        require(requestedAttributes == requireNotNull(validatedRequest).requestedClaims) {
+            "authorization does not satisfy the signed DCQL query"
+        }
         return DisclosureMinimizer.authorize(cache, requestedAttributes, allowlistedAttributes, authorization, trustedNow)
             .also { state = OnlinePresentationState.AUTHORIZED }
+    }
+
+    fun encryptResponse(
+        pidPresentation: String,
+        entropy: OpenId4VpEntropy = SecureOpenId4VpEntropy,
+    ): ByteArray {
+        require(state == OnlinePresentationState.AUTHORIZED) { "online presentation is not authorized" }
+        require(!responseCreated) { "online response key must be fresh and single use" }
+        return OpenId4VpResponseEncryptor.encrypt(requireNotNull(validatedRequest), pidPresentation, entropy)
+            .also { responseCreated = true }
     }
 
     fun acceptResponse(presentationDigest: String) {
@@ -166,12 +186,14 @@ class OnlinePresentationClient {
         require(state == OnlinePresentationState.RESPONDED) { "online response has not been accepted" }
         jar?.fill(0)
         jar = null
+        validatedRequest = null
         state = OnlinePresentationState.TERMINATED
     }
 
     private fun gone(): PresentationFetchResult {
         jar?.fill(0)
         jar = null
+        validatedRequest = null
         state = OnlinePresentationState.TERMINATED
         return PresentationFetchResult(PresentationFetchStatus.GONE, ByteArray(0))
     }

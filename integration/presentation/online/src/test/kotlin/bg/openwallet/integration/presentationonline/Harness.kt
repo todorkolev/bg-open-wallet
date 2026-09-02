@@ -1,6 +1,9 @@
 package bg.openwallet.integration.presentationonline
 
+import bg.openwallet.androidwallet.AccessCertificateStatus
+import bg.openwallet.androidwallet.OpenId4VpTrust
 import bg.openwallet.androidwallet.PidPairActivationReceipt
+import bg.openwallet.androidwallet.SignedRelyingPartyProjection
 import bg.openwallet.infra.keys.KeyCatalogue
 import bg.openwallet.integration.truststatus.AtomicTrustStatusCache
 import bg.openwallet.integration.truststatus.CacheRejected
@@ -18,6 +21,7 @@ import bg.openwallet.pidprovider.MemoryPidPersistence
 import bg.openwallet.pidprovider.PairState
 import bg.openwallet.pidprovider.PidStateStore
 import bg.openwallet.pidprovider.Transaction
+import bg.openwallet.verifier.CanonicalJson as VerifierCanonicalJson
 import bg.openwallet.verifier.DestructionObserver
 import bg.openwallet.verifier.Entropy
 import bg.openwallet.verifier.EphemeralVerifierStore
@@ -108,16 +112,18 @@ internal data class VerifierHarness(
     val entropy: CountingEntropy,
     val store: EphemeralVerifierStore,
     val facade: VerifierFacade,
+    val trust: OpenId4VpTrust,
     val destroyed: MutableList<Pair<Boolean, Boolean>>,
 )
 
-private const val LEAF_DER = "MIIBtjCCAVygAwIBAgIUBsBPuPd4pgx/GXNAqfGYDVzdG+AwCgYIKoZIzj0EAwIwITEfMB0GA1UEAwwWQkdPVyBTeW50aGV0aWMgUlAgUm9vdDAeFw0yNjA4MjIyMjM4MzZaFw0yNjA5MjEyMjM4MzZaMB8xHTAbBgNVBAMMFHJwLXN5bi1lZ292LWxvZ2luLXYxMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEpjCNu3aZDvwb1Gucys7yyAbnuY1Q3j7VuA0iHBvhK6+BIPHe9JFeESgL7PGeUjsTvMtOHmbU8PBOpF1/n9VM3qN0MHIwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCB4AwEgYDVR0lBAswCQYHKIGMXQUBBjAdBgNVHQ4EFgQU36abgTxSvECW4MTL7c6ZzdPxI+AwHwYDVR0jBBgwFoAUmx0xbUcIS0ktpFKslaRebg0wonswCgYIKoZIzj0EAwIDSAAwRQIhALu1d2x66fiTw2ZuZTzLlR88ebqxeQ+JrMusbKAAfBVLAiBtOemkvBrzeO1y72BiD5lKYV5EQmj8S2M4q9E53vltAg=="
-private const val ROOT_DER = "MIIBljCCAT2gAwIBAgIUMB1MslqfMAXciJKOifCXlw/rFF0wCgYIKoZIzj0EAwIwITEfMB0GA1UEAwwWQkdPVyBTeW50aGV0aWMgUlAgUm9vdDAeFw0yNjA4MjIyMjM4MzZaFw0yNjA5MjEyMjM4MzZaMCExHzAdBgNVBAMMFkJHT1cgU3ludGhldGljIFJQIFJvb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATJfhycfHk9SKM2AxZEp0/8J6mWaGwutdKPBIn8Mk8EbN2QFBkKpBIVxepmUeTvru5gttqwbejVxdazJxze7Tuho1MwUTAdBgNVHQ4EFgQUmx0xbUcIS0ktpFKslaRebg0wonswHwYDVR0jBBgwFoAUmx0xbUcIS0ktpFKslaRebg0wonswDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiBGmYeO7NRvlF2ZsiKtFh601G2Q8E1SyVJ2yPspoyO7gAIgFv1GNdUYxC3ag2KSlSH3QJFN93CSsHHfwRcvGspktp8="
-private const val LEAF_PRIVATE_KEY = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgg4xgh+IUbb4CrlLQjh7kl95oZ++ad5TbxtAgzthwOIChRANCAASmMI27dpkO/BvUa5zKzvLIBue5jVDePtW4DSIcG+Err4Eg8d70kV4RKAvs8Z5SOxO8y04eZtTw8E6kXX+f1Uze"
+private const val LEAF_DER = "MIIBpzCCAU2gAwIBAgICEAEwCgYIKoZIzj0EAwIwJDEiMCAGA1UEAwwZQkdPVyBTeW50aGV0aWMgUlAgUm9vdCBWMjAeFw0yNjA4MjIwMDAwMDBaFw0yNjA5MjAyMzU5NTlaMB8xHTAbBgNVBAMMFHJwLXN5bi1lZ292LWxvZ2luLXYxMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgLCr9WIrSy2H7MuaRU0gaIgGBfNbJ8M14TrKQHbXxa+lUwZKhe8oXT4kWj5GHe2MlWZbHXXdXODNmW5dWLpBa6N0MHIwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCB4AwEgYDVR0lBAswCQYHKIGMXQUBBjAdBgNVHQ4EFgQUnSHX5MlYtNoAbdwHlIor1hoqB0UwHwYDVR0jBBgwFoAU308cvhDrKrYslJDqBtV2+/tFXz8wCgYIKoZIzj0EAwIDSAAwRQIgXejbSWsZwYFK7O7hg72VCjCsjMVCZ23LSUW7eHvJb18CIQDqXvng6LU3iGXl9jzMFNyXUtTdMeYqX5J+SE8JSGBL8Q=="
+private const val ROOT_DER = "MIIBmzCCAUGgAwIBAgICEAAwCgYIKoZIzj0EAwIwJDEiMCAGA1UEAwwZQkdPVyBTeW50aGV0aWMgUlAgUm9vdCBWMjAeFw0yNjA4MjIwMDAwMDBaFw0yNjA5MjEwMDAwMDBaMCQxIjAgBgNVBAMMGUJHT1cgU3ludGhldGljIFJQIFJvb3QgVjIwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQ7gIJPEZn4PoXA59Ieaqh2djY/NBXQMw8LdhdgROWa4wfs9On0uD2emYjz9f5cYD3mmZwN8LE1KzQdjsZYRZE/o2MwYTAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjAdBgNVHQ4EFgQU308cvhDrKrYslJDqBtV2+/tFXz8wHwYDVR0jBBgwFoAU308cvhDrKrYslJDqBtV2+/tFXz8wCgYIKoZIzj0EAwIDSAAwRQIhAK4sIBfcrJ3kMo/a5ua8VoaU/PrgpDLdG0eTD6is8jUlAiAV7aAQXUKaOMf6PX+4R849oVDzAfJbJBO9bGoL4k+B7g=="
+private const val LEAF_PRIVATE_KEY = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgA/KVrRF4rnRHdhuAqUAbvqyUkG6ikRmronUimzWwbj+hRANCAASAsKv1YitLLYfsy5pFTSBoiAYF81snwzXhOspAdtfFr6VTBkqF7yhdPiRaPkYd7YyVZlsddd1c4M2Zbl1YukFr"
 
 internal fun verifierHarness(): VerifierHarness {
     val leaf = canonicalBase64Decode(LEAF_DER)
     val root = canonicalBase64Decode(ROOT_DER)
+    val pidAuthorityKeyIdentifier = ByteArray(20) { (it + 1).toByte() }
     val certificate = CertificateFactory.getInstance("X.509")
         .generateCertificate(ByteArrayInputStream(leaf)) as X509Certificate
     val privateKey = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(canonicalBase64Decode(LEAF_PRIVATE_KEY)))
@@ -139,9 +145,47 @@ internal fun verifierHarness(): VerifierHarness {
     val store = EphemeralVerifierStore(clock, DestructionObserver { raw, key -> destroyed += raw to key })
     val builder = OnlineRequestBuilder(
         clock, entropy, OnlineRequestCredentials(leaf, listOf(leaf), root, signer, projection),
-        ByteArray(20) { (it + 1).toByte() },
+        pidAuthorityKeyIdentifier,
     )
-    return VerifierHarness(clock, entropy, store, VerifierFacade(builder, store), destroyed)
+    val projectionValidFrom = TRUST_RUN_START.minusSeconds(60).epochSecond
+    val projectionValidUntil = TRUST_RUN_START.plusSeconds(600).epochSecond
+    val projectionPayload = linkedMapOf<String, Any>(
+        "allowed_attributes" to Canon.ATTRIBUTES.sorted(),
+        "certificate_status" to AccessCertificateStatus.CURRENT.name,
+        "domain" to "BGOW_SIGNED_RP_PROJECTION_V1",
+        "intended_use" to Canon.PURPOSE,
+        "leaf_der_sha256" to projection.leafDerSha256,
+        "leaf_spki_sha256" to projection.leafSpkiSha256,
+        "pid_authority_key_identifier" to b64Url(pidAuthorityKeyIdentifier),
+        "policy_version" to Canon.POLICY_VERSION,
+        "response_uri_prefix" to "https://egov-login.rp.bg-open-wallet.test/oid4vp/response/",
+        "rp_id" to Canon.RP_ID,
+        "service_id" to Canon.SERVICE_ID,
+        "service_instance_id" to Canon.SERVICE_INSTANCE_ID,
+        "valid_from" to projectionValidFrom,
+        "valid_until" to projectionValidUntil,
+    )
+    val trust = OpenId4VpTrust(
+        root,
+        SignedRelyingPartyProjection(
+            Canon.RP_ID,
+            Canon.SERVICE_ID,
+            Canon.SERVICE_INSTANCE_ID,
+            Canon.PURPOSE,
+            Canon.POLICY_VERSION,
+            "https://egov-login.rp.bg-open-wallet.test/oid4vp/response/",
+            Canon.ATTRIBUTES,
+            pidAuthorityKeyIdentifier,
+            projection.leafDerSha256,
+            projection.leafSpkiSha256,
+            projectionValidFrom,
+            projectionValidUntil,
+            AccessCertificateStatus.CURRENT,
+            signer.publicKey,
+            signer.sign(VerifierCanonicalJson.bytes(projectionPayload)),
+        ),
+    )
+    return VerifierHarness(clock, entropy, store, VerifierFacade(builder, store), trust, destroyed)
 }
 
 internal fun preDisclosureReview(): PreDisclosureReview = PreDisclosureReview(
@@ -273,6 +317,8 @@ internal object IndependentPresentationOracle {
 internal fun encryptResponse(jar: ByteArray, plaintext: ByteArray, enc: String = "A256GCM"): ByteArray {
     val payload = IndependentPresentationOracle.requestPayload(jar)
     val kid = stringClaim(payload, "kid")
+    val apu = ByteArray(16) { index -> (index + 21).toByte() }
+    val apv = stringClaim(payload, "nonce").toByteArray(StandardCharsets.UTF_8)
     val parameters = AlgorithmParameters.getInstance("EC").run {
         init(ECGenParameterSpec("secp256r1"))
         getParameterSpec(java.security.spec.ECParameterSpec::class.java)
@@ -292,7 +338,7 @@ internal fun encryptResponse(jar: ByteArray, plaintext: ByteArray, enc: String =
     }
     val ephemeralPublic = ephemeral.public as ECPublicKey
     val keyBits = when (enc) { "A128GCM" -> 128; "A256GCM" -> 256; else -> error("unsupported test enc") }
-    val protectedJson = "{\"alg\":\"ECDH-ES\",\"enc\":\"$enc\",\"epk\":{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"${b64Url(fixedUnsigned(ephemeralPublic.w.affineX))}\",\"y\":\"${b64Url(fixedUnsigned(ephemeralPublic.w.affineY))}\"},\"kid\":\"$kid\"}"
+    val protectedJson = "{\"alg\":\"ECDH-ES\",\"apu\":\"${b64Url(apu)}\",\"apv\":\"${b64Url(apv)}\",\"enc\":\"$enc\",\"epk\":{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"${b64Url(fixedUnsigned(ephemeralPublic.w.affineX))}\",\"y\":\"${b64Url(fixedUnsigned(ephemeralPublic.w.affineY))}\"},\"kid\":\"$kid\"}"
     val encodedProtected = b64Url(protectedJson.toByteArray(StandardCharsets.US_ASCII))
     val sharedSecret = KeyAgreement.getInstance("ECDH").run {
         init(ephemeral.private)
@@ -300,7 +346,7 @@ internal fun encryptResponse(jar: ByteArray, plaintext: ByteArray, enc: String =
         generateSecret()
     }
     val algorithm = enc.toByteArray(StandardCharsets.US_ASCII)
-    val otherInfo = lengthPrefixed(algorithm) + lengthPrefixed(byteArrayOf()) + lengthPrefixed(byteArrayOf()) +
+    val otherInfo = lengthPrefixed(algorithm) + lengthPrefixed(apu) + lengthPrefixed(apv) +
         ByteBuffer.allocate(4).putInt(keyBits).array()
     val cek = MessageDigest.getInstance("SHA-256").digest(ByteBuffer.allocate(4).putInt(1).array() + sharedSecret + otherInfo)
         .copyOf(keyBits / 8)

@@ -27,6 +27,8 @@ private func EVP_CIPHER_CTX_free(_ context: OpaquePointer?)
 private func EVP_aes_128_wrap() -> OpaquePointer?
 @_silgen_name("EVP_aes_128_gcm")
 private func EVP_aes_128_gcm() -> OpaquePointer?
+@_silgen_name("EVP_aes_256_gcm")
+private func EVP_aes_256_gcm() -> OpaquePointer?
 @_silgen_name("EVP_EncryptInit_ex")
 private func EVP_EncryptInit_ex(
     _ context: OpaquePointer?, _ cipher: OpaquePointer?, _ engine: OpaquePointer?,
@@ -131,7 +133,9 @@ enum WalletCrypto {
     static func aesGCMEncrypt(key: Data, iv: Data, aad: Data, plaintext: Data) throws -> (Data, Data) {
         guard let context = EVP_CIPHER_CTX_new() else { throw WalletContractError.rejected("OpenSSL context allocation failed") }
         defer { EVP_CIPHER_CTX_free(context) }
-        try requireContract(EVP_EncryptInit_ex(context, EVP_aes_128_gcm(), nil, nil, nil) == 1, "AES-GCM init failed")
+        let cipher = key.count == 16 ? EVP_aes_128_gcm() : key.count == 32 ? EVP_aes_256_gcm() : nil
+        try requireContract(cipher != nil, "AES-GCM key must be 128 or 256 bits")
+        try requireContract(EVP_EncryptInit_ex(context, cipher, nil, nil, nil) == 1, "AES-GCM init failed")
         try requireContract(EVP_CIPHER_CTX_ctrl(context, gcmSetIVLength, Int32(iv.count), nil) == 1, "AES-GCM IV length failed")
         let initialized = key.withUnsafeBytes { keyBytes in
             iv.withUnsafeBytes { ivBytes in
@@ -173,7 +177,9 @@ enum WalletCrypto {
     static func aesGCMDecrypt(key: Data, iv: Data, aad: Data, ciphertext: Data, tag: Data) throws -> Data {
         guard let context = EVP_CIPHER_CTX_new() else { throw WalletContractError.rejected("OpenSSL context allocation failed") }
         defer { EVP_CIPHER_CTX_free(context) }
-        try requireContract(EVP_DecryptInit_ex(context, EVP_aes_128_gcm(), nil, nil, nil) == 1, "AES-GCM init failed")
+        let cipher = key.count == 16 ? EVP_aes_128_gcm() : key.count == 32 ? EVP_aes_256_gcm() : nil
+        try requireContract(cipher != nil, "AES-GCM key must be 128 or 256 bits")
+        try requireContract(EVP_DecryptInit_ex(context, cipher, nil, nil, nil) == 1, "AES-GCM init failed")
         try requireContract(EVP_CIPHER_CTX_ctrl(context, gcmSetIVLength, Int32(iv.count), nil) == 1, "AES-GCM IV length failed")
         let initialized = key.withUnsafeBytes { keyBytes in
             iv.withUnsafeBytes { ivBytes in

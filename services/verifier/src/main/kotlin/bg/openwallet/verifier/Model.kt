@@ -104,6 +104,7 @@ data class RequestArtifact(
     val requestUri: String,
     val responseUri: String,
     val clientId: String,
+    val nonce: String,
     val jar: ByteArray,
     val responseKeyId: String,
     val responseKeyPair: KeyPair,

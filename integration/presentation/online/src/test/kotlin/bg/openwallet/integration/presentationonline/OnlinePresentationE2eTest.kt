@@ -85,7 +85,7 @@ private fun preparedOnlineFlow(
     IndependentPresentationOracle.assertRequest(request.body)
     val wallet = OnlinePresentationClient()
     val walletFetch = wallet.fetch(
-        remote.requestUri, request.body, verifier.clock.instant().epochSecond, verifier.clock.instant().epochSecond,
+        remote.requestUri, remote.clientId, request.body, verifier.trust, verifier.clock.instant().epochSecond,
     )
     checkThat(
         walletFetch.status == PresentationFetchStatus.OK && walletFetch.body.contentEquals(request.body),

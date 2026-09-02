@@ -330,7 +330,7 @@ private val regressions = listOf(
             baseline.copy(profile = AdmissionProfile.NON_SYNTHETIC, rootedDevice = true),
         ).forEach { rejected -> check(!MobileBoundaryPolicy.grade(rejected).accepted) }
     },
-) + activationPidPoaRegressions + presentationSigningRightsRegressions
+) + activationPidPoaRegressions + presentationSigningRightsRegressions + openId4VpRegressions
 
 fun main() {
     val filter = System.getenv("BGOW_TEST_FILTER").orEmpty()
@@ -348,7 +348,7 @@ fun main() {
         }
     }
     if (filter.isBlank()) {
-        val expectedAcceptanceCoverage = (1..15).toSet()
+        val expectedAcceptanceCoverage = (1..21).toSet()
         check(regressions.map { it.acceptance }.toSet() == expectedAcceptanceCoverage) {
             "acceptance-to-regression mapping is incomplete"
         }

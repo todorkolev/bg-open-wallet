@@ -507,6 +507,8 @@ private fun encryptResponse(jar: ByteArray, plaintext: ByteArray, recipientOverr
         ),
     )
     val recipient = recipientOverride ?: advertisedRecipient
+    val apu = ByteArray(16) { index -> (index + 21).toByte() }
+    val apv = stringClaim(requestPayload, "nonce").toByteArray(StandardCharsets.UTF_8)
     val ephemeral = KeyPairGenerator.getInstance("EC").run {
         initialize(ECGenParameterSpec("secp256r1"))
         generateKeyPair()
@@ -515,6 +517,8 @@ private fun encryptResponse(jar: ByteArray, plaintext: ByteArray, recipientOverr
     val protected = CanonicalJson.bytes(
         mapOf(
             "alg" to "ECDH-ES",
+            "apu" to b64Url(apu),
+            "apv" to b64Url(apv),
             "enc" to "A256GCM",
             "epk" to mapOf(
                 "crv" to "P-256",
@@ -532,8 +536,8 @@ private fun encryptResponse(jar: ByteArray, plaintext: ByteArray, recipientOverr
         generateSecret()
     }
     val algorithm = "A256GCM".toByteArray(StandardCharsets.US_ASCII)
-    val otherInfo = lengthPrefixedForTest(algorithm) + lengthPrefixedForTest(byteArrayOf()) +
-        lengthPrefixedForTest(byteArrayOf()) + ByteBuffer.allocate(4).putInt(256).array()
+    val otherInfo = lengthPrefixedForTest(algorithm) + lengthPrefixedForTest(apu) +
+        lengthPrefixedForTest(apv) + ByteBuffer.allocate(4).putInt(256).array()
     val cek = MessageDigest.getInstance("SHA-256").digest(
         ByteBuffer.allocate(4).putInt(1).array() + sharedSecret + otherInfo,
     )

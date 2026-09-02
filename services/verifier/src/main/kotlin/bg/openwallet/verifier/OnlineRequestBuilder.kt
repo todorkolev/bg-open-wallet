@@ -108,6 +108,7 @@ class OnlineRequestBuilder(
             requestUri,
             responseUri,
             clientId,
+            nonce,
             jar,
             responseKid,
             responseKey,

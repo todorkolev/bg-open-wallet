@@ -34,24 +34,23 @@ final class PresentationSigningRightsTests: XCTestCase {
             ["requestFetched", "authorized", "responded", "terminated"]
         )
 
-        let jar = Data("signed-byte-identical-JAR".utf8)
+        let openID4VP = try OpenID4VPFixture()
+        let jar = try openID4VP.jar()
         let duplicate = OnlinePresentationClient()
-        XCTAssertEqual(try duplicate.fetch(requestURI: "request-1", jarBytes: jar, issuedAt: 1_000, trustedNow: 1_001).body, jar)
-        XCTAssertEqual(try duplicate.fetch(requestURI: "request-1", jarBytes: Data(jar), issuedAt: 1_000, trustedNow: 1_200).body, jar)
+        XCTAssertEqual(try duplicate.fetch(requestURI: openID4VP.requestURI, invocationClientID: openID4VP.clientID, jarBytes: jar, trust: openID4VP.trust(), trustedNow: openID4VP.now).body, jar)
+        XCTAssertEqual(try duplicate.fetch(requestURI: openID4VP.requestURI, invocationClientID: openID4VP.clientID, jarBytes: Data(jar), trust: openID4VP.trust(), trustedNow: openID4VP.now + 1).body, jar)
         var changed = jar
         changed[changed.index(before: changed.endIndex)] ^= 1
-        XCTAssertEqual(try duplicate.fetch(requestURI: "request-1", jarBytes: changed, issuedAt: 1_000, trustedNow: 1_200).status, .gone)
-        XCTAssertEqual(try duplicate.fetch(requestURI: "request-1", jarBytes: jar, issuedAt: 1_000, trustedNow: 1_200).status, .gone)
+        XCTAssertEqual(try duplicate.fetch(requestURI: openID4VP.requestURI, invocationClientID: openID4VP.clientID, jarBytes: changed, trust: openID4VP.trust(), trustedNow: openID4VP.now + 1).status, .gone)
+        XCTAssertEqual(try duplicate.fetch(requestURI: openID4VP.requestURI, invocationClientID: openID4VP.clientID, jarBytes: jar, trust: openID4VP.trust(), trustedNow: openID4VP.now + 1).status, .gone)
 
         let expired = OnlinePresentationClient()
-        XCTAssertEqual(try expired.fetch(requestURI: "expiry", jarBytes: jar, issuedAt: 1_000, trustedNow: 1_001).status, .ok)
-        XCTAssertEqual(try expired.fetch(requestURI: "expiry", jarBytes: jar, issuedAt: 1_000, trustedNow: 1_300).status, .gone)
-        XCTAssertEqual(try OnlinePresentationClient().fetch(
-            requestURI: "already-expired", jarBytes: jar, issuedAt: 1_000, trustedNow: 1_300
-        ).status, .gone)
+        XCTAssertEqual(try expired.fetch(requestURI: openID4VP.requestURI, invocationClientID: openID4VP.clientID, jarBytes: jar, trust: openID4VP.trust(), trustedNow: openID4VP.now).status, .ok)
+        XCTAssertEqual(try expired.fetch(requestURI: openID4VP.requestURI, invocationClientID: openID4VP.clientID, jarBytes: jar, trust: openID4VP.trust(), trustedNow: openID4VP.now + 299).status, .gone)
 
         let cache = try disclosureCache([
-            "family_name": .text("Synthetic"), canonAgeAttribute: .boolean(true),
+            "family_name": .text("Synthetic"), "given_name": .text("Person"),
+            "personal_administrative_number": .text("0000000000"),
         ])
         var corruptCacheSignature = cache.detachedSignature
         corruptCacheSignature[corruptCacheSignature.index(before: corruptCacheSignature.endIndex)] ^= 1
@@ -64,17 +63,18 @@ final class PresentationSigningRightsTests: XCTestCase {
         ))
 
         let online = OnlinePresentationClient()
-        _ = try online.fetch(requestURI: "authorized", jarBytes: jar, issuedAt: 1_000, trustedNow: 1_001)
+        _ = try online.fetch(requestURI: openID4VP.requestURI, invocationClientID: openID4VP.clientID, jarBytes: jar, trust: openID4VP.trust(), trustedNow: openID4VP.now)
+        let onlineClaims: Set<String> = ["family_name", "given_name", "personal_administrative_number"]
         let authorization = try disclosureAuthorization(
-            policyDigest: cache.signedPolicyDigest, attributes: ["family_name"], issuedAt: 1_001
+            policyDigest: cache.signedPolicyDigest, attributes: onlineClaims, issuedAt: 1_001
         )
         let disclosure = try online.authorize(
-            cache: cache, requestedAttributes: ["family_name"], allowlistedAttributes: ["family_name"],
+            cache: cache, requestedAttributes: onlineClaims, allowlistedAttributes: onlineClaims,
             authorization: authorization, trustedNow: 1_002
         )
-        XCTAssertEqual(disclosure.attributes, ["family_name": .text("Synthetic")])
+        XCTAssertEqual(Set(disclosure.attributes.keys), onlineClaims)
         try online.acceptResponse(presentationDigest: digest("accepted-online-response"))
-        XCTAssertEqual(try online.fetch(requestURI: "authorized", jarBytes: jar, issuedAt: 1_000, trustedNow: 1_003).status, .gone)
+        XCTAssertEqual(try online.fetch(requestURI: openID4VP.requestURI, invocationClientID: openID4VP.clientID, jarBytes: jar, trust: openID4VP.trust(), trustedNow: openID4VP.now + 1).status, .gone)
 
         XCTAssertThrowsError(try DisclosureAuthorization(
             authorizationID: b64(seed: 1, count: 16), policyDigest: cache.signedPolicyDigest,

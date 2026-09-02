@@ -183,20 +183,27 @@ public final class OnlinePresentationClient {
     private var requestURI: String?
     private var jar: Data?
     private var expiresAt: Int64 = 0
+    private var validatedRequest: ValidatedOpenID4VPRequest?
+    private var responseCreated = false
 
     public init() {}
 
-    public func fetch(requestURI: String, jarBytes: Data, issuedAt: Int64, trustedNow: Int64) throws -> PresentationFetchResult {
+    public func fetch(
+        requestURI: String, invocationClientID: String, jarBytes: Data,
+        trust: OpenID4VPTrust, trustedNow: Int64
+    ) throws -> PresentationFetchResult {
         try WalletEncoding.requireVisibleASCII(requestURI, bytes: 1...512, field: "request_uri")
-        try requireContract(!jarBytes.isEmpty, "JAR is absent")
         if state == .responded || state == .terminated { return gone() }
         if state != nil && trustedNow >= expiresAt { return gone() }
         if state == nil {
-            try requireContract(issuedAt <= trustedNow, "request_uri was issued in the future")
-            if trustedNow >= issuedAt + Self.requestURITTLSeconds { return gone() }
+            let validated = try OpenID4VPRequestValidator.validate(
+                requestURI: requestURI, invocationClientID: invocationClientID,
+                jarBytes: jarBytes, trust: trust, trustedNow: trustedNow
+            )
             self.requestURI = requestURI
             jar = Data(jarBytes)
-            expiresAt = issuedAt + Self.requestURITTLSeconds
+            expiresAt = validated.expiresAt
+            validatedRequest = validated
             state = .requestFetched
             return PresentationFetchResult(status: .ok, body: Data(jarBytes))
         }
@@ -212,12 +219,27 @@ public final class OnlinePresentationClient {
         trustedNow: Int64
     ) throws -> MinimizedDisclosure {
         try requireContract(state == .requestFetched && trustedNow < expiresAt, "online presentation request is not authorizable")
+        try requireContract(
+            requestedAttributes == validatedRequest?.requestedClaims,
+            "authorization does not satisfy the signed DCQL query"
+        )
         let disclosure = try DisclosureMinimizer.authorize(
             cache: cache, requestedAttributes: requestedAttributes,
             allowlistedAttributes: allowlistedAttributes, authorization: authorization, trustedNow: trustedNow
         )
         state = .authorized
         return disclosure
+    }
+
+    public func encryptResponse(pidPresentation: String, random: inout some RandomOctets) throws -> Data {
+        try requireContract(state == .authorized, "online presentation is not authorized")
+        try requireContract(!responseCreated, "online response key must be fresh and single use")
+        guard let validatedRequest else { throw WalletContractError.rejected("validated request is absent") }
+        let response = try OpenID4VPResponseEncryptor.encrypt(
+            request: validatedRequest, pidPresentation: pidPresentation, random: &random
+        )
+        responseCreated = true
+        return response
     }
 
     public func acceptResponse(presentationDigest: String) throws {
@@ -240,6 +262,7 @@ public final class OnlinePresentationClient {
 
     private func zeroizeJAR() {
         if var bytes = jar { bytes.resetBytes(in: bytes.indices); jar = nil }
+        validatedRequest = nil
     }
 }
 

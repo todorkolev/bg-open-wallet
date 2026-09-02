@@ -60,6 +60,18 @@ private func EVP_DigestVerify(
 private func RAND_bytes(_ output: UnsafeMutablePointer<UInt8>?, _ outputCount: Int32) -> Int32
 @_silgen_name("EVP_sha256")
 private func cryptoStructuresEVPSHA256() -> OpaquePointer?
+@_silgen_name("EVP_PKEY_CTX_new")
+private func EVP_PKEY_CTX_new(_ key: OpaquePointer?, _ engine: OpaquePointer?) -> OpaquePointer?
+@_silgen_name("EVP_PKEY_CTX_free")
+private func EVP_PKEY_CTX_free(_ context: OpaquePointer?)
+@_silgen_name("EVP_PKEY_derive_init")
+private func EVP_PKEY_derive_init(_ context: OpaquePointer?) -> Int32
+@_silgen_name("EVP_PKEY_derive_set_peer")
+private func EVP_PKEY_derive_set_peer(_ context: OpaquePointer?, _ peer: OpaquePointer?) -> Int32
+@_silgen_name("EVP_PKEY_derive")
+private func EVP_PKEY_derive(
+    _ context: OpaquePointer?, _ output: UnsafeMutablePointer<UInt8>?, _ outputCount: UnsafeMutablePointer<Int>?
+) -> Int32
 
 public struct WalletECPublicKey: Hashable, Sendable {
     public let x: Data
@@ -181,6 +193,33 @@ public enum WalletECDSA {
         let exported = try exportPublicKey(key)
         try requireContract(exported.spkiDER == spki, "public key SPKI is not canonical P-256")
         return exported
+    }
+
+    public static func publicKey(x: Data, y: Data) throws -> WalletECPublicKey {
+        try requireContract(x.count == 32 && y.count == 32, "public key coordinates are not P-256")
+        let algorithm = DerEncoding.sequence(
+            DerEncoding.oid("1.2.840.10045.2.1"),
+            DerEncoding.oid("1.2.840.10045.3.1.7")
+        )
+        return try publicKey(fromSPKI: DerEncoding.sequence(algorithm, DerEncoding.bitString(Data([0x04]) + x + y)))
+    }
+
+    public static func sharedSecret(privateKey: WalletECDSAKey, peerPublicKey: WalletECPublicKey) throws -> Data {
+        guard let peer = importPublicKey(peerPublicKey.spkiDER),
+              let context = EVP_PKEY_CTX_new(privateKey.key, nil)
+        else { throw WalletContractError.rejected("OpenSSL ECDH allocation failed") }
+        defer {
+            EVP_PKEY_free(peer)
+            EVP_PKEY_CTX_free(context)
+        }
+        try requireContract(EVP_PKEY_derive_init(context) == 1, "OpenSSL ECDH initialization failed")
+        try requireContract(EVP_PKEY_derive_set_peer(context, peer) == 1, "OpenSSL ECDH peer validation failed")
+        var count = 0
+        try requireContract(EVP_PKEY_derive(context, nil, &count) == 1 && count == 32, "OpenSSL ECDH length failed")
+        var output = [UInt8](repeating: 0, count: count)
+        let status = output.withUnsafeMutableBufferPointer { EVP_PKEY_derive(context, $0.baseAddress, &count) }
+        try requireContract(status == 1 && count == 32, "OpenSSL ECDH derivation failed")
+        return Data(output)
     }
 
     private static func exportPublicKey(_ key: OpaquePointer) throws -> WalletECPublicKey {

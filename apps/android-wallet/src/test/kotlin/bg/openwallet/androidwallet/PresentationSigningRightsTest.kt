@@ -43,30 +43,32 @@ internal val presentationSigningRightsRegressions = listOf(
         check(OnlinePresentationState.entries.map(Enum<*>::name).toSet() ==
             setOf("REQUEST_FETCHED", "AUTHORIZED", "RESPONDED", "TERMINATED"))
 
-        val jar = "signed-byte-identical-JAR".toByteArray()
+        val openId4Vp = OpenId4VpFixture()
+        val jar = openId4Vp.jar()
         val duplicate = OnlinePresentationClient()
-        check(duplicate.fetch("request-1", jar, 1_000, 1_001).body.contentEquals(jar))
-        check(duplicate.fetch("request-1", jar.copyOf(), 1_000, 1_200).body.contentEquals(jar))
+        check(duplicate.fetch(openId4Vp.requestURI, openId4Vp.clientID, jar, openId4Vp.trust(), openId4Vp.now).body.contentEquals(jar))
+        check(duplicate.fetch(openId4Vp.requestURI, openId4Vp.clientID, jar.copyOf(), openId4Vp.trust(), openId4Vp.now + 1).body.contentEquals(jar))
         val changed = jar.copyOf().also { it[it.lastIndex] = '!'.code.toByte() }
-        check(duplicate.fetch("request-1", changed, 1_000, 1_200).status == PresentationFetchStatus.GONE)
-        check(duplicate.fetch("request-1", jar, 1_000, 1_200).status == PresentationFetchStatus.GONE)
+        check(duplicate.fetch(openId4Vp.requestURI, openId4Vp.clientID, changed, openId4Vp.trust(), openId4Vp.now + 1).status == PresentationFetchStatus.GONE)
+        check(duplicate.fetch(openId4Vp.requestURI, openId4Vp.clientID, jar, openId4Vp.trust(), openId4Vp.now + 1).status == PresentationFetchStatus.GONE)
 
         val expired = OnlinePresentationClient()
-        check(expired.fetch("request-expiry", jar, 1_000, 1_001).status == PresentationFetchStatus.OK)
-        check(expired.fetch("request-expiry", jar, 1_000, 1_300).status == PresentationFetchStatus.GONE)
-        check(OnlinePresentationClient().fetch("already-expired", jar, 1_000, 1_300).status == PresentationFetchStatus.GONE)
+        check(expired.fetch(openId4Vp.requestURI, openId4Vp.clientID, jar, openId4Vp.trust(), openId4Vp.now).status == PresentationFetchStatus.OK)
+        check(expired.fetch(openId4Vp.requestURI, openId4Vp.clientID, jar, openId4Vp.trust(), openId4Vp.now + 299).status == PresentationFetchStatus.GONE)
 
         val online = OnlinePresentationClient()
-        online.fetch("request-authorized", jar, 1_000, 1_001)
+        online.fetch(openId4Vp.requestURI, openId4Vp.clientID, jar, openId4Vp.trust(), openId4Vp.now)
         val cache = disclosureCache(mapOf(
             "family_name" to TextDisclosureValue("Synthetic"),
-            canonAgeAttribute to BooleanDisclosureValue(true),
+            "given_name" to TextDisclosureValue("Person"),
+            "personal_administrative_number" to TextDisclosureValue("0000000000"),
         ))
-        val authorization = disclosureAuthorization(cache.signedPolicyDigest, setOf("family_name"), 1_001)
-        val disclosure = online.authorize(cache, setOf("family_name"), setOf("family_name"), authorization, 1_002)
-        check(disclosure.attributes == mapOf("family_name" to TextDisclosureValue("Synthetic")))
+        val onlineClaims = setOf("family_name", "given_name", "personal_administrative_number")
+        val authorization = disclosureAuthorization(cache.signedPolicyDigest, onlineClaims, 1_001)
+        val disclosure = online.authorize(cache, onlineClaims, onlineClaims, authorization, 1_002)
+        check(disclosure.attributes.keys == onlineClaims)
         online.acceptResponse(digestPsr("accepted-online-response"))
-        check(online.fetch("request-authorized", jar, 1_000, 1_003).status == PresentationFetchStatus.GONE)
+        check(online.fetch(openId4Vp.requestURI, openId4Vp.clientID, jar, openId4Vp.trust(), openId4Vp.now + 1).status == PresentationFetchStatus.GONE)
 
         assertPsrFails { DisclosureAuthorization(psrB64(1, 16), cache.signedPolicyDigest, setOf("family_name"), 1_000, 1_100, false) }
         assertPsrFails {

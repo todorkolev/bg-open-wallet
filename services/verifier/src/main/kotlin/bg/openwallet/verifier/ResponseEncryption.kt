@@ -15,7 +15,12 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 internal object ResponseEncryption {
-    fun decrypt(compactJwe: ByteArray, expectedKid: String, privateKeyPkcs8: ByteArray): ByteArray {
+    fun decrypt(
+        compactJwe: ByteArray,
+        expectedKid: String,
+        expectedNonce: String,
+        privateKeyPkcs8: ByteArray,
+    ): ByteArray {
         try {
             val compact = compactJwe.toString(StandardCharsets.US_ASCII)
             require(compact.toByteArray(StandardCharsets.US_ASCII).contentEquals(compactJwe)) { "JWE must be ASCII" }
@@ -23,7 +28,7 @@ internal object ResponseEncryption {
             require(parts.size == 5 && parts[1].isEmpty()) { "ECDH-ES compact JWE must have five parts and no encrypted key" }
             val protected = canonicalBase64Url(parts[0])
             val header = StrictJson.objectValue(protected)
-            require(header.keys == setOf("alg", "enc", "epk", "kid")) { "unexpected protected header" }
+            require(header.keys == setOf("alg", "apu", "apv", "enc", "epk", "kid")) { "unexpected protected header" }
             require(header["alg"] == "ECDH-ES") { "response alg must be ECDH-ES" }
             val enc = header["enc"] as? String ?: error("response enc is required")
             val keyBits = when (enc) {
@@ -32,6 +37,10 @@ internal object ResponseEncryption {
                 else -> error("unsupported response enc")
             }
             require(header["kid"] == expectedKid) { "response key identifier mismatch" }
+            val apu = canonicalBase64Url(header["apu"] as? String ?: error("response apu is required"))
+            val apv = canonicalBase64Url(header["apv"] as? String ?: error("response apv is required"))
+            require(apu.size == 16) { "response apu must be 16 octets" }
+            require(apv.contentEquals(expectedNonce.toByteArray(StandardCharsets.UTF_8))) { "response apv does not bind the request nonce" }
             val epk = header["epk"] as? Map<*, *> ?: error("ephemeral key is required")
             require(epk.keys == setOf("crv", "kty", "x", "y")) { "unexpected ephemeral key member" }
             require(epk["crv"] == "P-256" && epk["kty"] == "EC") { "ephemeral key must be P-256" }
@@ -53,7 +62,7 @@ internal object ResponseEncryption {
                 doPhase(ephemeralPublic, true)
                 generateSecret()
             }
-            val cek = concatKdf(sharedSecret, enc, keyBits)
+            val cek = concatKdf(sharedSecret, enc, apu, apv, keyBits)
             sharedSecret.fill(0)
             val iv = canonicalBase64Url(parts[2])
             val ciphertext = canonicalBase64Url(parts[3])
@@ -75,10 +84,16 @@ internal object ResponseEncryption {
         }
     }
 
-    private fun concatKdf(sharedSecret: ByteArray, algorithm: String, keyBits: Int): ByteArray {
+    private fun concatKdf(
+        sharedSecret: ByteArray,
+        algorithm: String,
+        apu: ByteArray,
+        apv: ByteArray,
+        keyBits: Int,
+    ): ByteArray {
         val algorithmBytes = algorithm.toByteArray(StandardCharsets.US_ASCII)
-        val otherInfo = lengthPrefixed(algorithmBytes) + lengthPrefixed(byteArrayOf()) +
-            lengthPrefixed(byteArrayOf()) + ByteBuffer.allocate(4).putInt(keyBits).array()
+        val otherInfo = lengthPrefixed(algorithmBytes) + lengthPrefixed(apu) +
+            lengthPrefixed(apv) + ByteBuffer.allocate(4).putInt(keyBits).array()
         return sha256(ByteBuffer.allocate(4).putInt(1).array() + sharedSecret + otherInfo).copyOf(keyBits / 8)
     }
 

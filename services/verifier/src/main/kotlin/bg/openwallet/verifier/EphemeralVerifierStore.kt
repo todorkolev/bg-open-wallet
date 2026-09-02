@@ -13,6 +13,7 @@ class EphemeralVerifierStore(
         val raw: ByteArray,
         val key: ByteArray,
         val responseKeyId: String,
+        val requestNonce: String,
         val presentationDigest: String,
         val expiresAt: Instant,
         var consumed: Boolean = false,
@@ -63,6 +64,7 @@ class EphemeralVerifierStore(
             encryptedRaw.copyOf(),
             privateKey,
             artifact.responseKeyId,
+            artifact.nonce,
             presentationDigest,
             now.plusSeconds(RAW_RESPONSE_TTL_SECONDS),
         )
@@ -87,7 +89,7 @@ class EphemeralVerifierStore(
         val keyWorkingCopy = slot.key.copyOf()
         var plaintextWorkingCopy: ByteArray? = null
         val observation = try {
-            ResponseEncryption.decrypt(encryptedWorkingCopy, slot.responseKeyId, keyWorkingCopy).let { plaintext ->
+            ResponseEncryption.decrypt(encryptedWorkingCopy, slot.responseKeyId, slot.requestNonce, keyWorkingCopy).let { plaintext ->
                 plaintextWorkingCopy = plaintext
                 parser(plaintext)
             }
