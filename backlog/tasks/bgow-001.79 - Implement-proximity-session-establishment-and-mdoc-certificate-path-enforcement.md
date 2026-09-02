@@ -20,7 +20,7 @@ references:
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
   - docs/architecture/interfaces.md
   - docs/components/app-and.md
-  - docs/components/svc-validation.md
+  - docs/components/svc-val.md
   - docs/requirements/wallet.md
 modified_files:
   - apps/android-wallet
@@ -80,8 +80,8 @@ Excluded: no external coordinate and no change to the locked dependency closure;
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-79-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-79-attempt-2
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
 <!-- SECTION:NOTES:END -->
 
