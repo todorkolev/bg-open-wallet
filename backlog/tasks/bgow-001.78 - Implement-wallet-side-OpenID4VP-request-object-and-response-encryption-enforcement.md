@@ -68,6 +68,24 @@ Worker branch: codex/bgow-001-78-attempt-4
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
 <!-- SECTION:NOTES:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Build the consumer half of the remote presentation lane that canon already fixes and nothing implemented. Before this task both wallets accepted a request object on nothing more than a non-empty byte check, while only the producer side named the wire fields at all, so BGOW-001.52 had no conforming behaviour to test.
+
+Outcome 1 - two implementations, genuinely independent. The Kotlin and Swift wallets each enforce the same canon rules through different machinery, neither calling into the other nor taking its expected values from the other, because BGOW-001.52 will run them as its two sides and a run whose sides share an implementation is not evidence of interoperability.
+
+Outcome 2 - every rule canon states is enforced with its own reason. The JAR structure and signature, the x5c chain form, the client_id formula over the exact leaf DER, the leaf DER and SPKI digest bindings, the certificate policy binding, the iat and exp relation, and the response encryption algorithm, curve and freshness each reject independently. Two rules sharing one reason would leave a test unable to tell them apart.
+
+Outcome 3 - the certificate path is validated rather than sampled. Leaf usage and EKU are read from the extensions that define them rather than found in the encoding, and the path rules include basic-constraints path length counting non-self-issued subordinate CAs.
+
+Outcome 4 - expected values are derived from the canonical profile rather than restated beside the implementation, so a canon change cannot drift silently past two hand-written copies.
+
+Outcome 5 - no route accepts a request object without the client-id and trust bindings. An overload that would restore one is a regression, not a convenience.
+
+Excluded: no external coordinate and no change to the locked dependency closure; no documentation, baseline, automation or backlog change; no production endpoint or credential.
+<!-- SECTION:PLAN:END -->
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass

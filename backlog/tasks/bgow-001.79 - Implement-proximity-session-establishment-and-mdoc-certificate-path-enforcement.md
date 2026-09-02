@@ -58,6 +58,24 @@ component_ids: APP-AND; APP-IOS; SVC-VALIDATION
 - [ ] #6 Every rejection above is exercised by a negative test that reaches the check it names and asserts that check's own reason, and deleting any single enforcement makes exactly one named test fail
 <!-- AC:END -->
 
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Build the proximity half of what BGOW-001.52 must test. The lane today operates on an abstract request and response snapshot with no session establishment, and the mdoc validator checks direct issuer adjacency without the certificate-path rules canon requires.
+
+Outcome 1 - the session is established rather than assumed. Wallet-owned forward QR engagement, the CBOR null handover, key derivation over the synthetic transport, and AES-256-GCM under four distinct key purposes are executed, with the transport modelled honestly rather than claimed as real radio.
+
+Outcome 2 - the certificate path is enforced in full: DS digitalSignature, IACA keyCertSign, self-signed anchor identity, AKI and SKI equality, every validity interval, and PKIX critical-extension processing, each with its own named refusal, and each read from the extension that defines it rather than found in the encoding.
+
+Outcome 3 - issuer authentication is verified over a tag-24 MSO signed with ES256 along the exact DS leaf to IACA path, and a chain violating exactly one rule rejects for that rule and no other.
+
+Outcome 4 - revocation is checked rather than assumed: a DS CRL whose nextUpdate is more than twenty-four hours old is stale, and a fresh list revoking the leaf rejects for revocation, distinctly.
+
+Outcome 5 - the prohibited surfaces are refused or absent, asserted as a forbidden set rather than a frozen present set, so adding a permitted surface later cannot be blocked by this task.
+
+Excluded: no external coordinate and no change to the locked dependency closure; no documentation, baseline, automation or backlog change; no production endpoint or credential.
+<!-- SECTION:PLAN:END -->
+
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Declared verification commands pass
