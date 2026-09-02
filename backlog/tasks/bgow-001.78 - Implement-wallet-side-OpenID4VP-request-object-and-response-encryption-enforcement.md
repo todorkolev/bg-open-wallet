@@ -63,8 +63,8 @@ component_ids: APP-AND; APP-IOS
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 4
-Worker branch: codex/bgow-001-78-attempt-4
+Attempt: 5
+Worker branch: codex/bgow-001-78-attempt-5
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
 <!-- SECTION:NOTES:END -->
 
