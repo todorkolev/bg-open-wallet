@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@claude-manager'
 created_date: '2026-09-03 20:05'
-updated_date: '2026-09-03 20:10'
+updated_date: '2026-09-03 20:14'
 labels:
   - controlled-change
   - automation
@@ -76,8 +76,8 @@ Excluded: no change to baseline, canonical requirements or governance documents,
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-80-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-80-attempt-2
 Verification commands: make verify-automation && make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
 <!-- SECTION:NOTES:END -->
 
