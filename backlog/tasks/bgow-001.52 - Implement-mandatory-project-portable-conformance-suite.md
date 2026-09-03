@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.52
 title: Implement mandatory project portable conformance suite
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-27 19:05'
-updated_date: '2026-09-02 07:50'
+updated_date: '2026-09-03 01:46'
 labels:
   - feature
   - implementation
@@ -98,6 +98,9 @@ Excluded: no Compose file and no file under packages/ that the component registr
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-52-attempt-1
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
