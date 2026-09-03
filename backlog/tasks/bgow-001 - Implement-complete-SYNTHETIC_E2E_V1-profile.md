@@ -67,4 +67,67 @@ not supported by canon.
 Already closed: ACC-036 now has an owning task; ACC-063 remains unowned and is the observer-collusion matrix that SEC-001-C01 needs, which is why that control cannot be discharged at G2.
 
 This audit is recorded here rather than repaired immediately because the campaign holds its head at the active checkpoint while a candidate is validated. Repair proceeds in batches between integrations, and completion cannot be reported while any item above is open.
+
+## Terminal state of the campaign
+
+Recorded here because BGOW-001.47, which would have carried the handoff, is
+Blocked. This campaign does NOT report COMPLETE. AGENTS.md permits COMPLETE only
+when every task, gate and independent review passes; two tasks are Blocked and one
+declared gate fails.
+
+### Delivered
+
+77 of 79 leaf tasks are Done. Each was implemented on an isolated candidate branch,
+independently reviewed in a fresh context on its exact candidate commit, and
+integrated only after PASS. The sealed gate is green on the final commit:
+`run-target.sh verify` BUILD SUCCESSFUL with 144/144 actionable tasks,
+`make verify-build-foundation` with 335 foundation and 42 release tests,
+`make verify-docs` over 134 documents, and `git diff --check` clean. The synthetic
+finalization line reports SYNTHETIC_FINALIZATION_UNRESOLVED_ENFORCED:29.
+
+### Blocked, with named missing producers
+
+BGOW-001.46 cannot sign the evidence index: the accepted BGOW-001.50 run context
+lock is absent, so no evidence-dsse-signer or release-provenance-signer key version
+is CURRENT. The lock is unwritable here by design, and its absence is the
+RUN_CONTEXT row of the BGOW-001.44 ledger.
+
+BGOW-001.47 cannot produce a schema-valid final-review request: eight of the
+fourteen fields required by final-review-request-v1.schema.json depend on
+unresolved oracles, and the schema sets additionalProperties false, so no partial
+or unresolved variant is representable. It also requires three external Ed25519
+keyholder verdicts whose private keys must never be imported.
+
+Both refusals are the designed behaviour of the qualification chain, not a
+shortfall of implementation: no physical device qualification means no accepted
+owner locks, no run context, no current signers, no signed index, no final
+verdicts. BGOW-001.45 implements and executes that refusal against real inputs and
+proves it conditional in both directions.
+
+### Failing repository gate
+
+`make verify-automation` reports 18 errors across 13 root defects. Every one is a
+ledger-authoring defect by this manager, recorded in commits, and none is
+repairable at HEAD: validate_done_history replays each Done task from its recorded
+base and locates its Done state commit by history, so correcting a task file now
+only adds another touch. Rewriting history is excluded because it would invalidate
+the SHAs recorded across the task files.
+
+The defect families are: a checkpoint commit that also changed acceptance criteria
+or modified_files (.44 .48 .49 .50 .53 .54 .56); a later commit touching a Done
+task's file (.19 .20 .40 .30 .78 .79); a reopen whose checkpoint predecessor was
+Done (.39); a missing feature label at a base commit (.78); an attempt number not
+derived from history (.52); and a status flip committed without Implementation
+Notes (.45). The full inventory, with evidence and reproduction commands, was
+handed to the owner separately.
+
+This went unnoticed because the gate run on every task is the Docker build target
+named verify, not `make verify`, and only the latter depends on verify-automation.
+Green sealed gates carried no information about it.
+
+### Not claimed
+
+No certification, production approval, external independence, interoperability or
+legal conformance is claimed. Reviewer PASS throughout was a procedural,
+unauthenticated assessment.
 <!-- SECTION:NOTES:END -->
