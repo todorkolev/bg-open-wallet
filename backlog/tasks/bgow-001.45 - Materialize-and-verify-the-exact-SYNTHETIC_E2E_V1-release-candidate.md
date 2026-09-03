@@ -105,6 +105,7 @@ references:
   - docs/requirements/wallet.md
 modified_files:
   - integration/release
+  - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 45000
