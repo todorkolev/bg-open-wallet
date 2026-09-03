@@ -150,6 +150,15 @@ risk_ids: R-01–R-29
 Run official-source/change-watch preflight; freeze accepted context/mobile/Trivy/feed/index inputs; verify the immutable .44 inventory seal receipt and exact run/context/controller/source/inventory binding; then create final C first. Reverify C did not mutate the sealed topology, controller, adapters or inventory. Obtain a new trusted-time proof after C exists and materialize/store the external candidate-cut record/proof; stale, unsealed or mismatched input rejects that C and reopens .44. Rebuild exact-C outputs, create three schema-valid MobSF requests and results, sign once, emit Android raw reports then platform DSSE results/native evidence, and publish complete artifact/index/Trivy/MobSF/cut-record closure. Exercise transparency/witness quorum, protected IPA checks and pre-teardown D0 archive export plus second read while the run/signers remain live. Complete fresh exact-C review and .45 Done before the immutable horizon; leave evidence-index signing to .46 and automatic controller/public/offline real-teardown observation/final specialist review to .47.
 <!-- SECTION:PLAN:END -->
 
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-45-attempt-1
+Declared scope: integration/release; settings.gradle.kts
+Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
+<!-- SECTION:NOTES:END -->
+
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
