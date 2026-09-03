@@ -122,13 +122,25 @@ a fresh attempt whose checkpoint parent is a valid backlog state replays cleanly
 and a fresh Done commit becomes the last touch on the file and satisfies the
 Done-state check as well.
 
-The cost, not the impossibility, is the obstacle. Each repair needs a genuine new
-candidate, because a candidate with no changes is itself an error, and there is no
-outstanding work in most of these tasks. Reopening also needs one extra commit,
-because Done is not a legal predecessor for an active checkpoint: the task must go
-Done to To Do first, then be checkpointed. Manufacturing a change to satisfy a
-replay would be the same defect family this campaign rejected in every candidate,
-so the decision is the owner's rather than this manager's.
+The cost, not the impossibility, is the obstacle, and the cost was then measured
+rather than estimated. Reopening needs one extra commit, because Done is not a legal
+predecessor for an active checkpoint: the task must go Done to To Do first, then be
+checkpointed. That is why .39 is broken.
+
+The blocking constraint is dependency closure. A Done task whose dependency is not
+Done is an invalid backlog state, and the replay loads the whole backlog at the
+checkpoint's parent. Setting BGOW-001.19 to To Do at HEAD was tried and immediately
+invalidated the backlog through BGOW-001.20, so a repair cannot be composed for one
+task alone: every Done dependent must be reopened at the same time. Taking the
+transitive closure over the thirteen defective roots gives 28 tasks that would have
+to be reopened together, each then needing its own genuine candidate, independent
+review and full sealed gate.
+
+There is no outstanding engineering work in most of those 28. So the repair as a
+whole would mean manufacturing roughly two dozen candidate changes whose only
+purpose is to satisfy a replay - the same defect family this campaign rejected in
+every worker candidate, at campaign scale. That is why it was not executed. The
+decision to accept the red gate, or to spend that, belongs to the owner.
 
 The defect families are: a checkpoint commit that also changed acceptance criteria
 or modified_files (.44 .48 .49 .50 .53 .54 .56); a later commit touching a Done
