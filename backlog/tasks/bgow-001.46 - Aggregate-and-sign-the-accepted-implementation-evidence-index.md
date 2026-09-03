@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.46
 title: Aggregate and sign the accepted implementation evidence index
-status: To Do
+status: Blocked
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-09-03 17:08'
 labels:
   - feature
   - controlled-change
@@ -71,6 +71,43 @@ risk_ids: R-01–R-29
 <!-- SECTION:PLAN:BEGIN -->
 Before the immutable run horizon, use accepted evidence tooling and current run signers to validate all prior task/RC records, candidate-cut record/proof, external artifact/transparency/witness/archive evidence, then generate exactly the unsigned index and two DSSE siblings. Finish fresh review and Done before automatic teardown. Change no other file; any missed deadline or binding mismatch invalidates the run rather than enabling post-teardown signing.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Status: Blocked. Not attempted; blocked on inputs that cannot exist in this
+sealed offline environment, verified rather than assumed.
+
+AC#2 requires a detached DSSE over the exact unsigned index bytes and a
+release-binding DSSE with verified manager identity. AC#5 requires all three
+files to be generated and signed strictly before the immutable BGOW-001.50
+expires_at while evidence-dsse-signer and release-provenance-signer are CURRENT.
+
+Both signers exist in infra/key-management/catalogue.json as online_signer_p256,
+but their current key version is derived from the accepted BGOW-001.50 release
+run context lock at
+infra/platform/local/locks/synthetic-release-run-context-v1.lock.json. That file
+does not exist, and it is the RUN_CONTEXT row of BGOW-001.44's
+unresolved-qualification ledger. It cannot be written here by design: BGOW-001.50
+makes the lock unwritable without observed real qualification, which is what its
+three rework rounds established, including closing the JVM route through
+OwnerLockWriter.write$main. The qualification itself depends on BGOW-001.48 and
+BGOW-001.49 physical device runs that this environment cannot perform.
+
+AC#5 also requires verifying the accepted BGOW-001.45 candidate-cut record and
+proof. BGOW-001.45 correctly produced none: the cut record is defined as external
+and created after commit C exists, and cut_record.assert_absent_from_tree forbids
+a committed instance.
+
+AC#3 forbids fabricating any result, and the Implementation Plan states that a
+missed deadline or binding mismatch invalidates the run rather than enabling
+post-teardown signing. Emitting the two DSSE files without CURRENT signers would
+be fabrication, so the honest state is Blocked.
+
+Missing producers, exactly: the accepted BGOW-001.50 run context lock; a CURRENT
+evidence-dsse-signer key version; a CURRENT release-provenance-signer key version;
+an accepted BGOW-001.45 candidate-cut record and trusted-time proof.
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
