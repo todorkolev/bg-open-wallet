@@ -4,21 +4,26 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 from backlog_state import (
+    load_task_snapshot,
     ACTIVE_PATTERNS,
     Backlog,
     BacklogError,
     EVIDENCE_PATTERNS,
     load_backlog,
+    read_task_snapshot,
     validate_task_contract_transition,
 )
 from current_spec import coverage, inventory
 from decisions import Decision, DecisionError, load_decisions, task_blocking_decisions
 from git_safe import git_text, run_git
+from backlog_state import at_ref, corrections
+from ledger_errata import ERRATA_PATH, ErrataIndex, assert_append_only, load as load_errata
 from verify_candidate import (
     validate_active_checkpoint,
     validate_task_file_modes,
@@ -49,9 +54,128 @@ REMOVED_PATHS = (
 )
 
 
-def validate_active_history(root: Path, backlog: Backlog, head: str) -> list[str]:
-    """Validate the recoverable checkpoint A for each active/Rework task."""
 
+EVIDENCE_LABELS = {
+    "attempt": re.compile(r"^Attempt:", re.MULTILINE),
+    "assigned_base": re.compile(r"^Assigned base:", re.MULTILINE),
+    "candidate": re.compile(r"^Candidate commit:", re.MULTILINE),
+    "reviewed_candidate": re.compile(r"^Reviewed candidate:", re.MULTILINE),
+    "review_verdict": re.compile(r"^Review verdict:", re.MULTILINE),
+    "verification_result": re.compile(r"^Verification result:", re.MULTILINE),
+    "integration": re.compile(r"^Integration commit:", re.MULTILINE),
+}
+EVIDENCE_FIELDS = (
+    "attempt",
+    "assigned_base",
+    "candidate",
+    "reviewed_candidate",
+    "review_verdict",
+    "verification_result",
+    "integration",
+)
+
+
+def _evidence_at(root: Path, ref: str, path: str) -> dict[str, str] | None:
+    """The replayable evidence fields of a task file's Final Summary at a ref.
+
+    The summary is located by the ledger's own task parser, so a summary
+    delimited by a heading alone reads the same as one wrapped in section
+    markers. The file is parsed, not validated: evidence must stay legible at
+    a commit whose file carries a defect, and whether that defect is answerable
+    is decided elsewhere. Unparseable state yields None, which no shape record
+    can answer.
+    """
+
+    try:
+        task = read_task_snapshot(root, path, ref=ref)
+    except (BacklogError, OSError, ValueError):
+        return None
+    summary = task.section("Final Summary")
+    fields: dict[str, str] = {}
+    for name in EVIDENCE_FIELDS:
+        strict = EVIDENCE_PATTERNS[name].findall(summary)
+        labelled = EVIDENCE_LABELS[name].findall(summary)
+        # Evidence that is stated more than once is ambiguous, not readable: a
+        # touch that adds or removes a contradictory line must not compare
+        # equal on either side. The attempt field alone tolerates a narrative
+        # duplicate beside one strict value, which is the recorded
+        # ATTEMPT_LINE_DUPLICATED shape; every binding field is protected in
+        # any form, so a second "Review verdict:" line, PASS or not, is fatal.
+        if len(strict) > 1 or (name != "attempt" and len(labelled) > 1):
+            return None
+        fields[name] = strict[0] if strict else ""
+    return fields
+
+
+def _touches_after(root: Path, path: str, candidate: str, state_commit: str) -> list[str]:
+    """Every commit in ``candidate..state_commit`` that changed ``path``, oldest first.
+
+    The Done record is the first of them and the state commit the last. Each one
+    left the task file in a state somebody has to answer for, so each is compared
+    with the reviewed candidate.
+    """
+
+    result = run_git(
+        root,
+        "rev-list",
+        # Without --full-history Git simplifies the walk: a commit that changed
+        # the file on a merged branch can be omitted when the merge result
+        # matches one parent, which is exactly the shape a plant-and-restore
+        # takes. Every commit that touched the file has to be listed.
+        "--full-history",
+        # Ancestors before descendants: with a merged branch in the range the
+        # default ordering is by date, which would make the earliest touch land
+        # anywhere in the list.
+        "--topo-order",
+        "--reverse",
+        f"{candidate}..{state_commit}",
+        "--",
+        f":(top,literal){path}",
+        check=False,
+    )
+    if result.returncode:
+        raise BacklogError(f"{path}: cannot read the task file's history after the candidate")
+    try:
+        return result.stdout.decode("ascii").split()
+    except UnicodeError as exc:
+        raise BacklogError(f"{path}: cannot read the task file's history after the candidate") from exc
+
+
+def _summary_at(root: Path, ref: str, path: str) -> str | None:
+    """The Final Summary section's own bytes at a ref, or None when unreadable.
+
+    The raw section text, not the reading view: ``Task.section`` masks fenced
+    code and strips section markers, which is right for locating fields and
+    wrong for proving the section unchanged — two different fenced blocks would
+    compare equal and a rewritten story would pass as an untouched one.
+    """
+
+    try:
+        return read_task_snapshot(root, path, ref=ref).sections.get("final summary", "")
+    except (BacklogError, OSError, ValueError):
+        return None
+
+
+def validate_active_history(
+    root: Path,
+    backlog: Backlog,
+    head: str,
+    errata: ErrataIndex | None = None,
+) -> list[str]:
+    """Validate the recoverable checkpoint A for each active/Rework task.
+
+    A coded failure answered by ``errata`` is an observation, not an exit: the
+    checks after it still run. Without an index nothing is answered.
+    """
+
+    errata = ErrataIndex.empty() if errata is None else errata
+    with corrections(errata):
+        return _validate_active_history(root, backlog, head, errata)
+
+
+def _validate_active_history(
+    root: Path, backlog: Backlog, head: str, errata: ErrataIndex
+) -> list[str]:
     errors: list[str] = []
     for task in backlog.tasks.values():
         if task.is_campaign or task.status not in {"In Progress", "Rework"}:
@@ -110,7 +234,27 @@ def validate_decision_states(backlog: Backlog, decisions: dict[str, Decision]) -
     return errors
 
 
-def validate_done_history(root: Path, backlog: Backlog, head: str) -> list[str]:
+def validate_done_history(
+    root: Path,
+    backlog: Backlog,
+    head: str,
+    errata: ErrataIndex | None = None,
+) -> list[str]:
+    """Replay every Done task's recorded evidence from its assigned base.
+
+    A coded failure answered by ``errata`` is an observation, not an exit: the
+    remaining checks for that task still run. Without an index nothing is
+    answered.
+    """
+
+    errata = ErrataIndex.empty() if errata is None else errata
+    with corrections(errata):
+        return _validate_done_history(root, backlog, head, errata)
+
+
+def _validate_done_history(
+    root: Path, backlog: Backlog, head: str, errata: ErrataIndex
+) -> list[str]:
     errors: list[str] = []
     for task in backlog.tasks.values():
         if task.is_campaign or task.status != "Done":
@@ -138,10 +282,16 @@ def validate_done_history(root: Path, backlog: Backlog, head: str) -> list[str]:
             continue
         if replay["attempt"] != final_attempt:
             errors.append(f"{task.path}: final attempt does not match assigned-base attempt")
+        # The state commit is the newest commit in HEAD that touched the task
+        # file, and the range is every touch between the candidate and it. Both
+        # ask Git for the full history in topological order: the simplified walk
+        # omits a merged branch's touches and can name an older commit as the
+        # last one.
         state_log = run_git(
             root,
-            "log",
-            "--format=%H",
+            "rev-list",
+            "--full-history",
+            "--topo-order",
             "--max-count=1",
             head,
             "--",
@@ -152,6 +302,12 @@ def validate_done_history(root: Path, backlog: Backlog, head: str) -> list[str]:
             state_commit = state_log.stdout.decode("ascii").strip()
         except UnicodeError:
             state_commit = ""
+        touches: list[str] = []
+        if state_commit:
+            try:
+                touches = _touches_after(root, task.path, candidate, state_commit)
+            except (BacklogError, OSError, ValueError) as exc:
+                errors.append(f"{task.path}: {exc}")
         if state_log.returncode or not state_commit:
             errors.append(f"{task.path}: Done state commit is missing from HEAD")
         else:
@@ -169,63 +325,178 @@ def validate_done_history(root: Path, backlog: Backlog, head: str) -> list[str]:
             except UnicodeError:
                 state_history = []
             if parent_line.returncode or state_history != [state_commit, candidate]:
-                errors.append(
-                    f"{task.path}: Done state must be one non-merge commit directly on candidate"
+                # A later touch that left the recorded evidence untouched is a
+                # commit-shape defect; one that replaced it is a supersession and
+                # must prove its chronology. Which of the two it is has to be
+                # decided over the whole range of touches, not at its last step:
+                # one further commit that leaves the summary alone would
+                # otherwise turn a replaced Done record into a shape defect and
+                # skip every chronological proof.
+                range_refs = touches or [f"{state_commit}^", state_commit]
+                # "One non-merge commit" degrades to "a chain of non-merge
+                # commits" once a record can legitimise more than one, so every
+                # commit in that chain is asked the same question.
+                touch_parents = []
+                for ref in touches:
+                    line = run_git(root, "rev-list", "--parents", "-n", "1", ref, check=False)
+                    try:
+                        touch_parents.append(line.stdout.decode("ascii").split())
+                    except UnicodeError:
+                        touch_parents.append([])
+                evidences = [_evidence_at(root, ref, task.path) for ref in range_refs]
+                superseded = all(item is not None for item in evidences) and any(
+                    earlier != later for earlier, later in zip(evidences, evidences[1:])
                 )
-            state_diff = run_git(
-                root,
-                "diff-tree",
-                "--root",
-                "--no-commit-id",
-                "--name-only",
-                "-r",
-                "-z",
-                state_commit,
-                check=False,
-            )
-            changed_paths: set[str] = set()
-            if state_diff.returncode == 0:
+                # The narrative around those fields is part of the reviewed
+                # record too: a shape defect leaves the whole summary alone at
+                # every one of those commits.
+                narratives = [_summary_at(root, ref, task.path) for ref in range_refs]
+                shape = BacklogError(
+                    f"{task.path}: Done state must be one non-merge commit "
+                    "directly on candidate",
+                    code="DONE_RECORD_SUPERSEDED" if superseded else "DONE_STATE_COMMIT_SHAPE",
+                    task=task.id,
+                    commit=state_commit,
+                    context={
+                        "parents": list(state_history),
+                        "touches": touches,
+                        "touch_parents": touch_parents,
+                        "candidate": candidate,
+                        "evidences": evidences,
+                        "summaries": narratives,
+                    },
+                )
+                if not errata.observe(shape):
+                    errors.append(str(shape.unanswered()))
+            # Every commit that touched the task file after the candidate is asked
+            # the same question, not only the last one: a commit that swept other
+            # files in mid-history is the same defect wherever it sits.
+            for ref in touches or [state_commit]:
+                ref_parents = run_git(
+                    root, "rev-list", "--parents", "-n", "1", ref, check=False
+                )
                 try:
-                    changed_paths = {
-                        item.decode("utf-8")
-                        for item in state_diff.stdout.split(b"\0")
-                        if item
-                    }
+                    ref_history = ref_parents.stdout.decode("ascii").split()
                 except UnicodeError:
-                    pass
-            if state_diff.returncode or changed_paths != {task.path}:
-                errors.append(
-                    f"{task.path}: Done state commit must change only the task file"
+                    ref_history = []
+                ref_diff = run_git(
+                    root,
+                    "diff-tree",
+                    "--root",
+                    "--no-commit-id",
+                    "--name-only",
+                    "-r",
+                    "-z",
+                    ref,
+                    check=False,
                 )
-            elif state_history == [state_commit, candidate]:
-                try:
-                    validate_task_file_modes(
-                        root,
-                        task.path,
-                        candidate,
-                        state_commit,
+                changed_paths: set[str] = set()
+                if ref_diff.returncode == 0:
+                    try:
+                        changed_paths = {
+                            item.decode("utf-8")
+                            for item in ref_diff.stdout.split(b"\0")
+                            if item
+                        }
+                    except UnicodeError:
+                        pass
+                if ref_diff.returncode or changed_paths != {task.path}:
+                    sweep = BacklogError(
+                        f"{task.path}: Done state commit must change only the task file",
+                        code="DONE_STATE_SWEEP",
+                        task=task.id,
+                        commit=ref,
+                        context={
+                            "changed_paths": sorted(changed_paths),
+                            "task_path": task.path,
+                            "candidate": candidate,
+                            "parents": list(ref_history),
+                        },
                     )
+                    if not errata.observe(sweep):
+                        errors.append(str(sweep.unanswered()))
+            if not parent_line.returncode:
+                # Run the Done transition even when the commit shape was answered:
+                # an answered failure must never reduce coverage of what follows.
+                # It runs on every commit that touched the task file after the
+                # candidate, not only on the last one. While one touch was
+                # mandatory, the endpoint was the whole history; once a record
+                # can legitimise a second touch, content planted at any commit
+                # in between and restored before HEAD would be validated by
+                # nobody.
+                try:
                     candidate_task = load_backlog(root, ref=candidate).tasks.get(task.id)
-                    done_task = load_backlog(root, ref=state_commit).tasks.get(task.id)
-                    if candidate_task is None or done_task is None:
+                    if candidate_task is None:
                         raise BacklogError(
                             f"{task.path}: Done transition cannot resolve both task states"
                         )
-                    validate_task_contract_transition(
-                        candidate_task,
-                        done_task,
-                        phase="done",
-                    )
+                    touches = _touches_after(root, task.path, candidate, state_commit)
+                    if state_commit not in touches:
+                        raise BacklogError(
+                            f"{task.path}: Done state commit is not among the task file's own touches"
+                        )
                 except (BacklogError, OSError, ValueError) as exc:
                     errors.append(
-                        f"{task.path}: Done state rewrites the reviewed planning contract: "
-                        f"{exc}"
+                        f"{task.path}: Done state rewrites the reviewed planning "
+                        f"contract: {exc}"
                     )
+                    touches = []
+                for touch in touches:
+                    # One touch at a time: a defect at an early one must not hide
+                    # what the later ones did. The state commit keeps being read
+                    # through the whole ledger, as it always was; the touches
+                    # before it are a question about this task's own file, so
+                    # they are read as that file alone.
+                    try:
+                        validate_task_file_modes(root, task.path, candidate, touch)
+                        with at_ref(touch):
+                            if touch == state_commit:
+                                touched_task = load_backlog(root, ref=touch).tasks.get(task.id)
+                                if touched_task is None:
+                                    raise BacklogError(
+                                        f"{task.path}: Done transition cannot resolve both task states"
+                                    )
+                            else:
+                                touched_task = load_task_snapshot(root, task.path, ref=touch)
+                            validate_task_contract_transition(
+                                candidate_task,
+                                touched_task,
+                                phase="done",
+                            )
+                    except (BacklogError, OSError, ValueError) as exc:
+                        errors.append(
+                            f"{task.path}: Done state rewrites the reviewed planning "
+                            f"contract: {exc}"
+                        )
         ancestor = run_git(
             root, "merge-base", "--is-ancestor", candidate, head, check=False
         )
         if ancestor.returncode:
             errors.append(f"{task.path}: reviewed candidate is not integrated in HEAD")
+    return errors
+
+
+def validate_record_state(root: Path, backlog: Backlog, head: str) -> list[str]:
+    """Replay the ledger under its correction record and report the record's own health.
+
+    Three properties travel together and are wired here rather than inside the
+    replay, so they can be exercised as one: the record is append-only over its
+    whole history, a row that does not fit its code is a violation, and a row
+    that answers nothing is an error rather than a tolerated leftover.
+    """
+
+    errors: list[str] = []
+    assert_append_only(root)
+    errata = ErrataIndex(load_errata(root), root)
+    if head:
+        errors.extend(validate_active_history(root, backlog, head, errata))
+    errors.extend(validate_done_history(root, backlog, head, errata))
+    errors.extend(errata.violations())
+    errors.extend(
+        f"{ERRATA_PATH}: correction for {erratum.task} at {erratum.commit} "
+        f"answers no {erratum.code} failure"
+        for erratum in errata.unused()
+    )
     return errors
 
 
@@ -297,9 +568,7 @@ def validate() -> list[str]:
         except ValueError as exc:
             errors.append(str(exc))
             head = ""
-        if head:
-            errors.extend(validate_active_history(ROOT, backlog, head))
-        errors.extend(validate_done_history(ROOT, backlog, head))
+        errors.extend(validate_record_state(ROOT, backlog, head))
     if spec is not None and not spec.identifiers:
         errors.append("current specification inventory is empty")
     return errors

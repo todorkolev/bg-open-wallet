@@ -399,3 +399,68 @@ that declare or activate their production-promotion, provider or disabled
 capability scope. The current register has no unresolved P0 decision for
 `SYNTHETIC_E2E_V1`; tasks with `Blocking decisions: none` are runnable only
 inside its exact synthetic boundary and after their applicable DOR gates.
+
+## Recorded bookkeeping corrections
+
+`automation/ledger-errata.tsv` records corrections for *bookkeeping* defects in the
+committed ledger — a mistyped attempt number, a checkpoint commit that also appended a
+clause to a criterion, a Done commit that ticked three tasks' boxes at once. The
+validator replays every Done task from history, so such a mistake is otherwise
+permanent, and the only repair the replay admits is reopening a large dependency
+closure and manufacturing candidate changes whose only purpose is to satisfy it.
+
+A correction is **not** an exemption. An exemption says "ignore this failure" and
+removes the check. A correction says "this exact commit carried this exact bookkeeping
+defect, of this exact shape, and here is why", and it is honoured only because the
+validator actually raised that coded failure at that commit, the failure fits the
+code's shape predicate, and every other check still ran.
+
+Four properties keep the distinction load-bearing:
+
+- **Opt-in at the raise site.** A failure can be answered only if its own `raise`
+  passes a code from `BOOKKEEPING_CODES`. Everything that binds a candidate, a
+  reviewer or an integration commit to its evidence passes no code and is
+  unanswerable. A check added later is protected without anyone remembering it.
+- **A shape predicate per code.** `ledger_errata.PREDICATES` confirms the failure is
+  the narrow form the code names: a criterion was *appended to*, not rewritten or
+  removed; scope was *widened*, never narrowed, and only into the scopes the task
+  may change; a duplicated attempt line carried *one* agreed value; the feature label
+  was *added*, nothing else changed; a later touch of a Done task's file left the
+  recorded summary byte-identical, narrative included; a late Done record
+  *superseded* an earlier one only when that earlier candidate replays as the
+  attempt it claimed to be and the new record is the next attempt over it. A record
+  that names the right commit and code but does not fit the shape is refused and
+  reported.
+- **Content is quoted, never admitted by construction.** A code whose defect carries
+  content — an appended clause, a widened scope, a replaced reference — requires the
+  record's `detail` column to quote that content exactly (the appended clauses in
+  order, joined by ` || `; the added paths; `old -> new`), and the predicate compares
+  it byte for byte. A shape-only code must carry `-` there.
+- **Exact identity.** A record answers one task, one commit and one code together. The
+  same defect may be observed more than once, because the same ref is loaded more
+  than once during a replay; a second observation carrying different facts is a
+  second defect and is refused.
+- **No ambient permission.** A record that answers nothing is an error, so a record
+  written for a defect that does not exist fails rather than sitting in the file.
+
+An answered failure is an observation, not an exit. `record_or_raise` returns to its
+caller, which keeps validating everything after it — the checks that follow an
+answered failure run exactly as they would have without it.
+
+A committed row is **immutable**. `assert_append_only` walks the record's own Git
+history and requires every version to contain every row of the one before, byte for
+byte, then checks the working tree against HEAD the same way. A rationale can
+therefore never be corrected after the fact: it is what the review of that row
+establishes before it is committed, and a wrong one has to be answered by the truth
+of the story, not by an edit.
+
+Because a record can legitimise a second commit touching a Done task's file, the
+Done transition is checked at **every** commit that touched it after the candidate,
+not only at the last one. While exactly one touch was mandatory, the final state was
+the whole history; once more than one is possible, content planted in an
+intermediate commit and restored before HEAD would otherwise be validated by
+nobody.
+
+To record one, append a row of `task_id`, `defect_commit`, `reason_code`, `detail`
+and a rationale a later reader can check, then run `make verify-automation`. If the row does
+not correspond to a real coded failure of that shape, the gate says so and names it.

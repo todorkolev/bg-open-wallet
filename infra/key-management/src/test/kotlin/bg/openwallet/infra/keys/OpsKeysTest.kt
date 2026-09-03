@@ -459,7 +459,7 @@ private fun testCurrentFrontMatterDifferentialCorpus() {
     val taskFiles = Files.list(repositoryRoot.resolve("backlog/tasks")).use { stream ->
         stream.filter { Files.isRegularFile(it) && Files.size(it) > 0 }.sorted().toList()
     }
-    checkThat(taskFiles.size == 80, "80 current backlog tasks form the YAML differential corpus")
+    checkThat(taskFiles.size == 81, "81 current backlog tasks form the YAML differential corpus")
     taskFiles.forEach { path ->
         val task = parseBacklogTask(Files.readString(path))
         println("YAML_CURRENT\t${differentialToken(path.fileName.toString())}\t${differentialFields(task)}")

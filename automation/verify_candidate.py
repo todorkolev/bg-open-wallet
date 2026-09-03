@@ -26,6 +26,7 @@ from backlog_state import (
     validate_task_contract_transition,
 )
 from decisions import load_decisions, task_blocking_decisions
+from backlog_state import at_ref, record_or_raise
 from git_safe import GitError, git_bytes, run_git
 
 
@@ -143,6 +144,10 @@ def _previous_attempt(repo: Path, parent: str, task_id: str, task_path: str) -> 
     history = _git(
         repo,
         "rev-list",
+        # The whole history: a task state hidden on a merged branch is still a
+        # state this task was in, and the attempt it declared still counts.
+        "--full-history",
+        "--topo-order",
         parent,
         "--",
         f":(top,literal){task_path}",
@@ -152,7 +157,8 @@ def _previous_attempt(repo: Path, parent: str, task_id: str, task_path: str) -> 
     except UnicodeError as exc:
         raise BacklogError("cannot read active-task checkpoint history") from exc
     for commit in commits:
-        prior = load_task_snapshot(repo, task_path, ref=commit)
+        with at_ref(commit):
+            prior = load_task_snapshot(repo, task_path, ref=commit)
         if prior.id != task_id:
             continue
         attempts = {
@@ -204,16 +210,23 @@ def validate_active_checkpoint(
         raise BacklogError(
             f"{task_path}: active-task checkpoint cannot resolve both task states"
         )
-    validate_task_contract_transition(
-        previous_task,
-        checkpoint_task,
-        phase="active",
-    )
+    with at_ref(checkpoint):
+        validate_task_contract_transition(
+            previous_task,
+            checkpoint_task,
+            phase="active",
+        )
     previous_attempt = _previous_attempt(root, history[1], task_id, task_path)
     expected_attempt = 1 if previous_attempt is None else previous_attempt + 1
     if attempt != expected_attempt:
-        raise BacklogError(
-            f"{task_path}: attempt must be exactly {expected_attempt}; found {attempt}"
+        record_or_raise(
+            BacklogError(
+                f"{task_path}: attempt must be exactly {expected_attempt}; found {attempt}",
+                code="CHECKPOINT_ATTEMPT_UNDERCOUNT",
+                task=task_id,
+                commit=checkpoint,
+                context={"expected": expected_attempt, "found": attempt},
+            )
         )
 
 

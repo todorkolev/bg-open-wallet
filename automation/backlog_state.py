@@ -8,10 +8,12 @@ human-oriented CLI output or import Backlog.md internals.
 
 from __future__ import annotations
 
+import contextvars
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator, Protocol
 
 import yaml
 
@@ -150,8 +152,143 @@ FIELD_LABELS = {
 }
 
 
+BOOKKEEPING_CODES = frozenset(
+    {
+        "CHECKPOINT_SCOPE_WIDENED",
+        "CHECKPOINT_REFERENCE_CORRECTED",
+        "CHECKPOINT_CRITERIA_APPENDED",
+        "CHECKPOINT_PREDECESSOR_DONE",
+        "CHECKPOINT_ATTEMPT_UNDERCOUNT",
+        "ATTEMPT_LINE_DUPLICATED",
+        "DONE_CHECKBOX_LAG",
+        "DEPENDENCY_DECLARED_EARLY",
+        "FEATURE_LABEL_ADDED_LATER",
+        "DONE_STATE_COMMIT_SHAPE",
+        "DONE_RECORD_SUPERSEDED",
+        "DONE_STATE_SWEEP",
+    }
+)
+"""Failure codes a recorded bookkeeping correction may answer.
+
+Membership here is necessary but not sufficient, twice over. A check is answerable
+only when its own ``raise`` site passes one of these codes, so a check that passes
+no code can never be answered and a check added later is protected without anyone
+remembering to exclude it. And a record is honoured only when the failure it names
+also fits that code's shape predicate in ``ledger_errata`` -- an appended criterion
+rather than a rewritten one, a widened scope rather than a narrowed one, a
+predecessor that was Done rather than anything else. Nothing that binds a
+candidate, a reviewer or an integration commit to its evidence appears here.
+"""
+
+
 class BacklogError(ValueError):
-    """The committed task ledger cannot be interpreted safely."""
+    """The committed task ledger cannot be interpreted safely.
+
+    ``code`` opts a failure in to being answerable by a recorded correction, and
+    defaults to ``None`` so every check is fatal unless its author says otherwise.
+    ``task`` and ``commit`` identify which task state, at which commit, is
+    defective -- not which replay happened to surface it. ``context`` carries the
+    facts a shape predicate needs to confirm the defect is the narrow bookkeeping
+    form the code names.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        task: str | None = None,
+        commit: str | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        if code is not None and code not in BOOKKEEPING_CODES:
+            raise ValueError(f"unknown bookkeeping code: {code}")
+        self.code = code
+        self.task = task
+        self.commit = commit
+        self.context: dict[str, Any] = dict(context or {})
+
+    def unanswered(self) -> "BacklogError":
+        """The same failure, naming the code and commit a correction would have to cite.
+
+        A coded failure that no record answers must say so by task, code and commit,
+        so a deleted or wrong record fails naming exactly what is missing.
+        """
+
+        if self.code is None:
+            return self
+        message = f"{self} [unanswered {self.code} for {self.task or 'unknown task'} at {self.commit}]"
+        return BacklogError(message, code=self.code, task=self.task, commit=self.commit, context=self.context)
+
+
+class CorrectionSink(Protocol):
+    def observe(self, error: BacklogError) -> bool: ...
+
+
+_CORRECTIONS: contextvars.ContextVar[CorrectionSink | None] = contextvars.ContextVar(
+    "ledger_corrections", default=None
+)
+_CURRENT_REF: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "ledger_ref", default="HEAD"
+)
+
+
+@contextmanager
+def at_ref(ref: str) -> Iterator[None]:
+    """Bind coded failures raised inside to the commit they describe."""
+
+    token = _CURRENT_REF.set(ref)
+    try:
+        yield
+    finally:
+        _CURRENT_REF.reset(token)
+
+
+@contextmanager
+def corrections(sink: CorrectionSink | None) -> Iterator[None]:
+    """Make a correction record available to ``record_or_raise``."""
+
+    token = _CORRECTIONS.set(sink)
+    try:
+        yield
+    finally:
+        _CORRECTIONS.reset(token)
+
+
+def record_or_raise(error: BacklogError) -> None:
+    """Let an active correction record answer this exact coded failure, else raise.
+
+    A failure without a code never reaches a record. An answered failure is an
+    observation, not an exit: control returns to the caller, which keeps
+    validating everything after it. That is what keeps a correction from
+    silently reducing coverage.
+    """
+
+    if error.code is None:
+        raise error
+    if error.commit is None:
+        error.commit = _CURRENT_REF.get()
+    sink = _CORRECTIONS.get()
+    if sink is not None and sink.observe(error):
+        return
+    raise error.unanswered()
+
+
+def _listed(value: Any) -> list[str]:
+    """The declared sequence, refusing anything that is not one.
+
+    Coercing a scalar or a null to an empty list would make the repair of a
+    malformed declaration look like an addition to an empty one, which is the
+    shape a correction record may cover. Both sides of a transition come from a
+    validated load, so this is unreachable today; it must stay unreachable.
+    """
+
+    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        raise BacklogError("expected a list of strings")
+    if len(value) != len(set(value)):
+        raise BacklogError("duplicate values are not allowed")
+    return list(value)
 
 
 def _mask_fenced_code(text: str) -> str:
@@ -285,18 +422,53 @@ def validate_task_contract_transition(
         or before.metadata.get(key) != after.metadata.get(key)
     ]
     if changed_metadata:
-        raise BacklogError(
-            f"{after.path}: {phase} checkpoint changes immutable planning metadata: "
-            + ", ".join(changed_metadata)
+        code: str | None = None
+        context: dict[str, Any] = {"phase": phase, "keys": list(changed_metadata)}
+        if phase == "active" and changed_metadata == ["modified_files"]:
+            code = "CHECKPOINT_SCOPE_WIDENED"
+            context.update(
+                before=_listed(before.metadata.get("modified_files")),
+                after=_listed(after.metadata.get("modified_files")),
+                controlled=after.is_controlled_change,
+            )
+        elif phase == "active" and changed_metadata == ["references"]:
+            code = "CHECKPOINT_REFERENCE_CORRECTED"
+            context.update(
+                before=_listed(before.metadata.get("references")),
+                after=_listed(after.metadata.get("references")),
+            )
+        elif changed_metadata == ["labels"]:
+            before_labels = _listed(before.metadata.get("labels"))
+            after_labels = _listed(after.metadata.get("labels"))
+            # Only the exact addition of the feature label is a bookkeeping shape;
+            # any other label change carries no code at all.
+            if set(before_labels) <= set(after_labels) and set(after_labels) - set(
+                before_labels
+            ) == {FEATURE_LABEL}:
+                code = "FEATURE_LABEL_ADDED_LATER"
+            context.update(before=before_labels, after=after_labels)
+        record_or_raise(
+            BacklogError(
+                f"{after.path}: {phase} checkpoint changes immutable planning metadata: "
+                + ", ".join(changed_metadata),
+                code=code,
+                task=after.id,
+                context=context,
+            )
         )
 
     if phase == "active":
         if after.status not in {"In Progress", "Rework"}:
             raise BacklogError(f"{after.path}: active checkpoint has invalid status")
         if before.status not in {"To Do", "In Progress", "Rework"}:
-            raise BacklogError(
-                f"{after.path}: active checkpoint has invalid predecessor status "
-                f"{before.status!r}"
+            record_or_raise(
+                BacklogError(
+                    f"{after.path}: active checkpoint has invalid predecessor status "
+                    f"{before.status!r}",
+                    code="CHECKPOINT_PREDECESSOR_DONE",
+                    task=after.id,
+                    context={"predecessor_status": before.status},
+                )
             )
         if not before.section("Implementation Plan"):
             raise BacklogError(
@@ -327,9 +499,22 @@ def validate_task_contract_transition(
         if old != new:
             changed_sections.append(name)
     if changed_sections:
-        raise BacklogError(
-            f"{after.path}: {phase} checkpoint changes immutable planning sections: "
-            + ", ".join(changed_sections)
+        appended = {
+            name: (before.sections.get(name, ""), after.sections.get(name, ""))
+            for name in changed_sections
+        }
+        answerable = phase == "active" and set(changed_sections) <= {
+            "acceptance criteria",
+            "definition of done",
+        }
+        record_or_raise(
+            BacklogError(
+                f"{after.path}: {phase} checkpoint changes immutable planning sections: "
+                + ", ".join(changed_sections),
+                code="CHECKPOINT_CRITERIA_APPENDED" if answerable else None,
+                task=after.id,
+                context={"phase": phase, "sections": appended},
+            )
         )
 
 
@@ -514,7 +699,13 @@ def invalid_candidate_scopes(
     return tuple(sorted(invalid))
 
 
-def _one_field(section: str, pattern: re.Pattern[str], path: str, name: str) -> str:
+def _one_field(
+    section: str,
+    pattern: re.Pattern[str],
+    path: str,
+    name: str,
+    task_id: str | None = None,
+) -> str:
     label = FIELD_LABELS[name]
     raw_matches = re.findall(
         rf"^{re.escape(label)}:\s*(.*?)\s*$",
@@ -524,7 +715,19 @@ def _one_field(section: str, pattern: re.Pattern[str], path: str, name: str) -> 
     if not raw_matches:
         raise BacklogError(f"{path}: section lacks {name}")
     if len(raw_matches) != 1:
-        raise BacklogError(f"{path}: section contains duplicate {name}")
+        strict = [pattern.fullmatch(f"{label}: {raw}") for raw in raw_matches]
+        values = sorted({match.group(1) for match in strict if match is not None})
+        record_or_raise(
+            BacklogError(
+                f"{path}: section contains duplicate {name}",
+                code="ATTEMPT_LINE_DUPLICATED" if name == "attempt" else None,
+                task=task_id,
+                context={"field": name, "values": values, "lines": list(raw_matches)},
+            )
+        )
+        if len(values) != 1:
+            raise BacklogError(f"{path}: section has ambiguous {name}")
+        return values[0]
     match = pattern.fullmatch(f"{label}: {raw_matches[0]}")
     if match is None:
         raise BacklogError(f"{path}: section has invalid {name}")
@@ -617,22 +820,28 @@ def _validate_task(task: Task, statuses: set[str]) -> None:
     if not task.is_campaign and metadata["status"] in {"In Progress", "Rework"}:
         notes = task.section("Implementation Notes")
         active = {
-            name: _one_field(notes, pattern, task.path, name)
+            name: _one_field(notes, pattern, task.path, name, task.id)
             for name, pattern in ACTIVE_PATTERNS.items()
         }
         if not _safe_branch(active["worker_branch"]):
             raise BacklogError(f"{task.path}: worker_branch is not a safe Git branch name")
     if metadata["status"] == "Done":
         if any(mark.casefold() != "x" for mark, _text in acceptance + done):
-            raise BacklogError(f"{task.path}: Done task has unchecked AC or DoD items")
+            record_or_raise(
+                BacklogError(
+                    f"{task.path}: Done task has unchecked AC or DoD items",
+                    code="DONE_CHECKBOX_LAG",
+                    task=task.id,
+                )
+            )
         summary = task.section("Final Summary")
         if task.is_campaign:
             for name, pattern in FINAL_PATTERNS.items():
-                _one_field(summary, pattern, task.path, name)
+                _one_field(summary, pattern, task.path, name, task.id)
         else:
             evidence: dict[str, str] = {}
             for name, pattern in EVIDENCE_PATTERNS.items():
-                evidence[name] = _one_field(summary, pattern, task.path, name)
+                evidence[name] = _one_field(summary, pattern, task.path, name, task.id)
             if evidence["candidate"] != evidence["reviewed_candidate"]:
                 raise BacklogError(f"{task.path}: reviewer did not bind the candidate commit")
             if evidence["candidate"] != evidence["integration"]:
@@ -792,8 +1001,13 @@ def _validate_delivery_gate_graph(tasks: dict[str, Task]) -> None:
             )
         if marker is None and work_package in FEATURE_WORK_PACKAGES:
             if FEATURE_LABEL not in task.labels:
-                raise BacklogError(
-                    f"{task.path}: WP-20 through WP-99 task must have the feature label"
+                record_or_raise(
+                    BacklogError(
+                        f"{task.path}: WP-20 through WP-99 task must have the feature label",
+                        code="FEATURE_LABEL_ADDED_LATER",
+                        task=task.id,
+                        context={"work_package": work_package},
+                    )
                 )
             feature_tasks.append(task)
         elif marker is None and FEATURE_LABEL in task.labels:
@@ -978,13 +1192,17 @@ def _validate_delivery_gate_graph(tasks: dict[str, Task]) -> None:
         )
 
 
-def load_task_snapshot(
+def read_task_snapshot(
     repo: Path | str,
     task_path: str,
     *,
     ref: str,
 ) -> Task:
-    """Load one historical task without revalidating its unrelated ledger."""
+    """Parse one historical task exactly as the ledger does, without validating it.
+
+    This is the reader for evidence that must stay legible at a commit whose
+    task file carries a defect; nothing here decides whether the file is valid.
+    """
 
     root = Path(repo).resolve()
     _validate_relative_path(task_path, "historical task path")
@@ -1005,17 +1223,35 @@ def load_task_snapshot(
     except UnicodeError as exc:
         raise BacklogError(f"{task_path}: historical task is not UTF-8") from exc
     metadata, body = _split_front_matter(text, task_path)
-    task = Task(
+    return Task(
         path=task_path,
         metadata=metadata,
         body=body,
         sections=_sections(body, task_path),
     )
+
+
+def load_task_snapshot(
+    repo: Path | str,
+    task_path: str,
+    *,
+    ref: str,
+) -> Task:
+    """Load one historical task without revalidating its unrelated ledger."""
+
+    task = read_task_snapshot(repo, task_path, ref=ref)
     _validate_task(task, set(EXPECTED_STATUSES))
     return task
 
 
 def load_backlog(repo: Path | str, *, ref: str | None = None) -> Backlog:
+    """Load the ledger with every coded failure bound to the ref that produced it."""
+
+    with at_ref(ref or "HEAD"):
+        return _load_backlog(repo, ref=ref)
+
+
+def _load_backlog(repo: Path | str, *, ref: str | None = None) -> Backlog:
     root = Path(repo).resolve()
     config_path = root / "backlog.config.yml"
     if ref is None:
@@ -1121,9 +1357,17 @@ def load_backlog(repo: Path | str, *, ref: str | None = None) -> Backlog:
             if tasks[dependency].status != "Done"
         )
         if open_dependencies:
-            raise BacklogError(
-                f"{task.path}: {task.status} task has unfinished dependencies: "
-                + ", ".join(open_dependencies)
+            record_or_raise(
+                BacklogError(
+                    f"{task.path}: {task.status} task has unfinished dependencies: "
+                    + ", ".join(open_dependencies),
+                    code="DEPENDENCY_DECLARED_EARLY" if task.status == "Done" else None,
+                    task=task.id,
+                    context={
+                        "status": task.status,
+                        "open_dependencies": list(open_dependencies),
+                    },
+                )
             )
     if tasks:
         _validate_delivery_gate_graph(tasks)
