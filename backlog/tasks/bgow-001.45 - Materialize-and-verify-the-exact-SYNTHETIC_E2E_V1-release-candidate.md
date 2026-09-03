@@ -1,7 +1,7 @@
 ---
 id: BGOW-001.45
 title: Materialize and verify the exact SYNTHETIC_E2E_V1 release candidate
-status: Done
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
 updated_date: '2026-09-03 17:07'
@@ -12,6 +12,7 @@ labels:
   - security
 milestone: m-0
 dependencies:
+  - BGOW-001.80
   - BGOW-001.01
   - BGOW-001.02
   - BGOW-001.03
@@ -162,77 +163,4 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
-Attempt: 1
-Assigned base: 7ddcb8479349da584fab46b268c6d86747003f48
-Candidate commit: c80b01452a847da2fab7f11e4bcb1c32324b818c
-Reviewed candidate: c80b01452a847da2fab7f11e4bcb1c32324b818c
-Review verdict: PASS
-Verification result: PASS
-Integration commit: c80b01452a847da2fab7f11e4bcb1c32324b818c
-
-This is the release-candidate task, and the sealed offline environment cannot
-build externally, sign, open a socket, reach a transparency log, obtain a
-witness quorum, run ORT/ScanCode/OSV/Trivy, or produce a physical iOS IPA.
-BGOW-001.04 recorded that plainly and BGOW-001.44 recorded 29
-unresolved-qualification oracles naming each missing producer. Canon's
-unresolved_qualification_admission requires refusing physical-IPA signing
-verification, release aggregation and any PASS claim while that state holds. So
-the correct outcome here was never a green RC: it is a fail-closed
-REJECTED_UNRESOLVED_QUALIFICATION with release_candidate_pass=false, reached
-after genuinely executing everything the repository can derive.
-
-Seven check groups really ran - the candidate freeze, the sealed content and
-component-manifest closure, a 24-edge acyclic binding graph derived from the
-generated evidence schemas, the 21-row/20-family artifact set, the six-field
-manifest identity with successor and rollback classification, the MobSF
-authoritative-row comparison, and the AC#7 reconciliation over all 57 canonical
-capabilities, every inactive gate and four disabled branches. Each was proved by
-breaking one referenced byte and watching its named check go red.
-
-The design removes the hazard rather than guarding it: the module cannot write a
-cut record, manifest, native output or accepted lock, so an unsupported green RC
-is unrepresentable rather than merely discouraged.
-
-The review found the defect that mattered. The first candidate proved the
-both-directions property only for PHYSICAL_IPA, an ARTIFACT oracle - and the
-eight ARTIFACT oracles were correct. But unresolved_blocks() called
-unresolved_rows() with no receipt authority and no expected run ID, while receipt
-validation rejects when either is absent, so all 21 EXECUTION_EVIDENCE refusals
-were unconditional. The reviewer showed each receipt passed its own validator and
-lifted its oracle alone when the finalization API received those arguments, and
-that the candidate's own path never supplied them.
-
-THE PROPERTY: a gate that refuses unconditionally is not enforcing its criterion,
-it is ignoring it, and from the inside it is indistinguishable from one that
-works. The repair derives the authority and run ID from the admitted accepted
-context lock - verifying the bootstrap content digest and signer pin against that
-lock, verifying the bootstrap signature, then deriving the sole current
-evidence-dsse-signer key version and run ID - with no authority or run-ID
-parameter on the assessment path at all.
-
-The suite now carries 29 lift proofs and 29 refusal proofs, 58 controls green and
-58 inverted mutations red. RUN_CONTEXT and OWNER_LOCK_2 lift together because they
-intentionally share the exact BGOW-001.50 lock path and validator, and the review
-confirmed that pairing is structural rather than an excused coincidence. Receipt
-binding stayed strict: an unknown keyid, a different run ID, a wrong operation and
-a wrong source URI each fail with their own reason, and all 29 reason strings are
-unique.
-
-The worker found one sibling unprompted - the MobSF check had compared the
-toolchains row against copies it had just made from itself, a self-referential
-comparison that cannot detect a wrong value - and replaced it with three
-comparisons against committed bytes.
-
-Three sealed-boundary defects surfaced only under the gate and are worth
-recording, because none is visible on the host: an inherited Git path variable
-pointed repository discovery at the wrong root; validate_offline_material asks the
-component registry for Git's tracked index, which the read-only source mount
-cannot provide; and the runner rewrites HOME to a read-only path. In each case the
-worker refused to invent the missing input - rather than fabricate a commit
-identity it omitted source_commit, because exact C belongs in the external post-C
-cut record, and added a regression enforcing that absence.
-
-The review was split into two narrow reviewers after the first attempt was ended
-by the Codex security classifier partway through - it had already produced the
-blocking finding, and the split completed cleanly.
 <!-- SECTION:SUMMARY:END -->
