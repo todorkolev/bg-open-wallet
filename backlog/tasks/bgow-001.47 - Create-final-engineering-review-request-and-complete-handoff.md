@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.47
 title: Create final engineering review request and complete handoff
-status: To Do
+status: Blocked
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-07-27 17:33'
+updated_date: '2026-09-03 17:09'
 labels:
   - feature
   - controlled-change
@@ -66,6 +66,49 @@ risk_ids: R-01–R-29
 <!-- SECTION:PLAN:BEGIN -->
 After .46 is accepted and before the horizon, prepare only non-mutating real-observation inputs, a separate three-object write-once external-handoff capability and recheck the caller-pinned trust-set bytes plus preflight receipts/handoff readiness. Let the automatic exact-horizon cutover run. From a fresh public client generate static/GONE roots only through the frozen edge. Retrieve and digest-check the self-contained BGOW-001.50 controller purge root, then verify it offline against the candidate controller closure, sealed inventory, complete receipts, deadlines, nonresurrection and destroyed internal access. Reverify the archive fully offline. Never reuse clone fixture bytes. Canonicalize and create-if-absent the three observer roots at their digest paths, read them back through the untrusted GET path, reverify, destroy the upload capability and record its receipt; record immutable URI+digest for all four roots. Commit exactly real-teardown-observation.json plus the final-review request bound to those four digests, accepted RC/index digests and trust-set digest. Then send the committed request/candidate to the three external Ed25519 keyholders, offline-verify one scope-specific FINAL_REVIEW_VERDICT_DSSE_V1 each against the caller pin, record immutable verdict evidence URIs/digests and complete handoff. Never import reviewer private keys or use a post-teardown run key/trusted-time endpoint; unavailable handoff, missed/partial teardown, inventory/controller mismatch, undestroyed capability or purge failure returns Rework/new run.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Status: Blocked. Not attempted; blocked on inputs that cannot exist in this
+sealed offline environment, verified against the committed G1 schema rather than
+assumed.
+
+AC#2 requires the final-review request to pass its G1 schema. That schema,
+packages/contracts/generated/evidence/final-review-request-v1.schema.json,
+declares additionalProperties: false and requires fourteen fields. Eight of them
+cannot be produced here:
+
+  run_id                            accepted BGOW-001.50 run context (absent)
+  source_commit                     accepted release identity
+  release_manifest_digest           an externally built release manifest
+  evidence_index_payload_digest     BGOW-001.46 (Blocked)
+  evidence_index_dsse_digest        BGOW-001.46 (Blocked)
+  release_binding_dsse_digest       BGOW-001.46 (Blocked)
+  real_teardown_observation_digest  a real teardown observation
+  final_reviewer_trust_set_sha256   the caller-pinned external trust set
+
+Because additionalProperties is false, there is no representable unresolved or
+partial variant of this artefact: a schema-valid request cannot exist without
+those digests, and inventing them would be fabrication.
+
+AC#1 additionally requires waiting for the immutable BGOW-001.50 exact-expires_at
+cutover and observing it from a fresh isolated observer through a frozen public
+DNS/TLS static edge, plus an external handoff store. No such cutover, edge or
+store exists here.
+
+AC#3 requires exactly one FINAL_REVIEW_VERDICT_DSSE_V1 per ordered PRIVACY,
+SECURITY and TECHNICAL scope, each carrying an Ed25519 signature whose keyid,
+SPKI and reviewer institutional role resolve through the caller-pinned trust set.
+The Implementation Plan states reviewer private keys must never be imported.
+These are signatures by three external parties; they cannot be produced by this
+project at all, and manufacturing them would be forging review verdicts.
+
+Missing producers, exactly: everything BGOW-001.46 lacks; a real BGOW-001.50
+horizon cutover and its controller-exported purge root; a frozen public static
+edge and external handoff store; and three external keyholders able to issue
+PRIVACY, SECURITY and TECHNICAL verdict envelopes.
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
