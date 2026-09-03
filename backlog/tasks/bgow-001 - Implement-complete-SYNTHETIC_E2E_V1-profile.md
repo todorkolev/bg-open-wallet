@@ -107,11 +107,28 @@ proves it conditional in both directions.
 ### Failing repository gate
 
 `make verify-automation` reports 18 errors across 13 root defects. Every one is a
-ledger-authoring defect by this manager, recorded in commits, and none is
-repairable at HEAD: validate_done_history replays each Done task from its recorded
-base and locates its Done state commit by history, so correcting a task file now
-only adds another touch. Rewriting history is excluded because it would invalidate
-the SHAs recorded across the task files.
+ledger-authoring defect by this manager, recorded in commits. None is repairable by
+editing a file at HEAD: validate_done_history replays each Done task from its
+recorded base and locates its Done state commit by history, so an edit now only
+adds another touch. Rewriting history is excluded because it would invalidate the
+SHAs recorded across the task files.
+
+They ARE repairable by correctly composed re-runs, which was established by
+execution rather than assumed. The replay fails at the recorded base's PARENT
+(verify_candidate.py:201 loads the whole backlog at that ref), not deep in history:
+_previous_attempt walks the full file history through the malformed commits without
+raising, because it loads a single task snapshot rather than the whole backlog. So
+a fresh attempt whose checkpoint parent is a valid backlog state replays cleanly,
+and a fresh Done commit becomes the last touch on the file and satisfies the
+Done-state check as well.
+
+The cost, not the impossibility, is the obstacle. Each repair needs a genuine new
+candidate, because a candidate with no changes is itself an error, and there is no
+outstanding work in most of these tasks. Reopening also needs one extra commit,
+because Done is not a legal predecessor for an active checkpoint: the task must go
+Done to To Do first, then be checkpointed. Manufacturing a change to satisfy a
+replay would be the same defect family this campaign rejected in every candidate,
+so the decision is the owner's rather than this manager's.
 
 The defect families are: a checkpoint commit that also changed acceptance criteria
 or modified_files (.44 .48 .49 .50 .53 .54 .56); a later commit touching a Done
