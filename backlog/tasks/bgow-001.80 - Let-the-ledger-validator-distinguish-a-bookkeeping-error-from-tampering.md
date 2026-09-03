@@ -4,7 +4,7 @@ title: Let the ledger validator distinguish a bookkeeping error from tampering
 status: In Progress
 assignee:
   - '@claude-manager'
-created_date: ''
+created_date: '2026-09-03 20:05'
 updated_date: '2026-09-03 20:08'
 labels:
   - controlled-change
