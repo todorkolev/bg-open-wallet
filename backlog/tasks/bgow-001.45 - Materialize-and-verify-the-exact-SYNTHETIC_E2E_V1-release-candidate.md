@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.45
 title: Materialize and verify the exact SYNTHETIC_E2E_V1 release candidate
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-08-08 07:00'
+updated_date: '2026-09-03 10:31'
 labels:
   - feature
   - implementation
