@@ -141,6 +141,9 @@ project(":recovery-migration-incidents-e2e").projectDir = file("integration/reco
 include(":release-run-context")
 project(":release-run-context").projectDir = file("integration/release/run-context")
 
+include(":release-candidate")
+project(":release-candidate").projectDir = file("integration/release/release-candidate")
+
 val pendingProjectDescriptors = java.util.ArrayDeque(rootProject.children)
 val registeredProjectDescriptors = mutableListOf<org.gradle.api.initialization.ProjectDescriptor>()
 while (pendingProjectDescriptors.isNotEmpty()) {
