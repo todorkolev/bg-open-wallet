@@ -1,0 +1,12 @@
+[
+  {"failure_token":"MISSING_REQUIRED_CELL","id":"MATRIX_REQUIRED","test":"required lane by fixture-class matrix executes both independent implementations"},
+  {"failure_token":"MISSING_REQUIRED_CELL","id":"MISSING_CELL_REASON","test":"missing required matrix cell names the exact absent cell"},
+  {"failure_token":"FIXTURE_OUTSIDE_REQUIRED_ALLOWLIST","id":"MATRIX_ALLOWLIST_ADDITIVE","test":"fixture loader is an allowlist over required cells and permits later additional cases"},
+  {"failure_token":"IMPLEMENTATIONS_NOT_INDEPENDENT","id":"IMPLEMENTATION_INDEPENDENCE","test":"same executable cannot be presented as two independent implementations"},
+  {"failure_token":"EVIDENCE_URI_CONTENT_MISMATCH","id":"DERIVED_RESULT_RECORD","test":"result fields are derived, content-addressed, and preserve the claim boundary"},
+  {"failure_token":"REFUSED:","id":"PROHIBITED_SURFACES","test":"every prohibited surface is refused or absent by live implementation proof in both wallets"},
+  {"failure_token":"NO_ROUTE:","id":"ABSENT_ROUTES","test":"remote mdoc cross-device and Digital Credentials routes are absent by forbidden-set proof"},
+  {"failure_token":"PROFILE_NOT_DISABLED","id":"DISABLED_PROFILES","test":"every unselected profile has an executable disabled gate that can fail"},
+  {"failure_token":"PROFILE_ID_NOT_EXACTLY_ONCE","id":"CANON_EXACT_ONCE","test":"canonical profile pins are exact once and use canonical spelling"},
+  {"failure_token":"CLAIM_BOUNDARY_INVALID","id":"PROJECT_ONLY_CLAIM","test":"full suite emits validated project-only evidence"}
+]

@@ -1,0 +1,8 @@
+[
+  {"executable_gate":"gateRemoteMdocIso180137Absent","id":"remote-mdoc-iso-18013-7","selected":false},
+  {"executable_gate":"gateCrossDeviceAbsent","id":"cross-device","selected":false},
+  {"executable_gate":"gateDigitalCredentialsApiAbsent","id":"digital-credentials-api","selected":false},
+  {"executable_gate":"gateOpenIdFoundationExternalSeparate","id":"openid-foundation-external-suite","selected":false},
+  {"executable_gate":"gateIndependentIsoExternalSeparate","id":"independent-iso-18013-5-suite","selected":false},
+  {"executable_gate":"gateCertificationAuthorityExternalSeparate","id":"certification-authority-suite","selected":false}
+]

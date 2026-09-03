@@ -126,6 +126,9 @@ project(":online-presentation-e2e").projectDir = file("integration/presentation/
 include(":proximity-presentation-e2e")
 project(":proximity-presentation-e2e").projectDir = file("integration/presentation/proximity")
 
+include(":portable-conformance-e2e")
+project(":portable-conformance-e2e").projectDir = file("integration/presentation/conformance")
+
 include(":device-signing-e2e")
 project(":device-signing-e2e").projectDir = file("integration/qes/device-signing")
 
