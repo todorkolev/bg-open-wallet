@@ -9,6 +9,7 @@ created_date: '2026-09-02 07:48'
 updated_date: '2026-09-02 10:15'
 milestone: m-0
 labels:
+  - feature
   - implementation
   - integration
   - security
