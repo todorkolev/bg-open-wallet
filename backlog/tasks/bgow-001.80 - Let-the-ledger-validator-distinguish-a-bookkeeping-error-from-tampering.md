@@ -1,9 +1,11 @@
 ---
 id: BGOW-001.80
 title: Let the ledger validator distinguish a bookkeeping error from tampering
-status: To Do
+status: In Progress
 assignee:
   - '@claude-manager'
+created_date: ''
+updated_date: '2026-09-03 20:08'
 labels:
   - controlled-change
   - automation
@@ -74,6 +76,9 @@ Excluded: no change to baseline, canonical requirements or governance documents,
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-80-attempt-1
+Verification commands: make verify-automation && make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
