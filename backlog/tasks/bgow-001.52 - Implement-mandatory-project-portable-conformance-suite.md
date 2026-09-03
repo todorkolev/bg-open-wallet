@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.52
 title: Implement mandatory project portable conformance suite
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-27 19:05'
-updated_date: '2026-09-03 01:46'
+updated_date: '2026-09-03 10:31'
 labels:
   - feature
   - implementation
@@ -58,19 +58,19 @@ delivery_gate_ids: DOR-001-DOR-012; DOD-001-DOD-011
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The exact-pinned portable suite runs producer and consumer sides with positive, negative, malformed, replay, downgrade and version-skew fixtures against two independent implementations, and every result records suite and profile versions, implementation digests, environment, an immutable evidence URI and a named review
-- [ ] #2 The same-device remote lane executes OpenID4VP 1.0 Final with HAIP 1.0 Final and SD-JWT VC draft-13 using vp_token, direct_post.jwt, DCQL trusted-authority AKI, JAR by request_uri, client_id prefix x509_hash and alg=ECDH-ES with P-256 epk, the verifier advertising A128GCM and A256GCM and the wallet preferring A256GCM then A128GCM with a fresh request and response key each time, and issuer-metadata images are never rendered
-- [ ] #3 The proximity lane executes the synthetic ISO 18013-5:2021 profile with wallet-owned forward QR mdoc engagement, QR CBOR null handover, cipher suite 1, four distinct key purposes, AES-256-GCM and BLE GATT with wallet peripheral/server and reader central/client over one request and response; the wallet final SessionData status 20 carries an encrypted DeviceResponse status 0, a separate reader termination message is prohibited, and detached ES256 COSE_Sign1 ReaderAuth over the exact session transcript and items request plus ES256 DeviceSignature are mandatory
-- [ ] #4 Mdoc issuer authentication is exercised with tag-24 MSO over ES256, the exact DS leaf to IACA path and a non-stale DS CRL whose nextUpdate is at most 24 hours; a stale CRL or any chain deviation rejects
-- [ ] #5 Every prohibited surface rejects or is absent: NFC, Wi-Fi Aware, L2CAP, reverse and server retrieval, DeviceMAC, extra requests or elements, intentToRetain true, transport termination and downgrade all reject, while remote mdoc ISO 18013-7, cross-device and the Digital Credentials API remain absent with no route
-- [ ] #6 Every unselected profile carries an executable disabled or gate test rather than a silent omission, generic unit or integration tests never substitute for the suite, and no result asserts external independence, interoperability, certification or legal conformance; a project PASS is recorded as project evidence only
+- [x] #1 The exact-pinned portable suite runs producer and consumer sides with positive, negative, malformed, replay, downgrade and version-skew fixtures against two independent implementations, and every result records suite and profile versions, implementation digests, environment, an immutable evidence URI and a named review
+- [x] #2 The same-device remote lane executes OpenID4VP 1.0 Final with HAIP 1.0 Final and SD-JWT VC draft-13 using vp_token, direct_post.jwt, DCQL trusted-authority AKI, JAR by request_uri, client_id prefix x509_hash and alg=ECDH-ES with P-256 epk, the verifier advertising A128GCM and A256GCM and the wallet preferring A256GCM then A128GCM with a fresh request and response key each time, and issuer-metadata images are never rendered
+- [x] #3 The proximity lane executes the synthetic ISO 18013-5:2021 profile with wallet-owned forward QR mdoc engagement, QR CBOR null handover, cipher suite 1, four distinct key purposes, AES-256-GCM and BLE GATT with wallet peripheral/server and reader central/client over one request and response; the wallet final SessionData status 20 carries an encrypted DeviceResponse status 0, a separate reader termination message is prohibited, and detached ES256 COSE_Sign1 ReaderAuth over the exact session transcript and items request plus ES256 DeviceSignature are mandatory
+- [x] #4 Mdoc issuer authentication is exercised with tag-24 MSO over ES256, the exact DS leaf to IACA path and a non-stale DS CRL whose nextUpdate is at most 24 hours; a stale CRL or any chain deviation rejects
+- [x] #5 Every prohibited surface rejects or is absent: NFC, Wi-Fi Aware, L2CAP, reverse and server retrieval, DeviceMAC, extra requests or elements, intentToRetain true, transport termination and downgrade all reject, while remote mdoc ISO 18013-7, cross-device and the Digital Credentials API remain absent with no route
+- [x] #6 Every unselected profile carries an executable disabled or gate test rather than a silent omission, generic unit or integration tests never substitute for the suite, and no result asserts external independence, interoperability, certification or legal conformance; a project PASS is recorded as project evidence only
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -106,4 +106,65 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 1
+Assigned base: 843fe757dc19a54a59c0247182e91950ad544eb4
+Candidate commit: 9144e4b513f3cb60b069d1b0bddb619a358afbf4
+Reviewed candidate: 9144e4b513f3cb60b069d1b0bddb619a358afbf4
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 9144e4b513f3cb60b069d1b0bddb619a358afbf4
+
+GOV-004 forbids satisfying the mandatory suite with generic unit or integration
+tests, and the online and proximity integrations already existed and already
+passed, so the likeliest way to fail this task was to relabel them. The suite is
+a separate portable artifact: a Node coordinator over twelve fixtures spanning
+both lanes and all six classes, driving two distinct executables - a JVM runner
+linked to the real Android wallet core and a Swift runner linked to IOSWalletCore.
+ACC-036's "both independent implementations" are the two wallets, which is why
+BGOW-001.78 and BGOW-001.79 were chartered to make them independently correct
+first. Independence is enforced rather than asserted: digests are computed from
+the launched binaries, and pointing both sides at one binary fails with
+IMPLEMENTATIONS_NOT_INDEPENDENT.
+
+Three review rounds, and every finding was one property: an oracle must be able
+to fail because of the thing it names. Each time the check was wired to something
+the mutation could not touch.
+
+Round one, three findings. The refusal probes called runner-local guards instead
+of the wallet's refusal path, and expectRejected accepted any exception without
+checking its reason - allowing NFC in the actual Android wallet core left the
+suite green and still reporting NFC refused. The claim-boundary oracle compared
+the emitted record against the same exported constant used to construct it, so
+flipping interoperability_claim to true passed everything. And JSON.parse
+collapsed duplicate keys before the exactly-once check ran, so a fixture with two
+lane members was admitted - BGOW-001.79's property reappearing in a new component
+because the format changed.
+
+The repair mattered more than the three fixes: asked to find the siblings rather
+than the instances, the worker's own audit found five more runner-local guards
+behind the downgrade and version-skew fixtures. The suite grew from 40 checks to
+57, and the second review confirmed all eleven prohibited surfaces now go red when
+the refusal is removed from the wallet itself, on both platforms.
+
+Round two left one finding, the same shape a third time: the duplicate check was
+keyed on one spelling, so a quoted YAML key evaded it. Enumerating spellings is
+the defect, not the repair - a denylist over a grammar never converges. Member
+identity is now derived through each format's own parser: SnakeYAML with strict
+duplicate reporting, and recursive JSON uniqueness over decoded member names. The
+final review tested fourteen YAML spellings including tags, anchors,
+alias-resolved and explicit keys and three escape forms, and JSON including
+surrogate pairs, and found none accepted and no literal-spelling list remaining.
+
+Two environment defects surfaced only under the sealed gate and are worth
+recording: swiftc defaults its module cache under a read-only container root, and
+the Node launcher resolved fixtures from the wrong staged source root. Neither is
+visible on the host.
+
+The result records suite and profile versions, both implementation digests, the
+environment, a content-addressed evidence URI and a named review, each derived
+from what ran; omitting any field is rejected by name. The claim boundary is part
+of the evidence: a project PASS is project evidence only, and no external suite
+result is folded into the verdict. SnakeYAML was reused from the existing
+:ops-keys test runtime, so the 325 pinned artifacts and the verification metadata
+are unchanged.
 <!-- SECTION:SUMMARY:END -->
