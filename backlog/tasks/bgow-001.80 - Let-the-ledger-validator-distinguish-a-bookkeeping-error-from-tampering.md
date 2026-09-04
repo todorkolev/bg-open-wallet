@@ -21,6 +21,7 @@ modified_files:
   - automation/verify_candidate.py
   - automation/backlog_state.py
   - automation/ledger-errata.tsv
+  - automation/ledger_errata.py
   - automation/tests
   - automation/README.md
   - infra/key-management
