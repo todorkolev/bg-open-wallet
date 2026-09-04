@@ -2,9 +2,9 @@
 
 > **Статус:** CONCRETE RECOMMENDATION — NOT ADOPTED
 >
-> **Версия:** 0.1
+> **Версия:** 0.2
 >
-> **Snapshot:** 20.07.2026 г.
+> **Snapshot:** 03.09.2026 г. (0.1: 20.07.2026 г.)
 >
 > **Обхват:** общ wallet-side prover / verifier-side verification framework,
 > capability negotiation, versioned allowlisted proof profiles и age-over-18
@@ -23,6 +23,37 @@ DPIA, certification verdict или доказателство за съотве�
 [`WAL-031`](../requirements/wallet.md#wal-031) и не отменя текущия
 `DISABLED` pilot state в
 [release profiles](../architecture/release-profiles.md).
+
+### Промени в 0.2 спрямо 0.1
+
+Проверка на upstream към 03.09.2026 г. срещу живите EU/Google/OWF
+repositories, не срещу локалните копия. Архитектурата не се променя; променят
+се фактите, пиновете и един implementation source:
+
+- **Няма „одобрена“ EUDI ZKP схема.** TS4 1.0.1 (2026-01-30, final) остава
+  assessment без избор; TS13 1.0.1 (2026-01-30) и TS14 1.0 (2026-02-27) са
+  exploratory и се предават на ETSI; ARF 3.0.0 (2026-07-23) няма ZKP промяна.
+  Единственият конкретен EU избор е Age Verification Annex B (обновен 07/2026):
+  ECDSA Anonymous Credentials = Longfellow върху mdoc. AV blueprint (08/2026)
+  обявява ZKP за „preferred presentation method“, не задължителен.
+- **Longfellow пинове:** `google/longfellow-zk` v0.9 (2026-03-31), circuits
+  версия 7 (от v0.8.6, 2026-01-13), circuits 3/4 deprecated (v0.8.5), breaking
+  API за CBOR-encoded attribute values (v0.8.2); libzk е
+  `draft-google-cfrg-libzk-02` (2026-07-22). Три външни review-а са затворени:
+  Trail of Bits (2025-08-18), ISRG (2025-10-17), Ligero (2025-12-15).
+- **Поправен Android/JVM implementation source.**
+  `av-lib-android-zkp-age-icao` е ICAO ePassport circuit (RSA-PSS SOD,
+  RSA-3072 DSC), не mdoc; EU AV Android app-ът на `main` няма ZKP зависимост.
+  Кандидатът за Android prover **и** за JVM verifier в `SVC-VAL` е
+  OpenWallet Foundation **Multipaz `multipaz-longfellow`** 0.100.0 (2026-07-08;
+  Longfellow 0.9 с bundled circuits от 0.99.0), Kotlin Multiplatform с JVM 17,
+  Android, iOS, JS/Wasm targets. iOS остава `av-lib-ios-longfellow-zkp`
+  v0.15.0 (2026-07-09), Multipaz-built `MdocZK.xcframework`.
+- **Ново verifier изискване (`ZKP-D-023`):** circuit hash се проверява веднъж
+  при старт и се кешира — finding от Trail of Bits review-а.
+- **Standardisation timing:** ETSI TS 119 476 (parts 2/3) — stable draft
+  2026-11-30, публикация 2027-02-28. ARF изискване за „само стандартизирани
+  алгоритми“ не може да бъде изпълнено преди 2027; production gate-ът остава.
 
 ## 1. Финално предложение
 
@@ -165,20 +196,25 @@ semantics, trusted time, circuit review и performance.
 и някои domain attributes. Няма завършен общ стандарт за именуване,
 договаряне и проверка на всички възможни ZKP predicates и circuits.
 
-| Слой | Артефакт и статус към 20.07.2026 г. | Какво използваме | Какво остава извън него |
+| Слой | Артефакт и статус към 03.09.2026 г. | Какво използваме | Какво остава извън него |
 |---|---|---|---|
 | Issuance/presentation transport | [OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0-final.html), [OpenID4VP 1.0](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html) и [HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0-final.html) са Final Specifications | Standard issuance/request/presentation transport, DCQL, nonce, wallet/verifier metadata и format negotiation | Не определят общ ZKP proof system, predicate semantics, circuit encoding или lifecycle registry |
 | CBOR credentials | [ISO/IEC 18013-5:2021](https://www.iso.org/standard/69084.html) и [ISO/IEC TS 18013-7:2025](https://www.iso.org/standard/91154.html) | mdoc structure, issuer/device authentication и remote presentation building blocks | Не дават generic unlinkable predicate profile |
 | JSON selective disclosure | [RFC 9901](https://datatracker.ietf.org/doc/html/rfc9901) е IETF Standards Track RFC | SD-JWT selective disclosure и optional key binding | RFC-ът изрично не дава anonymous-credential unlinkability срещу colluding issuer/verifiers |
 | SD-JWT VC | [IETF SD-JWT VC](https://datatracker.ietf.org/doc/draft-ietf-oauth-sd-jwt-vc/) остава Internet-Draft | Type metadata и VC processing само чрез точно пинната версия от приет profile | Не се третира като стабилен generic ZKP contract |
 | Age credential | [EU Age Verification Annex A](https://github.com/eu-digital-identity-wallet/av-doc-technical-specification/blob/main/docs/annexes/annex-A/annex-A-av-profile.md) и [EUDI PID Rulebook](https://eudi.dev/1.9.0/annexes/annex-3/annex-3.01-pid-rulebook/) | Age-only mdoc и стандартизирани `age_over_18`/`age_over_NN` semantics | Не са общ каталог за всички predicates |
-| Age ZKP | [EU Age Verification Annex B](https://github.com/eu-digital-identity-wallet/av-doc-technical-specification/blob/main/docs/annexes/annex-B/annex-B-zkp.md) | Конкретен Longfellow/ECDSA experimental starting point | Самият документ го определя като experimental; не е final general EUDI ZKP profile |
+| Age ZKP | [EU Age Verification Annex B](https://github.com/eu-digital-identity-wallet/av-doc-technical-specification/blob/main/docs/annexes/annex-B/annex-B-zkp.md), обновен 07/2026; [AV blueprint](https://ageverification.dev/) 08/2026 | Единственият конкретен EU избор: ECDSA Anonymous Credentials (Longfellow) върху mdoc, след оценка на BBS+, BBS+/ECDSA, pairing-free BBS+, Crescent; цитира трите затворени review-а, Rust реализация, iOS 27+/Android 10+ и deployments в Google Wallet, wwWallet, Multipaz | ZKP е „preferred“, не задължителен; избор за age-verification слоя, не general EUDI ZKP profile |
 | EUDI ZKP requirements | [EUDI ARF high-level requirements](https://eudi.dev/2.4.0/annexes/annex-2/annex-2-high-level-requirements/) | Desired functions: hidden claims, validity, status, holder binding, trusted issuer и related-credential proofs | Не избират proof system и не задават circuit IDs, wire encoding или conformance vectors |
-| ZKP technical assessment | [EUDI TS4](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/main/docs/technical-specifications/ts4-zkp.md) | Maturity/security comparison на BBS, programmable ECDSA-credential proofs и други candidates | Не е сам по себе си implementable production profile; изрично не намира напълно подходяща и зряла схема за пряка EUDI интеграция |
+| ZKP technical assessment | [EUDI TS4](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/main/docs/technical-specifications/ts4-zkp.md) 1.0.1, 2026-01-30, final | Maturity/security comparison на BBS+, BBS#/SAAC, BBS с ECDSA PoP, anonymous credentials from ECDSA и Crescent | Не е сам по себе си implementable production profile; изрично не намира напълно подходяща и зряла схема за пряка EUDI интеграция |
+| ZKP arithmetic circuits | [EUDI TS13](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/main/docs/technical-specifications/ts13-zksnarks.md) 1.0.1, 2026-01-30, exploratory → ETSI | Рамката, под която стои този драфт: circuits без trusted setup, mdoc **и** SD-JWT VC, proof versioning чрез SHA-256 на circuit-а; Longfellow, Ligero, Bulletproofs, ZKAttest са позволени реализации | Не мандатира имплементация; не е standard; verifier allowlisting остава project overlay |
+| ZKP multi-message signatures | [EUDI TS14](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/main/docs/technical-specifications/ts14-zkps-from-mms.md) 1.0, 2026-02-27, exploratory → ETSI TS 119 476-2 | Допълващ път (BBS на pairing-friendly curves; phase-1 ECDSA/Schnorr bridging за device binding) за бъдещи BBS-издадени credentials | Изисква BBS-compatible issuance; не е drop-in върху ECDSA mdoc |
+| ETSI standardisation | ETSI TS 119 476 parts 2/3 (draft 06/2026) | Целевият standards дом за TS13/TS14; stable draft 2026-11-30, публикация 2027-02-28 | Преди публикацията ARF изискването „само стандартизирани алгоритми“ не е изпълнимо — production gate |
 | Attribute/schema catalogue | [EUDI TS11](https://eudi.dev/latest/technical-specifications/ts11-interfaces-and-formats-for-catalogue-of-attributes-and-catalogue-of-schemes/) | Credential/attribute/schema/rulebook semantics и authoritative snapshots | Не е predicate/circuit/verification-key registry |
 | ZKP privacy guidance | [ISO/IEC 27565:2026](https://www.iso.org/standard/80398.html) е публикуван International Standard | Threat model, privacy/security guidance и functional requirements | Не задава wire protocol или конкретна interoperable схема |
 | BBS | [W3C BBS Cryptosuite](https://www.w3.org/TR/vc-di-bbs/) е Candidate Recommendation Draft; [CFRG BBS](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-bbs-signatures) е IRTF draft | Възможен бъдещ plug-in за credentials, издадени с BBS signatures, с unlinkable selective disclosure | Не работи прозрачно върху текущ ECDSA mdoc issuance и не дава arbitrary range predicates |
-| Longfellow | [Google Longfellow ZK](https://github.com/google/longfellow-zk) е v0.x open-source implementation; [libzk draft](https://datatracker.ietf.org/doc/html/draft-google-cfrg-libzk) няма formal standards standing | Най-подходящ текущ PoC кандидат върху existing ECDSA mdoc | Всеки statement изисква exact circuit; format/lifecycle и production assurance не са окончателно установени |
+| Longfellow | [Google Longfellow ZK](https://github.com/google/longfellow-zk) v0.9 (2026-03-31), circuits v7, main активен към 2026-09-03; [libzk draft-02](https://datatracker.ietf.org/doc/draft-google-cfrg-libzk/) (2026-07-22) е individual submission без formal standing; [reviews](https://google.github.io/longfellow-zk/docs/reviews/): Trail of Bits 2025-08-18, ISRG 2025-10-17, Ligero 2025-12-15, всички findings затворени | Exact PoC кандидат върху existing ECDSA mdoc; review-ата са вход за gate 5, не негов заместител | Всеки statement изисква exact circuit; circuits 3/4 са deprecated; v0.8.2 смени API-то към CBOR-encoded attribute values; production assurance не е окончателно установена |
+| Multipaz | [OWF Multipaz](https://github.com/openwallet-foundation/multipaz) 0.100.0 (2026-07-08); `multipaz-longfellow` bundle-ва Longfellow 0.9 с circuits (от 0.99.0, 2026-05-04); targets JVM 17, Android 26+, iOS, JS/Wasm | Кандидат за Android `ProofEngine` adapter **и** за JVM verifier adapter в `SVC-VAL`; iOS wrapper-ът вече е Multipaz-built | Не е EU-owned; pin/SBOM/licence graph и independent review остават gates |
+| Rust реализация | [ISRG zk-cred-longfellow](https://github.com/abetterinternet/zk-cred-longfellow), активен (2026-08-27), без releases, UniFFI Kotlin/Swift и Wasm bindings | Оценен като алтернативен verifier/prover target за interoperability evidence (`ZKP-D-021`) | Зрялост и interop с C++ proof format незаявени; не е dependency |
 
 Версионираните EUDI линкове в таблицата са evidence snapshots, а не
 предложение да се смесят несъвместими редакции. Adoption трябва да pin-не един
@@ -258,6 +294,16 @@ uncorrelated artefacts, а не чрез subject-specific callback по врем
 [`SVC-CATALOG`](../components/svc-catalog.md). Не се въвежда нов central prover
 service.
 
+Candidate implementation sources към 03.09.2026 г. (release-local allowlist,
+не wire identity):
+
+| Adapter | Candidate source | Бележка |
+|---|---|---|
+| Android `ProofEngine` | Multipaz `multipaz-longfellow` 0.100.0 (Longfellow 0.9, bundled circuits v7) | `av-lib-android-zkp-age-icao` е ICAO ePassport circuit и **не** е mdoc път |
+| iOS `ProofEngine` | `av-lib-ios-longfellow-zkp` v0.15.0 (Multipaz-built `MdocZK.xcframework`) | initial development release, не за production |
+| `SVC-VAL` verifier | Multipaz `multipaz-longfellow`, JVM target | премахва нуждата от собствен JNI върху C++ ядрото |
+| Independent target | ISRG `zk-cred-longfellow` (Rust) | само за `ZKP-D-021`, след interop проверка |
+
 ### 5.2 Защо prover-ът е на телефона
 
 Backend prover трябва да получи поне част от private witness-а или да има
@@ -318,9 +364,9 @@ credential:
 cryptography:
   algorithm_specification: <immutable-standard-or-reviewed-spec-ref>
   proof_system: longfellow-libzk-v1
-  proof_system_version: <exact-version>
-  security_parameter: <exact-value>
-  circuit_digest: <digest>
+  proof_system_version: <exact-version> # candidate: google/longfellow-zk v0.9 (2026-03-31), draft-google-cfrg-libzk-02
+  security_parameter: <exact-value> # candidate: circuits v7 rate-7 proof, 132 columns, ~109-bit
+  circuit_digest: <digest> # SHA-256 на exact v7 circuit; TS13 versioning rule
   verification_artifact_digest: <digest>
   setup_or_srs_provenance: none-or-exact-ref
   digest_algorithms: [<exact-algorithm-identifiers>]
@@ -573,7 +619,7 @@ proximity interoperability.
 | Statement kind | `ISSUER_DERIVED` |
 | Private fact | Issuer-signed `age_over_18=true` в валиден credential |
 | Public result | `age_at_least_18=true` плюс минималните profile/request assurance identifiers |
-| Proof candidate | Exact Longfellow/ECDSA mdoc profile/circuit; конкретните prover/verifier builds са release-local allowlist, не wire identity |
+| Proof candidate | Exact Longfellow/ECDSA mdoc profile/circuit: `google/longfellow-zk` v0.9, circuits v7, `draft-google-cfrg-libzk-02`; доставен през Multipaz `multipaz-longfellow` 0.100.0 (Android, JVM verifier) и `av-lib-ios-longfellow-zkp` v0.15.0 (iOS). Конкретните prover/verifier builds са release-local allowlist, не wire identity |
 | Session binding | Exact transport-profile tuple; remote project overlay използва signed request digest, nonce, domain/origin, audience и session transcript |
 | Holder binding | Possession на credential-bound key без stable cross-RP public key disclosure; exact mechanism остава approval gate |
 | Status | Synthetic PoC: `NOT_EVALUATED_SYNTHETIC_ONLY`. Production: exact unlinkable status profile или изрично approved short-lived/no-revocation profile с `NOT_APPLICABLE_APPROVED_SHORT_LIVED` |
@@ -716,7 +762,7 @@ production success.
 | Issuer + RP collusion | Без per-use issuer callback; минимизиран issuer/cohort metadata; anti-watermark review | Malicious issuer може да създава уникални validity/schema patterns |
 | Replay или session substitution | Bind към authenticated request digest, nonce, domain/origin, audience, profile и session transcript | Compromised wallet/RP endpoint остава извън ограниченото claim |
 | ZKP stripping/downgrade | Signed alternatives; selected-profile binding; no silent raw fallback | User може съзнателно да избере по-разкриваща отделна алтернатива |
-| Malicious circuit/parameters | Bundled allowlisted circuit, exact digests, bounded parameter domain, independent review | Approved circuit/implementation може да има неизвестен defect |
+| Malicious circuit/parameters | Bundled allowlisted circuit, exact digests, bounded parameter domain, independent review; verifier-ът проверява circuit hash срещу allowlist веднъж при старт и кешира — библиотеката не го прави per call (Trail of Bits finding, 2025-08) | Approved circuit/implementation може да има неизвестен defect |
 | Adaptive binary search | Registered-purpose profile allowlist, coarse parameter domain, local disclosure budget и explicit consent | Cross-RP/account coordination може да заобикаля част от local budget-а |
 | Capability fingerprinting | Не се публикува пълен device/profile/resource inventory; coarse errors | Избраният profile и timing могат да издадат coarse device class |
 | Stable holder binding | Key possession се доказва скрито или profile-ът декларира по-слаба privacy | OS/secure-hardware APIs може да ограничат допустимите схеми |
@@ -739,22 +785,36 @@ library генерира валиден proof.
 Към snapshot датата:
 
 - [Longfellow v0.9](https://github.com/google/longfellow-zk/releases/tag/v0.9)
-  съобщава намаление на peak mdoc prover memory от около 600 MB до под 200 MB;
+  (2026-03-31) съобщава намаление на peak mdoc prover memory от около 600 MB до
+  под 200 MB; circuits v7 (v0.8.6, 2026-01-13) поддържат MSO до 2551 байта,
+  около 50 атрибута; circuits 3/4 са deprecated; v0.8.2 изисква CBOR-encoded
+  attribute values — integration код от преди 08/2025 не е съвместим;
+- три външни review-а са завършени и затворени: Trail of Bits (2025-08-18,
+  system review), ISRG (2025-10-17, under-constrained mdoc circuit, fix във
+  v0.8.4), Ligero (2025-12-15, concrete security theorems). Те са вход за
+  gate 5, не project-specific review;
 - Longfellow-style approach не изисква circuit-specific trusted setup, но това
   не премахва нуждата от exact circuit provenance, review и distribution
   controls;
 - [EUDI iOS Longfellow wrapper](https://github.com/eu-digital-identity-wallet/av-lib-ios-longfellow-zkp)
-  има proof generation/verification, circuit hash/version matching и DCQL
-  integration, но е initial development release и изрично не се препоръчва за
-  production;
-- същият iOS проект описва memory limitation за iOS 26 extension и
-  silent-push workaround през main app. Това потвърждава нуждата от
-  per-execution-context capability, но настоящият profile забранява network
-  wake-up/relay и допуска само local OS-mediated handoff;
-- наличният [EUDI Android ZKP age/ICAO project](https://github.com/eu-digital-identity-wallet/av-lib-android-zkp-age-icao)
-  е ICAO/RSA-specific и experimental, не симетричен production counterpart на
-  mdoc Longfellow iOS path;
-- BBS е обещаващ за бъдещи unlinkable credentials, но изисква issuer да
+  v0.15.0 (2026-07-09) има proof generation/verification, circuit hash/version
+  matching, DC API и DCQL integration, но е initial development release и
+  изрично не се препоръчва за production;
+- същият iOS проект описва memory limitation за iOS extension и silent-push
+  workaround през main app. Това потвърждава нуждата от per-execution-context
+  capability, но настоящият profile забранява network wake-up/relay и допуска
+  само local OS-mediated handoff;
+- [EUDI Android ZKP age/ICAO project](https://github.com/eu-digital-identity-wallet/av-lib-android-zkp-age-icao)
+  (main 2026-05-21, `0.0.3-SNAPSHOT`) е ICAO ePassport circuit — RSA-PSS SOD,
+  RSA-3072 DSC — и **не** е mdoc път; EU AV Android app-ът на `main` няма
+  никаква ZKP зависимост. Android mdoc prover идва от
+  [Multipaz `multipaz-longfellow`](https://github.com/openwallet-foundation/multipaz/releases)
+  0.100.0 (2026-07-08), който bundle-ва Longfellow 0.9 с circuits и има JVM
+  target — същият модул е кандидат за verifier adapter в `SVC-VAL`;
+- [ISRG Rust реализация](https://github.com/abetterinternet/zk-cred-longfellow)
+  е активна (2026-08-27) с UniFFI/Wasm bindings, но без releases и без заявена
+  зрялост — кандидат за independent interoperability target, не dependency;
+- BBS е обещаващ за бъдещи unlinkable credentials (TS14), но изисква issuer да
   използва BBS-compatible issuance и не е drop-in upgrade за ECDSA mdoc.
 
 Тези факти подкрепят архитектура с plug-in adapters и exact profile gates,
@@ -897,10 +957,14 @@ per profile и per execution context след реални physical-device из�
 
 1. Приет DEC/ADR за exact use case, privacy target и statement semantics.
 2. Exact standard/rulebook/credential/profile version pins по
-   [`Q-02`](../governance/decision-register.md#q-02).
+   [`Q-02`](../governance/decision-register.md#q-02); за production и ETSI TS
+   119 476 публикация (target 2027-02-28), защото ARF изисква „само
+   стандартизирани алгоритми“ — synthetic profile не зависи от това.
 3. Approved issuer actor и lawful source за age-only/друг derived credential.
 4. Exact proof system, implementation, circuit, build и licence/SBOM graph.
-5. Независим cryptographic и implementation security review.
+5. Независим cryptographic и implementation security review; затворените
+   Longfellow review-а (Trail of Bits, ISRG, Ligero) са вход за библиотеката,
+   не за project integration, circuit pin и verifier deployment.
 6. Holder-binding profile без неописан stable cross-RP identifier.
 7. Privacy-preserving status/revocation решение или изрично одобрен
    short-lived/no-revocation risk profile.
@@ -985,6 +1049,10 @@ controlled requirement namespace-а.
   implementation target или външен conformance suite.
 - `ZKP-D-022`: Experimental profile използва synthetic data и не създава
   production, interoperability или compliance claim.
+- `ZKP-D-023`: Verifier deployment проверява digest-а на всеки allowlisted
+  circuit срещу `ProfileDeploymentPolicy` веднъж при старт и кешира
+  резултата; proof срещу circuit с непроверен или несъвпадащ digest е typed
+  failure. Библиотеката не прави тази проверка per call.
 
 ## 17. Canonical impact при евентуално приемане
 
@@ -1003,6 +1071,9 @@ controlled requirement namespace-а.
 | Component dossiers | `ProofEngine`, verifier adapter, registry projection, status, policy, contracts, SDK и testkit capabilities |
 | [`work-packages.md`](../delivery/work-packages.md#wp-60) | Contract-first, mobile, verifier, validation, status и external-review deliverables |
 | Threat/data/evidence docs | Data inventory, DPIA inputs, threat model, retention, SBOM/provenance, conformance и performance evidence |
+| [`docs/upstream/README.md`](../upstream/README.md) | `CAP-031` редът сочи `av-lib-android-zkp-age-icao` като Android кандидат; той е ICAO ePassport път и трябва да бъде заменен с Multipaz `multipaz-longfellow` за mdoc |
+| [`third-party-component-adoption.md`](third-party-component-adoption.md) | Multipaz от `EVALUATED` към `CANDIDATE` с exact pin и licence/SBOM graph |
+| [`versions.lock`](../../baseline/versions.lock) | Пинове: `google/longfellow-zk` v0.9, circuits v7, `draft-google-cfrg-libzk-02`, Multipaz 0.100.0, `av-lib-ios-longfellow-zkp` v0.15.0 |
 
 Canonical gaps, които adoption трябва изрично да затвори:
 
@@ -1067,3 +1138,20 @@ predicates.
 - [`WP-60`](../delivery/work-packages.md#wp-60),
   [`Q-02`](../governance/decision-register.md#q-02) и
   [`Q-14`](../governance/decision-register.md#q-14).
+
+Външни източници, проверени за 0.2 на 03.09.2026 г.:
+
+- [EUDI TS4](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/main/docs/technical-specifications/ts4-zkp.md),
+  [TS13](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/main/docs/technical-specifications/ts13-zksnarks.md),
+  [TS14](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/main/docs/technical-specifications/ts14-zkps-from-mms.md);
+- [ARF Topic G](https://github.com/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework/discussions/408)
+  и [ARF releases](https://github.com/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework/releases);
+- [AV Annex B](https://github.com/eu-digital-identity-wallet/av-doc-technical-specification/blob/main/docs/annexes/annex-B/annex-B-zkp.md)
+  и [ageverification.dev](https://ageverification.dev/);
+- [longfellow-zk releases](https://github.com/google/longfellow-zk/releases),
+  [Longfellow reviews](https://google.github.io/longfellow-zk/docs/reviews/),
+  [draft-google-cfrg-libzk](https://datatracker.ietf.org/doc/draft-google-cfrg-libzk/);
+- [Multipaz releases](https://github.com/openwallet-foundation/multipaz/releases),
+  [zk-cred-longfellow](https://github.com/abetterinternet/zk-cred-longfellow);
+- [av-lib-ios-longfellow-zkp](https://github.com/eu-digital-identity-wallet/av-lib-ios-longfellow-zkp),
+  [av-lib-android-zkp-age-icao](https://github.com/eu-digital-identity-wallet/av-lib-android-zkp-age-icao).
