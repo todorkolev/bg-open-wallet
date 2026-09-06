@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.45
 title: Materialize and verify the exact SYNTHETIC_E2E_V1 release candidate
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-06 03:46'
+updated_date: '2026-09-06 23:20'
 labels:
   - feature
   - implementation
@@ -163,4 +163,50 @@ Verification commands: make provision-jvm-dependencies && ./scripts/build/run-ta
 ## Final Summary
 
 <!-- SECTION:SUMMARY:BEGIN -->
+Attempt: 2
+Assigned base: 60458f43e50e1fd7c3286d1e7a01aaf01b3c05ed
+Candidate commit: 290146330c2e98feb68ad0e29d2aad12bfebf5f5
+Reviewed candidate: 290146330c2e98feb68ad0e29d2aad12bfebf5f5
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 290146330c2e98feb68ad0e29d2aad12bfebf5f5
+
+This attempt exists for a bookkeeping reason, not an engineering one. Chartering
+BGOW-001.80 required the release candidate to depend on it, and the Release gate
+rule forbids attaching a new task while the candidate is Done, so this task was
+reopened and its recorded evidence cleared. Attempt 1's assessment module stayed
+in the branch throughout.
+
+The first question was therefore whether anything had to change. Executing the
+assessment answered it: 57 capabilities, 25 inactive entries, four disabled
+branches, 117 teardown route cases, 38 manifests, three native locks, 21
+artifact rows across 20 families, 24 binding edges, six identity fields and
+three MobSF comparisons all stand where attempt 1 left them, and Git shows that
+no release input, schema, lock, inventory or referenced document moved after it.
+The module needed no change, and the assessment still refuses the release
+candidate with REJECTED_UNRESOLVED_QUALIFICATION and twenty-nine unresolved
+blocks.
+
+Two proposals were withdrawn rather than committed. The first asserted that the
+correction record BGOW-001.80 introduced never reaches the published closure;
+two independent reviews established that no acceptance criterion requires it and
+that the shape could not converge, because scanning bytes for an absence is a
+denylist over encodings and each review found another container. The second
+restated it as membership in the enumerated closure, which is the contract's own
+rule but is already enforced by the artifact-set contract the assessment calls.
+Neither reached the candidate, and the record of that decision is here rather
+than in invented work.
+
+What the attempt does carry is a repair the reviews earned: the identity
+regression could not fail for the reason its name claimed. Its negative
+assertion exercised only the JSON parser, so removing the whole manifest
+identity validator left it green. It now builds one single-byte change per
+identity field, each still canonical and still valid JSON, and requires the
+validator to refuse each by name; neutralising the validator turns it red with
+six failures. A test that cannot fail is not verification, and this task's own
+Definition of Done asks for executed guards.
+
+The release candidate itself remains refused, which is the honest state of the
+profile: the twenty-nine unresolved blocks are external qualification inputs
+this campaign does not fabricate.
 <!-- SECTION:SUMMARY:END -->
