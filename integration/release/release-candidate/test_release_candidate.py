@@ -568,9 +568,19 @@ class ReleaseCandidateTests(unittest.TestCase):
 
     def test_repository_check_identity_break_one_byte_goes_red(self) -> None:
         raw = (ROOT / "infra/platform/release/fixtures/manifest-genesis.jcs.json").read_bytes()
-        MODULES["release_identity"].validate_manifest_payload(json.loads(raw))
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(raw + b"x")
+        identity = MODULES["release_identity"]
+        original = json.loads(raw)
+        self.assertEqual(identity.validate_manifest_payload(original), original)
+        self.assertEqual(len(identity.artifact_identity(original)), 6)
+        for field in identity.ARTIFACT_IDENTITY_FIELDS:
+            with self.subTest(field=field):
+                changed = {**original, field: "!" + original[field][1:]}
+                changed_raw = CANONICAL.canonicalize(changed)
+                self.assertEqual(len(changed_raw), len(raw))
+                self.assertEqual(sum(left != right for left, right in zip(raw, changed_raw)), 1)
+                parsed = json.loads(changed_raw)
+                with self.assertRaisesRegex(CANONICAL.CanonicalError, f"manifest\\.{field}"):
+                    identity.validate_manifest_payload(parsed)
 
     def test_repository_check_mobsf_break_one_byte_goes_red(self) -> None:
         with _scratch() as directory:
