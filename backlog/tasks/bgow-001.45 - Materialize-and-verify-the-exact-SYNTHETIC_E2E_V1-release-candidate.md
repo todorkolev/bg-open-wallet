@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.45
 title: Materialize and verify the exact SYNTHETIC_E2E_V1 release candidate
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-03 17:07'
+updated_date: '2026-09-06 03:46'
 labels:
   - feature
   - implementation
@@ -154,8 +154,8 @@ Run official-source/change-watch preflight; freeze accepted context/mobile/Trivy
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-45-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-45-attempt-2
 Declared scope: integration/release; settings.gradle.kts
 Verification commands: make provision-jvm-dependencies && ./scripts/build/run-target.sh verify && make verify-build-foundation && git diff --check
 <!-- SECTION:NOTES:END -->
