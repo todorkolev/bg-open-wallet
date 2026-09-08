@@ -136,7 +136,7 @@ v0.15.0 остава native candidate; FULL web rendering упражнява UI/
 | `ProfileDeploymentPolicy`, release owner | definition/state digests, allowed Android/JVM build digests, exact SDK/ABI/context, resource limits и enabled mode; няма global supports_zkp flag |
 | `CTR-008`, wallet ↔ verifier | authenticated request с ordered profile alternatives; chosen profile/version/circuit/parameters bound към signed request digest, nonce, RP origin/domain, audience и session transcript |
 | `CTR-027`, RP SDK ↔ SVC-VERIFIER | registered predicate/purpose, request policy, expiry, minimal typed result; no credential, stable proof digest или device fingerprint |
-| `CTR-028` / `CTR-011`, verifier ↔ SVC-VAL | exact profile/deployment references, proof/public-input bytes и isolated typed findings; transient authenticated response, без reusable report projection |
+| `CTR-011`, verifier ↔ SVC-VAL (signed trust/status inputs arrive separately over `CTR-028`) | exact profile/deployment references, proof/public-input bytes и isolated typed findings; transient authenticated response, без reusable report projection |
 | `CTR-031`, common SVC-CATALOG | immutable namespaced definitions/state snapshots, read before use по release-bound digest; без live circuit download или arbitrary RP code |
 
 FULL registry definition/state/deployment bytes са exact JCS с SHA-256,

@@ -36,7 +36,8 @@ flowchart LR
     VER -->|CTR-008| Wallet[Wallet apps]
     VER -->|active CTR-005/006| RPREG[SVC-RPREG]
     VER -. future/disabled CTR-007; no active route .-> RPREG
-    VER -->|CTR-028| Assurance[SVC-TRUST / SVC-STATUS / SVC-VAL]
+    VER -->|CTR-028| Assurance[SVC-TRUST / SVC-STATUS]
+    VER -->|CTR-011| ValidationSvc[SVC-VAL]
 ```
 
 ## Capabilities and internal elements

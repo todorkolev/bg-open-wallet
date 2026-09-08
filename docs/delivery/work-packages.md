@@ -755,7 +755,8 @@ result; G4–G6 са отделен provider/real-data/production admission и �
 contract/schema/oracle profiles и current control-plan derivation. WP-50
 материализира общия provider registry/catalogue/TS2 synthetic receiver
 преди J-14/J-18 и browser/intermediary consumers. WP-20 притежава Android
-Compose wallet shell и verifier APK lane с KVM SDK 37 x86_64 qualification;
+Compose wallet shell и координира KVM SDK 37 x86_64 emulator qualification;
+verifier APK-ът е собственост на APP-VERIFIER/WP-50;
 WP-21 — iOS core/web rendering без platform claim. WP-70 включва synthetic
 TS12 SCA и JVM ZKP validation, но не J-25/J-26.
 

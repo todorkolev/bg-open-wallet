@@ -37,7 +37,8 @@ flowchart LR
     SDK -->|CTR-027| VER[SVC-VERIFIER]
     VAPP -->|CTR-008| Wallet[APP-AND / APP-IOS]
     VAPP -->|CTR-043| Reader[Reader OS / secure keystore]
-    VER -->|CTR-028| Assurance[SVC-TRUST / SVC-STATUS / SVC-VAL]
+    VER -->|CTR-028| Assurance[SVC-TRUST / SVC-STATUS]
+    VER -->|CTR-011| ValidationSvc[SVC-VAL]
     VAPP -->|CTR-028 approved cached/online branch| Assurance
     VER --> RPREG[SVC-RPREG]
 ```
@@ -87,8 +88,9 @@ HSM, that RP-controlled deployment uses its approved key-management boundary;
 the reference client receives only the signed result and certificate/reference.
 For online sessions `PKG-RP-SDK` is an embedded in-process boundary and every
 `CTR-027` call passes through its guards. For device-local proximity, the app
-owns the local session and consumes only pinned `CTR-028` trust/status/validation
-artefacts under the approved offline freshness/risk profile; this creates no
+owns the local session and consumes only pinned `CTR-028` trust/status
+artefacts (validation results, where used, arrive separately over `CTR-011`)
+under the approved offline freshness/risk profile; this creates no
 mandatory backend interaction or hidden online-freshness claim.
 Neither online nor proximity mode propagates caller/edge request IDs or joins
 IP/UA/TLS/path/time/size with the result. Online raw response remains only in the

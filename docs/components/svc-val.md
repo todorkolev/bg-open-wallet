@@ -8,7 +8,7 @@
 | Target path / work package | `services/validation-service/` / `WP-70` |
 | Specification status | `DRAFT` |
 | Governing decisions | `Q-02`, `Q-11`, `Q-12`, `Q-14`, `Q-20`, `Q-21`, `DEC-030` |
-| Primary contract | `CTR-011`; planned verifier dependency `CTR-028`; synthetic certificate status `CTR-044` |
+| Primary contract | `CTR-011` (validation calls/results); the verifier's signed trust/status inputs travel separately over `CTR-028`; synthetic certificate status `CTR-044` |
 
 ## Purpose and boundary
 
@@ -25,7 +25,7 @@ a structured report. Future QES/seal/preservation types are explicit
 
 ```mermaid
 flowchart LR
-    Consumers[Wallet / Verifier / RP] -->|CTR-011/028| VAL[SVC-VAL]
+    Consumers[Wallet / Verifier / RP] -->|CTR-011| VAL[SVC-VAL]
     VAL --> TRUST[SVC-TRUST]
     VAL --> STATUS[SVC-STATUS]
     VAL -->|FULL CTR-031 synthetic catalogue; E2E disabled| CAT[SVC-CATALOG]
