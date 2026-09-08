@@ -133,6 +133,7 @@ national legal authority.
 synthetic execution по [canonical contract](../architecture/synthetic-full-v1.md).
 По-горните W2W/migration/provider no-route gaps са parent E2E или production
 scope; Q-26/Q-27 са DECIDED само за explicit synthetic substitutes, не за
-неизменен TS9/TS10 interop или реална authority. Деветте допълнителни mapping
-реда отделят тази design allocation от старите candidate legal/source rows.
+неизменен TS9/TS10 interop или реална authority. Добавените 18 mapping реда
+(5 за APP-OPERATOR и 13 за scoped FULL requirements) отделят тази design
+allocation от старите candidate legal/source rows.
 Няма промяна на NOT_ASSESSED verdict, production blockers или Run 1 evidence.

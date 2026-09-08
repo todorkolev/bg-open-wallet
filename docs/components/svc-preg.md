@@ -32,7 +32,7 @@ The rows below admit SYNTHETIC_FULL_V1 generated records under DEC-030; only rea
 - **TS2 projection invariant:** `SYNTHETIC_FULL_V1` dispatches exactly WRP registrar, Wallet
   Provider/solution, PID Provider and RP Access-CA records through `CTR-030` to the internal synthetic receiver.
   PubEAA is a negative route until its separate 2025/1569 Article 5/Annex III real-actor promotion gate is satisfied.
-  QTSP, QEAA and non-qualified-EAA records, even in a broader registry, use separate trust/supervision routes and never enter `CTR-030`.
+  QTSP, QEAA and non-qualified-EAA records, even in a broader registry, use separate trust/supervision routes and never enter `CTR-030`; in `SYNTHETIC_FULL_V1` only the selected non-qualified synthetic demo issuer is admitted for local discovery, while QTSP/QEAA records stay confined to negative fixtures or a separately promoted scope with no positive discovery route.
 
 ```mermaid
 flowchart LR
@@ -122,8 +122,10 @@ MAKER/CHECKER approvals. The registry owns synthetic provider lifecycle,
 not RP registration, catalogue schema, qualification or Commission approval.
 Allowed TS2 types are WRP registrar, Wallet Provider/solution, PID Provider
 and RP Access-CA; PubEAA is a negative route until its separate 2025/1569 Article 5/Annex III real-actor promotion gate is satisfied.
-QTSP/QEAA/non-qualified EAA records can be namespaced registry records for
-local discovery but never enter the TS2 route.
+Only the selected non-qualified synthetic demo issuer is admitted as a namespaced
+registry record for local discovery; QTSP/QEAA records stay confined to negative
+fixtures or a separately promoted scope, have no FULL positive discovery route
+and never enter the TS2 route.
 
 FULL deploys isolated registrar/API/store/projection/outbox identities.
 `CTR-030` reaches only ADP-PROVIDER-NOTIF and the synthetic TS2 receiver;
