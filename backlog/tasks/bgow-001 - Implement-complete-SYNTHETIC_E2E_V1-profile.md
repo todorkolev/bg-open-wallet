@@ -1,10 +1,10 @@
 ---
 id: BGOW-001
 title: Implement complete SYNTHETIC_E2E_V1 profile
-status: Blocked
+status: In Progress
 assignee: []
 created_date: '2026-07-22 08:56'
-updated_date: '2026-09-08 13:11'
+updated_date: '2026-09-08 15:06'
 labels:
   - campaign
 milestone: m-0
@@ -16,7 +16,7 @@ ordinal: 1000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Deliver every active synthetic capability, every required disabled/no-route gate, the integrated release candidate, canonical evidence binding and final specialist review.
+Deliver every active synthetic capability, every required disabled/no-route gate, the integrated release candidate, canonical evidence binding and final specialist review for SYNTHETIC_E2E_V1 (milestone m-0, closed BLOCKED on 2026-09-08), and every capability, UI surface, enabler and journey the SYNTHETIC_FULL_V1 superset overlay admits under DEC-030 (milestone m-1), demonstrable end to end by a human in the demo environment.
 
 Blocking decisions: none
 <!-- SECTION:DESCRIPTION:END -->
@@ -24,8 +24,8 @@ Blocking decisions: none
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Every planned non-campaign task is independently reviewed, verified, integrated and Done
-- [ ] #2 The exact current documentation and baseline have zero unimplemented SYNTHETIC_E2E_V1 obligations
-- [ ] #3 The integrated Docker end-to-end suite, release evidence and final completion review pass without production or compliance overclaim
+- [ ] #2 The exact current documentation and baseline have zero unimplemented SYNTHETIC_E2E_V1 and SYNTHETIC_FULL_V1 obligations
+- [ ] #3 The integrated Docker end-to-end suite, the demo scenarios of both tiers, release evidence and final completion review pass without production or compliance overclaim
 <!-- AC:END -->
 
 ## Definition of Done
@@ -38,7 +38,7 @@ Blocking decisions: none
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Manage the exact reviewed task graph serially. For each task, commit its activation checkpoint, implement one candidate in an isolated branch/worktree, verify and obtain an independent exact-commit review, fast-forward only PASS candidates, record a task-only Done checkpoint, and push the completed functionality. Finish with RC, INDEX, FINAL, a fresh whole-system completion review and the repository completion gate.
+Manage the exact reviewed task graph serially. For each task, commit its activation checkpoint, implement one candidate in an isolated branch/worktree, verify and obtain an independent exact-commit review, fast-forward only PASS candidates, record a task-only Done checkpoint, and push the completed functionality. Run 2 (m-1) proceeds in the charter order: gate admission, enablers, operator portal and backends, Android application and verifier, deferred emulator lanes, demo A, the Tier B journeys, demo B, then the release tail (run context from emulator qualification, RC, INDEX, internal FINAL review), a fresh whole-system completion review and the repository completion gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes

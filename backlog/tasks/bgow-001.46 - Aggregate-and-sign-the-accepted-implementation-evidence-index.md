@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.46
 title: Aggregate and sign the accepted implementation evidence index
-status: Blocked
+status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-03 17:08'
+updated_date: '2026-09-08 15:06'
 labels:
   - feature
   - controlled-change
@@ -24,6 +24,8 @@ references:
   - docs/governance/risks.md
   - docs/requirements/acceptance-criteria.md
   - docs/requirements/cross-cutting.md
+  - docs/governance/decisions/DEC-030.md
+  - baseline/test-profiles/synthetic-full-v1.yaml
 modified_files:
   - docs/evidence/artifacts/synthetic-e2e-v1/implementation-evidence-index.json
   - >-
@@ -75,6 +77,8 @@ Before the immutable run horizon, use accepted evidence tooling and current run 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Planning state (Run 2). Re-planned under DEC-030 after the SYNTHETIC_FULL_V1 canon batch; the Run 1 blocked-state analysis below is historical and its missing producers are addressed by the Run 2 tasks this task depends on.
+
 Status: Blocked. Not attempted; blocked on inputs that cannot exist in this
 sealed offline environment, verified rather than assumed.
 
@@ -111,5 +115,7 @@ an accepted BGOW-001.45 candidate-cut record and trusted-time proof.
 
 ## Final Summary
 
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
 <!-- SECTION:SUMMARY:BEGIN -->
 <!-- SECTION:SUMMARY:END -->
+<!-- SECTION:FINAL_SUMMARY:END -->
